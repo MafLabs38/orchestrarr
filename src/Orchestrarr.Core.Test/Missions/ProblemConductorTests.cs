@@ -1088,35 +1088,39 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Grant", true, false, ProblemState.Escalated)]
-    [InlineData("SendBack", true, false, ProblemState.Escalated)]
-    [InlineData("End", true, false, ProblemState.Failed)]
-    [InlineData("Grant", false, false, ProblemState.InProgress)]
-    [InlineData("Grant", false, true, ProblemState.Escalated)]
-    public async Task A_grant_or_a_send_back_in_staging_of_a_change_that_fails_with_its_unchanged_base_goes_to_a_person(string kind, bool sharedFailure, bool touchesTests, ProblemState expected)
+    [InlineData("Grant", "shared", ProblemState.Escalated)]
+    [InlineData("SendBack", "shared", ProblemState.Escalated)]
+    [InlineData("End", "shared", ProblemState.Failed)]
+    [InlineData("Grant", "base failed", ProblemState.Escalated)]
+    [InlineData("SendBack", "base failed", ProblemState.InProgress)]
+    [InlineData("Grant", "base passed", ProblemState.InProgress)]
+    public async Task A_change_in_staging_whose_unchanged_base_failed_is_a_persons_to_judge(string kind, string baseline, ProblemState expected)
     {
         var conductor = Conductor();
-        _facts.ChangedPaths = touchesTests ? ["requirements.txt", "tests/test_cache.py"] : ["requirements.txt"];
+        var sharedFailure = baseline == "shared";
         var staging = await StartStaged(conductor);
         var id = staging.Mission!.Id;
         await conductor.StartedAsync(id, Ct);
-        IReadOnlyList<string> evidence = sharedFailure
-            ? [MissionEvidence.FailedWithBase, "baseline:exit=1:sha256=aa", "python:exit=1:sha256=bb"]
-            : ["baseline:exit=1:sha256=aa", "python:exit=0:sha256=bb"];
+        IReadOnlyList<string> evidence = baseline switch
+        {
+            "shared" => [MissionEvidence.FailedWithBase, "baseline:exit=1:sha256=aa", "python:exit=1:sha256=bb"],
+            "base failed" => ["baseline:exit=1:sha256=aa", "python:exit=0:sha256=bb"],
+            _ => ["baseline:exit=0:sha256=aa", "python:exit=0:sha256=bb"],
+        };
         await conductor.HandOverAsync(id, DossierFor(id) with { EvidenceDigests = evidence }, Ct);
 
         var result = await conductor.DecideAsync(id, new ControllerDecision(Enum.Parse<ControllerDecisionKind>(kind), ["the controller's reason"], kind == "SendBack" ? "repair it" : null), Ct);
 
-        _problems.Get("problem-1")!.State.Should().Be(expected, "a failure that the base shares is a person's; an end stands; a change that passes where its base failed goes on");
+        _problems.Get("problem-1")!.State.Should().Be(expected, "a failure that the base shares is a person's; an end stands; a change that passes where its base failed is a person's; a send-back proves it again");
         if (sharedFailure && kind != "End")
         {
             result.Mandate.Should().BeNull("no work on the change mends a failure that its base shares");
             _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("unchanged base both fail"));
         }
-        if (touchesTests)
+        if (baseline == "base failed" && kind == "Grant")
         {
-            result.Mandate.Should().BeNull("a change that makes failing checks pass and touches the tests is a person's to judge");
-            _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("touches the tests"));
+            result.Mandate.Should().BeNull("a change that makes failing checks pass either mends the base or weakens its checks: a person judges");
+            _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("passes where its unchanged base failed"));
         }
     }
 
