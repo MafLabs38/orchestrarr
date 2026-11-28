@@ -77,7 +77,7 @@ public static class MissionEvidence
     /// <summary>Written with the run on the unchanged base: the commit it ran on.</summary>
     public const string BaselineCommit = "baseline:commit=";
 
-    /// <summary>Written first by a proof in staging whose change fails and whose unchanged base fails too: what no work on the change mends. The control plane escalates a grant or a send-back on it (ADR 0059).</summary>
+    /// <summary>Written first by a proof in staging whose change fails and whose unchanged base fails too: what no work on the change mends. The control plane escalates it whatever the controller decided (ADR 0059).</summary>
     public const string FailedWithBase = "proof:failed-with-base";
 
     /// <summary>Whether the runner says that the change and its unchanged base both fail in staging.</summary>

@@ -255,9 +255,9 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
                 _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
                 return await RouteFailuresAsync(mission, run, closing);
             }
-            // A change that fails in staging with its unchanged base failing too cannot be attributed, and no work on it mends that (CASE-20, ADR 0059): a grant or a send-back on it is overruled by the code, and a person makes the
-            // staging or the base whole; an end or an escalation stands
-            if (mission.World == World.Staging && decision.Kind is ControllerDecisionKind.Grant or ControllerDecisionKind.SendBack && MissionEvidence.FailedWithBaseIn(dossiers.Get(mission.Id)?.EvidenceDigests))
+            // A change that fails in staging with its unchanged base failing too cannot be attributed, and no work on it mends that (CASE-20, ADR 0059): whatever the controller decided, the problem is escalated and a person makes
+            // the staging or the base whole (an end would close it as failed, blamed on the change)
+            if (mission.World == World.Staging && decision.Kind != ControllerDecisionKind.Escalate && MissionEvidence.FailedWithBaseIn(dossiers.Get(mission.Id)?.EvidenceDigests))
             {
                 _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: the runner says the change and its unchanged base both fail in staging: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
                 return await EscalateAsync(run, mission, "the change and its unchanged base both fail on the staging machine: a person makes the staging or the base whole");

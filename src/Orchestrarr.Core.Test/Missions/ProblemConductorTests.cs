@@ -1090,7 +1090,7 @@ public sealed class ProblemConductorTests : IDisposable
     [Theory]
     [InlineData("Grant", "shared", ProblemState.Escalated)]
     [InlineData("SendBack", "shared", ProblemState.Escalated)]
-    [InlineData("End", "shared", ProblemState.Failed)]
+    [InlineData("End", "shared", ProblemState.Escalated)]
     [InlineData("Grant", "base failed", ProblemState.Escalated)]
     [InlineData("SendBack", "base failed", ProblemState.InProgress)]
     [InlineData("Grant", "base passed", ProblemState.InProgress)]
@@ -1111,8 +1111,8 @@ public sealed class ProblemConductorTests : IDisposable
 
         var result = await conductor.DecideAsync(id, new ControllerDecision(Enum.Parse<ControllerDecisionKind>(kind), ["the controller's reason"], kind == "SendBack" ? "repair it" : null), Ct);
 
-        _problems.Get("problem-1")!.State.Should().Be(expected, "a failure that the base shares is a person's; an end stands; a change that passes where its base failed is a person's; a send-back proves it again");
-        if (sharedFailure && kind != "End")
+        _problems.Get("problem-1")!.State.Should().Be(expected, "a failure that the base shares is a person's whatever the controller decided; a change that passes where its base failed is a person's; a send-back proves it again");
+        if (sharedFailure)
         {
             result.Mandate.Should().BeNull("no work on the change mends a failure that its base shares");
             _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("unchanged base both fail"));
