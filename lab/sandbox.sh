@@ -171,7 +171,9 @@ wait_checks() {
 merge_after_checks() {
   local repo="$1" pr="$2" head attempt
   for attempt in 1 2 3; do
-    head=$(wait_checks "$repo" "$pr")
+    # called on the left of ||, where set -e does not apply: a wait that fails stops here, and a merge is never asked for without the head it is pinned to
+    head=$(wait_checks "$repo" "$pr") || return 1
+    [ -n "$head" ] || return 1
     if gh pr merge "$pr" -R "$ORG/$repo" --squash --admin --match-head-commit "$head" >/dev/null 2>"${TMPDIR:-/tmp}/lab-merge-$$.err"; then rm -f "${TMPDIR:-/tmp}/lab-merge-$$.err"; return 0; fi
     if [ "$attempt" = 3 ] || ! grep -qiE 'status check|queued|in progress|pending|base branch policy' "${TMPDIR:-/tmp}/lab-merge-$$.err"; then cat "${TMPDIR:-/tmp}/lab-merge-$$.err" >&2; rm -f "${TMPDIR:-/tmp}/lab-merge-$$.err"; return 1; fi
     sleep 15

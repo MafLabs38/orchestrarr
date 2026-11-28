@@ -74,6 +74,12 @@ public static class MissionEvidence
     /// </summary>
     public const string BaselineStep = "baseline";
 
+    /// <summary>Written with the run on the unchanged base: the commit it ran on.</summary>
+    public const string BaselineCommit = "baseline:commit=";
+
+    /// <summary>Written by a proof in staging whose change fails and whose unchanged base fails too: what no work on the change mends. The control plane overrules a grant on it (a claim of failure only stops work).</summary>
+    public const string FailedWithBase = "proof:failed-with-base";
+
     /// <summary>Whether the runner says that the application's checks passed on the unchanged base (true), failed there (false), or did not run them (null).</summary>
     public static bool? BaselineHeld(IEnumerable<string>? evidence) =>
         (evidence ?? []).Select(entry => entry.Split(":sha256=")[0]).FirstOrDefault(step => step.StartsWith($"{BaselineStep}:exit=", StringComparison.Ordinal)) is { } found

@@ -8,6 +8,7 @@ public sealed class StagingProofTests
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
     private static readonly string Head = new('a', 40);
     private static readonly string Tree = new('7', 40);
+    private static readonly string BaseSha = new('b', 40);
 
     private sealed class ScriptedShell(Func<string, IReadOnlyList<string>, ShellResult> answer) : IShell
     {
@@ -30,6 +31,10 @@ public sealed class StagingProofTests
     // What the staging machine answers to each step, with the build left to the caller
     private static ShellResult Step(string script, string files, Func<ShellResult> build, bool cloneFails = false)
     {
+        if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
+        {
+            return Ok($"BASE {BaseSha}\n{files}");
+        }
         if (script.Contains("git clone", StringComparison.Ordinal))
         {
             return cloneFails ? new ShellResult(1, "fatal: CONFLICT (content): Merge conflict in package-lock.json", TimedOut: false) : Ok($"HEAD {Head}\nTREE {Tree}\n");
@@ -46,7 +51,7 @@ public sealed class StagingProofTests
     }
 
     // A staging machine that has the pull request at <Head>, the given files, and a build that ends with the given code
-    private static ScriptedShell Machine(string files, int buildExit = 0, string head = "", int baseExit = 0)
+    private static ScriptedShell Machine(string files, int buildExit = 0, string head = "", int baseExit = 0, string? baseFiles = null)
     {
         var sha = head.Length > 0 ? head : Head;
         return new ScriptedShell((file, arguments) =>
@@ -56,6 +61,10 @@ public sealed class StagingProofTests
                 return Ok();
             }
             var script = arguments[^1];
+            if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
+            {
+                return Ok($"BASE {BaseSha}\n{baseFiles ?? files}");
+            }
             if (script.Contains("git clone", StringComparison.Ordinal))
             {
                 return Ok($"HEAD {sha}\nTREE {Tree}\n package.json | 2 +-\n 1 file changed\n");
@@ -309,8 +318,10 @@ public sealed class StagingProofTests
 
         var steps = shell.Calls.Where(call => call.Contains("npm test", StringComparison.Ordinal)).ToList();
         steps.Should().HaveCount(2);
-        steps[0].Should().Contain("git worktree add --quiet --detach ~/work/base origin/HEAD", "the base runs first, apart from the merge result");
+        steps[0].Should().Contain("cd ~/work/base &&", "the base runs first, apart from the merge result");
+        shell.Calls.Should().Contain(call => call.Contains("git clone --quiet repo base", StringComparison.Ordinal) && call.Contains("rev-parse origin/HEAD", StringComparison.Ordinal), "the base is a clone of its own, so git works in it as in the change");
         MissionEvidence.BaselineHeld(dossier.EvidenceDigests).Should().BeTrue();
+        dossier.EvidenceDigests.Should().Contain($"baseline:commit={BaseSha}");
         dossier.Claim.Should().Contain("as its unchanged base does");
     }
 
@@ -327,6 +338,7 @@ public sealed class StagingProofTests
         dossier.Claim.Should().Contain("neither does its unchanged base");
         dossier.OpenPoints.Should().ContainSingle().Which.Should().Contain("localhost:6379");
         dossier.Complex.Should().BeTrue("a person makes the staging or the base whole");
+        dossier.EvidenceDigests.Should().Contain(MissionEvidence.FailedWithBase, "the control plane overrules a grant on it");
         dossier.Files.Should().BeNull();
         shell.AgentRan.Should().BeFalse("a failure the base shares is not repaired on the change");
     }
@@ -336,10 +348,28 @@ public sealed class StagingProofTests
     {
         var dossier = await new StagingProof(Machine("package.json\n", baseExit: 1), Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
-        dossier.Claim.Should().Contain("its unchanged base did not pass there, the change makes it pass");
+        dossier.Claim.Should().Contain("its unchanged base did not pass there and the change does");
+        dossier.EvidenceDigests.Should().NotContain(MissionEvidence.FailedWithBase);
         dossier.OpenPoints.Should().BeEmpty();
         MissionEvidence.BaselineHeld(["baseline:exit=timeout:sha256=00"]).Should().BeFalse();
         MissionEvidence.BaselineHeld(["node:exit=0:sha256=00"]).Should().BeNull("a proof that did not run the base says nothing of it");
+    }
+
+    [Fact]
+    public async Task A_base_that_cannot_be_prepared_is_refused_and_a_base_with_nothing_to_build_is_not_run()
+    {
+        static ShellResult Answer(string script) => script.Contains("clone --quiet repo base", StringComparison.Ordinal)
+            ? new ShellResult(128, "fatal: not a git repository", TimedOut: false)
+            : Step(script, "package.json\n", () => Ok("4 passing"));
+        var broken = new ScriptedShell((file, arguments) => file != "ssh" ? Ok() : Answer(arguments[^1]));
+
+        var refused = await new StagingProof(broken, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+        var newProject = await new StagingProof(Machine("package.json\n", buildExit: 1, baseFiles: "README.md\n"), Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        refused.Claim.Should().Contain("could not be prepared");
+        MissionEvidence.BaselineHeld(refused.EvidenceDigests).Should().BeNull("a setup failure is not a base that fails");
+        MissionEvidence.BaselineHeld(newProject.EvidenceDigests).Should().BeNull("the base has nothing to build: its recipe is its own");
+        newProject.EvidenceDigests.Should().NotContain(MissionEvidence.FailedWithBase);
     }
 
     [Fact]
@@ -376,6 +406,10 @@ public sealed class StagingProofTests
                 return Task.FromResult(new ShellResult(0, string.Empty, TimedOut: false));
             }
             var script = arguments[^1];
+            if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new ShellResult(0, $"BASE {new string('b', 40)}\npackage.json\n", TimedOut: false));
+            }
             if (script.Contains("git clone", StringComparison.Ordinal))
             {
                 return Task.FromResult(new ShellResult(0, $"HEAD {new string('a', 40)}\nTREE {firstTree}\n", TimedOut: false));

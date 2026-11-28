@@ -1087,6 +1087,22 @@ public sealed class ProblemConductorTests : IDisposable
         _audit.Events.Should().Contain(line => line.Contains("the most the loop allows"));
     }
 
+    [Fact]
+    public async Task A_grant_in_staging_of_a_change_that_fails_with_its_unchanged_base_goes_to_a_person()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id) with { EvidenceDigests = ["baseline:exit=1:sha256=aa", "python:exit=1:sha256=bb", MissionEvidence.FailedWithBase] }, Ct);
+
+        var result = await conductor.DecideAsync(id, Grant(), Ct);
+
+        result.Mandate.Should().BeNull("no work on the change mends a failure that its base shares");
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
+        _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("unchanged base both fail"));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("deploy:refused")]

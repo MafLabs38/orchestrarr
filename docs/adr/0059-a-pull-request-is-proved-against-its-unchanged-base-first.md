@@ -1,0 +1,32 @@
+# 0059 — A pull request is proved against its unchanged base first, and a failure the base shares is not the change's
+
+- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Date**: 2026-11-28
+- **Spec**: D-113 ([SPEC.md](../SPEC.md)), FR-MAN-6, FR-WLD-14 and FR-STG-5 ([FUNCTIONAL.md](../FUNCTIONAL.md)), CASE-20 ([USE-CASES.md](../USE-CASES.md)). Carries out the maintainer's rule of FR-MAN-6: the runner's proof starts by running the application's checks on the unchanged code, and a failure in staging is blamed on the change only if that first run passed.
+
+## Context
+
+Until now the staging proof of a pull request built and tested the merge result only. When it failed, the worker agent was asked to repair the change, and the controller judged the failure as the change's. A staging that lacks something the application needs (a cache, a database, a data set that its pipeline provides) makes every change fail there, so the agent would chase a fault that is not in the change, and the controller had nothing to tell the two apart.
+
+## Decision
+
+1. **The proof of a pull request runs the application's checks on its unchanged base first**, in a clone of its own on the same staging machine (the same layout as the change, so that a tool that calls git works in both), with the recipe that the base's own files call for. The evidence names the base commit and its result (`baseline:commit=…`, `baseline:exit=N`). A base that cannot be prepared is a refusal, not a base that fails. A base with nothing to build is not run.
+2. **The result is a fact for the controller**, written by the control plane outside the untrusted data (FR-MAN-6): a failure of the change is the change's only when the base passed.
+3. **When the change fails and its base fails too, no agent repairs the change**, the hand-over is marked complex and carries `proof:failed-with-base`, and **a grant of the controller on it is overruled by the code**: the problem is escalated, and a person makes the staging or the base whole. As in [ADR 0058](0058-a-release-that-fails-after-its-merge-is-fixed-forward.md), a claim of failure of the runner only stops work, and only a grant is overruled.
+4. **When the base fails and the change passes**, the claim says so neutrally, and the controller grants only if the change removes, skips or loosens no test, test file or test configuration.
+
+## What this does not do
+
+- The free agent's work (a problem with no pull request, a fix forward) does not run the base first: its base is the thing being fixed, and a failing base is what is expected there (FR-MAN-6).
+- The baseline mission of a staging with dependencies (FR-STG-5) is not built: no application of the test bed declares one. Nothing remembers that a repository's base fails on its staging, so each pull request of that repository is escalated on its own until a person makes it whole.
+- The comparison of the base's tests with the new tree's (FR-MAN-7) is not built; the controller's rule of point 4 stands in for it.
+
+## Consequences
+
+- Every proof of a pull request runs the checks twice (the base, then the change): about twice the time and the disk of the staging step.
+- CASE-20 is played by the lab: a test that needs a Redis cache, planted on the base of `ledger-worker` (the pipeline runs the cache, the staging does not), then a dependency bump; the problem is escalated in about a minute, nothing is repaired or merged.
+
+## Where
+
+- `StagingProof` (the runner); `MissionEvidence.BaselineStep`, `BaselineCommit`, `BaselineHeld`, `FailedWithBase`; the fact and the rule of `ControllerAgent`; the override in `ProblemConductor.DecideAsync`.
+- `lab/sandbox.sh` (a plant merged into the base), `lab/scenarios/CASE-20.json`.
