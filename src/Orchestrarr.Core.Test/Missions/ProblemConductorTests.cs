@@ -1088,13 +1088,15 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Theory]
-    [InlineData("Grant", true, ProblemState.Escalated)]
-    [InlineData("SendBack", true, ProblemState.Escalated)]
-    [InlineData("End", true, ProblemState.Failed)]
-    [InlineData("Grant", false, ProblemState.InProgress)]
-    public async Task A_grant_or_a_send_back_in_staging_of_a_change_that_fails_with_its_unchanged_base_goes_to_a_person(string kind, bool sharedFailure, ProblemState expected)
+    [InlineData("Grant", true, false, ProblemState.Escalated)]
+    [InlineData("SendBack", true, false, ProblemState.Escalated)]
+    [InlineData("End", true, false, ProblemState.Failed)]
+    [InlineData("Grant", false, false, ProblemState.InProgress)]
+    [InlineData("Grant", false, true, ProblemState.Escalated)]
+    public async Task A_grant_or_a_send_back_in_staging_of_a_change_that_fails_with_its_unchanged_base_goes_to_a_person(string kind, bool sharedFailure, bool touchesTests, ProblemState expected)
     {
         var conductor = Conductor();
+        _facts.ChangedPaths = touchesTests ? ["requirements.txt", "tests/test_cache.py"] : ["requirements.txt"];
         var staging = await StartStaged(conductor);
         var id = staging.Mission!.Id;
         await conductor.StartedAsync(id, Ct);
@@ -1110,6 +1112,11 @@ public sealed class ProblemConductorTests : IDisposable
         {
             result.Mandate.Should().BeNull("no work on the change mends a failure that its base shares");
             _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("unchanged base both fail"));
+        }
+        if (touchesTests)
+        {
+            result.Mandate.Should().BeNull("a change that makes failing checks pass and touches the tests is a person's to judge");
+            _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("touches the tests"));
         }
     }
 

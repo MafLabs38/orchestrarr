@@ -83,15 +83,16 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", timeout, cancellationToken);
         Keep(evidence, kind, build);
         var passed = build.ExitCode == 0 && !build.TimedOut;
-        if (!passed && baseRun.Result == BaseResult.Failed)
+        // A failure is shared only when the base and the change ran the same recipe: a change that moves the project to another one is judged on its own
+        if (!passed && baseRun.Result == BaseResult.Failed && baseRun.Kind == kind)
         {
             // What fails on the unchanged base too cannot be attributed to the change: no agent repairs the change for it, and the control plane escalates it (a person makes the staging or the base whole). The marker
             // goes first, so that no bound on the evidence ever drops it
-            await report("The change does not pass, and neither does its unchanged base: the failure cannot be attributed to the change");
+            await report("The change does not pass, and neither does its unchanged base: the failure is not shown to be the change's alone");
             evidence.Insert(0, MissionEvidence.FailedWithBase);
-            var why = $"the application's checks fail on the unchanged base too ({baseRun.Outcome}): the staging lacks something the application needs, or the base itself is broken, so the failure of the change cannot be attributed to it";
+            var why = $"the application's checks fail on the unchanged base too ({baseRun.Outcome}): the staging lacks something the application needs, or the base itself is broken, so the failure of the change is not shown to be the change's alone (only the exit codes are compared; the change's own output is an open point)";
             return new MissionHandOver($"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}), and neither does its unchanged base: {why}.",
-                $"Fetched at {head}. The change: {Tail(build.Output)}. No repair was tried: a failure that the base shares cannot be attributed to the change.", evidence,
+                $"Fetched at {head}. The change: {Tail(build.Output)}. No repair was tried: a failure that the base shares is not shown to be the change's alone.", evidence,
                 [$"The unchanged base fails on the staging machine ({baseRun.Outcome}): {baseRun.LastLines}", $"The change fails too ({kind}): {Tail(build.Output)}"], Complex: true, ComplexReason: why, head);
         }
         // A change that does not pass is repaired by the worker agent when there is one (a build that timed out is not: nothing says what to repair)
@@ -135,7 +136,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         Unprepared,
     }
 
-    private sealed record BaseRun(BaseResult Result, string Outcome, string LastLines);
+    private sealed record BaseRun(BaseResult Result, string Outcome, string LastLines, string? Kind = null);
 
     // The application's checks run first on the unchanged base, in a full clone of its own (git works in it as in the change) with the recipe of the base's own files, so that a failure can be told apart: the change's, or one
     // that the base shares (CASE-20, FR-MAN-6, ADR 0059). A base that cannot be prepared is not a base that fails; a base with nothing to build is not run
@@ -159,7 +160,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
         var held = run.ExitCode == 0 && !run.TimedOut;
         await report(held ? "The unchanged base passes" : $"The unchanged base does not pass on the staging machine ({outcome})");
-        return new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Tail(run.Output));
+        return new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Tail(run.Output), kind);
     }
 
     internal static (string Kind, string? Command) Recipe(IReadOnlySet<string> files)

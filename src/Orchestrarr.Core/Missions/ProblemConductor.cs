@@ -262,6 +262,14 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
                 _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: the runner says the change and its unchanged base both fail in staging: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
                 return await EscalateAsync(run, mission, "the change and its unchanged base both fail on the staging machine: a person makes the staging or the base whole");
             }
+            // A change that passes where its unchanged base failed is the pattern of a change that makes failing checks pass by weakening them: one that touches a test, a test file or a test runner's configuration (or whose
+            // paths are not known) is escalated by the code, the first control; the controller is the second (ADR 0059 point 4)
+            if (mission.World == World.Staging && decision.Kind == ControllerDecisionKind.Grant && MissionEvidence.BaselineHeld(dossiers.Get(mission.Id)?.EvidenceDigests) == false
+                && await TouchesTestsAsync(run, mission, dossiers.Get(mission.Id), cancellationToken))
+            {
+                _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: the change passes where its unchanged base failed and it touches the tests: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
+                return await EscalateAsync(run, mission, "the change passes where its unchanged base failed, and it touches a test, a test file or a test configuration: a person judges whether it weakens them");
+            }
             // A release is granted only on its runner's word that the deployment and its verification passed, besides the facts: what answers on the health route may be the version before it (CASE-06). A runner that says
             // the release failed takes the loop up again (a failed push, ADR 0040, 0058); a release with no such word is a person's. Only a grant is overruled: an end or an escalation stands
             if (mission.World == World.Release && decision.Kind == ControllerDecisionKind.Grant && !MissionEvidence.ReleaseVerified(dossiers.Get(mission.Id)?.EvidenceDigests))
@@ -394,6 +402,13 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     }
 
     // The controller escalated: a decision for the maintainer. The mission ends, its mandate is revoked, and the problem waits as Escalated, told, never as a failure.
+    // The paths of the change as the control plane's source read them on the forge, never the worker's list; paths that are not known count as touching the tests
+    private async Task<bool> TouchesTestsAsync(ProblemRun run, Mission mission, Dossier? dossier, CancellationToken cancellationToken)
+    {
+        var observed = await facts.FactsAsync(new FactsQuery(run.ProblemId, mission.Id, mission.World, mission.Frame, dossier, dossier?.Commit), cancellationToken);
+        return observed.ChangedPaths is not { } paths || paths.Any(TestPaths.IsTest);
+    }
+
     private async Task<ConductResult> EscalateAsync(ProblemRun run, Mission mission, string reason, MissionEvent ending = MissionEvent.EndedByController)
     {
         var transition = MissionMachine.Apply(mission, ending, options.Loop, reason: $"escalated to the maintainer: {reason}");
