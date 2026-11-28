@@ -9,7 +9,7 @@ export LAB_ORG=<test-bed organisation> GH_TOKEN=<a token of an administrator of 
 lab/sandbox.sh status                 # each repository against its seed, the open pull requests
 lab/sandbox.sh mark-seed <repo> <ref> # the commit that is the seed of a repository (tag lab-seed, pinned in lab/seeds.json)
 lab/sandbox.sh reset <repo...>|--all  # back to the seed
-lab/sandbox.sh plant <scenario.json>  # plant the faults of a scenario: a branch and a pull request for each
+lab/sandbox.sh plant <scenario.json>  # plant the faults of a scenario: a branch and a pull request for each (merged into the base once its checks pass, for a plant with "merge": true)
 lab/sandbox.sh rebase <scenario.json> # what a dependency bot does when the base moved: the open pull requests of a scenario are made again on the base as it is now
 ```
 
