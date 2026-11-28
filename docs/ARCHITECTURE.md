@@ -363,7 +363,8 @@ sequenceDiagram
     end
     SCH->>PC: reserve a slot, restore baseline
     SCH->>RS: mandate for the staging mission
-    RS-->>CP: dossier
+    RS->>RS: the application's checks on the unchanged base first, then on the change (built: CASE-20)
+    RS-->>CP: dossier, with whether the base passed (a failure the base shares is not the change's)
     SCH->>PC: restore baseline, release the slot
 ```
 
