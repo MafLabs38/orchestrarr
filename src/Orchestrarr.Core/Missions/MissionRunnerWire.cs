@@ -68,6 +68,18 @@ public static class MissionEvidence
 
     public const string VerifyStep = "verify";
 
+    /// <summary>
+    /// The step of a proof in staging that runs the application's checks on its unchanged base before the change (CASE-20, FR-MAN-6): what the runner writes, and the control plane reads, as <c>baseline:exit=N:sha256=…</c>. A
+    /// failure of the change is the change's only when this one passed; a failure here is a recorded fact for the controller, never a reason to repair the change.
+    /// </summary>
+    public const string BaselineStep = "baseline";
+
+    /// <summary>Whether the runner says that the application's checks passed on the unchanged base (true), failed there (false), or did not run them (null).</summary>
+    public static bool? BaselineHeld(IEnumerable<string>? evidence) =>
+        (evidence ?? []).Select(entry => entry.Split(":sha256=")[0]).FirstOrDefault(step => step.StartsWith($"{BaselineStep}:exit=", StringComparison.Ordinal)) is { } found
+            ? found.EndsWith(":exit=0", StringComparison.Ordinal)
+            : null;
+
     /// <summary>The evidence of one step of a release, written by the runner and read by <see cref="ReleaseVerified"/> and <see cref="ReleaseFailureOf"/>: one format, here. A step that ran out of time failed, whatever its exit code says.</summary>
     public static string StepExit(string step, int exitCode, bool timedOut, string outputDigest) =>
         $"{step}:exit={(timedOut ? "timeout" : exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture))}:sha256={outputDigest}";

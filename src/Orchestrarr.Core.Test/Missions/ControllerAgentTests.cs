@@ -61,6 +61,23 @@ public sealed class ControllerAgentTests
         later.UserPrompt.Should().NotContain("pipeline failure read on the forge (the run's", "the later worlds do not judge a version claim again");
     }
 
+    [Theory]
+    [InlineData("baseline:exit=1:sha256=00", "on the staging machine: FAILED")]
+    [InlineData("baseline:exit=0:sha256=00", "on the staging machine: passed")]
+    public void The_result_of_the_checks_on_the_unchanged_base_is_a_fact_before_the_data_and_only_in_staging(string evidence, string said)
+    {
+        var staging = Input() with { Dossier = Input().Dossier with { EvidenceDigests = [evidence] } };
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
+
+        var request = agent.Build(staging, boundary: "B0B0");
+        var later = agent.Build(staging with { Mission = staging.Mission with { World = World.Git } }, boundary: "B0B0");
+
+        request.UserPrompt.IndexOf(said, StringComparison.Ordinal).Should().BeInRange(0, request.UserPrompt.IndexOf("<<<DATA B0B0", StringComparison.Ordinal));
+        later.UserPrompt.Should().NotContain("the unchanged base, run first");
+        agent.Build(Input(), boundary: "B0B0").UserPrompt.Should().NotContain("the unchanged base, run first", "a proof that did not run it says nothing");
+        request.SystemPrompt.Should().Contain("When the base failed too and the change does not pass");
+    }
+
     [Fact]
     public void The_prompt_has_the_facts_of_the_control_plane_outside_the_fenced_data_and_the_dossier_inside_it()
     {

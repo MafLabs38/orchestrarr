@@ -38,11 +38,15 @@ public sealed class StagingProofTests
         {
             return Ok(files);
         }
+        if (script.Contains("~/work/base", StringComparison.Ordinal))
+        {
+            return Ok("4 passing");
+        }
         return build();
     }
 
     // A staging machine that has the pull request at <Head>, the given files, and a build that ends with the given code
-    private static ScriptedShell Machine(string files, int buildExit = 0, string head = "")
+    private static ScriptedShell Machine(string files, int buildExit = 0, string head = "", int baseExit = 0)
     {
         var sha = head.Length > 0 ? head : Head;
         return new ScriptedShell((file, arguments) =>
@@ -59,6 +63,10 @@ public sealed class StagingProofTests
             if (script.Contains("ls -1", StringComparison.Ordinal))
             {
                 return Ok(files);
+            }
+            if (script.Contains("~/work/base", StringComparison.Ordinal))
+            {
+                return new ShellResult(baseExit, baseExit == 0 ? "4 passing" : "ConnectionRefusedError: localhost:6379", TimedOut: false);
             }
             return new ShellResult(buildExit, buildExit == 0 ? "4 passing" : "1 failing", TimedOut: false);
         });
@@ -293,6 +301,48 @@ public sealed class StagingProofTests
     }
 
     [Fact]
+    public async Task The_checks_run_first_on_the_unchanged_base_in_a_tree_of_their_own_and_their_result_is_kept()
+    {
+        var shell = Machine("package.json\n");
+
+        var dossier = await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        var steps = shell.Calls.Where(call => call.Contains("npm test", StringComparison.Ordinal)).ToList();
+        steps.Should().HaveCount(2);
+        steps[0].Should().Contain("git worktree add --quiet --detach ~/work/base origin/HEAD", "the base runs first, apart from the merge result");
+        MissionEvidence.BaselineHeld(dossier.EvidenceDigests).Should().BeTrue();
+        dossier.Claim.Should().Contain("as its unchanged base does");
+    }
+
+    [Fact]
+    public async Task A_failure_that_the_unchanged_base_shares_is_not_the_changes_and_no_agent_repairs_it()
+    {
+        var shell = new RepairingShell(Tree, new string('6', 40), baseFails: true);
+        var options = Options();
+        options.Repair = new RepairSettings { DockerfileFile = WriteTemp("FROM scratch"), TokenFile = WriteTemp("token"), Attempts = 1 };
+
+        var dossier = await new StagingProof(shell, options, new RepairAgent(shell, options)).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        MissionEvidence.BaselineHeld(dossier.EvidenceDigests).Should().BeFalse();
+        dossier.Claim.Should().Contain("neither does its unchanged base");
+        dossier.OpenPoints.Should().ContainSingle().Which.Should().Contain("localhost:6379");
+        dossier.Complex.Should().BeTrue("a person makes the staging or the base whole");
+        dossier.Files.Should().BeNull();
+        shell.AgentRan.Should().BeFalse("a failure the base shares is not repaired on the change");
+    }
+
+    [Fact]
+    public async Task A_change_that_passes_where_its_base_failed_is_said_so_and_a_base_that_timed_out_failed()
+    {
+        var dossier = await new StagingProof(Machine("package.json\n", baseExit: 1), Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.Claim.Should().Contain("its unchanged base did not pass there, the change makes it pass");
+        dossier.OpenPoints.Should().BeEmpty();
+        MissionEvidence.BaselineHeld(["baseline:exit=timeout:sha256=00"]).Should().BeFalse();
+        MissionEvidence.BaselineHeld(["node:exit=0:sha256=00"]).Should().BeNull("a proof that did not run the base says nothing of it");
+    }
+
+    [Fact]
     public async Task Without_an_agent_or_with_a_build_that_timed_out_nothing_is_repaired()
     {
         var shell = Machine("package.json\n", buildExit: 1);
@@ -311,9 +361,11 @@ public sealed class StagingProofTests
     }
 
     // A staging machine on which the first build fails, the agent changes server.js, and the steps then pass
-    private sealed class RepairingShell(string firstTree, string repairedTree) : IShell
+    private sealed class RepairingShell(string firstTree, string repairedTree, bool baseFails = false) : IShell
     {
         private bool _agentRan;
+
+        public bool AgentRan => _agentRan;
 
         public Task<ShellResult> RunAsync(string file, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken) => RunAsync(file, arguments, null!, timeout, cancellationToken);
 
@@ -331,6 +383,10 @@ public sealed class StagingProofTests
             if (script.Contains("ls -1", StringComparison.Ordinal))
             {
                 return Task.FromResult(new ShellResult(0, "package.json\n", TimedOut: false));
+            }
+            if (script.Contains("~/work/base", StringComparison.Ordinal))
+            {
+                return Task.FromResult(baseFails ? new ShellResult(1, "ConnectionRefusedError: localhost:6379", TimedOut: false) : new ShellResult(0, "4 passing", TimedOut: false));
             }
             if (script.Contains("docker run --rm -i", StringComparison.Ordinal))
             {

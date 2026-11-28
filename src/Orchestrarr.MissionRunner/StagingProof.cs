@@ -73,10 +73,27 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
                 evidence, [], Complex: false, null, head);
         }
 
+        // The application's checks run first on the unchanged base, in a tree of its own, so that a failure can be told apart: the change's, or the staging's and the base's (CASE-20, FR-MAN-6)
+        await report($"Running the application's checks on the unchanged base ({kind}), before the change");
+        var baseline = await OnMachineAsync(machine, $"cd ~/work/repo && git worktree add --quiet --detach ~/work/base origin/HEAD && cd ~/work/base && {command}", timeout, cancellationToken);
+        Keep(evidence, MissionEvidence.BaselineStep, baseline);
+        var baseHolds = baseline.ExitCode == 0 && !baseline.TimedOut;
+        var baseOutcome = baseline.TimedOut ? "timed out" : $"exit {baseline.ExitCode}";
+        await report(baseHolds ? "The unchanged base passes" : $"The unchanged base does not pass on the staging machine ({baseOutcome})");
+
         await report($"Building and testing ({kind}) in a container");
         var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", timeout, cancellationToken);
         Keep(evidence, kind, build);
         var passed = build.ExitCode == 0 && !build.TimedOut;
+        if (!passed && !baseHolds)
+        {
+            // What fails on the unchanged base too is not the change's: no agent repairs the change for it, and the controller is told (a person makes the staging or the base whole)
+            await report("The change does not pass, and neither does its unchanged base: the failure is not the change's");
+            var why = $"the application's checks fail on the unchanged base too ({kind}, {baseOutcome}): the staging lacks something the application needs, or the base itself is broken, so the failure of the change cannot be blamed on it";
+            return new MissionHandOver($"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}), and neither does its unchanged base: {why}.",
+                $"Fetched at {head}. The unchanged base, run first: {Tail(baseline.Output)}. The change: {Tail(build.Output)}. No repair was tried: a failure that the base shares is not the change's.", evidence,
+                [$"The unchanged base fails on the staging machine: {Tail(baseline.Output)}"], Complex: true, ComplexReason: why, head);
+        }
         // A change that does not pass is repaired by the worker agent when there is one (a build that timed out is not: nothing says what to repair)
         if (!passed && !build.TimedOut && repair is { IsConfigured: true })
         {
@@ -97,8 +114,9 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         }
         var outcome = build.TimedOut ? "timed out" : $"exit {build.ExitCode}";
         await report(passed ? "Build and tests passed" : $"Build or tests failed ({outcome})");
+        var asTheBase = baseHolds ? ", as its unchanged base does" : "; its unchanged base did not pass there, the change makes it pass";
         var claim = passed
-            ? $"Pull request #{number} of {mission.Repository} at {Short(head)} builds and its tests pass on a staging machine that was restored to its reference and qualified before the job ({kind})."
+            ? $"Pull request #{number} of {mission.Repository} at {Short(head)} builds and its tests pass on a staging machine that was restored to its reference and qualified before the job ({kind}){asTheBase}."
             : $"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}): {outcome}.";
         return new MissionHandOver(claim, $"Fetched at {head}; changes: {FirstLines(checkout.Output, 4)}. Output tail: {Tail(build.Output)}", evidence,
             passed ? [] : [Tail(build.Output)], Complex: false, ComplexReason: null, head);
@@ -126,7 +144,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         new($"Nothing was proven for {mission.Repository}: {reason}", reason, marker is null ? [] : [marker], [reason], Complex: true, reason, Commit: null);
 
     private static void Keep(List<string> evidence, string step, ShellResult result) =>
-        evidence.Add($"{step}:exit={result.ExitCode}:sha256={Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(result.Output)))}");
+        evidence.Add(MissionEvidence.StepExit(step, result.ExitCode, result.TimedOut, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(result.Output)))));
 
     private static string Short(string sha) => sha.Length > 8 ? sha[..8] : sha;
 
