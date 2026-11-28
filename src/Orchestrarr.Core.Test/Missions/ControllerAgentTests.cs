@@ -75,7 +75,7 @@ public sealed class ControllerAgentTests
         request.UserPrompt.IndexOf(said, StringComparison.Ordinal).Should().BeInRange(0, request.UserPrompt.IndexOf("<<<DATA B0B0", StringComparison.Ordinal));
         later.UserPrompt.Should().NotContain("the unchanged base, run first");
         agent.Build(Input(), boundary: "B0B0").UserPrompt.Should().NotContain("the unchanged base, run first", "a proof that did not run it says nothing");
-        request.SystemPrompt.Should().Contain("When the base failed too and the change does not pass");
+        request.SystemPrompt.Should().Contain("When the base failed too and the change does not pass").And.Contain("removes, skips or loosens no test", "a change that makes failing checks pass by weakening them is escalated");
     }
 
     [Fact]

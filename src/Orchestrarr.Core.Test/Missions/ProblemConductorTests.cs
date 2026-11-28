@@ -1087,20 +1087,30 @@ public sealed class ProblemConductorTests : IDisposable
         _audit.Events.Should().Contain(line => line.Contains("the most the loop allows"));
     }
 
-    [Fact]
-    public async Task A_grant_in_staging_of_a_change_that_fails_with_its_unchanged_base_goes_to_a_person()
+    [Theory]
+    [InlineData("Grant", true, ProblemState.Escalated)]
+    [InlineData("SendBack", true, ProblemState.Escalated)]
+    [InlineData("End", true, ProblemState.Failed)]
+    [InlineData("Grant", false, ProblemState.InProgress)]
+    public async Task A_grant_or_a_send_back_in_staging_of_a_change_that_fails_with_its_unchanged_base_goes_to_a_person(string kind, bool sharedFailure, ProblemState expected)
     {
         var conductor = Conductor();
         var staging = await StartStaged(conductor);
         var id = staging.Mission!.Id;
         await conductor.StartedAsync(id, Ct);
-        await conductor.HandOverAsync(id, DossierFor(id) with { EvidenceDigests = ["baseline:exit=1:sha256=aa", "python:exit=1:sha256=bb", MissionEvidence.FailedWithBase] }, Ct);
+        IReadOnlyList<string> evidence = sharedFailure
+            ? [MissionEvidence.FailedWithBase, "baseline:exit=1:sha256=aa", "python:exit=1:sha256=bb"]
+            : ["baseline:exit=1:sha256=aa", "python:exit=0:sha256=bb"];
+        await conductor.HandOverAsync(id, DossierFor(id) with { EvidenceDigests = evidence }, Ct);
 
-        var result = await conductor.DecideAsync(id, Grant(), Ct);
+        var result = await conductor.DecideAsync(id, new ControllerDecision(Enum.Parse<ControllerDecisionKind>(kind), ["the controller's reason"], kind == "SendBack" ? "repair it" : null), Ct);
 
-        result.Mandate.Should().BeNull("no work on the change mends a failure that its base shares");
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
-        _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("unchanged base both fail"));
+        _problems.Get("problem-1")!.State.Should().Be(expected, "a failure that the base shares is a person's; an end stands; a change that passes where its base failed goes on");
+        if (sharedFailure && kind != "End")
+        {
+            result.Mandate.Should().BeNull("no work on the change mends a failure that its base shares");
+            _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("unchanged base both fail"));
+        }
     }
 
     [Theory]

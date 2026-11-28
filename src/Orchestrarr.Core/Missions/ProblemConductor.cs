@@ -255,14 +255,15 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
                 _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
                 return await RouteFailuresAsync(mission, run, closing);
             }
-            // A release is granted only on its runner's word that the deployment and its verification passed, besides the facts: what answers on the health route may be the version before it (CASE-06). A runner that says
-            // the release failed takes the loop up again (a failed push, ADR 0040, 0058); a release with no such word is a person's. Only a grant is overruled: an end or an escalation stands
-            // A change that fails in staging with its unchanged base failing too cannot be attributed, and no work on it mends that (CASE-20): a grant on it is overruled by the code, and a person makes the staging or the base whole
-            if (mission.World == World.Staging && decision.Kind == ControllerDecisionKind.Grant && (dossiers.Get(mission.Id)?.EvidenceDigests ?? []).Contains(MissionEvidence.FailedWithBase))
+            // A change that fails in staging with its unchanged base failing too cannot be attributed, and no work on it mends that (CASE-20, ADR 0059): a grant or a send-back on it is overruled by the code, and a person makes the
+            // staging or the base whole; an end or an escalation stands
+            if (mission.World == World.Staging && decision.Kind is ControllerDecisionKind.Grant or ControllerDecisionKind.SendBack && MissionEvidence.FailedWithBaseIn(dossiers.Get(mission.Id)?.EvidenceDigests))
             {
                 _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: the runner says the change and its unchanged base both fail in staging: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
                 return await EscalateAsync(run, mission, "the change and its unchanged base both fail on the staging machine: a person makes the staging or the base whole");
             }
+            // A release is granted only on its runner's word that the deployment and its verification passed, besides the facts: what answers on the health route may be the version before it (CASE-06). A runner that says
+            // the release failed takes the loop up again (a failed push, ADR 0040, 0058); a release with no such word is a person's. Only a grant is overruled: an end or an escalation stands
             if (mission.World == World.Release && decision.Kind == ControllerDecisionKind.Grant && !MissionEvidence.ReleaseVerified(dossiers.Get(mission.Id)?.EvidenceDigests))
             {
                 var failedStep = MissionEvidence.ReleaseFailureOf(dossiers.Get(mission.Id)?.EvidenceDigests);

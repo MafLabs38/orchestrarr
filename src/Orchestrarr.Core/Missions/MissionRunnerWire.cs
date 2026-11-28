@@ -77,8 +77,11 @@ public static class MissionEvidence
     /// <summary>Written with the run on the unchanged base: the commit it ran on.</summary>
     public const string BaselineCommit = "baseline:commit=";
 
-    /// <summary>Written by a proof in staging whose change fails and whose unchanged base fails too: what no work on the change mends. The control plane overrules a grant on it (a claim of failure only stops work).</summary>
+    /// <summary>Written first by a proof in staging whose change fails and whose unchanged base fails too: what no work on the change mends. The control plane escalates a grant or a send-back on it (ADR 0059).</summary>
     public const string FailedWithBase = "proof:failed-with-base";
+
+    /// <summary>Whether the runner says that the change and its unchanged base both fail in staging.</summary>
+    public static bool FailedWithBaseIn(IEnumerable<string>? evidence) => (evidence ?? []).Contains(FailedWithBase);
 
     /// <summary>Whether the runner says that the application's checks passed on the unchanged base (true), failed there (false), or did not run them (null).</summary>
     public static bool? BaselineHeld(IEnumerable<string>? evidence) =>
@@ -86,7 +89,7 @@ public static class MissionEvidence
             ? found.EndsWith(":exit=0", StringComparison.Ordinal)
             : null;
 
-    /// <summary>The evidence of one step of a release, written by the runner and read by <see cref="ReleaseVerified"/> and <see cref="ReleaseFailureOf"/>: one format, here. A step that ran out of time failed, whatever its exit code says.</summary>
+    /// <summary>The evidence of one step that a runner ran (a build, the base, a deployment, a verification), read by <see cref="ReleaseVerified"/>, <see cref="ReleaseFailureOf"/> and <see cref="BaselineHeld"/>: one format, here. A step that ran out of time failed, written <c>exit=timeout</c>, whatever its exit code says.</summary>
     public static string StepExit(string step, int exitCode, bool timedOut, string outputDigest) =>
         $"{step}:exit={(timedOut ? "timeout" : exitCode.ToString(System.Globalization.CultureInfo.InvariantCulture))}:sha256={outputDigest}";
 

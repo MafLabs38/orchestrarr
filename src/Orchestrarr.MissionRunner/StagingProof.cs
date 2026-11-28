@@ -73,45 +73,26 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
                 evidence, [], Complex: false, null, head);
         }
 
-        // The application's checks run first on the unchanged base, in a clone of its own (the same layout as the change, its own recipe), so that a failure can be told apart: the change's, or one that the base shares
-        // (CASE-20, FR-MAN-6). A base that cannot be prepared is not a base that fails
-        await report("Preparing the unchanged base, to run the application's checks on it before the change");
-        var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && base=$(git -C ../repo rev-parse origin/HEAD) && git checkout --quiet --detach \"$base\" && echo \"BASE $base\" && ls -1", timeout, cancellationToken);
-        if (prepared.ExitCode != 0 || prepared.TimedOut || BaseLine().Match(prepared.Output) is not { Success: true } baseFound)
+        var baseRun = await RunBaseAsync(machine, timeout, evidence, report, cancellationToken);
+        if (baseRun.Result == BaseResult.Unprepared)
         {
-            return Refused(mission, $"The unchanged base could not be prepared on the staging machine, so a failure could not be told apart: {Tail(prepared.Output)}");
-        }
-        evidence.Add($"{MissionEvidence.BaselineCommit}{baseFound.Groups[1].Value}");
-        var baseFiles = prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
-        bool? baseHolds = null;
-        var baseOutcome = "nothing to build";
-        if (Recipe(baseFiles) is (var baseKind, { } baseCommand))
-        {
-            await report($"Running the application's checks on the unchanged base ({baseKind}), before the change");
-            var baseline = await OnMachineAsync(machine, $"cd ~/work/base && {baseCommand}", timeout, cancellationToken);
-            Keep(evidence, MissionEvidence.BaselineStep, baseline);
-            baseHolds = baseline.ExitCode == 0 && !baseline.TimedOut;
-            baseOutcome = baseline.TimedOut ? "timed out" : $"exit {baseline.ExitCode}";
-            await report(baseHolds.Value ? "The unchanged base passes" : $"The unchanged base does not pass on the staging machine ({baseOutcome})");
-            if (!baseHolds.Value)
-            {
-                baseOutcome += $": {Tail(baseline.Output)}";
-            }
+            return Refused(mission, $"The unchanged base could not be prepared on the staging machine, so a failure could not be told apart: {baseRun.LastLines}");
         }
 
         await report($"Building and testing ({kind}) in a container");
         var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", timeout, cancellationToken);
         Keep(evidence, kind, build);
         var passed = build.ExitCode == 0 && !build.TimedOut;
-        if (!passed && baseHolds == false)
+        if (!passed && baseRun.Result == BaseResult.Failed)
         {
-            // What fails on the unchanged base too cannot be attributed to the change: no agent repairs the change for it, and a grant is overruled by the code (a person makes the staging or the base whole)
+            // What fails on the unchanged base too cannot be attributed to the change: no agent repairs the change for it, and the control plane escalates it (a person makes the staging or the base whole). The marker
+            // goes first, so that no bound on the evidence ever drops it
             await report("The change does not pass, and neither does its unchanged base: the failure cannot be attributed to the change");
-            evidence.Add(MissionEvidence.FailedWithBase);
-            var why = $"the application's checks fail on the unchanged base too ({baseOutcome}): the staging lacks something the application needs, or the base itself is broken, so the failure of the change cannot be attributed to it";
+            evidence.Insert(0, MissionEvidence.FailedWithBase);
+            var why = $"the application's checks fail on the unchanged base too ({baseRun.Outcome}): the staging lacks something the application needs, or the base itself is broken, so the failure of the change cannot be attributed to it";
             return new MissionHandOver($"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}), and neither does its unchanged base: {why}.",
                 $"Fetched at {head}. The change: {Tail(build.Output)}. No repair was tried: a failure that the base shares cannot be attributed to the change.", evidence,
-                [$"The unchanged base fails on the staging machine ({baseOutcome})"], Complex: true, ComplexReason: why, head);
+                [$"The unchanged base fails on the staging machine ({baseRun.Outcome}): {baseRun.LastLines}", $"The change fails too ({kind}): {Tail(build.Output)}"], Complex: true, ComplexReason: why, head);
         }
         // A change that does not pass is repaired by the worker agent when there is one (a build that timed out is not: nothing says what to repair)
         if (!passed && !build.TimedOut && repair is { IsConfigured: true })
@@ -133,17 +114,52 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         }
         var outcome = build.TimedOut ? "timed out" : $"exit {build.ExitCode}";
         await report(passed ? "Build and tests passed" : $"Build or tests failed ({outcome})");
-        var asTheBase = baseHolds switch
+        var asTheBase = baseRun.Result switch
         {
-            true => ", as its unchanged base does",
-            false => "; its unchanged base did not pass there and the change does",
-            null => string.Empty,
+            BaseResult.Passed => ", as its unchanged base does",
+            BaseResult.Failed => "; its unchanged base did not pass there and the change does",
+            _ => string.Empty,
         };
         var claim = passed
             ? $"Pull request #{number} of {mission.Repository} at {Short(head)} builds and its tests pass on a staging machine that was restored to its reference and qualified before the job ({kind}){asTheBase}."
             : $"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}): {outcome}.";
         return new MissionHandOver(claim, $"Fetched at {head}; changes: {FirstLines(checkout.Output, 4)}. Output tail: {Tail(build.Output)}", evidence,
             passed ? [] : [Tail(build.Output)], Complex: false, ComplexReason: null, head);
+    }
+
+    private enum BaseResult
+    {
+        Passed,
+        Failed,
+        NotRun,
+        Unprepared,
+    }
+
+    private sealed record BaseRun(BaseResult Result, string Outcome, string LastLines);
+
+    // The application's checks run first on the unchanged base, in a full clone of its own (git works in it as in the change) with the recipe of the base's own files, so that a failure can be told apart: the change's, or one
+    // that the base shares (CASE-20, FR-MAN-6, ADR 0059). A base that cannot be prepared is not a base that fails; a base with nothing to build is not run
+    private async Task<BaseRun> RunBaseAsync(string machine, TimeSpan timeout, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    {
+        await report("Preparing the unchanged base, to run the application's checks on it before the change");
+        var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && base=$(git -C ../repo rev-parse origin/HEAD) && git checkout --quiet --detach \"$base\" && echo \"BASE $base\" && ls -1", timeout, cancellationToken);
+        if (prepared.ExitCode != 0 || prepared.TimedOut || BaseLine().Match(prepared.Output) is not { Success: true } found)
+        {
+            return new BaseRun(BaseResult.Unprepared, "not prepared", Tail(prepared.Output));
+        }
+        evidence.Add($"{MissionEvidence.BaselineCommit}{found.Groups[1].Value}");
+        var files = prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
+        if (Recipe(files) is not (var kind, { } command))
+        {
+            return new BaseRun(BaseResult.NotRun, "nothing to build", string.Empty);
+        }
+        await report($"Running the application's checks on the unchanged base ({kind}), before the change");
+        var run = await OnMachineAsync(machine, $"cd ~/work/base && {command}", timeout, cancellationToken);
+        Keep(evidence, MissionEvidence.BaselineStep, run);
+        var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
+        var held = run.ExitCode == 0 && !run.TimedOut;
+        await report(held ? "The unchanged base passes" : $"The unchanged base does not pass on the staging machine ({outcome})");
+        return new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Tail(run.Output));
     }
 
     internal static (string Kind, string? Command) Recipe(IReadOnlySet<string> files)
