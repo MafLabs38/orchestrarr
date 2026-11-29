@@ -96,13 +96,19 @@ public sealed partial class GitHubForgeEvents : IForgeEvents
             Interlocked.Increment(ref _refused);
             return ForgeEventOutcome.Refused;
         }
+        // A signed event of a kind that is not taken (the ping of a new webhook, an issue) is ignored, whatever its body holds
+        if (kind is null || !Kinds.Contains(kind))
+        {
+            Interlocked.Increment(ref _ignored);
+            return ForgeEventOutcome.Ignored;
+        }
         // Read before it is remembered: a body that cannot be read does not use up its identifier
         if (!Parsed(body, out var repository, out var action, out var state))
         {
             Interlocked.Increment(ref _refused);
             return ForgeEventOutcome.Refused;
         }
-        if (kind is null || !Kinds.Contains(kind) || !FirstTime(delivery) || !FirstTime("body:" + Convert.ToHexString(SHA256.HashData(body))))
+        if (!FirstTime(delivery) || !FirstTime("body:" + Convert.ToHexString(SHA256.HashData(body))))
         {
             Interlocked.Increment(ref _ignored);
             return ForgeEventOutcome.Ignored;

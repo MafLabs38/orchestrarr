@@ -54,6 +54,8 @@ public sealed class GitHubForgeEventsTests
 
         var finished = Body(action: "completed");
         events.Receive("ping", "d-1", Sign(Body()), Body()).Should().Be(ForgeEventOutcome.Ignored);
+        var ping = Encoding.UTF8.GetBytes("""{ "zen": "Keep it logically awesome.", "hook_id": 1 }""");
+        events.Receive("ping", "d-0", Sign(ping), ping).Should().Be(ForgeEventOutcome.Ignored, "the ping of a new webhook has no repository: it is not a refusal");
         events.Receive("issues", "d-2", Sign(Body()), Body()).Should().Be(ForgeEventOutcome.Ignored);
         events.Receive("check_suite", "d-3", Sign(finished), finished).Should().Be(ForgeEventOutcome.Accepted);
         events.Receive("check_suite", "d-3", Sign(finished), finished).Should().Be(ForgeEventOutcome.Ignored, "the forge sends a delivery again when it was not answered in time");

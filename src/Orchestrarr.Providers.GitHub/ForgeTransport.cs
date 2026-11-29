@@ -204,8 +204,8 @@ public sealed partial class ForgeTransport
     private static string CredentialOf(HttpRequestMessage request) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Headers.Authorization?.ToString() ?? string.Empty)))[..16];
 
-    // The key of a read: the address and the digest of the credential that asked
-    private static string KeyOf(HttpRequestMessage request) => $"{CredentialOf(request)} {request.RequestUri}";
+    // The key of a read: the address, what it accepts (another form of the same address is another answer) and the digest of the credential that asked
+    private static string KeyOf(HttpRequestMessage request) => $"{CredentialOf(request)} {request.Headers.Accept} {request.RequestUri}";
 
     // The body of an answer, refused past the bound: the size limit of the client would only be checked after it was all read
     private async Task<byte[]> BodyAsync(HttpResponseMessage response, CancellationToken cancellationToken)
