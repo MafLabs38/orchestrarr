@@ -49,14 +49,24 @@ public sealed class SecretRedactionTests
     [InlineData("const key = 'aaaa-1111-bbbb';", "aaaa-1111-bbbb")]
     [InlineData("request.add_header(\"Authorization\", \"aaaa-1111-bbbb\")", "aaaa-1111-bbbb")]
     [InlineData("connect(\"https://db.example/x\", \"aaaa-1111-bbbb\")", "aaaa-1111-bbbb")]
-    public void The_value_that_looks_like_a_credential_is_masked_and_refused(string line, string value)
+    [InlineData("headers = {\"X-Api-Key\": \"aaaa-1111-bbbb\"}", "aaaa-1111-bbbb")]
+    [InlineData("TOKEN = os.getenv(\"API_TOKEN\", \"aaaa-1111-bbbb\")", "aaaa-1111-bbbb")]
+    public void The_value_a_line_assigns_is_masked_and_refused_and_never_the_name_it_is_assigned_to(string line, string value)
     {
         var change = Change(File("config.txt", $"@@ -3 +3 @@\n-{line}\n+read from the environment"));
 
         var redaction = SecretRedaction.Of(change, [new ExposedSecretFinding(null, "config.txt", 3)]);
 
-        redaction.Values.Should().Contain(value);
+        redaction.Values.Should().Equal(value);
         redaction.Refused.Should().Equal(value);
+    }
+
+    [Fact]
+    public void The_right_fix_keeps_the_name_of_the_variable_and_is_not_refused()
+    {
+        var change = Change(File("config.py", "@@ -3 +3 @@\n-TOKEN = os.getenv(\"API_TOKEN\", \"aaaa-1111-bbbb\")\n+TOKEN = os.environ[\"API_TOKEN\"]"));
+
+        SecretRedaction.Of(change, [new ExposedSecretFinding(null, "config.py", 3)]).WrittenAgain(change).Should().BeNull();
     }
 
     [Fact]
@@ -74,8 +84,8 @@ public sealed class SecretRedactionTests
     [Fact]
     public void Values_are_masked_longest_first_so_that_none_is_left_in_part()
     {
-        var change = Change(File("config.txt", "@@ -3 +3 @@\n-KEYS = [\"aaaa-1111\", \"aaaa-1111-bbbb-2222\"]\n+KEYS = read()"));
-        var redaction = SecretRedaction.Of(change, [new ExposedSecretFinding(null, "config.txt", 3)]);
+        var change = Change(File("config.txt", "@@ -3,2 +3 @@\n-KEY = \"aaaa-1111\"\n-OTHER = \"aaaa-1111-bbbb-2222\"\n+KEYS = read()"));
+        var redaction = SecretRedaction.Of(change, [new ExposedSecretFinding(null, "config.txt", 3), new ExposedSecretFinding(null, "config.txt", 4)]);
 
         redaction.Mask("the notes name aaaa-1111-bbbb-2222 and aaaa-1111").Should().Be("the notes name [the exposed value] and [the exposed value]");
     }

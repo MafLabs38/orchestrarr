@@ -51,9 +51,9 @@ public sealed class NoExposedSecrets : IExposedSecrets
 
 /// <summary>
 /// What the control plane hides of a change made for an exposed secret (ADR 0061), and what it refuses. It **fails closed**: the lines that the change takes out of a file the source named are never shown (they hold the credential,
-/// wherever the scanner's line now is), and when the source named no file, no line taken out is shown. The values are the literals of the line taken out at each place named (every quoted string of eight characters or
-/// more, and what follows its <c>=</c> or <c>:</c> when it looks like a credential): each is masked wherever the reading of the change or the worker's notes show it, longest first, and a change whose added lines hold one
-/// that looks like a credential (a digit or a sign in it, no space, not an address) writes it again: refused. The controller is told never to grant a line added that shows the masked value.
+/// wherever the scanner's line now is), and when the source named no file, no line taken out is shown. The value is what the line taken out at each place named assigns (its last quoted string of eight characters or more,
+/// or what follows its <c>=</c> or <c>:</c> when it looks like a credential), never the name it is assigned to: it is masked wherever the reading of the change or the worker's notes show it, longest first, and a change
+/// whose added lines hold one that looks like a credential (a digit or a sign in it, no space, not an address) writes it again: refused. The controller is told never to grant a line added that shows the masked value.
 /// </summary>
 public sealed partial class SecretRedaction
 {
@@ -70,10 +70,10 @@ public sealed partial class SecretRedaction
     /// <summary>Nothing to hide: a problem that is not an exposed secret.</summary>
     public static SecretRedaction None { get; } = new([], new HashSet<string>(StringComparer.Ordinal), false);
 
-    /// <summary>The values that are masked, longest first: every quoted literal of the named line, and what follows its <c>=</c> or <c>:</c> when it looks like a credential.</summary>
+    /// <summary>The values that are masked, longest first: the value that each named line assigns (its last quoted string, or what follows its <c>=</c> or <c>:</c> when it looks like a credential).</summary>
     public IReadOnlyList<string> Values { get; }
 
-    /// <summary>The values whose writing again is refused by code: those that look like a credential (a word of letters only, such as a header's name, may be written again; it stays masked).</summary>
+    /// <summary>The values whose writing again is refused by code: those that look like a credential (a value of letters only is masked and left to the controller).</summary>
     public IEnumerable<string> Refused => Values.Where(LooksLikeACredential);
 
     public IReadOnlySet<string> HiddenFiles { get; }
@@ -150,13 +150,18 @@ public sealed partial class SecretRedaction
         return null;
     }
 
-    // The literals of a line: every quoted string of a credential's length, and what follows its first = or : when it looks like a credential
+    // The value a line assigns: its last quoted string (the value of `NAME = "…"`, of `{"X-Api-Key": "…"}`, of `getenv("NAME", "…")`), or else what follows its first = or : when it looks like a credential
+    // (`token: …`). A name before it (a variable, a header, a key) is not a value: the code keeps it
     private static IEnumerable<string> ValuesOf(string line)
     {
-        var quoted = Quoted().Matches(line).Select(match => match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value).Where(text => text.Length >= MinValue);
+        var last = Quoted().Matches(line).Select(match => match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value).LastOrDefault();
+        if (last is not null)
+        {
+            return last.Length >= MinValue ? [last] : [];
+        }
         var cut = line.IndexOfAny(['=', ':']);
         var rest = cut < 0 ? string.Empty : line[(cut + 1)..].Trim().TrimEnd(',', ';');
-        return LooksLikeACredential(rest) ? quoted.Append(rest) : quoted;
+        return LooksLikeACredential(rest) ? [rest] : [];
     }
 
     private static bool LooksLikeACredential(string text) =>
