@@ -11,6 +11,7 @@ lab/sandbox.sh mark-seed <repo> <ref> # the commit that is the seed of a reposit
 lab/sandbox.sh reset <repo...>|--all  # back to the seed
 lab/sandbox.sh plant <scenario.json>  # plant the faults of a scenario: a branch and a pull request for each (merged into the base once its checks pass, for a plant with "merge": true)
 lab/sandbox.sh rebase <scenario.json> # what a dependency bot does when the base moved: the open pull requests of a scenario are made again on the base as it is now
+lab/sandbox.sh copy <repo> <copy>     # a copy of a test-bed repository for the rehearsal: a new repository of the organisation at the same seed, with the same rules, pinned
 ```
 
 Optional: `LAB_BASE_BRANCH` (`develop`), `LAB_WORKDIR` (the clones, `~/.cache/orchestrarr-lab`), `LAB_CHECK_TIMEOUT` (600 s), `LAB_REQUIRED_CHECK` (`build`: the check that must have reported and passed before a restore is merged), `LAB_BOT_AUTHORS` and `LAB_BOT_BRANCHES` (the authors and the branches that a reset leaves alone), `LAB_ACCOUNT` and `LAB_EMAIL` (the token's account and its no-reply address, read with `gh api user` when unset: the lab's commits must be linked to the account that opens the pull request, or the control plane does not follow a new head). The token is given to git through the environment (`lab/git-askpass.sh`), never written to a file or to a command line.
@@ -47,3 +48,20 @@ A plant may carry `"merge": true`: its pull request is merged into the base once
 `LAB_KEEP=1` leaves what the run made, `LAB_SKIP_SETUP=1` plays on what is there, `LAB_MAX_SECONDS` bounds the wait.
 
 After the control plane of the test bed is restarted, check that its mission runner still claims (the table says `noRunner` when it does not) and restart it if it does not.
+
+## The rehearsal
+
+`lab/scenarios/REHEARSAL.json` is the general case: instances of the ticked cases, each moved onto a repository of the test bed (an original or a copy, `lab/sandbox.sh copy`), planted, ticked and validated at once, and each judged on its own at the end by its own expectations. Several instances may share a repository, as a busy day would: the flow takes the problems of one repository one at a time. Two instances that plant findings on one repository, or tick the same text there, are refused. It grows with every case that is ticked, toward several instances of each of the 21 cases at once.
+
+```bash
+node lab/e2e/run-scenario.cjs lab/scenarios/REHEARSAL.json   # same environment as a scenario; LAB_MAX_SECONDS to a few hours
+```
+
+A copy needs, on the control plane of the sandbox, the same declarations as its source: a line of the description, a grant, a world limit when its source has one, and its entries in the fleet of the sandbox (`samples/sandbox-fleet.sample.json`). A copy has its own Dependabot, whose pull requests are part of the load.
+
+**The forge is a shared resource** (ADR 0060): read what it costs before and after a rehearsal (`GET /api/v1/forge/usage`, and the rate limit of the token).
+
+## The events of the forge
+
+The control plane of the sandbox is on a private network: `lab/forward-events.sh start <url>` forwards the events of every test-bed repository to it with GitHub's own tool (`gh webhook forward`, the extension `cli/gh-webhook`), one outgoing connection per repository, signed with the secret of `LAB_WEBHOOK_SECRET_FILE` (the `GitHub:WebhookSecret` of the control plane). `lab/forward-events.sh stop` ends them. Nothing is opened to the internet.
+
