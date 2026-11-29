@@ -11,12 +11,12 @@ internal static class PullRequestSourceFactory
 {
     public const string SampleFileKey = "Forge:SamplePullRequestsFile";
 
-    public static IPullRequestSource Create(IConfiguration configuration, string contentRoot, TimeProvider time)
+    public static IPullRequestSource Create(IConfiguration configuration, string contentRoot, TimeProvider time, ForgeTransport? transport = null)
     {
         var options = configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>() ?? new GitHubOptions();
         if (!string.IsNullOrWhiteSpace(options.Token))
         {
-            return GitHubPullRequestSource.Create(options, time);
+            return GitHubPullRequestSource.Create(options, time, transport?.Handler(ForgeCallPriority.Display));
         }
 
         var sample = configuration[SampleFileKey];

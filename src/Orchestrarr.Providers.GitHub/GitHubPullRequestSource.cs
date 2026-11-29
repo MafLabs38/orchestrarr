@@ -27,10 +27,6 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
     // One reading at a time per repository (two asks for the same one wait for each other and share the cache), never one for the whole forge: the catalog reads several repositories at once (ForgeParallelism)
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.OrdinalIgnoreCase);
 
-    // The last answer of each address with its ETag, to ask again conditionally; in memory only, bounded
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string? ETag, string? Body, string? Next)> _answers = new(StringComparer.Ordinal);
-    private const int MaxKeptAnswers = 5000;
-
     // How many pull requests of one repository are read at the same time (each is a few calls): the rate limit is shared with the other repositories
     private const int PullRequestParallelism = 4;
 
@@ -315,42 +311,16 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
             && (response.Headers.RetryAfter is not null || (response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) && remaining.Contains("0")));
     }
 
-    // Every read is a conditional request: an answer that has not changed comes back as 304 Not Modified, which the forge does not count against the rate limit, and the body kept from the last answer is used. A refresh
-    // of a table that did not change costs almost nothing (the rehearsal of the lab spent the hourly limit in half an hour without it, 2026-11-29)
+    // Conditional requests, merging and the budget are the transport's (ForgeTransport, ADR 0060), under every client of the forge
     private async Task<(T? Body, string? Next)> GetAsync<T>(string path, CancellationToken cancellationToken)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, path);
-        _answers.TryGetValue(path, out var kept);
-        if (kept.ETag is { } etag)
-        {
-            request.Headers.TryAddWithoutValidation("If-None-Match", etag);
-        }
-
-        using var response = await _http.SendAsync(request, cancellationToken);
+        using var response = await _http.GetAsync(path, cancellationToken);
         if (IsRateLimited(response))
         {
             throw new ForgeRateLimitedException(response.StatusCode, RetryAfter(response));
         }
 
-        if (response.StatusCode == HttpStatusCode.NotModified && kept.Body is { } unchanged)
-        {
-            return (JsonSerializer.Deserialize<T>(unchanged, Json), kept.Next);
-        }
-
         response.EnsureSuccessStatusCode();
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-        var next = NextPath(response);
-        if (response.Headers.ETag?.ToString() is { Length: > 0 } fresh)
-        {
-            // Bounded: a fleet that grew past it starts again from nothing kept, which only costs full answers
-            if (_answers.Count >= MaxKeptAnswers)
-            {
-                _answers.Clear();
-            }
-
-            _answers[path] = (fresh, body, next);
-        }
-
-        return (JsonSerializer.Deserialize<T>(body, Json), next);
+        return (await response.Content.ReadFromJsonAsync<T>(Json, cancellationToken), NextPath(response));
     }
 }

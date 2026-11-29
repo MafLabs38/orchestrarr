@@ -182,7 +182,8 @@ public sealed class GitHubPullRequestSourceTests
         List($"[{Pull(1)}, {Pull(2)}]");
         Serve(1);
         Serve(2);
-        var source = Source();
+        // As the product runs it: under the transport of the forge (ADR 0060)
+        var source = GitHubPullRequestSource.Create(new GitHubOptions { Token = "ghp_secret" }, _time, new ForgeTransport().Handler(ForgeCallPriority.Display, _handler));
 
         var first = await ListAsync(source);
         var calls = _handler.Requests.Count;

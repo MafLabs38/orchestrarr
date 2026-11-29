@@ -40,7 +40,8 @@ public sealed class GitHubInfrastructureSourceTests
     {
         Tree("example/infra", Entry("apps/a.yaml", ShaA));
         Blob("example/infra", ShaA, "image: a:1\n");
-        var source = Source();
+        // As the product runs it: under the transport of the forge (ADR 0060)
+        var source = GitHubInfrastructureSource.Create(new GitHubOptions { Token = "ghp_secret" }, new ForgeTransport().Handler(ForgeCallPriority.Display, _handler));
         await source.ReadAsync([Scope()], TestContext.Current.CancellationToken);
         await source.ReadAsync([Scope()], TestContext.Current.CancellationToken);
         _handler.Calls($"/repos/example/infra/git/blobs/{ShaA}").Should().Be(1);

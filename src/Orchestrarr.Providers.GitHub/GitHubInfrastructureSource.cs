@@ -21,9 +21,6 @@ public sealed partial class GitHubInfrastructureSource : IInfrastructureSource
     private readonly HttpClient _http;
     private readonly Dictionary<(string Repository, string Path), (string Sha, string Content)> _files = [];
 
-    // The last tree of each repository with its ETag: asked again conditionally, a tree that did not change comes back as 304, which the forge does not count against the rate limit
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string ETag, List<TreeEntry> Entries)> _trees = new(StringComparer.OrdinalIgnoreCase);
-
     private readonly TimeProvider _time;
 
     internal GitHubInfrastructureSource(HttpClient http, TimeProvider time)
@@ -128,16 +125,8 @@ public sealed partial class GitHubInfrastructureSource : IInfrastructureSource
         {
             return (null, "not a repository name");
         }
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"repos/{repository}/git/trees/HEAD?recursive=1");
-        if (_trees.TryGetValue(repository, out var kept))
-        {
-            request.Headers.TryAddWithoutValidation("If-None-Match", kept.ETag);
-        }
-        using var tree = await _http.SendAsync(request, cancellationToken);
-        if (tree.StatusCode == HttpStatusCode.NotModified && kept.Entries is not null)
-        {
-            return ([.. kept.Entries], null);
-        }
+        // Asked conditionally by the transport (ADR 0060): a tree that did not change costs no rate limit
+        using var tree = await _http.GetAsync($"repos/{repository}/git/trees/HEAD?recursive=1", cancellationToken);
         if (tree.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
         {
             return (null, tree.StatusCode == HttpStatusCode.NotFound ? "not found or no access" : "refused");
@@ -155,10 +144,6 @@ public sealed partial class GitHubInfrastructureSource : IInfrastructureSource
             {
                 entries.Add(new TreeEntry(path, entry.GetProperty("sha").GetString(), entry.TryGetProperty("size", out var size) ? size.GetInt64() : 0));
             }
-        }
-        if (tree.Headers.ETag?.ToString() is { Length: > 0 } etag)
-        {
-            _trees[repository] = (etag, entries);
         }
         return (entries, null);
     }

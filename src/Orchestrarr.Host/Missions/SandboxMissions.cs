@@ -282,8 +282,8 @@ internal static class SandboxMissionsExtensions
             }
             services.AddSingleton<ISandboxHealth>(new HttpSandboxHealth(deployHost, missions.SandboxDeployPortBase));
         }
-        // One reader of the forge for the facts of a pull request and for the default branch, made when it is first needed
-        var githubFacts = new Lazy<GitHubPullRequestFacts?>(() => string.IsNullOrWhiteSpace(github.Token) ? null : GitHubPullRequestFacts.Create(github));
+        // One reader of the forge for the facts of a pull request and for the default branch, made when it is first needed, under the transport of the forge at the priority of a mission (ADR 0060)
+        services.AddSingleton(provider => new SandboxFactsReader(string.IsNullOrWhiteSpace(github.Token) ? null : GitHubPullRequestFacts.Create(github, TransportOf(provider).Handler(ForgeCallPriority.Mission))));
         // The fake source of findings reaches the rows: the lab can plant an advisory that no real scanner reports (ADR 0055)
         if (!string.IsNullOrWhiteSpace(missions.SandboxFindingsFile))
         {
@@ -306,20 +306,26 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<IApprovalWithdrawals, SandboxWithdrawals>()
             .AddSingleton<IGrantSource>(new SandboxGrants(missions.SandboxMaxWorld, missions.SandboxWorldLimits))
             .AddHostedService(provider => new SandboxNotice(missions.SandboxMaxWorld, provider.GetRequiredService<ILogger<SandboxNotice>>(), missions.SandboxWorldLimits))
-            .AddSingleton<IPullRequestFacts>(_ => githubFacts.Value is { } facts ? facts : new NoPullRequestFacts())
-            .AddSingleton<IDefaultBranchSource>(_ => githubFacts.Value is { } facts ? facts : new NoDefaultBranchSource())
-            .AddSingleton<IBranchSource>(_ => githubFacts.Value is { } facts ? facts : new NoBranchSource())
-            .AddSingleton<IPipelineFailures>(_ => githubFacts.Value is { } facts ? facts : new NoPipelineFailures())
-            .AddSingleton<IForgeActs>(_ => string.IsNullOrWhiteSpace(missions.SandboxMergeToken) ? new NoForgeActs() : new GuardedForgeActs(GitHubForgeActs.Create(github.WithToken(missions.SandboxMergeToken)), missions.SandboxMergeRepositories))
+            .AddSingleton<IPullRequestFacts>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoPullRequestFacts())
+            .AddSingleton<IDefaultBranchSource>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoDefaultBranchSource())
+            .AddSingleton<IBranchSource>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoBranchSource())
+            .AddSingleton<IPipelineFailures>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoPipelineFailures())
+            .AddSingleton<IForgeActs>(provider => string.IsNullOrWhiteSpace(missions.SandboxMergeToken) ? new NoForgeActs() : new GuardedForgeActs(GitHubForgeActs.Create(github.WithToken(missions.SandboxMergeToken), TransportOf(provider).Handler(ForgeCallPriority.Act)), missions.SandboxMergeRepositories))
             .AddSingleton<IPushCredentials>(provider => string.IsNullOrWhiteSpace(missions.SandboxAgentAppClientId) || string.IsNullOrWhiteSpace(missions.SandboxAgentAppKeyFile)
                 ? new NoPushCredentials()
-                : new GuardedPushCredentials(GitHubAppPushCredentials.Create(github, missions.SandboxAgentAppClientId, File.ReadAllText(missions.SandboxAgentAppKeyFile),
+                : new GuardedPushCredentials(GitHubAppPushCredentials.Create(github, missions.SandboxAgentAppClientId, File.ReadAllText(missions.SandboxAgentAppKeyFile), TransportOf(provider).Handler(ForgeCallPriority.Act),
                     said: refusal => provider.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Missions.PushCredentials").LogWarning("{Refusal}", refusal)), missions.SandboxMergeRepositories))
             .AddSingleton<PushCredentialLedger>()
             .AddSingleton<IFactsSource, SandboxFacts>()
             // What the lab planted for a repository wins (its fake advisories, the grain of sand); else what the forge says of the alerts of the repository
-            .AddSingleton<IDependencyFindings>(_ => new FirstDependencyFindings([
+            .AddSingleton<IDependencyFindings>(provider => new FirstDependencyFindings([
                 string.IsNullOrWhiteSpace(missions.SandboxFindingsFile) ? new NoDependencyFindings() : new FileDependencyFindings(missions.SandboxFindingsFile),
-                githubFacts.Value is { } facts ? facts : new NoDependencyFindings()]));
+                provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoDependencyFindings()]));
     }
+
+    // The transport of the forge that the host registered; a host that has none (a test) gets one of its own
+    private static ForgeTransport TransportOf(IServiceProvider provider) => provider.GetService<ForgeTransport>() ?? new ForgeTransport();
 }
+
+/// <summary>The one reader of the forge for the facts of a mission, or none when no token is set.</summary>
+internal sealed record SandboxFactsReader(GitHubPullRequestFacts? Facts);
