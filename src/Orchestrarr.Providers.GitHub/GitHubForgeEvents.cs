@@ -25,7 +25,8 @@ public sealed partial class GitHubForgeEvents : IForgeEvents
     /// <summary>The shortest secret: the route is open to anyone who can reach it, and a short secret could be guessed by trying.</summary>
     public const int MinSecretLength = 32;
 
-    // Two keys an event (its identifier and its body): a thousand events remembered
+    // Two keys an event (its identifier and its body), so a thousand events remembered. The body guards against a captured body sent again under another identifier, which the identifier does not sign;
+    // a legitimate second event of the same bytes is rare (an event carries its own times and identifiers), and dropping it costs at most a read that the polls make anyway
     private const int RememberedDeliveries = 2000;
     private readonly byte[] _key;
     private readonly TimeProvider _time;
@@ -69,7 +70,7 @@ public sealed partial class GitHubForgeEvents : IForgeEvents
     {
         ArgumentNullException.ThrowIfNull(header);
         return !string.IsNullOrEmpty(header("X-GitHub-Event")) && !string.IsNullOrEmpty(header("X-GitHub-Delivery"))
-            && header("X-Hub-Signature-256") is { Length: 71 } signature && signature.StartsWith("sha256=", StringComparison.Ordinal);
+            && HasSignatureShape(header("X-Hub-Signature-256"));
     }
 
     public ForgeEventOutcome Receive(Func<string, string?> header, byte[] body)
@@ -86,15 +87,15 @@ public sealed partial class GitHubForgeEvents : IForgeEvents
             Interlocked.Increment(ref _refused);
             return ForgeEventOutcome.Refused;
         }
-        lock (_seen)
-        {
-            _lastAt = _time.GetUtcNow();
-        }
         // A delivery always says who it is; one that came already (by its identifier, or by its body, which the identifier does not sign) is taken once
         if (string.IsNullOrEmpty(delivery))
         {
             Interlocked.Increment(ref _refused);
             return ForgeEventOutcome.Refused;
+        }
+        lock (_seen)
+        {
+            _lastAt = _time.GetUtcNow();
         }
         // A signed event of a kind that is not taken (the ping of a new webhook, an issue) is ignored, whatever its body holds
         if (kind is null || !Kinds.Contains(kind))
@@ -129,16 +130,22 @@ public sealed partial class GitHubForgeEvents : IForgeEvents
         return ForgeEventOutcome.Accepted;
     }
 
+    private const string SignaturePrefix = "sha256=";
+
+    // "sha256=" and the 64 hexadecimal digits of an HMAC-SHA256
+    private static bool HasSignatureShape(string? signature) =>
+        signature is { Length: 71 } && signature.StartsWith(SignaturePrefix, StringComparison.Ordinal);
+
     private bool Signed(string? signature, byte[] body)
     {
-        if (signature is null || !signature.StartsWith("sha256=", StringComparison.Ordinal) || signature.Length != 7 + 64)
+        if (!HasSignatureShape(signature))
         {
             return false;
         }
         byte[] given;
         try
         {
-            given = Convert.FromHexString(signature.AsSpan(7));
+            given = Convert.FromHexString(signature!.AsSpan(SignaturePrefix.Length));
         }
         catch (FormatException)
         {

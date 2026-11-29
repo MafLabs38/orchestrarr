@@ -185,6 +185,19 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     // In a clone of its own, removed after the run, so that the agent works on a clean tree; a clone that fails or a repository with nothing to build leaves no evidence of it
     private async Task RunBeforeAsync(string machine, string head, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
     {
+        try
+        {
+            await RunBeforeOnMachineAsync(machine, head, evidence, report, cancellationToken);
+        }
+        finally
+        {
+            // The clone goes whatever happened (a clone that failed half way, nothing to build, a stop): the agent starts on a machine where the run before left nothing
+            _ = await OnMachineAsync(machine, "rm -rf ~/work/base; docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1; true", TimeSpan.FromMinutes(5), CancellationToken.None);
+        }
+    }
+
+    private async Task RunBeforeOnMachineAsync(string machine, string head, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    {
         var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && ls -1", TimeSpan.FromMinutes(5), cancellationToken);
         // What could not be run is said too, so that a change of recipe is seen against it (it fails closed): a base that could not be read, or that has nothing to build
         if (prepared.ExitCode != 0 || prepared.TimedOut)
@@ -202,7 +215,6 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         Keep(evidence, MissionEvidence.BeforeStep, run);
         evidence.Add($"{MissionEvidence.BeforeCommit}{head}");
         evidence.Add($"{MissionEvidence.BeforeKind}{kind}");
-        _ = await OnMachineAsync(machine, "rm -rf ~/work/base; docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1; true", TimeSpan.FromMinutes(5), cancellationToken);
         var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
         await report(run.ExitCode == 0 && !run.TimedOut ? "The checks pass on the default branch as it is" : $"The checks do not pass on the default branch as it is ({outcome})");
     }

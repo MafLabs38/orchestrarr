@@ -85,7 +85,7 @@ public interface IPullRequestSource
 
 /// <summary>
 /// A source that reads the pull requests of several repositories at once (ADR 0060: one GraphQL query for ten repositories). The catalog uses it when the source offers it: each repository has its own answer,
-/// read or failed, and a rate limit or a cancellation goes up for the whole batch.
+/// read or failed (a rate limit fails the repositories not read yet, with what was read of them last); only the caller's cancellation goes up.
 /// </summary>
 public interface IPullRequestBatchSource
 {

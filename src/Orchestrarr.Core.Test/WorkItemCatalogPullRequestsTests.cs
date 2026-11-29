@@ -341,7 +341,7 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
         await Settled(catalog.GetAsync(refresh: false, TestContext.Current.CancellationToken), _options.ForgeFirstWait);
 
         catalog.RepositoryChanged("example/a");
-        for (var i = 0; i < 200 && !reads.IsEmpty && reads.Count(read => read.Repository == "example/a") < 2; i++)
+        for (var i = 0; i < 4000 && reads.Count(read => read.Repository == "example/a") < 2; i++)
         {
             _time.Advance(_options.EventGathering / 4);
             await Task.Delay(5, TestContext.Current.CancellationToken);

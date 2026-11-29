@@ -182,7 +182,8 @@ public sealed class WorkItemCatalog : IDisposable
             }
             _gathering = true;
         }
-        _ = Task.Run(ReadChangedAsync, _shutdown.Token);
+        // Started whatever happens: its end is what lets go of the gathering (it watches the shutdown itself)
+        _ = Task.Run(ReadChangedAsync, CancellationToken.None);
     }
 
     // Read with a refresh, through the same path as the polls: when a reading goes on, the repositories named are read just after it (never beside it, never twice at once), else they are read now. A fault is logged

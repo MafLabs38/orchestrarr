@@ -238,6 +238,7 @@ public sealed class ChangeProofTests : IDisposable
         noClone.Commit.Should().Be(Pushed, "the agent works all the same");
         noClone.EvidenceDigests.Should().Contain("before:kind=unknown", "what could not run is said, so that a change of recipe is seen against it");
         cloned.Scripts.Should().NotContain(script => script.Contains("cd ~/work/base &&", StringComparison.Ordinal));
+        cloned.Scripts.Should().Contain(script => script.Contains("rm -rf ~/work/base", StringComparison.Ordinal), "a clone that failed half way is removed before the agent starts");
     }
 
     [Fact]
@@ -259,7 +260,7 @@ public sealed class ChangeProofTests : IDisposable
         _ = await Run(machine);
 
         var reset = machine.Scripts.FindIndex(script => script.Contains($"git reset -q --hard {Pushed}", StringComparison.Ordinal) && script.Contains("git clean -fdxq", StringComparison.Ordinal));
-        var removed = machine.Scripts.FindIndex(script => script.Contains("docker ps -aq | xargs -r docker rm -f", StringComparison.Ordinal));
+        var removed = machine.Scripts.FindIndex(reset < 0 ? 0 : reset, script => script.Contains("docker ps -aq | xargs -r docker rm -f", StringComparison.Ordinal));
         var steps = machine.Scripts.FindIndex(script => script.Contains("npm ci", StringComparison.Ordinal) || script.Contains("docker run --rm --cap-drop", StringComparison.Ordinal));
         reset.Should().BeGreaterThan(-1);
         reset.Should().BeLessThan(removed);
