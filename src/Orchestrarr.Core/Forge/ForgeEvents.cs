@@ -17,6 +17,19 @@ public enum ForgeEventOutcome
     Refused,
 }
 
+/// <summary>What an event changes (ADR 0060).</summary>
+public enum ForgeEventReach
+{
+    /// <summary>Nothing that is read or waited for: a job or a suite that starts, one check of a suite, a status still pending.</summary>
+    None,
+
+    /// <summary>Only what the missions wait for (a push, a run that finished): they ask again, and nothing is read because of it alone.</summary>
+    Work,
+
+    /// <summary>What the table shows (a pull request that moved, a suite of checks that finished, a final status), and what the missions wait for.</summary>
+    TableAndWork,
+}
+
 /// <summary>What the events of the forge did since the start: how many were taken, refused, and when the last one came.</summary>
 public sealed record ForgeEventsState(long Accepted, long Ignored, long Refused, DateTimeOffset? LastAt);
 
@@ -27,8 +40,11 @@ public sealed record ForgeEventsState(long Accepted, long Ignored, long Refused,
 /// </summary>
 public sealed class ForgeEvents(string secret, TimeProvider? time = null)
 {
-    /// <summary>The kinds of event that say that something a reader reads may have changed.</summary>
+    /// <summary>The kinds of event that are taken; what each one changes is told by <see cref="ReachOf"/>.</summary>
     public static readonly IReadOnlySet<string> Kinds = new HashSet<string>(StringComparer.Ordinal) { "pull_request", "check_suite", "check_run", "status", "push", "workflow_run", "create", "delete" };
+
+    // What a pull request event changes in what the table shows: it opened, moved, closed, its labels or its draft changed
+    private static readonly IReadOnlySet<string> TableActions = new HashSet<string>(StringComparer.Ordinal) { "opened", "reopened", "closed", "synchronize", "labeled", "unlabeled", "ready_for_review", "converted_to_draft", "edited" };
 
     /// <summary>The biggest body that is read: an event that says where to read again is small.</summary>
     public const int MaxBodyBytes = 1024 * 1024;
@@ -43,8 +59,11 @@ public sealed class ForgeEvents(string secret, TimeProvider? time = null)
     private long _refused;
     private DateTimeOffset? _lastAt;
 
-    /// <summary>A repository (owner/name) changed: the listeners read it again. A listener must not wait.</summary>
+    /// <summary>A repository (owner/name) changed in what the table shows (a pull request moved, a suite of checks finished): the table reads it again. A listener must not wait.</summary>
     public event Action<string>? RepositoryChanged;
+
+    /// <summary>Work ended or moved on a repository (a push, a run that finished): what waits for the forge (the missions) asks again. Nothing is read because of it alone. A listener must not wait.</summary>
+    public event Action<string>? RepositoryWorked;
 
     public ForgeEventsState State() => new(Interlocked.Read(ref _accepted), Interlocked.Read(ref _ignored), Interlocked.Read(ref _refused), _lastAt);
 
@@ -62,13 +81,24 @@ public sealed class ForgeEvents(string secret, TimeProvider? time = null)
             Interlocked.Increment(ref _ignored);
             return ForgeEventOutcome.Ignored;
         }
-        if (RepositoryOf(body) is not { } repository)
+        if (!Parsed(body, out var repository, out var action, out var state))
         {
             Interlocked.Increment(ref _refused);
             return ForgeEventOutcome.Refused;
         }
+        // An event that changes nothing that is read or waited for (a job that started, one check of a suite) costs nothing: the suite that finishes says it once (ADR 0060)
+        var reach = ReachOf(kind, action, state);
+        if (reach == ForgeEventReach.None)
+        {
+            Interlocked.Increment(ref _ignored);
+            return ForgeEventOutcome.Ignored;
+        }
         Interlocked.Increment(ref _accepted);
-        RepositoryChanged?.Invoke(repository);
+        if (reach == ForgeEventReach.TableAndWork)
+        {
+            RepositoryChanged?.Invoke(repository);
+        }
+        RepositoryWorked?.Invoke(repository);
         return ForgeEventOutcome.Accepted;
     }
 
@@ -112,20 +142,40 @@ public sealed class ForgeEvents(string secret, TimeProvider? time = null)
         }
     }
 
-    // The repository that the event is about, as owner/name with only what a repository name holds
-    private static string? RepositoryOf(byte[] body)
+    /// <summary>What an event changes: what the table shows and what the missions wait for, only what the missions wait for, or nothing.</summary>
+    public static ForgeEventReach ReachOf(string kind, string? action, string? state) => kind switch
     {
+        "pull_request" when action is not null && TableActions.Contains(action) => ForgeEventReach.TableAndWork,
+        "check_suite" when action == "completed" => ForgeEventReach.TableAndWork,
+        "status" when state is "success" or "failure" or "error" => ForgeEventReach.TableAndWork,
+        "workflow_run" when action == "completed" => ForgeEventReach.Work,
+        "push" or "create" or "delete" => ForgeEventReach.Work,
+        _ => ForgeEventReach.None,
+    };
+
+    // The repository that the event is about, as owner/name with only what a repository name holds, and its action and state when it has them
+    private static bool Parsed(byte[] body, out string repository, out string? action, out string? state)
+    {
+        repository = string.Empty;
+        action = null;
+        state = null;
         try
         {
             using var document = JsonDocument.Parse(body);
-            return document.RootElement.TryGetProperty("repository", out var repository) && repository.ValueKind == JsonValueKind.Object
-                && repository.TryGetProperty("full_name", out var name) && name.GetString() is { } fullName && RepositoryName.IsMatch(fullName)
-                ? fullName
-                : null;
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("repository", out var named) || named.ValueKind != JsonValueKind.Object
+                || !named.TryGetProperty("full_name", out var name) || name.GetString() is not { } fullName || !RepositoryName.IsMatch(fullName))
+            {
+                return false;
+            }
+            repository = fullName;
+            action = root.TryGetProperty("action", out var said) && said.ValueKind == JsonValueKind.String ? said.GetString() : null;
+            state = root.TryGetProperty("state", out var status) && status.ValueKind == JsonValueKind.String ? status.GetString() : null;
+            return true;
         }
         catch (JsonException)
         {
-            return null;
+            return false;
         }
     }
 

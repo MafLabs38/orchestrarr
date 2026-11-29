@@ -28,8 +28,8 @@ public sealed class WorkItemCatalogOptions
     /// <summary>How many repositories one batch reads, with a source that reads several at once (ADR 0060).</summary>
     public int ForgeBatchSize { get; set; } = 10;
 
-    /// <summary>How long the events of the forge about repositories are gathered before those repositories are read again: they come in bursts (a check per job).</summary>
-    public TimeSpan EventGathering { get; set; } = TimeSpan.FromSeconds(2);
+    /// <summary>How long the events of the forge about repositories are gathered before those repositories are read again: they come in bursts (the suites of a push, the pull requests of a bot).</summary>
+    public TimeSpan EventGathering { get; set; } = TimeSpan.FromSeconds(10);
 }
 
 /// <summary>

@@ -8,7 +8,7 @@ public sealed class ForgeEventsTests
 {
     private const string Secret = "a shared secret";
 
-    private static byte[] Body(string repository = "example/shop") => Encoding.UTF8.GetBytes($$"""{ "action": "synchronize", "repository": { "full_name": "{{repository}}" } }""");
+    private static byte[] Body(string repository = "example/shop", string action = "synchronize") => Encoding.UTF8.GetBytes($$"""{ "action": "{{action}}", "repository": { "full_name": "{{repository}}" } }""");
 
     private static string Sign(byte[] body, string secret = Secret) => "sha256=" + Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), body));
 
@@ -52,13 +52,46 @@ public sealed class ForgeEventsTests
         var told = new List<string>();
         events.RepositoryChanged += told.Add;
 
+        var finished = Body(action: "completed");
         events.Receive("ping", "d-1", Sign(Body()), Body()).Should().Be(ForgeEventOutcome.Ignored);
         events.Receive("issues", "d-2", Sign(Body()), Body()).Should().Be(ForgeEventOutcome.Ignored);
-        events.Receive("check_run", "d-3", Sign(Body()), Body()).Should().Be(ForgeEventOutcome.Accepted);
-        events.Receive("check_run", "d-3", Sign(Body()), Body()).Should().Be(ForgeEventOutcome.Ignored, "the forge sends a delivery again when it was not answered in time");
+        events.Receive("check_suite", "d-3", Sign(finished), finished).Should().Be(ForgeEventOutcome.Accepted);
+        events.Receive("check_suite", "d-3", Sign(finished), finished).Should().Be(ForgeEventOutcome.Ignored, "the forge sends a delivery again when it was not answered in time");
 
         told.Should().ContainSingle();
         events.State().LastAt.Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("pull_request", "synchronize", null, ForgeEventReach.TableAndWork)]
+    [InlineData("pull_request", "closed", null, ForgeEventReach.TableAndWork)]
+    [InlineData("pull_request", "assigned", null, ForgeEventReach.None)]
+    [InlineData("check_suite", "completed", null, ForgeEventReach.TableAndWork)]
+    [InlineData("check_suite", "requested", null, ForgeEventReach.None)]
+    [InlineData("check_run", "completed", null, ForgeEventReach.None)]
+    [InlineData("status", null, "success", ForgeEventReach.TableAndWork)]
+    [InlineData("status", null, "pending", ForgeEventReach.None)]
+    [InlineData("workflow_run", "completed", null, ForgeEventReach.Work)]
+    [InlineData("workflow_run", "in_progress", null, ForgeEventReach.None)]
+    [InlineData("push", null, null, ForgeEventReach.Work)]
+    public void An_event_reads_the_table_again_only_when_it_changes_what_the_table_shows_and_one_check_of_a_suite_never_does(string kind, string? action, string? state, ForgeEventReach reach) =>
+        ForgeEvents.ReachOf(kind, action, state).Should().Be(reach);
+
+    [Fact]
+    public void A_push_wakes_what_waits_and_reads_nothing_while_a_pull_request_that_moved_does_both()
+    {
+        var events = new ForgeEvents(Secret);
+        var changed = new List<string>();
+        var worked = new List<string>();
+        events.RepositoryChanged += changed.Add;
+        events.RepositoryWorked += worked.Add;
+        var push = Encoding.UTF8.GetBytes("""{ "ref": "refs/heads/agent/x", "repository": { "full_name": "example/shop" } }""");
+
+        events.Receive("push", "d-1", Sign(push), push);
+        events.Receive("pull_request", "d-2", Sign(Body()), Body());
+
+        changed.Should().Equal("example/shop");
+        worked.Should().Equal("example/shop", "example/shop");
     }
 
     [Theory]

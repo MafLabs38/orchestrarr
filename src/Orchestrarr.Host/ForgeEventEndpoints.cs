@@ -26,7 +26,7 @@ internal static class ForgeEventEndpoints
         events.RepositoryChanged += app.Services.GetRequiredService<WorkItemCatalog>().RepositoryChanged;
         if (app.Services.GetService<MissionDriver>() is { } driver)
         {
-            events.RepositoryChanged += _ => driver.Nudge();
+            events.RepositoryWorked += _ => driver.Nudge();
         }
         app.MapPost(Route, async (HttpContext context, CancellationToken cancellationToken) =>
         {
