@@ -144,11 +144,16 @@ app.UseOrchestrarrSecurity();
 // A change made through the API (an approval, the stop, an option, an account) is told to every screen once it has succeeded
 var live = app.Services.GetRequiredService<ILiveNotifier>();
 app.UseMiddleware<LiveChangeMiddleware>();
-// The status carries what the bell says of the last reading (an exposed secret, ADR 0061): it changes with the table
-app.Services.GetRequiredService<WorkItemCatalog>().Changed += () =>
+// The status carries what the bell says of the last reading (the exposed secrets, ADR 0061): it is told when that changes, not on every change of the table
+var workItems = app.Services.GetRequiredService<WorkItemCatalog>();
+var exposedSecrets = new ExposedSecretsStatus();
+workItems.Changed += () =>
 {
     live.Publish(LiveTopics.Problems);
-    live.Publish(LiveTopics.Status);
+    if (exposedSecrets.Changed(workItems.Peek()))
+    {
+        live.Publish(LiveTopics.Status);
+    }
 };
 app.Services.GetRequiredService<RunnerRegistry>().Changed += () => live.Publish(LiveTopics.Status);
 
@@ -221,13 +226,6 @@ namespace Orchestrarr.Host
 {
     /// <summary>What <c>GET /api/v1/system/status</c> answers. <c>ExposedSecrets</c>: the repositories in which the last read found a credential committed (FR-NOT-3, ADR 0061), told in the bell at once and for as long as the scanner reports it: removing it from the code does not revoke it.</summary>
     public sealed record SystemStatus(string Name, string Version, SourceStatus Source, ForgeStatus Forge, ApprovalStatus Approvals, StorageStatus Storage, IReadOnlyList<RunnerStatus> Runners, CodeStatus Code, IReadOnlyList<string> ExposedSecrets);
-
-    /// <summary>The repositories whose last read counted an exposed secret: names only, never where it is or what it is.</summary>
-    internal static class ExposedSecretsStatus
-    {
-        public static IReadOnlyList<string> Of(WorkItemReport? report) =>
-        report is null ? [] : [.. report.Items.Where(item => item.RepositoryFullName is not null && item.Findings.Any(finding => finding.Kind == FindingKind.SecretScanningAlerts)).Select(item => item.RepositoryFullName!).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal)];
-    }
 
     /// <summary>What is wrong with the code of the scope as it was read last (the bell tells it): a repository that could not be read, a reading that failed, an environment the fleet does not know.</summary>
     public sealed record CodeStatus(IReadOnlyList<RepositoryProblem> Problems, IReadOnlyList<ScopeWarning> Warnings, string? Error);

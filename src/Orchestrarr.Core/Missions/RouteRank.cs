@@ -34,6 +34,7 @@ public static class RouteRank
         (Decisions.ProblemKind.FailingCi, _) => Pipeline,
         (_, Decisions.ProblemNature.BaseImageUpdate) => Runtime,
         (Decisions.ProblemKind.DependencyAlert, _) => Alert,
+        // An exposed secret is a security problem: it goes with the alerts, after a red pipeline (nothing merges before it is green) and the runtime (ADR 0061)
         (Decisions.ProblemKind.ExposedSecret, _) => Alert,
         (Decisions.ProblemKind.DependencyUpdate, _) => Update,
         _ => Other,

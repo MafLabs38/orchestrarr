@@ -49,7 +49,7 @@ internal static class PlanEndpoints
         api.MapGet("/plan", (IServiceProvider services) => Results.Ok(new PlanStatus(services.GetService<ProblemStarter>() is not null))).RequireAuthorization(Permissions.FleetRead);
         api.MapPost("/plan/validate", async (ValidatePlanRequest request, HttpContext context, IApproverAccessor accessor, WorkItemCatalog catalog, IApplicationCatalog applications, RunnerRegistry runners, IBatchQueue queue,
             IProblemHistory history, IApprovalStore approvalStore, TimeProvider time, RelevancePolicy policy, InfrastructureCatalog infrastructure, ProblemConductor conductor, IServiceProvider services,
-            LeadPlanner lead, IDependencyFindings findings, IPipelineFailures pipelines, AgentsOptions agents, IMissionAudit audit, IStopSignal stop, ILiveNotifier live, CancellationToken ct) =>
+            LeadPlanner lead, IDependencyFindings findings, IPipelineFailures pipelines, IExposedSecrets secrets, AgentsOptions agents, IMissionAudit audit, IStopSignal stop, ILiveNotifier live, CancellationToken ct) =>
         {
             var (approver, refusal) = ApprovalEndpoints.Authorize(accessor, context);
             if (approver is null)
@@ -90,7 +90,8 @@ internal static class PlanEndpoints
             }
             using var tracked = planned?.Track(plannedRows);
             live.Publish(LiveTopics.Missions);
-            var planning = rows.Select((chosen, index) => PrepareAsync(chosen, table, approver.Subject, lead, new ProblemSources(findings, pipelines, services.GetRequiredService<IExposedSecrets>()), conductor, audit, stop, NotAsked(index, agents.LeadMaxRows), time, ct)).ToList();
+            var sources = new ProblemSources(findings, pipelines, secrets);
+            var planning = rows.Select((chosen, index) => PrepareAsync(chosen, table, approver.Subject, lead, sources, conductor, audit, stop, NotAsked(index, agents.LeadMaxRows), time, ct)).ToList();
             // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the lots
             // go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
             var placed = new ValidatedProblem?[planning.Count];
@@ -201,7 +202,7 @@ internal static class PlanEndpoints
         if (row.Kind == ProblemKind.ExposedSecret && entry.Repositories.Count == 1)
         {
             var exposed = await sources.Secrets.ReadAsync(entry.Repositories[0], cancellationToken);
-            brief = brief with { Details = exposed.Count > 0 ? [.. exposed.Select(secret => secret.Text)] : ["the scanner says a credential is committed in the code and did not say where: the worker finds it"] };
+            brief = brief with { Details = ExposedSecretFinding.Details(exposed) };
         }
         // The global stop is read again for each question: a row that waits for a free slot may be asked long after the request came
         if (stop.Engaged)

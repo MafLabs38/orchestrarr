@@ -341,9 +341,13 @@ public static partial class ChangePolicy
     private static IEnumerable<string> RemovedLines(string? patch) =>
         (patch ?? string.Empty).Split('\n').Where(line => line.StartsWith('-') && !line.StartsWith("---", StringComparison.Ordinal)).Select(line => line[1..]);
 
-    // The changed lines of a patch (those that start with a plus or a minus), as the controller reads them
-    private static string LineText(string? patch) =>
-        patch is null ? string.Empty : string.Join('\n', patch.Split('\n').Where(line => line.StartsWith('+') || line.StartsWith('-')).Select(line => line.TrimEnd('\r')));
+    // The changed lines of a patch (those that start with a plus or a minus), as the controller reads them. With hideRemoved, a line taken out is said and not shown: it may hold a credential (ADR 0061)
+    private static string LineText(string? patch, bool hideRemoved = false) =>
+        patch is null ? string.Empty : string.Join('\n', patch.Split('\n').Where(line => line.StartsWith('+') || line.StartsWith('-')).Select(line => hideRemoved && IsRemoved(line) ? RemovedNotShown : line.TrimEnd('\r')));
+
+    private static bool IsRemoved(string line) => line.StartsWith('-') && !line.StartsWith("---", StringComparison.Ordinal);
+
+    private const string RemovedNotShown = "-[a line taken out, not shown]";
 
     private const int StatCharacters = 3_000;
     private const int LinesCharacters = 8_000;
@@ -351,14 +355,15 @@ public static partial class ChangePolicy
 
     /// <summary>
     /// What the controller reads of a change (ADR 0048): the size of every file, then the changed lines of the files that are not generated, from the forge's patches. A cut is said. The lines are the worker's own text: the
-    /// controller reads them as data.
+    /// controller reads them as data. For an exposed secret (<paramref name="hideRemoved"/>, ADR 0061) the lines taken out are said and not shown: they hold the credential, which no prompt and no store of the control plane
+    /// may hold; the lines added are shown, so that the controller sees what replaced it.
     /// </summary>
-    public static string Reading(BranchChange change)
+    public static string Reading(BranchChange change, bool hideRemoved = false)
     {
         ArgumentNullException.ThrowIfNull(change);
         var stat = string.Join("; ", change.Files.Take(MaxShownFiles).Select(file => $"{file.Path} ({file.Status}, {file.Changes} lines)"));
         var shown = change.Files.Where(file => !IsGenerated(file.Path) && file.Patch is { Length: > 0 }).Take(MaxShownFiles).ToList();
-        var lines = string.Join('\n', shown.Select(file => LineText(file.Patch)));
+        var lines = string.Join('\n', shown.Select(file => LineText(file.Patch, hideRemoved)));
         var cut = stat.Length > StatCharacters || lines.Length > LinesCharacters || change.Files.Count > MaxShownFiles;
         var statText = stat.Length > StatCharacters ? stat[..StatCharacters] : stat;
         var linesText = lines.Length > LinesCharacters ? lines[..LinesCharacters] : lines;

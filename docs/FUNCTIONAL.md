@@ -262,7 +262,7 @@ This section answers the maintainer's question: *is there an environment that is
 
 **FR-NOT-1.** The **worker agent decides** that a case is complex and **says why**. **(M)**
 **FR-NOT-2.** A complex case, when done, sends the maintainer **an email** that says: what the problem was, what was done, why it is complex, **what to test** in the application, and a link to the dossier. **The mail is composed by the control plane**: the text written by the agent is quoted as **plain text**, and the only link is the product's own. Agent-written content (captures, traces, transcripts) is shown in the interface as plain text or served from a separate origin with a sandboxing policy, never executed. **(M for the mail, P for the handling)**
-**FR-NOT-3.** The maintainer is also notified **at once** of: a serious vulnerability, an exposed secret, a mission that failed or was stopped, a loop that hit its limit, a staging that is broken, the kill switch. **(M for the first two, P for the rest)**
+**FR-NOT-3.** The maintainer is also notified **at once** of: a serious vulnerability, an exposed secret, a mission that failed or was stopped, a loop that hit its limit, a staging that is broken, the kill switch. **(M for the first two, P for the rest)** *Built for an exposed secret (ADR 0061): the bell tells the repository as important, on every host, until the scanner's alert is closed; the mail is not built (D-90).*
 **FR-NOT-4.** A simple success sends **nothing** by default; it appears in the history. **(M, "I touch nothing")**
 **FR-NOT-5.** The notifier is a channel of the product (mail), not a screen. The path (through Portarr or direct) is open. **(M for mail, path open)**
 

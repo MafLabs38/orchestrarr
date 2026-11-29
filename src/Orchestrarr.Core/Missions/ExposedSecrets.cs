@@ -20,6 +20,15 @@ public sealed record ExposedSecretFinding(string? Type, string? Path, int? Line)
         }
     }
 
+    /// <summary>What the lead is told of the places of a repository's exposed secrets: each place, or, when the source knows none, that the worker finds it. Never a value.</summary>
+    public static IReadOnlyList<string> Details(IReadOnlyList<ExposedSecretFinding> found)
+    {
+        ArgumentNullException.ThrowIfNull(found);
+        return found.Count > 0 ? [.. found.Select(secret => secret.Text)] : [NotPlaced];
+    }
+
+    private const string NotPlaced = "the scanner says a credential is committed in the code and did not say where: the worker finds it";
+
     // One line, no marker of a fence, bounded
     private static string Plain(string value)
     {

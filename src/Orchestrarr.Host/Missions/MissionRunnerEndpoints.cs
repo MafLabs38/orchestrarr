@@ -214,7 +214,7 @@ internal static partial class MissionRunnerEndpoints
                 else
                 {
                     // What is shown to the controller is what the forge says, not what the agent or the runner wrote about it
-                    repairs.KeepBranch(staged.ProblemId, change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change)));
+                    repairs.KeepBranch(staged.ProblemId, change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, hideRemoved: entry.Brief?.Kind == nameof(Core.Decisions.ProblemKind.ExposedSecret))));
                 }
                 if (refused is not null)
                 {

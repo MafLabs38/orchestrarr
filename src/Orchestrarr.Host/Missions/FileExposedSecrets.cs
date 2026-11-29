@@ -29,7 +29,10 @@ internal static class PlantedFindings
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>A credential committed in the code, not a finding about a dependency.</summary>
-    public static bool IsSecret(PlantedFinding entry) => string.Equals(entry.Kind, "secret", StringComparison.OrdinalIgnoreCase);
+    public static bool IsSecret(PlantedFinding entry) => IsSecretKind(entry.Kind);
+
+    /// <summary>The kind of an entry that is a credential committed in the code (<c>secret</c>), whatever reads the entry.</summary>
+    public static bool IsSecretKind(string? kind) => string.Equals(kind, "secret", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The entries of each repository. A file that is missing or unreadable plants nothing.</summary>
     public static async Task<Dictionary<string, List<PlantedFinding>>> ReadAsync(string path, CancellationToken cancellationToken)
