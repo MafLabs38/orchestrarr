@@ -25,6 +25,18 @@ public sealed class LivePublishTests
         public void Publish(string topic, string? id = null) => Published.Enqueue((topic, id));
 
         public string[] Topics => [.. Published.Select(item => item.Topic).Distinct().Order()];
+
+        // A topic told in the background (a reading of the fleet): waited for, bounded by the test's token and ten seconds
+        public async Task Told(string topic, CancellationToken cancellationToken)
+        {
+            using var bounded = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            bounded.CancelAfter(TimeSpan.FromSeconds(10));
+            while (!Topics.Contains(topic))
+            {
+                await Task.Yield();
+                await Task.Delay(20, bounded.Token);
+            }
+        }
     }
 
     private static async Task<int> Pass(string method, string path, int status)
@@ -78,13 +90,15 @@ public sealed class LivePublishTests
         var recorder = new Recorder();
         using var factory = new ForgeApiFactory { ServiceOverrides = services => { services.RemoveAll<ILiveNotifier>(); services.AddSingleton<ILiveNotifier>(recorder); } };
         var client = factory.CreateClient();
-        await client.GetAsync("/api/v1/safety", Ct);
+        // The first reading of the fleet tells the table and the status that carries its exposed secrets (ADR 0061): it is done first
+        await client.GetAsync("/api/v1/work-items", Ct);
+        await recorder.Told(LiveTopics.Status, Ct);
         recorder.Published.Clear();
 
         await client.GetAsync("/api/v1/safety", Ct);
         await client.PostAsJsonAsync("/api/v1/approvals", new { workItemId = "repository:nope", steps = new[] { "validate" }, pullRequests = Array.Empty<object>() }, Ct);
-        // Reading the fleet for the first time may tell the table (problems) and the status that carries its exposed secrets (ADR 0061); a read and a refused write change nothing else
-        recorder.Topics.Should().NotContain([LiveTopics.Approvals, LiveTopics.Audit, LiveTopics.Runs]);
+        // A read and a refused write change nothing (the table may be told again: its reading has nothing new for the status)
+        recorder.Topics.Should().NotContain([LiveTopics.Approvals, LiveTopics.Audit, LiveTopics.Runs, LiveTopics.Status]);
         recorder.Published.Clear();
         var stopped = await client.PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = true }, Ct);
 
@@ -99,10 +113,7 @@ public sealed class LivePublishTests
         using var factory = new ForgeApiFactory { ServiceOverrides = services => { services.RemoveAll<ILiveNotifier>(); services.AddSingleton<ILiveNotifier>(recorder); } };
 
         await factory.CreateClient().GetAsync("/api/v1/work-items", Ct);
-        for (var waited = 0; waited < 50 && !recorder.Topics.Contains(LiveTopics.Problems); waited++)
-        {
-            await Task.Delay(100, Ct);
-        }
+        await recorder.Told(LiveTopics.Status, Ct);
 
         recorder.Topics.Should().Contain([LiveTopics.Problems, LiveTopics.Status], "the status carries the exposed secrets of the last reading (ADR 0061)");
     }

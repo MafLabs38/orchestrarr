@@ -172,7 +172,7 @@ internal static partial class MissionRunnerEndpoints
             return Results.Ok();
         });
 
-        group.MapPost("/missions/{id}/handover", async (string id, MissionHandOver request, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, RepairRegistry? repairs, IBranchSource branches, IDefaultBranchSource defaults, ILiveNotifier live, CancellationToken ct) =>
+        group.MapPost("/missions/{id}/handover", async (string id, MissionHandOver request, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, RepairRegistry? repairs, IBranchSource branches, IDefaultBranchSource defaults, IExposedSecrets secrets, ILiveNotifier live, CancellationToken ct) =>
         {
             if (!Owns(id, runnerName(context), missions, mandates) || string.IsNullOrWhiteSpace(request.Claim) || string.IsNullOrWhiteSpace(request.WhatChangedAndWhy))
             {
@@ -206,6 +206,11 @@ internal static partial class MissionRunnerEndpoints
                 {
                     refused = policy;
                 }
+                // An exposed secret (ADR 0061): a change that writes the value again is refused by the control plane, whatever the controller would say
+                else if (await RedactionOfAsync(entry, repository, change, secrets, ct) is var redaction && redaction.WrittenAgain(change) is { } again)
+                {
+                    refused = again;
+                }
                 // A change to a pipeline file is justified by the agent, then checked by the controller against the lines and the problem (ADR 0057): one that does not say why is not kept
                 else if (PipelineChanges.Unjustified(change.Files.Select(file => file.Path), request.PipelineJustification) is { } unjustified)
                 {
@@ -214,7 +219,7 @@ internal static partial class MissionRunnerEndpoints
                 else
                 {
                     // What is shown to the controller is what the forge says, not what the agent or the runner wrote about it
-                    repairs.KeepBranch(staged.ProblemId, change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, hideRemoved: entry.Brief?.Kind == nameof(Core.Decisions.ProblemKind.ExposedSecret))));
+                    repairs.KeepBranch(staged.ProblemId, change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, redaction)));
                 }
                 if (refused is not null)
                 {
@@ -328,6 +333,10 @@ internal static partial class MissionRunnerEndpoints
     // What a runner may put in a dossier is bounded here as it is in the prompt of the controller: a runner that is not trusted cannot fill the store
     private const int MaxListed = 20;
     private const int MaxTextLength = 2000;
+
+    // What is hidden of the change of an exposed secret, from the places the source names again now; nothing for any other problem (ADR 0061)
+    internal static async Task<SecretRedaction> RedactionOfAsync(PlanEntry entry, string repository, BranchChange change, IExposedSecrets secrets, CancellationToken cancellationToken) =>
+        entry.Brief?.Kind == nameof(Core.Decisions.ProblemKind.ExposedSecret) ? SecretRedaction.Of(change, await secrets.ReadAsync(repository, cancellationToken)) : SecretRedaction.None;
 
     private static string Cut(string text) => text.Length > MaxTextLength ? text[..MaxTextLength] : text;
 

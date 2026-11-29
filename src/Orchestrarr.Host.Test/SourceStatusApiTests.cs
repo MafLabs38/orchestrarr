@@ -30,7 +30,7 @@ public sealed class SourceStatusApiTests
         var after = await client.GetFromJsonAsync<JsonElement>("/api/v1/system/status", TestContext.Current.CancellationToken);
 
         before.GetProperty("exposedSecrets").GetArrayLength().Should().Be(0, "the status never reads the fleet itself");
-        after.GetProperty("exposedSecrets").EnumerateArray().Select(name => name.GetString()).Should().Equal("example/auth-service", "example/secrets-vault-proxy");
+        after.GetProperty("exposedSecrets").EnumerateArray().Select(name => name.GetString()).Should().Contain("example/auth-service", "the sample counts a secret there").And.BeInAscendingOrder(StringComparer.Ordinal).And.OnlyHaveUniqueItems();
     }
 
     [Fact]

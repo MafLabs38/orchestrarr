@@ -466,7 +466,7 @@ public static class DecisionTable
     private static bool WrittenHere(ProblemRow row, string repository) =>
         row.Locations is { } places && places.Any(place => string.Equals(place.Repository, repository, StringComparison.OrdinalIgnoreCase) && place.Managed is null);
 
-    // What has no action yet (an alert, a secret, a failing build, an image): shown, with "no action defined" (SPEC Q-30)
+    // What has no action yet (an alert, a secret, a failing build, an image): shown, with "no action defined" (SPEC Q-30); the kinds that a free agent solves are then given their chain on the test bed (ActOnProblemsWithNoPullRequest)
     private static void AddOtherProblems(List<ProblemRow> rows, WorkItem item, RelevancePolicy policy, InfrastructureIndex? infrastructure, bool dormant = false)
     {
         var application = item.RepositoryFullName ?? item.Title;

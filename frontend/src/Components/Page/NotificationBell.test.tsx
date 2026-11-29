@@ -75,16 +75,17 @@ describe('NotificationBell', () => {
   });
 
   it('tells an exposed secret at once, as important, with the rotation left to the maintainer', async () => {
-    stubApi({ '/api/v1/system/status': { ...statusWith(), exposedSecrets: ['example/shop'] } });
+    stubApi({ '/api/v1/system/status': { ...statusWith(), exposedSecrets: ['example/shop', 'example/api'] } });
     renderWithProviders(<NotificationBell />);
 
-    const bell = await screen.findByRole('button', { name: 'Notifications (1)' });
+    const bell = await screen.findByRole('button', { name: 'Notifications (2)' });
     expect(bell).toHaveTextContent('!');
     await userEvent.click(bell);
 
     expect(screen.getByText('A secret is exposed in example/shop')).toBeInTheDocument();
-    expect(screen.getByText(/Rotate it where it was issued/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Important')).toBeInTheDocument();
+    expect(screen.getByText('A secret is exposed in example/api')).toBeInTheDocument();
+    expect(screen.getAllByText(/Rotate it where it was issued/)).toHaveLength(2);
+    expect(screen.getAllByLabelText('Important')).toHaveLength(2);
   });
 
   it('tells what is wrong with the code of the description: a repository that is not read, an environment the fleet does not know, a failed reading', async () => {

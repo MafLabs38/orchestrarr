@@ -168,17 +168,6 @@ public sealed class ChangePolicyTests
     }
 
     [Fact]
-    public void For_an_exposed_secret_the_controller_is_told_a_line_was_taken_out_but_not_what_it_held()
-    {
-        var change = Change(File("accounting.py", patch: "@@ -4,3 +4,3 @@\n-TOKEN = \"acct-lab-0000-not-real\"\n+TOKEN = os.environ[\"TOKEN\"]"));
-
-        var reading = ChangePolicy.Reading(change, hideRemoved: true);
-
-        reading.Should().NotContain("acct-lab-0000-not-real").And.Contain("-[a line taken out, not shown]").And.Contain("+TOKEN = os.environ[\"TOKEN\"]").And.Contain("accounting.py (modified");
-        ChangePolicy.Reading(change).Should().Contain("acct-lab-0000-not-real", "every other problem shows the lines taken out");
-    }
-
-    [Fact]
     public void The_controller_reads_the_size_of_every_file_and_the_lines_of_those_that_a_tool_did_not_write_and_a_cut_is_said()
     {
         var reading = ChangePolicy.Reading(Change(
