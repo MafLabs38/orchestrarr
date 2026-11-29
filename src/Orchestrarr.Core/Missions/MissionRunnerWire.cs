@@ -83,9 +83,20 @@ public static class MissionEvidence
     /// <summary>Whether the runner says that the change and its unchanged base both fail in staging.</summary>
     public static bool FailedWithBaseIn(IEnumerable<string>? evidence) => (evidence ?? []).Contains(FailedWithBase);
 
-    /// <summary>Whether the runner says that the application's checks passed on the unchanged base (true), failed there (false), or did not run them (null).</summary>
-    public static bool? BaselineHeld(IEnumerable<string>? evidence) =>
-        (evidence ?? []).Select(entry => entry.Split(":sha256=")[0]).FirstOrDefault(step => step.StartsWith($"{BaselineStep}:exit=", StringComparison.Ordinal)) is { } found
+    /// <summary>
+    /// The step of a free agent's work that runs the application's checks on the default branch as it is, before the agent works (FR-WLD-13): a fact of the dossier, never a reason to stop or to escalate, since on a repair a
+    /// failure before is what is expected and a pass after is the proof that the repair holds (FR-MAN-6, ADR 0059).
+    /// </summary>
+    public const string BeforeStep = "before";
+
+    /// <summary>Whether the runner says that the application's checks passed on the unchanged base of a pull request (true), failed there (false), or did not run them (null).</summary>
+    public static bool? BaselineHeld(IEnumerable<string>? evidence) => StepHeld(evidence, BaselineStep);
+
+    /// <summary>Whether the runner says that the application's checks passed on the default branch before a free agent's change (true), failed there (false), or did not run them (null).</summary>
+    public static bool? BeforeHeld(IEnumerable<string>? evidence) => StepHeld(evidence, BeforeStep);
+
+    private static bool? StepHeld(IEnumerable<string>? evidence, string step) =>
+        (evidence ?? []).Select(entry => entry.Split(":sha256=")[0]).FirstOrDefault(entry => entry.StartsWith($"{step}:exit=", StringComparison.Ordinal)) is { } found
             ? found.EndsWith(":exit=0", StringComparison.Ordinal)
             : null;
 

@@ -70,6 +70,9 @@ public sealed class ChangeProofTests : IDisposable
         public bool Pushes { get; set; } = true;
         public int AgentExit { get; set; }
         public int BuildExit { get; set; }
+
+        // The checks on the default branch before the agent works: null when the repository's base has nothing to build
+        public int? BeforeExit { get; set; }
         public bool LeakTokens { get; set; }
         public string? Prompt { get; private set; }
         public string? Setup { get; private set; }
@@ -109,6 +112,14 @@ public sealed class ChangeProofTests : IDisposable
         private ShellResult Answer(string script, string? input)
         {
             Scripts.Add(script);
+            if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
+            {
+                return new ShellResult(0, BeforeExit is null ? "README.md\n" : "package.json\npackage-lock.json\n", false);
+            }
+            if (script.Contains("cd ~/work/base &&", StringComparison.Ordinal))
+            {
+                return new ShellResult(BeforeExit ?? 0, BeforeExit == 0 ? "4 passing" : "1 failing: the pipeline is red", false);
+            }
             if (script.Contains("git clone", StringComparison.Ordinal))
             {
                 return new ShellResult(0, $"HEAD {Head}\nBRANCH develop\n", false);
@@ -178,6 +189,35 @@ public sealed class ChangeProofTests : IDisposable
         dossier.Claim.Should().Contain("a free agent pushed agent/").And.Contain("pass");
         dossier.Complex.Should().BeFalse();
         machine.Scripts.Should().NotContain(script => script.Contains("base64", StringComparison.Ordinal) || script.Contains("git diff --no-color", StringComparison.Ordinal), "nothing is read back and no diff is written by the machine");
+    }
+
+    [Theory]
+    [InlineData(1, false, "they did not pass on the default branch before the change, and they pass on it")]
+    [InlineData(0, true, "they passed on the default branch before the change too")]
+    public async Task The_checks_run_on_the_default_branch_before_the_agent_works_and_their_result_is_a_fact_never_a_stop(int beforeExit, bool held, string said)
+    {
+        var (dossier, machine, _) = await Run(new Machine { BeforeExit = beforeExit });
+
+        MissionEvidence.BeforeHeld(dossier.EvidenceDigests).Should().Be(held);
+        MissionEvidence.BaselineHeld(dossier.EvidenceDigests).Should().BeNull("the free agent's run before is not the base of a pull request: no rule of attribution reads it");
+        dossier.EvidenceDigests.Should().NotContain(MissionEvidence.FailedWithBase);
+        dossier.Commit.Should().Be(Pushed, "a failure before is what a repair is about: the agent works all the same");
+        dossier.WhatChangedAndWhy.Should().Contain(said);
+        var before = machine.Scripts.FindIndex(script => script.Contains("cd ~/work/base &&", StringComparison.Ordinal));
+        var removed = machine.Scripts.FindIndex(script => script.Contains("rm -rf ~/work/base", StringComparison.Ordinal));
+        var agent = machine.Scripts.FindIndex(script => script.Contains("claude -p", StringComparison.Ordinal));
+        before.Should().BeGreaterThan(-1);
+        removed.Should().BeGreaterThan(before);
+        agent.Should().BeGreaterThan(removed, "the agent starts on a machine where the run before left nothing");
+    }
+
+    [Fact]
+    public async Task A_repository_with_nothing_to_build_before_runs_nothing_before()
+    {
+        var (dossier, machine, _) = await Run(new Machine());
+
+        MissionEvidence.BeforeHeld(dossier.EvidenceDigests).Should().BeNull();
+        machine.Scripts.Should().NotContain(script => script.Contains("cd ~/work/base &&", StringComparison.Ordinal));
     }
 
     [Fact]

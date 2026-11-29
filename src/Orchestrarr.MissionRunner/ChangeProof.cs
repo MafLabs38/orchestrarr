@@ -50,6 +50,9 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             return Refused(mission, $"The repository could not be fetched on the staging machine: {Last(clone.Output)}");
         }
 
+        // The application's checks on the default branch as it is, before the agent works: a fact for the controller, never a stop (FR-WLD-13, ADR 0059); on a repair a failure here is what is expected
+        await RunBeforeAsync(machine, evidence, report, cancellationToken);
+
         await report("Preparing the free agent on the staging machine");
         var dockerfile = await File.ReadAllTextAsync(settings.FreeDockerfileFile!, cancellationToken);
         // The tag follows the content of the Dockerfile: a new Dockerfile is a new image, an old one is never run by mistake
@@ -164,8 +167,31 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         await report($"The pushed commit passes the steps of the repository ({count} file(s))");
         return new MissionHandOver(
             $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)} and the steps of the repository ({kind}) pass on it, on a staging machine that was restored to its reference and qualified before the job.",
-            $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The agent said: {said}. The steps were run by the runner on that commit: {Last(build.Output)}. What the change is, the control plane reads on the forge.",
+            $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The agent said: {said}. The steps were run by the runner on that commit: {Last(build.Output)}{BeforeSaid(evidence)}. What the change is, the control plane reads on the forge.",
             evidence, [], Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
+    }
+
+    private static string BeforeSaid(List<string> evidence) => MissionEvidence.BeforeHeld(evidence) switch
+    {
+        true => "; they passed on the default branch before the change too",
+        false => "; they did not pass on the default branch before the change, and they pass on it",
+        _ => string.Empty,
+    };
+
+    // In a clone of its own, removed after the run, so that the agent works on a clean tree; a clone that fails or a repository with nothing to build leaves no evidence of it
+    private async Task RunBeforeAsync(string machine, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    {
+        var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && ls -1", TimeSpan.FromMinutes(5), cancellationToken);
+        if (prepared.ExitCode != 0 || StagingProof.Recipe(prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal)) is not (var kind, { } command))
+        {
+            return;
+        }
+        await report($"Running the application's checks on the default branch as it is ({kind}), before the agent works");
+        var run = await OnMachineAsync(machine, $"cd ~/work/base && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
+        Keep(evidence, MissionEvidence.BeforeStep, run);
+        _ = await OnMachineAsync(machine, "rm -rf ~/work/base; docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1; true", TimeSpan.FromMinutes(5), cancellationToken);
+        var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
+        await report(run.ExitCode == 0 && !run.TimedOut ? "The checks pass on the default branch as it is" : $"The checks do not pass on the default branch as it is ({outcome})");
     }
 
     // What is told to the agent: the frame of the runner (what the machine is, what must not leave it, how the work is handed over), then the task of the lead, then what the controller said of a try that was sent back

@@ -62,6 +62,20 @@ public sealed class ControllerAgentTests
     }
 
     [Theory]
+    [InlineData("before:exit=1:sha256=00", "before the agent's change, run by the runner on the staging machine: FAILED (on a repair, what is expected)")]
+    [InlineData("before:exit=0:sha256=00", "before the agent's change, run by the runner on the staging machine: passed")]
+    public void The_result_of_the_checks_before_a_free_agents_change_is_a_fact_before_the_data(string evidence, string said)
+    {
+        var staging = Input() with { Dossier = Input().Dossier with { EvidenceDigests = [evidence] } };
+
+        var request = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1)).Build(staging, boundary: "B0B0");
+
+        request.UserPrompt.IndexOf(said, StringComparison.Ordinal).Should().BeInRange(0, request.UserPrompt.IndexOf("<<<DATA B0B0", StringComparison.Ordinal));
+        request.UserPrompt.Should().NotContain("the unchanged base, run first", "it is not the base of a pull request");
+        request.SystemPrompt.Should().Contain("These two rules are for a pull request");
+    }
+
+    [Theory]
     [InlineData("baseline:exit=1:sha256=00", "on the staging machine: FAILED")]
     [InlineData("baseline:exit=0:sha256=00", "on the staging machine: passed")]
     public void The_result_of_the_checks_on_the_unchanged_base_is_a_fact_before_the_data_and_only_in_staging(string evidence, string said)
