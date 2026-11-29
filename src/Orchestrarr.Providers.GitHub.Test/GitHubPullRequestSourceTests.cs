@@ -176,6 +176,26 @@ public sealed class GitHubPullRequestSourceTests
     }
 
     [Fact]
+    public async Task A_refresh_asks_again_conditionally_and_an_answer_that_did_not_change_costs_no_full_read()
+    {
+        _handler.WithETags = true;
+        List($"[{Pull(1)}, {Pull(2)}]");
+        Serve(1);
+        Serve(2);
+        var source = Source();
+
+        var first = await ListAsync(source);
+        var calls = _handler.Requests.Count;
+        var before = _handler.NotModified;
+        var again = await ListAsync(source, refresh: true);
+
+        again.Items.Select(p => p.Number).Should().Equal(first.Items.Select(p => p.Number));
+        again.Items.Select(p => p.Checks).Should().Equal(first.Items.Select(p => p.Checks), "the body kept from the last answer is read again");
+        (_handler.NotModified - before).Should().Be(calls, "every call of the first read (the list, the detail and the checks of each pull request) came back as 304 Not Modified");
+        _handler.Requests.Should().OnlyContain(r => r.Headers.Authorization != null);
+    }
+
+    [Fact]
     public async Task A_slow_repository_does_not_hold_another_and_the_pull_requests_keep_their_order()
     {
         var release = new TaskCompletionSource();
@@ -560,6 +580,11 @@ public sealed class GitHubPullRequestSourceTests
         // A path whose answer waits until the test lets it go: what is read meanwhile is read beside it
         public Dictionary<string, Task> Held { get; } = [];
 
+        // Answers that carry an ETag, and that answer 304 Not Modified when they are asked again with it; how many 304s were given
+        public bool WithETags { get; set; }
+
+        public int NotModified { get; private set; }
+
         public void On(string path, string body, HttpStatusCode status = HttpStatusCode.OK, string? link = null, TimeSpan? retryAfter = null, string? remaining = null) =>
             _routes[path] = (body, status, link, retryAfter, remaining);
 
@@ -588,8 +613,23 @@ public sealed class GitHubPullRequestSourceTests
             {
                 await hold.WaitAsync(cancellationToken);
             }
+
+            var tag = $"\"{uri.PathAndQuery.GetHashCode(StringComparison.Ordinal):x}\"";
+            if (WithETags && request.Headers.TryGetValues("If-None-Match", out var asked) && asked.Contains(tag))
+            {
+                lock (_requests)
+                {
+                    NotModified++;
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NotModified);
+            }
             var route = Route(uri);
             var response = new HttpResponseMessage(route.Item2) { Content = new StringContent(route.Item1, Encoding.UTF8, "application/json") };
+            if (WithETags && route.Item2 == HttpStatusCode.OK)
+            {
+                response.Headers.TryAddWithoutValidation("ETag", tag);
+            }
             if (route.Item3 is not null)
             {
                 response.Headers.TryAddWithoutValidation("Link", route.Item3);

@@ -154,9 +154,11 @@ async function waitForPlantedRows(page, planted) {
     const shown = await shownNow();
     // The table keeps what it read for a few minutes: right after a reset it may still show the closed pull request of the run before, next to the new one. What is ticked must be on one row.
     const rows = await problemRowsOf(page);
-    const unique = (scenario.tick ?? []).every((tick) => rows.filter((row) => rowMatches(row, tick)).length === 1);
+    // A tick whose text is not the description the API gives (an alerts row reads "2" there and "2 alerts" on the screen) is checked on the screen when it is ticked
+    const unique = (scenario.tick ?? []).every((tick) => rows.filter((row) => rowMatches(row, tick)).length === 1 || !rows.some((row) => String(row.description ?? '').includes(tickText(tick))));
     if (planted.every((n) => shown.has(n)) && unique) { await page.reload(); return true; }
-    await page.waitForTimeout(5000);
+    // every read of the table asks the forge again (conditionally): a few seconds between them is enough
+    await page.waitForTimeout(15000);
   }
   return false;
 }
@@ -194,7 +196,8 @@ async function tickAndValidate(page, ticks) {
     await page.waitForFunction((text) => document.body.innerText.includes(text), pattern, { timeout: 60000 }).catch(() => {});
     // Only the table of the decisions to take: the decisions taken below it list what earlier runs did
     const toTake = page.getByRole('table', { name: 'Decisions to take' });
-    const rows = scopeOf(tick) ? toTake.locator('tbody tr', { hasText: pattern }).filter({ hasText: scopeOf(tick) }) : toTake.locator('tbody tr', { hasText: pattern });
+    // A row says its repository in the name of its checkbox ("Select <org>/<repo> <problem>"), not always in its text
+    const rows = scopeOf(tick) ? toTake.locator('tbody tr', { hasText: pattern }).filter({ has: page.getByRole('checkbox', { name: scopeOf(tick) }) }) : toTake.locator('tbody tr', { hasText: pattern });
     const row = rows.first();
     const matching = await rows.count();
     expect(matching === 1, `the table lists exactly one problem with "${pattern}"${typeof tick === 'string' ? '' : ` on ${tick.repo}`} (lists ${matching})`);
