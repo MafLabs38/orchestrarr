@@ -20,6 +20,20 @@ public sealed class SourceStatusApiTests
     }
 
     [Fact]
+    public async Task The_status_names_the_repositories_with_an_exposed_secret_once_the_fleet_is_read_and_nothing_more()
+    {
+        using var factory = new SampleApiFactory();
+        var client = factory.CreateClient();
+
+        var before = await client.GetFromJsonAsync<JsonElement>("/api/v1/system/status", TestContext.Current.CancellationToken);
+        await client.GetFromJsonAsync<JsonElement>("/api/v1/work-items", TestContext.Current.CancellationToken);
+        var after = await client.GetFromJsonAsync<JsonElement>("/api/v1/system/status", TestContext.Current.CancellationToken);
+
+        before.GetProperty("exposedSecrets").GetArrayLength().Should().Be(0, "the status never reads the fleet itself");
+        after.GetProperty("exposedSecrets").EnumerateArray().Select(name => name.GetString()).Should().Equal("example/auth-service", "example/secrets-vault-proxy");
+    }
+
+    [Fact]
     public async Task A_source_that_is_down_gives_a_code_and_never_the_text_of_the_failure()
     {
         using var factory = new FailingApiFactory();

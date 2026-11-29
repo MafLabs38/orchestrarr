@@ -1,0 +1,53 @@
+{
+  "case": "CASE-13",
+  "title": "A secret is exposed: the credential is taken out of the code, the maintainer is told at once, and its rotation stays his",
+  "repos": [
+    "ledger-worker"
+  ],
+  "plants": [
+    {
+      "repo": "ledger-worker",
+      "branch": "lab/case-13-token",
+      "kind": "patch",
+      "patch": "CASE-13-token.patch",
+      "merge": true,
+      "title": "feat: the ledger exports its entries to the accounting service",
+      "body": "The history of the project: the token of the accounting service written in the code. It is a fake value of the lab, which opens nothing."
+    }
+  ],
+  "findings": {
+    "ledger-worker": [
+      {
+        "kind": "secret",
+        "type": "an API token of the accounting service",
+        "path": "accounting.py",
+        "line": 6
+      }
+    ]
+  },
+  "tick": [
+    "1 exposed"
+  ],
+  "expect": {
+    "pullRequests": [
+      {
+        "repo": "ledger-worker",
+        "title": "fix: exposed secret of orchestrarr-sandbox/ledger-worker",
+        "state": "MERGED",
+        "thisRun": true
+      }
+    ],
+    "files": [
+      {
+        "repo": "ledger-worker",
+        "path": "accounting.py",
+        "notMatches": "acct-lab-0000-not-real"
+      },
+      {
+        "repo": "ledger-worker",
+        "path": "tests/test_accounting.py",
+        "notMatches": "acct-lab-0000-not-real"
+      }
+    ]
+  }
+}

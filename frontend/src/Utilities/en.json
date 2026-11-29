@@ -498,6 +498,8 @@
   "NotificationCodeProblemText": "{reason}.",
   "NotificationCodeWarningTitle": "The description names '{subject}'",
   "NotificationCodeWarningText": "{reason}",
+  "NotificationExposedSecretTitle": "A secret is exposed in {repository}",
+  "NotificationExposedSecretText": "Rotate it where it was issued: taking it out of the code does not revoke it, and it stays in the history. Orchestrarr never holds it. Close the scanner's alert once it is rotated.",
   "NotificationCodeErrorTitle": "The code of the description could not be read",
   "NotificationCodeErrorText": "{error}: what was read last is used.",
   "Missions": "Missions",

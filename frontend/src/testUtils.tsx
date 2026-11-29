@@ -119,5 +119,6 @@ export function status(
     storage: { kind: 'memory' },
     runners: [],
     code: { problems: [], warnings: [], error: null },
+    exposedSecrets: [],
   };
 }

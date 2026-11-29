@@ -83,13 +83,28 @@ public sealed class LivePublishTests
 
         await client.GetAsync("/api/v1/safety", Ct);
         await client.PostAsJsonAsync("/api/v1/approvals", new { workItemId = "repository:nope", steps = new[] { "validate" }, pullRequests = Array.Empty<object>() }, Ct);
-        // Reading the fleet for the first time may tell the table (problems); a read and a refused write change nothing else
-        recorder.Topics.Should().NotContain([LiveTopics.Approvals, LiveTopics.Audit, LiveTopics.Runs, LiveTopics.Status]);
+        // Reading the fleet for the first time may tell the table (problems) and the status that carries its exposed secrets (ADR 0061); a read and a refused write change nothing else
+        recorder.Topics.Should().NotContain([LiveTopics.Approvals, LiveTopics.Audit, LiveTopics.Runs]);
         recorder.Published.Clear();
         var stopped = await client.PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = true }, Ct);
 
         stopped.StatusCode.Should().Be(HttpStatusCode.OK);
         recorder.Topics.Should().Equal(LiveTopics.Approvals, LiveTopics.Audit, LiveTopics.Runs, LiveTopics.Status);
+    }
+
+    [Fact]
+    public async Task A_reading_of_the_fleet_tells_the_table_and_the_status_whose_bell_names_the_exposed_secrets()
+    {
+        var recorder = new Recorder();
+        using var factory = new ForgeApiFactory { ServiceOverrides = services => { services.RemoveAll<ILiveNotifier>(); services.AddSingleton<ILiveNotifier>(recorder); } };
+
+        await factory.CreateClient().GetAsync("/api/v1/work-items", Ct);
+        for (var waited = 0; waited < 50 && !recorder.Topics.Contains(LiveTopics.Problems); waited++)
+        {
+            await Task.Delay(100, Ct);
+        }
+
+        recorder.Topics.Should().Contain([LiveTopics.Problems, LiveTopics.Status], "the status carries the exposed secrets of the last reading (ADR 0061)");
     }
 
     [Fact]

@@ -482,10 +482,23 @@ public sealed class DecisionTableTests
 
         rows.Select(row => row.Kind).Should().Equal(ProblemKind.DependencyAlert, ProblemKind.CodeScanningAlert, ProblemKind.ExposedSecret, ProblemKind.FailingCi, ProblemKind.ImageUpdate, ProblemKind.DependencyScanUnavailable);
         rows.Should().OnlyContain(row => row.PullRequest == null);
-        rows.Where(row => row.Kind is not (ProblemKind.DependencyAlert or ProblemKind.ImageUpdate or ProblemKind.FloatingImage or ProblemKind.FailingCi)).Should().OnlyContain(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.NoActionDefined && !row.CanStopBeforeProduction);
+        rows.Where(row => row.Kind is not (ProblemKind.DependencyAlert or ProblemKind.ImageUpdate or ProblemKind.FloatingImage or ProblemKind.FailingCi or ProblemKind.ExposedSecret)).Should().OnlyContain(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.NoActionDefined && !row.CanStopBeforeProduction);
         rows.Single(row => row.Kind == ProblemKind.DependencyAlert).Should().Match<ProblemRow>(row => row.Count == 2 && row.Severity == Severity.Danger);
         rows.Single(row => row.Kind == ProblemKind.ImageUpdate).Description.Should().Be("ghcr.io/example/app:1 → 2");
         rows.Select(row => row.Id).Should().OnlyHaveUniqueItems();
+    }
+
+    [Fact]
+    public void An_exposed_secret_is_a_row_that_a_free_agent_takes_out_of_the_code_and_none_is_offered_without_one()
+    {
+        var item = Item(pulls: [], findings: [new Finding(FindingKind.SecretScanningAlerts, Severity.Danger, 1)], read: PullRequestsRead.NotNeeded);
+
+        var row = Table(item, Described(promote: "\"patch\", \"minor\", \"major\""), [Everything]).Single();
+        row.Kind.Should().Be(ProblemKind.ExposedSecret);
+        row.GoesUpTo.Should().NotBe(Ceiling.NoAction, "a free agent takes the credential out of the code in staging (ADR 0061); its rotation stays the maintainer's");
+
+        Table(item, Described(promote: "\"patch\", \"minor\", \"major\""), [new RunnerAcceptance([TaskKind.ValidatePullRequest], ["example/*"], FreeAgent: false)]).Single()
+            .Should().Match<ProblemRow>(unsolved => unsolved.GoesUpTo == Ceiling.NoAction && unsolved.Why == CeilingReason.NoRunner, "no runner has a free agent");
     }
 
     [Fact]

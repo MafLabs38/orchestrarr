@@ -46,6 +46,8 @@ public sealed class FlowViewTests
     [Theory]
     [InlineData("DependencyAlert", "5", "5 dependency alerts")]
     [InlineData("FailingCi", "1", "the pipeline is red")]
+    [InlineData("ExposedSecret", "1", "an exposed secret")]
+    [InlineData("ExposedSecret", "2", "2 exposed secrets")]
     [InlineData("ImageUpdate", "nginx:1.14 → 1.28", "nginx:1.14 → 1.28")]
     public void A_row_read_as_a_number_is_titled_as_what_it_is(string kind, string description, string title) =>
         FlowView.TitleOf(Entry("p") with { Brief = new ProblemBrief(kind, "o/shop", description, true) }).Should().Be(title);

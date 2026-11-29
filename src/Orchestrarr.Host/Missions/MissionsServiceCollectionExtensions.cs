@@ -69,6 +69,7 @@ internal static class MissionsServiceCollectionExtensions
         services.AddSingleton<MissionProgress>();
         services.TryAddSingleton<IDependencyFindings>(_ => new NoDependencyFindings());
         services.TryAddSingleton<IPipelineFailures>(_ => new NoPipelineFailures());
+        services.TryAddSingleton<IExposedSecrets>(_ => new NoExposedSecrets());
         if (options.Machines.Length > 0)
         {
             services.AddMachines(options, storage);

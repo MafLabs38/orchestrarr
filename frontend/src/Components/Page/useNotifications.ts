@@ -33,6 +33,15 @@ export default function useNotifications(): Notification[] {
       text: translate('NotificationStopText'),
     });
   }
+  // A credential committed in the code is told at once: removing it from the code does not revoke it, and only the maintainer can rotate it
+  for (const repository of status.exposedSecrets) {
+    notifications.push({
+      id: `exposed-secret:${repository}`,
+      important: true,
+      title: translate('NotificationExposedSecretTitle', { repository }),
+      text: translate('NotificationExposedSecretText'),
+    });
+  }
   if (status.source.error !== null) {
     notifications.push({
       id: 'source-error',
