@@ -144,6 +144,8 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         {
             // A repository that holds nothing the runner builds (its pipelines, its scripts) is proved by its pipeline on the forge, which the Git world requires green on the exact head (ADR 0055)
             evidence.Add(MissionEvidence.NoBuild);
+            // Said, so that a change that removed what defined the checks is seen against the run before (it fails closed)
+            evidence.Add($"{MissionEvidence.AfterKind}none");
             evidence.Add($"{MissionEvidence.ArtifactTree}{tree}");
             evidence.Add($"{MissionEvidence.Repair}{count}");
             await report($"The agent pushed {count} file(s); the repository has nothing that the runner builds, so its pipeline on the forge is the proof");

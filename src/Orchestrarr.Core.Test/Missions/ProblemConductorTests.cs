@@ -1092,13 +1092,19 @@ public sealed class ProblemConductorTests : IDisposable
     [InlineData("before:kind=node", "before:exit=1:sha256=aa", ProblemState.InProgress)]
     [InlineData("before:kind=none", null, ProblemState.Escalated)]
     [InlineData("before:kind=unknown", null, ProblemState.Escalated)]
+    [InlineData("before:kind=none", "after:kind=none", ProblemState.InProgress)]
     public async Task A_grant_of_a_free_agents_change_that_passes_where_the_checks_failed_or_could_not_run_before_under_another_recipe_goes_to_a_person(string before, string? ran, ProblemState expected)
     {
         var conductor = Conductor();
         var staging = await StartStaged(conductor);
         var id = staging.Mission!.Id;
         await conductor.StartedAsync(id, Ct);
-        IReadOnlyList<string> evidence = ran is null ? [before, "node:exit=0:sha256=bb", "after:kind=node"] : [ran, before, "node:exit=0:sha256=bb", "after:kind=node"];
+        IReadOnlyList<string> evidence = ran switch
+        {
+            null => [before, "node:exit=0:sha256=bb", "after:kind=node"],
+            "after:kind=none" => [before, "build:none", ran],
+            _ => [ran, before, "node:exit=0:sha256=bb", "after:kind=node"],
+        };
         await conductor.HandOverAsync(id, DossierFor(id) with { EvidenceDigests = evidence }, Ct);
 
         await conductor.DecideAsync(id, Grant(), Ct);

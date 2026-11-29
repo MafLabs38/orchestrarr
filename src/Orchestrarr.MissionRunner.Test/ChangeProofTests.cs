@@ -247,6 +247,7 @@ public sealed class ChangeProofTests : IDisposable
 
         MissionEvidence.BeforeHeld(dossier.EvidenceDigests).Should().BeNull();
         dossier.EvidenceDigests.Should().Contain("before:kind=none");
+        MissionEvidence.RecipeChanged(dossier.EvidenceDigests).Should().BeTrue("nothing to build before and a manifest after is a change of what the checks run");
         machine.Scripts.Should().NotContain(script => script.Contains("cd ~/work/base &&", StringComparison.Ordinal));
     }
 
