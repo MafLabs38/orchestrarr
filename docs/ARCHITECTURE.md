@@ -507,6 +507,5 @@ The **API** stays REST, first, and the live hub carries what changes (topics for
 8. **The workshop and release hosts.**
 9. **Where the act gateway of the Git world runs** (a host apart from every agent sandbox) and how its identity on the forge is held.
 10. **The form of the approval authority's own channel** (a page of the authority, a push to a device, a separate interface), and that the authority is **a second service to install** next to the control plane's single container (Q-36).
-11. **Where the forge sends its events on a deployment** (a public address in front of that route only, or the webhook of a GitHub App), and whether the reading uses a GitHub App's quota instead of a person's token (ADR 0060, Q-39, Q-40).
 
 **Configuration, not facts of the product**: the model of each agent role, the integration branch per repository, the number of staging slots.

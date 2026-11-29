@@ -43,8 +43,8 @@ The control plane of the sandbox is on a private network that the forge cannot r
 
 ## What this does not do
 
-- **The address where the forge sends its events on a deployment** is not chosen: a public address in front of the control plane (only that route), or the webhook of a GitHub App, is the maintainer's decision. Until then a deployment polls as before.
-- **The quota stays the token's.** A GitHub App would have its own, which grows with the number of repositories; reading with it instead of a person's token is the maintainer's choice (it is the one of the token, ADR 0028).
+- **A deployment receives no events by default** (the maintainer, 2026-11-29, D-115): it reads the forge on its own, which this ADR made cheap; an operator who wants the events exposes their one route behind the reverse proxy they already have.
+- **The quota stays the token's** (the maintainer, 2026-11-29, D-115): one fine-grained read-only token is the standard install; a GitHub App, which would have its own quota, comes back only if a measured constraint calls for it.
 - **The facts of a mission** are read by REST, under the transport (conditional and merged); they are batched only if the rehearsal shows that they cost.
 - Nothing shows the use of the forge on a screen yet: `GET /api/v1/forge/usage` answers; a notice in the bell when a rate limit runs low is a proposal.
 
