@@ -211,6 +211,11 @@ internal static partial class MissionRunnerEndpoints
                 {
                     refused = "the change cannot be read on the forge";
                 }
+                // An exposed secret whose places the source no longer names is not judged: the refusal by code needs them (ADR 0061)
+                else if (redaction.Unplaced)
+                {
+                    refused = "the places of the exposed secret cannot be read again: the change is not judged without them";
+                }
                 else if (await RepairBase.WorkflowsAsync(branches, repository, change, pushed, ct) is var (before, after) && ChangePolicy.Refusal(change, staged.Frame.ForbiddenPaths, before, after) is { } policy)
                 {
                     refused = policy;

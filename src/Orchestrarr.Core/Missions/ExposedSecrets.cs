@@ -53,9 +53,9 @@ public sealed class NoExposedSecrets : IExposedSecrets
 
 /// <summary>
 /// What the control plane hides of a change made for an exposed secret (ADR 0061), and what it refuses. It **fails closed**: the lines that the change takes out of a file the source named are never shown (they hold the credential,
-/// wherever the scanner's line now is), and when the source named no file, no line taken out is shown. The values are the literals of the line taken out at each place named (every quoted string, or what follows its
-/// <c>=</c> or <c>:</c>) that look like a credential (a digit or a sign in them, no space, not an address): each is masked wherever the reading of the change or the worker's notes show it, longest first, and a change
-/// whose added lines hold one writes it again: refused. A value the line does not give (no line, a line the change does not take out, a word of letters only) is not masked elsewhere: the controller judges those lines.
+/// wherever the scanner's line now is), and when the source named no file, no line taken out is shown. The values are the literals of the line taken out at each place named (every quoted string of eight characters or
+/// more, and what follows its <c>=</c> or <c>:</c> when it looks like a credential): each is masked wherever the reading of the change or the worker's notes show it, longest first, and a change whose added lines hold one
+/// that looks like a credential (a digit or a sign in it, no space, not an address) writes it again: refused. The controller is told never to grant a line added that shows the masked value.
 /// </summary>
 public sealed partial class SecretRedaction
 {
@@ -72,8 +72,11 @@ public sealed partial class SecretRedaction
     /// <summary>Nothing to hide: a problem that is not an exposed secret.</summary>
     public static SecretRedaction None { get; } = new([], new HashSet<string>(StringComparer.Ordinal), false);
 
-    /// <summary>The values, longest first.</summary>
+    /// <summary>The values that are masked, longest first: every quoted literal of the named line, and what follows its <c>=</c> or <c>:</c> when it looks like a credential.</summary>
     public IReadOnlyList<string> Values { get; }
+
+    /// <summary>The values whose writing again is refused by code: those that look like a credential (a word of letters only, such as a header's name, may be written again; it stays masked).</summary>
+    public IEnumerable<string> Refused => Values.Where(LooksLikeACredential);
 
     public IReadOnlySet<string> HiddenFiles { get; }
 
@@ -103,6 +106,9 @@ public sealed partial class SecretRedaction
         return new([.. values.OrderByDescending(value => value.Length).ThenBy(value => value, StringComparer.Ordinal)], hidden, false);
     }
 
+    /// <summary>An exposed secret whose source named no place: every line taken out is hidden and nothing can be refused by code, so the change is not judged.</summary>
+    public bool Unplaced => HideAll;
+
     /// <summary>Whether the lines taken out of this file are hidden whole.</summary>
     public bool HidesRemovedOf(string path) => HideAll || HiddenFiles.Contains(path);
 
@@ -117,7 +123,8 @@ public sealed partial class SecretRedaction
     public string? WrittenAgain(BranchChange change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        var again = change.Files.FirstOrDefault(file => Added(file.Patch).Any(line => Values.Any(value => line.Contains(value, StringComparison.Ordinal))));
+        var refused = Refused.ToList();
+        var again = change.Files.FirstOrDefault(file => Added(file.Patch).Any(line => refused.Any(value => line.Contains(value, StringComparison.Ordinal))));
         return again is null ? null : $"the change writes the exposed value again in {again.Path}: the code reads it from its environment or its configuration, and no value is written in its place";
     }
 
@@ -145,13 +152,13 @@ public sealed partial class SecretRedaction
         return null;
     }
 
-    // The literals of a line that look like a credential: every quoted string, and what follows its first = or : when it is one word
+    // The literals of a line: every quoted string of a credential's length, and what follows its first = or : when it looks like a credential
     private static IEnumerable<string> ValuesOf(string line)
     {
-        var quoted = Quoted().Matches(line).Select(match => match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value);
+        var quoted = Quoted().Matches(line).Select(match => match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value).Where(text => text.Length >= MinValue);
         var cut = line.IndexOfAny(['=', ':']);
         var rest = cut < 0 ? string.Empty : line[(cut + 1)..].Trim().TrimEnd(',', ';');
-        return quoted.Append(rest).Where(LooksLikeACredential);
+        return LooksLikeACredential(rest) ? quoted.Append(rest) : quoted;
     }
 
     private static bool LooksLikeACredential(string text) =>

@@ -49,11 +49,26 @@ public sealed class SecretRedactionTests
     [InlineData("const key = 'aaaa-1111-bbbb';", "aaaa-1111-bbbb")]
     [InlineData("request.add_header(\"Authorization\", \"aaaa-1111-bbbb\")", "aaaa-1111-bbbb")]
     [InlineData("connect(\"https://db.example/x\", \"aaaa-1111-bbbb\")", "aaaa-1111-bbbb")]
-    public void The_values_of_a_line_are_its_literals_that_look_like_a_credential(string line, string value)
+    public void The_value_that_looks_like_a_credential_is_masked_and_refused(string line, string value)
     {
         var change = Change(File("config.txt", $"@@ -3 +3 @@\n-{line}\n+read from the environment"));
 
-        SecretRedaction.Of(change, [new ExposedSecretFinding(null, "config.txt", 3)]).Values.Should().Equal(value);
+        var redaction = SecretRedaction.Of(change, [new ExposedSecretFinding(null, "config.txt", 3)]);
+
+        redaction.Values.Should().Contain(value);
+        redaction.Refused.Should().Equal(value);
+    }
+
+    [Fact]
+    public void A_literal_of_letters_only_is_masked_and_not_refused_by_code_and_a_header_name_written_again_is_not_refused()
+    {
+        var change = Change(File("config.txt", "@@ -3 +3 @@\n-request.add_header(\"Authorization\", \"correcthorsebattery\")\n+request.add_header(\"Authorization\", os.environ[\"TOKEN\"])"));
+
+        var redaction = SecretRedaction.Of(change, [new ExposedSecretFinding(null, "config.txt", 3)]);
+
+        redaction.Mask("notes: correcthorsebattery").Should().Be("notes: [the exposed value]");
+        redaction.Refused.Should().BeEmpty();
+        redaction.WrittenAgain(change).Should().BeNull("a header's name written again is not a credential");
     }
 
     [Fact]
@@ -74,7 +89,10 @@ public sealed class SecretRedactionTests
         wrongLine.Values.Should().BeEmpty();
         ChangePolicy.Reading(change, wrongLine).Should().NotContain(Value).And.Contain(Hidden).And.Contain("-    assert sent[\"amount\"] == 5");
 
-        ChangePolicy.Reading(change, SecretRedaction.Of(change, [])).Should().NotContain(Value).And.NotContain("assert sent");
+        var unplaced = SecretRedaction.Of(change, []);
+        unplaced.Unplaced.Should().BeTrue("a source that names no place leaves nothing to refuse by code: the change is not judged");
+        wrongLine.Unplaced.Should().BeFalse();
+        ChangePolicy.Reading(change, unplaced).Should().NotContain(Value).And.NotContain("assert sent");
         SecretRedaction.None.Mask("-TOKEN = \"x\"").Should().Be("-TOKEN = \"x\"");
     }
 }
