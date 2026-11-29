@@ -79,7 +79,7 @@ services:
   orchestrarr:
     image: ghcr.io/maflabs38/orchestrarr:<version>
     restart: unless-stopped
-    ports: ["8080:8080"]                     # reached through your https reverse proxy only
+    ports: ["127.0.0.1:8080:8080"]           # the proxy on the same host; else the proxy's network, never every interface
     volumes:
       - orchestrarr-config:/config           # the database and the keys of the cookie: keep it on a local disk
       - ./description.yaml:/etc/orchestrarr/description.yaml:ro
@@ -94,7 +94,7 @@ volumes:
   orchestrarr-config:
 ```
 
-Run **one** container on the volume (a second one on the same database refuses to start). The administrator is created at the first start only, from the file.
+Run **one** container on the volume: a second one on the same database refuses to start (the host holds a writer lock on `orchestrarr.db.lock`, `Orchestrarr.Storage/SqliteWriterLock`). The administrator is created at the first start only, from the file: **delete the file once you signed in** (it is read at no other start).
 
 On **Unraid**, the template [`deploy/unraid/orchestrarr.xml`](deploy/unraid/orchestrarr.xml) holds the same settings ([`deploy/unraid/README.md`](deploy/unraid/README.md) says how to install it by hand).
 

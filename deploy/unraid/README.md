@@ -7,9 +7,11 @@
 1. Copy `orchestrarr.xml` to `/boot/config/plugins/dockerMan/templates-user/my-orchestrarr.xml` on the Unraid server.
 2. In the appdata folder (`/mnt/user/appdata/orchestrarr` by default), create:
    - `description.yaml`: what Orchestrarr maintains (README, *Install*, step 2);
-   - `admin-password`: the password of the first administrator, on one line.
+   - `admin-password`: the password of the first administrator, on one line; **delete it once you signed in** (it is read at the first start only, and appdata goes into every backup).
 3. **Docker** → **Add Container** → choose *orchestrarr* in the templates, fill the Portarr address, its API key and the GitHub token, and apply.
-4. Open the web interface and sign in (README, *Install*, step 4).
+4. Open the web interface and sign in (README, *Install*, step 4), then delete `admin-password`.
+
+A second container on the same appdata refuses to start (the host holds a writer lock on `orchestrarr.db.lock`).
 
 The container runs as `99:100` (`--user`, the owner of Unraid's appdata), never as root.
 
