@@ -1,0 +1,32 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Orchestrarr</Name>
+  <Repository>ghcr.io/maflabs38/orchestrarr:latest</Repository>
+  <Registry>https://github.com/MafLabs38/orchestrarr/pkgs/container/orchestrarr</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/MafLabs38/orchestrarr/issues</Support>
+  <Project>https://github.com/MafLabs38/orchestrarr</Project>
+  <Overview>Orchestrarr reads the findings of Portarr (vulnerable dependencies, images that are behind, broken applications) and the pull requests of the dependency bots on GitHub, and shows the decisions to take, in the spirit of the *arr suite. It needs a Portarr and a read-only GitHub token.&#xD;
+&#xD;
+Before the first start, put two files in the appdata folder: description.yaml (what Orchestrarr maintains, see the project's README, Install) and admin-password (the password of the first administrator, one line). The interface is served over https by your reverse proxy; see Cookie security to use it over plain http on your own network.</Overview>
+  <Category>Tools: Productivity: Status:Beta</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/MafLabs38/orchestrarr/main/deploy/unraid/orchestrarr.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/MafLabs38/orchestrarr/main/frontend/public/logo.png</Icon>
+  <ExtraParams>--user 99:100</ExtraParams>
+  <PostArgs/>
+  <Requires>Portarr, and a fine-grained read-only GitHub token (Pull requests, Checks, Commit statuses, Contents: read).</Requires>
+  <Config Name="Web interface" Target="8080" Default="8080" Mode="tcp" Description="The port of the interface and of the API." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Appdata" Target="/config" Default="/mnt/user/appdata/orchestrarr" Mode="rw" Description="The database, the keys of the session cookie, and your description.yaml and admin-password. Keep it on a local disk (not a network share)." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/orchestrarr</Config>
+  <Config Name="Portarr address" Target="Portarr__BaseUrl" Default="" Mode="" Description="The address of your Portarr, for example https://portarr.example" Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Portarr API key" Target="Portarr__ApiKey" Default="" Mode="" Description="An API key of Portarr that can read." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="GitHub token" Target="GitHub__Token" Default="" Mode="" Description="A fine-grained token, read-only: Pull requests, Checks, Commit statuses and Contents: read, on the repositories Orchestrarr follows. A token of its own is better: its rate limit is shared with every tool that uses it." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="Description file" Target="Description__File" Default="/config/description.yaml" Mode="" Description="What Orchestrarr maintains: your applications and the repositories it reads (README, Install, step 2)." Type="Variable" Display="always" Required="true" Mask="false">/config/description.yaml</Config>
+  <Config Name="Administrator" Target="Auth__AdminUser" Default="admin" Mode="" Description="The first administrator, created at the first start only." Type="Variable" Display="always" Required="true" Mask="false">admin</Config>
+  <Config Name="Administrator password file" Target="Auth__AdminPasswordFile" Default="/config/admin-password" Mode="" Description="A file holding the password of the first administrator (in the appdata folder). Read at the first start only." Type="Variable" Display="always" Required="true" Mask="false">/config/admin-password</Config>
+  <Config Name="Cookie security" Target="Auth__CookieSecurity" Default="Always" Mode="" Description="Always: the interface is served over https (your reverse proxy). SameAsRequest: plain http too, on your own network only (the password and the session then cross the network in clear)." Type="Variable" Display="advanced" Required="false" Mask="false">Always</Config>
+  <Config Name="GitHub token for the code" Target="GitHub__ContentsToken" Default="" Mode="" Description="Optional: a second token with Contents: read on the repositories of the description only. Unset, the GitHub token is used." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+  <Config Name="Webhook secret" Target="GitHub__WebhookSecret" Default="" Mode="" Description="Optional: receive the events of GitHub (at least 32 characters). Only if GitHub can reach /api/v1/forge/events through your reverse proxy; without it Orchestrarr reads GitHub on its own." Type="Variable" Display="advanced" Required="false" Mask="true"/>
+</Container>

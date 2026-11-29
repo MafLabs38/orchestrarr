@@ -96,6 +96,8 @@ volumes:
 
 Run **one** container on the volume (a second one on the same database refuses to start). The administrator is created at the first start only, from the file.
 
+On **Unraid**, the template [`deploy/unraid/orchestrarr.xml`](deploy/unraid/orchestrarr.xml) holds the same settings ([`deploy/unraid/README.md`](deploy/unraid/README.md) says how to install it by hand).
+
 ### 4. Check it
 
 1. Sign in with the administrator, and create the accounts of the other people (**Accounts**).
