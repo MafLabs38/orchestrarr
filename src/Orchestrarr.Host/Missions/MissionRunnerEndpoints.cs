@@ -178,6 +178,8 @@ internal static partial class MissionRunnerEndpoints
             {
                 return Results.NotFound();
             }
+            // What is masked of an exposed secret in what the worker wrote (ADR 0061): read with the branch below; nothing for any other problem
+            var redaction = SecretRedaction.None;
             // The branch of a free agent that says it has finished (ADR 0048): the control plane reads it on the forge, at the commit named, and keeps what it read. What the runner or the agent says of it is a claim
             if (request.Branch is { Length: > 0 } branch)
             {
@@ -194,11 +196,18 @@ internal static partial class MissionRunnerEndpoints
                 var repository = entry.Repositories[0];
                 // What the control plane cannot accept is **not lost**: the dossier is kept with the reason as an open point, no branch is kept, and the controller (and the maintainer, on the Missions screen) read it and send the work back
                 string? refused = null;
-                if (await branches.HeadOfAsync(repository, branch, ct) is not { } onForge || !string.Equals(onForge, pushed, StringComparison.Ordinal))
+                var onForge = await branches.HeadOfAsync(repository, branch, ct);
+                var current = string.Equals(onForge, pushed, StringComparison.Ordinal) ? await defaults.ReadAsync(repository, ct) : null;
+                var change = current is null ? null : await branches.CompareAsync(repository, current.Branch, pushed, ct);
+                if (change is not null)
+                {
+                    redaction = await RedactionOfAsync(entry, repository, change, secrets, ct);
+                }
+                if (!string.Equals(onForge, pushed, StringComparison.Ordinal))
                 {
                     refused = "the branch is not at the commit it was said to finish at, or cannot be read on the forge";
                 }
-                else if (await defaults.ReadAsync(repository, ct) is not { } current || await branches.CompareAsync(repository, current.Branch, pushed, ct) is not { } change)
+                else if (change is null)
                 {
                     refused = "the change cannot be read on the forge";
                 }
@@ -207,7 +216,7 @@ internal static partial class MissionRunnerEndpoints
                     refused = policy;
                 }
                 // An exposed secret (ADR 0061): a change that writes the value again is refused by the control plane, whatever the controller would say
-                else if (await RedactionOfAsync(entry, repository, change, secrets, ct) is var redaction && redaction.WrittenAgain(change) is { } again)
+                else if (redaction.WrittenAgain(change) is { } again)
                 {
                     refused = again;
                 }
@@ -255,8 +264,10 @@ internal static partial class MissionRunnerEndpoints
                 // A staging pass that repaired nothing is the last word on the problem: a repair that an earlier pass held is not the one that this pass proved
                 repairs.Forget(staged.ProblemId);
             }
-            var dossier = new Dossier(id, Cut(request.Claim), Cut(request.WhatChangedAndWhy), Bounded(request.EvidenceDigests), Bounded(request.OpenPoints), request.Complex, request.ComplexReason is null ? null : Cut(request.ComplexReason),
-                request.Commit is { } commit && CommitShape().IsMatch(commit) ? commit : null, string.IsNullOrWhiteSpace(request.PipelineJustification) ? null : Cut(request.PipelineJustification));
+            // The worker's own text is masked too: it read the file that holds the value (ADR 0061)
+            var dossier = new Dossier(id, Cut(redaction.Mask(request.Claim)), Cut(redaction.Mask(request.WhatChangedAndWhy)), Bounded(request.EvidenceDigests), Bounded(request.OpenPoints?.Select(redaction.Mask).ToList()), request.Complex,
+                request.ComplexReason is null ? null : Cut(redaction.Mask(request.ComplexReason)), request.Commit is { } commit && CommitShape().IsMatch(commit) ? commit : null,
+                string.IsNullOrWhiteSpace(request.PipelineJustification) ? null : Cut(redaction.Mask(request.PipelineJustification)));
             var result = await conductor.HandOverAsync(id, dossier, ct);
             live.Publish(LiveTopics.Missions, id);
             return result.Ok ? Results.Ok() : Results.Conflict(new { error = result.Refusal });

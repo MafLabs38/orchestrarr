@@ -52,9 +52,10 @@ public sealed class NoExposedSecrets : IExposedSecrets
 }
 
 /// <summary>
-/// What the control plane hides of a change made for an exposed secret (ADR 0061), and what it refuses. The values are read in the lines that the change takes out **at the places the source named** (the file and the line): the
-/// literal of the line (a quoted string, or what follows its <c>=</c> or <c>:</c>). Each value is masked wherever the reading of the change shows it, and a change whose added lines hold one writes it again: refused. A place
-/// whose value cannot be read (no line, a line the change does not take out, no literal) hides every line taken out of its file instead; when the source named no place, every line taken out of the change is hidden.
+/// What the control plane hides of a change made for an exposed secret (ADR 0061), and what it refuses. It **fails closed**: the lines that the change takes out of a file the source named are never shown (they hold the credential,
+/// wherever the scanner's line now is), and when the source named no file, no line taken out is shown. The values are the literals of the line taken out at each place named (every quoted string, or what follows its
+/// <c>=</c> or <c>:</c>) that look like a credential (a digit or a sign in them, no space, not an address): each is masked wherever the reading of the change or the worker's notes show it, longest first, and a change
+/// whose added lines hold one writes it again: refused. A value the line does not give (no line, a line the change does not take out, a word of letters only) is not masked elsewhere: the controller judges those lines.
 /// </summary>
 public sealed partial class SecretRedaction
 {
@@ -71,6 +72,7 @@ public sealed partial class SecretRedaction
     /// <summary>Nothing to hide: a problem that is not an exposed secret.</summary>
     public static SecretRedaction None { get; } = new([], new HashSet<string>(StringComparer.Ordinal), false);
 
+    /// <summary>The values, longest first.</summary>
     public IReadOnlyList<string> Values { get; }
 
     public IReadOnlySet<string> HiddenFiles { get; }
@@ -87,33 +89,28 @@ public sealed partial class SecretRedaction
         {
             return new([], new HashSet<string>(StringComparer.Ordinal), true);
         }
-        var values = new List<string>();
+        var values = new HashSet<string>(StringComparer.Ordinal);
         var hidden = new HashSet<string>(StringComparer.Ordinal);
         foreach (var place in named)
         {
+            hidden.Add(place.Path!);
             var file = change.Files.FirstOrDefault(candidate => string.Equals(candidate.Path, place.Path, StringComparison.Ordinal));
-            var removed = file is not null && place.Line is > 0 ? RemovedAt(file.Patch, place.Line.Value) : null;
-            var value = removed is null ? null : ValueOf(removed);
-            if (value is null)
+            if (file is not null && place.Line is > 0 && RemovedAt(file.Patch, place.Line.Value) is { } removed)
             {
-                hidden.Add(place.Path!);
-            }
-            else if (!values.Contains(value, StringComparer.Ordinal))
-            {
-                values.Add(value);
+                values.UnionWith(ValuesOf(removed));
             }
         }
-        return new(values, hidden, false);
+        return new([.. values.OrderByDescending(value => value.Length).ThenBy(value => value, StringComparer.Ordinal)], hidden, false);
     }
 
     /// <summary>Whether the lines taken out of this file are hidden whole.</summary>
     public bool HidesRemovedOf(string path) => HideAll || HiddenFiles.Contains(path);
 
-    /// <summary>A line of the reading with every value masked.</summary>
-    public string Mask(string line)
+    /// <summary>A text with every value masked, longest first.</summary>
+    public string Mask(string text)
     {
-        ArgumentNullException.ThrowIfNull(line);
-        return Values.Aggregate(line, (text, value) => text.Replace(value, Masked, StringComparison.Ordinal));
+        ArgumentNullException.ThrowIfNull(text);
+        return Values.Aggregate(text, (masked, value) => masked.Replace(value, Masked, StringComparison.Ordinal));
     }
 
     /// <summary>Why the change is refused when one of its added lines holds a value again (a default, another file, a test, an example); null otherwise.</summary>
@@ -148,18 +145,17 @@ public sealed partial class SecretRedaction
         return null;
     }
 
-    // The literal of a line: its longest quoted string, or what follows its first = or : when it is one word
-    private static string? ValueOf(string line)
+    // The literals of a line that look like a credential: every quoted string, and what follows its first = or : when it is one word
+    private static IEnumerable<string> ValuesOf(string line)
     {
-        var quoted = Quoted().Matches(line).Select(match => match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value).Where(text => text.Length >= MinValue).OrderByDescending(text => text.Length).FirstOrDefault();
-        if (quoted is not null)
-        {
-            return quoted;
-        }
+        var quoted = Quoted().Matches(line).Select(match => match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value);
         var cut = line.IndexOfAny(['=', ':']);
         var rest = cut < 0 ? string.Empty : line[(cut + 1)..].Trim().TrimEnd(',', ';');
-        return rest.Length >= MinValue && !rest.Any(char.IsWhiteSpace) ? rest : null;
+        return quoted.Append(rest).Where(LooksLikeACredential);
     }
+
+    private static bool LooksLikeACredential(string text) =>
+        text.Length >= MinValue && !text.Any(char.IsWhiteSpace) && !text.Contains("://", StringComparison.Ordinal) && !text.Contains('"') && !text.Contains('\'') && text.Any(letter => !char.IsLetter(letter));
 
     private static IEnumerable<string> Added(string? patch) =>
         (patch ?? string.Empty).Split('\n').Where(line => line.StartsWith('+')).Select(line => line[1..]);
