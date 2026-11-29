@@ -236,6 +236,7 @@ public sealed class ChangeProofTests : IDisposable
         timedOut.EvidenceDigests.Should().Contain(entry => entry.StartsWith(MissionEvidence.BeforeCommit, StringComparison.Ordinal));
         MissionEvidence.BeforeHeld(noClone.EvidenceDigests).Should().BeNull("nothing ran before");
         noClone.Commit.Should().Be(Pushed, "the agent works all the same");
+        noClone.EvidenceDigests.Should().Contain("before:kind=unknown", "what could not run is said, so that a change of recipe is seen against it");
         cloned.Scripts.Should().NotContain(script => script.Contains("cd ~/work/base &&", StringComparison.Ordinal));
     }
 
@@ -245,6 +246,7 @@ public sealed class ChangeProofTests : IDisposable
         var (dossier, machine, _) = await Run(new Machine());
 
         MissionEvidence.BeforeHeld(dossier.EvidenceDigests).Should().BeNull();
+        dossier.EvidenceDigests.Should().Contain("before:kind=none");
         machine.Scripts.Should().NotContain(script => script.Contains("cd ~/work/base &&", StringComparison.Ordinal));
     }
 

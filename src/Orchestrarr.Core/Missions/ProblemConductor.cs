@@ -264,7 +264,8 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
             }
             // A free agent's change that passes where the checks failed before it, under another recipe of the checks, says nothing of the failure before (it may have replaced what the checks run): a grant on it
             // is overruled by the code, and a person judges (ADR 0059 point 6)
-            if (mission.World == World.Staging && decision.Kind == ControllerDecisionKind.Grant && MissionEvidence.BeforeHeld(dossiers.Get(mission.Id)?.EvidenceDigests) == false
+            // The checks that did not pass before include the ones that could not run before (no recipe, a base that could not be read): it fails closed
+            if (mission.World == World.Staging && decision.Kind == ControllerDecisionKind.Grant && MissionEvidence.BeforeHeld(dossiers.Get(mission.Id)?.EvidenceDigests) != true
                 && MissionEvidence.RecipeChanged(dossiers.Get(mission.Id)?.EvidenceDigests))
             {
                 _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: the checks failed before the change and pass after it under another recipe: {string.Join(" | ", decision.Reasons)}"), cancellationToken);

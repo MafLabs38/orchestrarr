@@ -184,8 +184,15 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     private async Task RunBeforeAsync(string machine, string head, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
     {
         var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && ls -1", TimeSpan.FromMinutes(5), cancellationToken);
-        if (prepared.ExitCode != 0 || prepared.TimedOut || StagingProof.Recipe(prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal)) is not (var kind, { } command))
+        // What could not be run is said too, so that a change of recipe is seen against it (it fails closed): a base that could not be read, or that has nothing to build
+        if (prepared.ExitCode != 0 || prepared.TimedOut)
         {
+            evidence.Add($"{MissionEvidence.BeforeKind}unknown");
+            return;
+        }
+        if (StagingProof.Recipe(prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal)) is not (var kind, { } command))
+        {
+            evidence.Add($"{MissionEvidence.BeforeKind}none");
             return;
         }
         await report($"Running the application's checks on the default branch as it is ({kind}), before the agent works");
