@@ -675,7 +675,7 @@ public sealed class GitHubPullRequestSourceTests
     }
 
     [Fact]
-    public async Task A_rate_limit_of_graphql_goes_up_and_a_read_kept_in_the_cache_is_not_asked_again()
+    public async Task A_rate_limit_of_graphql_fails_the_repositories_not_read_yet_and_a_read_kept_in_the_cache_is_not_asked_again()
     {
         _handler.On("/graphql", GraphQl((Node(1), false)));
         var source = Source();
@@ -684,9 +684,10 @@ public sealed class GitHubPullRequestSourceTests
         _handler.Calls("/graphql").Should().Be(1, "the second read is the one kept for the cache duration");
 
         _handler.On("/graphql", """{ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }""");
-        var limited = () => source.ListManyAsync(["example/app"], refresh: true, TestContext.Current.CancellationToken);
+        var limited = await source.ListManyAsync(["example/app"], refresh: true, TestContext.Current.CancellationToken);
 
-        await limited.Should().ThrowAsync<ForgeRateLimitedException>();
+        limited["example/app"].Error.Should().Be(Orchestrarr.Core.WorkItems.SourceError.RateLimited, "a rate limit fails the repositories not read yet, with what was read of them last");
+        limited["example/app"].Items.Should().ContainSingle();
     }
 
     private sealed class RoutingHandler : HttpMessageHandler

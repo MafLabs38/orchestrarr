@@ -1088,6 +1088,22 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Theory]
+    [InlineData("before:kind=python", ProblemState.Escalated)]
+    [InlineData("before:kind=node", ProblemState.InProgress)]
+    public async Task A_grant_of_a_free_agents_change_that_passes_where_the_checks_failed_before_under_another_recipe_goes_to_a_person(string before, ProblemState expected)
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id) with { EvidenceDigests = ["before:exit=1:sha256=aa", before, "node:exit=0:sha256=bb", "after:kind=node"] }, Ct);
+
+        await conductor.DecideAsync(id, Grant(), Ct);
+
+        _problems.Get("problem-1")!.State.Should().Be(expected, "a pass under another recipe says nothing of the failure before; under the same one the controller judges");
+    }
+
+    [Theory]
     [InlineData("Grant", "shared", ProblemState.Escalated)]
     [InlineData("SendBack", "shared", ProblemState.Escalated)]
     [InlineData("End", "shared", ProblemState.Escalated)]

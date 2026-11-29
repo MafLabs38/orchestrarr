@@ -209,7 +209,7 @@ public sealed class WorkItemCatalog : IDisposable
                     return;
                 }
                 _enriching = true;
-                _enrichment = Task.Run(() => EnrichThenAgainAsync(repositories, refresh: true), _shutdown.Token);
+                _enrichment = Task.Run(() => EnrichThenAgainAsync(repositories, refresh: true), CancellationToken.None);
             }
         }
         catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
@@ -285,12 +285,14 @@ public sealed class WorkItemCatalog : IDisposable
         }
 
         _enriching = true;
-        return Task.Run(() => EnrichThenAgainAsync(repositories, refresh), _shutdown.Token);
+        // Started whatever happens: its end is what lets go of the flag (the reading itself watches the shutdown)
+        return Task.Run(() => EnrichThenAgainAsync(repositories, refresh), CancellationToken.None);
     }
 
     // The reading, then the one more that a read of the fleet asked for while it was going on, on the items as they are then. The flag is cleared under the same lock as it is read: an ask is never lost
     private async Task EnrichThenAgainAsync(IReadOnlyList<string> repositories, bool refresh)
     {
+        var ended = false;
         try
         {
             while (repositories.Count > 0)
@@ -301,6 +303,7 @@ public sealed class WorkItemCatalog : IDisposable
                     if (!_readAgain || _last is null || _shutdown.IsCancellationRequested)
                     {
                         _enriching = false;
+                        ended = true;
                         return;
                     }
 
@@ -315,13 +318,16 @@ public sealed class WorkItemCatalog : IDisposable
         }
         finally
         {
-            // Whatever ended the reading, nothing it was asked stays behind for an unrelated one
-            lock (_state)
+            // A reading that ended on a fault leaves nothing it was asked behind; one that ended well already let go under the lock, and a new reading may have started since: its flags are its own
+            if (!ended)
             {
-                _enriching = false;
-                _readAgain = false;
-                _readAgainRefresh = false;
-                _readAgainOnly = null;
+                lock (_state)
+                {
+                    _enriching = false;
+                    _readAgain = false;
+                    _readAgainRefresh = false;
+                    _readAgainOnly = null;
+                }
             }
         }
     }

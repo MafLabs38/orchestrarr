@@ -75,6 +75,15 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
                 }
                 await ReadChunkAsync(chunk, refresh, results, cancellationToken);
             }
+            catch (ForgeRateLimitedException exception)
+            {
+                // What was read is kept; the repositories not read yet fail on the rate limit, with what was read of them last
+                foreach (var repository in asked.Where(repository => !results.ContainsKey(repository)))
+                {
+                    results[repository] = PullRequestsRead.Failure(SourceErrors.From(exception), _cache.TryGetValue(repository, out var cached) ? PullRequestsRead.Of(cached.List) : null);
+                }
+                return results;
+            }
             finally
             {
                 foreach (var gate in gates.Take(taken))
