@@ -16,6 +16,9 @@ internal static class ForgeEventEndpoints
 {
     public const string Route = "/api/v1/forge/events";
 
+    /// <summary>The rate limit of the route: a few requests at once from one address, the others wait in a short line or are refused.</summary>
+    public const string Policy = "forge-events";
+
     public static void MapForgeEvents(this WebApplication app)
     {
         if (app.Services.GetService<IForgeEvents>() is not { } events)
@@ -30,14 +33,23 @@ internal static class ForgeEventEndpoints
         }
         app.MapPost(Route, async (HttpContext context, CancellationToken cancellationToken) =>
         {
+            string? Header(string name) => context.Request.Headers[name].FirstOrDefault();
+            // A request that has not the form of an event is refused before its body is read or hashed
+            if (!events.Plausible(Header))
+            {
+                return Results.Unauthorized();
+            }
             if (await BodyAsync(context.Request, events.MaxBodyBytes, cancellationToken) is not { } body)
             {
                 return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             }
             // The headers are passed as they came: what they mean is the provider's of the forge
-            var outcome = events.Receive(name => context.Request.Headers[name].FirstOrDefault(), body);
+            var outcome = events.Receive(Header, body);
             return outcome == ForgeEventOutcome.Refused ? Results.Unauthorized() : Results.Accepted();
-        }).AllowAnonymous();
+        }).AllowAnonymous()
+            // No session is asked: the requests at once from one address are bounded, and the server refuses a body over the bound before it is read
+            .RequireRateLimiting(Policy)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(events.MaxBodyBytes));
     }
 
     // The body, or null when it is bigger than an event that says where to read again

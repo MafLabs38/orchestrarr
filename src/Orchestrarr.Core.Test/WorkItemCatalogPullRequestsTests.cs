@@ -328,6 +328,35 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
     }
 
     [Fact]
+    public async Task An_event_that_comes_while_a_reading_goes_on_reads_its_repository_alone_just_after_that_reading()
+    {
+        var first = new TaskCompletionSource<PullRequestList>();
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<(string Repository, bool Refresh)>();
+        _forge.ListDependencyPullRequestsAsync(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            reads.Enqueue((call.ArgAt<string>(0), call.ArgAt<bool>(1)));
+            return call.ArgAt<string>(0) == "example/a" && reads.Count(read => read.Repository == "example/a") == 1 ? first.Task : Task.FromResult(One(4));
+        });
+        var catalog = Catalog(Repository("example/a", pullRequests: 1), Repository("example/b", pullRequests: 1));
+        await Settled(catalog.GetAsync(refresh: false, TestContext.Current.CancellationToken), _options.ForgeFirstWait);
+
+        catalog.RepositoryChanged("example/a");
+        for (var i = 0; i < 200 && !reads.IsEmpty && reads.Count(read => read.Repository == "example/a") < 2; i++)
+        {
+            _time.Advance(_options.EventGathering / 4);
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+            if (i == 20)
+            {
+                first.TrySetResult(One(3));
+            }
+        }
+        await catalog.EnrichmentIdle.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        reads.Where(read => read.Repository == "example/a").Should().HaveCount(2, "the reading that went on, then the event's, never both at once").And.ContainSingle(read => read.Refresh);
+        reads.Count(read => read.Repository == "example/b").Should().Be(1, "the event named a alone");
+    }
+
+    [Fact]
     public async Task The_catalog_can_be_peeked_without_reading_anything()
     {
         var catalog = Catalog(Repository(pullRequests: 1));

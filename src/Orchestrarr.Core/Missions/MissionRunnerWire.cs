@@ -92,6 +92,20 @@ public static class MissionEvidence
     /// <summary>Written with the run before the free agent works: the commit of the default branch it ran on.</summary>
     public const string BeforeCommit = "before:commit=";
 
+    /// <summary>The recipe of the checks that the run before the free agent ran, and the one that ran on its pushed commit: a change of recipe changes what the checks run.</summary>
+    public const string BeforeKind = "before:kind=";
+
+    public const string AfterKind = "after:kind=";
+
+    /// <summary>Whether the checks before the free agent worked and the ones on its commit ran different recipes (a manifest added or replaced): then a pass after says nothing of the failure before.</summary>
+    public static bool RecipeChanged(IEnumerable<string>? evidence)
+    {
+        var said = (evidence ?? []).ToList();
+        var before = said.FirstOrDefault(entry => entry.StartsWith(BeforeKind, StringComparison.Ordinal))?[BeforeKind.Length..];
+        var after = said.FirstOrDefault(entry => entry.StartsWith(AfterKind, StringComparison.Ordinal))?[AfterKind.Length..];
+        return before is not null && after is not null && !string.Equals(before, after, StringComparison.Ordinal);
+    }
+
     /// <summary>Whether the run before the free agent worked ran out of time: it says nothing of the repair, neither way.</summary>
     public static bool BeforeTimedOut(IEnumerable<string>? evidence) => (evidence ?? []).Any(entry => entry.StartsWith($"{BeforeStep}:exit=timeout", StringComparison.Ordinal));
 

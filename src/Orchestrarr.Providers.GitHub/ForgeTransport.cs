@@ -225,10 +225,23 @@ public sealed partial class ForgeTransport
     }
 
     // The read that a flight sends: bounded in time whoever waits for it, so that a read that hangs never keeps its place
+    // The read that a flight sends: bounded in time whoever waits for it, so that a read that hangs never keeps its place; its deadline is a failure of the read, never taken for the caller giving up
     private async Task<Answer> SendOnceAsync(HttpRequestMessage request, ForgeCallPriority priority, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
     {
         using var deadline = new CancellationTokenSource(_flightTimeout, _time);
-        var cancellationToken = deadline.Token;
+        try
+        {
+            return await ReadOnceAsync(request, priority, send, deadline.Token);
+        }
+        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
+        {
+            throw new HttpRequestException($"The forge did not answer within {_flightTimeout.TotalSeconds:0} seconds.", new TimeoutException(exception.Message, exception));
+        }
+    }
+
+    // Conditional, counted, and kept when the forge gives an ETag
+    private async Task<Answer> ReadOnceAsync(HttpRequestMessage request, ForgeCallPriority priority, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
+    {
         var uri = request.RequestUri ?? throw new InvalidOperationException("A read of the forge has no address.");
         var counter = CountOf(uri, priority);
         var key = KeyOf(request);
@@ -236,33 +249,14 @@ public sealed partial class ForgeTransport
         {
             request.Headers.TryAddWithoutValidation("If-None-Match", kept.ETag);
         }
-        HttpResponseMessage response;
-        byte[] body;
-        try
-        {
-            response = await send(request, cancellationToken);
-        }
-        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
-        {
-            // The deadline of the read is a failure of the read, never taken for the caller giving up
-            throw new HttpRequestException($"The forge did not answer within {_flightTimeout.TotalSeconds:0} seconds.", new TimeoutException(exception.Message, exception));
-        }
-        using var answered = response;
+        using var response = await send(request, cancellationToken);
         Note(response, CredentialOf(request), priority);
         if (response.StatusCode == HttpStatusCode.NotModified && kept is not null)
         {
             Interlocked.Increment(ref counter.NotModified);
             return kept.Answer with { Status = HttpStatusCode.OK };
         }
-        try
-        {
-            body = await BodyAsync(response, cancellationToken);
-        }
-        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
-        {
-            throw new HttpRequestException($"The forge did not answer within {_flightTimeout.TotalSeconds:0} seconds.", new TimeoutException(exception.Message, exception));
-        }
-        var answer = Answer.Of(response, body);
+        var answer = Answer.Of(response, await BodyAsync(response, cancellationToken));
         if (response.IsSuccessStatusCode)
         {
             Interlocked.Increment(ref counter.Full);
@@ -289,34 +283,53 @@ public sealed partial class ForgeTransport
             throw new ForgeRateLimitedException(HttpStatusCode.TooManyRequests, wait);
         }
         // A write is sent as it is, counted, never kept nor merged; so is every call of an act, which reads what it has just written and must not be given an older answer
-        if (request.Method != HttpMethod.Get || priority == ForgeCallPriority.Act)
-        {
-            var counter = CountOf(uri, priority);
-            var response = await send(request, cancellationToken);
-            Note(response, credential, priority);
-            Interlocked.Increment(ref response.IsSuccessStatusCode ? ref counter.Full : ref counter.Failed);
-            return response;
-        }
-        // The same read asked while it is going on is not sent again: the first caller sends it (whatever happens to its own wait), the others share its answer
+        return request.Method != HttpMethod.Get || priority == ForgeCallPriority.Act
+            ? await SendUnmergedAsync(request, uri, priority, credential, send, cancellationToken)
+            : await SendMergedAsync(request, priority, send, cancellationToken);
+    }
+
+    private async Task<HttpResponseMessage> SendUnmergedAsync(HttpRequestMessage request, Uri uri, ForgeCallPriority priority, string credential, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
+    {
+        var counter = CountOf(uri, priority);
+        var response = await send(request, cancellationToken);
+        Note(response, credential, priority);
+        Interlocked.Increment(ref response.IsSuccessStatusCode ? ref counter.Full : ref counter.Failed);
+        return response;
+    }
+
+    // The same read asked while it is going on is not sent again: the first caller sends it (whatever happens to its own wait), the others share its answer
+    private async Task<HttpResponseMessage> SendMergedAsync(HttpRequestMessage request, ForgeCallPriority priority, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
+    {
         var key = KeyOf(request);
         var mine = new Lazy<Task<Answer>>(() => SendOnceAsync(request, priority, send));
         var flight = _inFlight.GetOrAdd(key, mine);
         var owner = ReferenceEquals(flight, mine);
+        if (owner)
+        {
+            _ = LetGoWhenDoneAsync(key, flight);
+        }
+        var answer = await flight.Value.WaitAsync(cancellationToken);
+        if (!owner)
+        {
+            Interlocked.Increment(ref _merged);
+        }
+        return answer.ToResponse(request);
+    }
+
+    // A flight leaves the list when its read ends, whatever its callers do; only that flight's own entry is removed (a newer flight of the same address is another entry)
+    private async Task LetGoWhenDoneAsync(string key, Lazy<Task<Answer>> flight)
+    {
         try
         {
-            var answer = await flight.Value.WaitAsync(cancellationToken);
-            if (!owner)
-            {
-                Interlocked.Increment(ref _merged);
-            }
-            return answer.ToResponse(request);
+            await flight.Value;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException or InvalidOperationException or IOException)
+        {
+            // The callers have the failure; the flight goes all the same
         }
         finally
         {
-            if (owner)
-            {
-                _ = flight.Value.ContinueWith(_ => _inFlight.TryRemove(new KeyValuePair<string, Lazy<Task<Answer>>>(key, flight)), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-            }
+            _inFlight.TryRemove(new KeyValuePair<string, Lazy<Task<Answer>>>(key, flight));
         }
     }
 

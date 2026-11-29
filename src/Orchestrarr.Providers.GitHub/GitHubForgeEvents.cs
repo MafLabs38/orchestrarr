@@ -64,6 +64,14 @@ public sealed partial class GitHubForgeEvents : IForgeEvents
         }
     }
 
+    /// <summary>Whether the headers have the form of an event of GitHub (its kind, its identifier, a signature of the right form): one that has not is refused before its body is read.</summary>
+    public bool Plausible(Func<string, string?> header)
+    {
+        ArgumentNullException.ThrowIfNull(header);
+        return !string.IsNullOrEmpty(header("X-GitHub-Event")) && !string.IsNullOrEmpty(header("X-GitHub-Delivery"))
+            && header("X-Hub-Signature-256") is { Length: 71 } signature && signature.StartsWith("sha256=", StringComparison.Ordinal);
+    }
+
     public ForgeEventOutcome Receive(Func<string, string?> header, byte[] body)
     {
         ArgumentNullException.ThrowIfNull(header);
@@ -88,15 +96,16 @@ public sealed partial class GitHubForgeEvents : IForgeEvents
             Interlocked.Increment(ref _refused);
             return ForgeEventOutcome.Refused;
         }
-        if (kind is null || !Kinds.Contains(kind) || !FirstTime(delivery) || !FirstTime("body:" + Convert.ToHexString(SHA256.HashData(body))))
-        {
-            Interlocked.Increment(ref _ignored);
-            return ForgeEventOutcome.Ignored;
-        }
+        // Read before it is remembered: a body that cannot be read does not use up its identifier
         if (!Parsed(body, out var repository, out var action, out var state))
         {
             Interlocked.Increment(ref _refused);
             return ForgeEventOutcome.Refused;
+        }
+        if (kind is null || !Kinds.Contains(kind) || !FirstTime(delivery) || !FirstTime("body:" + Convert.ToHexString(SHA256.HashData(body))))
+        {
+            Interlocked.Increment(ref _ignored);
+            return ForgeEventOutcome.Ignored;
         }
         // An event that changes nothing that is read or waited for (a job that started, one check of a suite) costs nothing: the suite that finishes says it once (ADR 0060)
         var reach = ReachOf(kind, action, state);

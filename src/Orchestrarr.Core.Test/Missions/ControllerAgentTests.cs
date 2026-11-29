@@ -75,6 +75,18 @@ public sealed class ControllerAgentTests
         request.UserPrompt.Should().NotContain("the unchanged base, run first", "it is not the base of a pull request");
     }
 
+    [Fact]
+    public void A_change_of_the_recipe_of_the_checks_between_before_and_after_is_a_fact_for_the_controller()
+    {
+        var changed = Input() with { Dossier = Input().Dossier with { EvidenceDigests = ["before:exit=1:sha256=00", "before:kind=python", "after:kind=node"] } };
+        var same = Input() with { Dossier = Input().Dossier with { EvidenceDigests = ["before:exit=1:sha256=00", "before:kind=node", "after:kind=node"] } };
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
+
+        agent.Build(changed, boundary: "B0B0").UserPrompt.Should().Contain("ran different recipes");
+        agent.Build(same, boundary: "B0B0").UserPrompt.Should().NotContain("ran different recipes");
+        agent.Build(changed, boundary: "B0B0").SystemPrompt.Should().Contain("never a proof on its own");
+    }
+
     [Theory]
     [InlineData("baseline:exit=1:sha256=00", "on the staging machine: FAILED")]
     [InlineData("baseline:exit=0:sha256=00", "on the staging machine: passed")]

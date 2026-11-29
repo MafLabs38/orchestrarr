@@ -46,6 +46,9 @@ public interface IForgeEvents
 
     ForgeEventsState State();
 
+    /// <summary>Whether the headers have the form of an event of this forge: one that has not is refused before its body is read.</summary>
+    bool Plausible(Func<string, string?> header);
+
     /// <summary>One event, as it came: <paramref name="header"/> gives a header of the request by its name.</summary>
     ForgeEventOutcome Receive(Func<string, string?> header, byte[] body);
 }

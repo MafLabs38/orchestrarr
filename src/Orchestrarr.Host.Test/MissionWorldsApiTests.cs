@@ -325,17 +325,17 @@ public sealed class MissionWorldsApiTests
         Task.FromResult(factory.Services.GetRequiredService<ProblemConductor>().AcceptedCommit(missionId));
 
     [Theory]
-    [InlineData(null, false, false, 0, true)]
-    [InlineData(5, false, false, 0, false)]
-    [InlineData(46, false, false, 0, true)]
-    [InlineData(5, true, false, 0, false)]
-    [InlineData(12, true, false, 0, true)]
-    [InlineData(12, false, false, 0, false)]
-    [InlineData(12, true, true, 0, false)]
-    [InlineData(46, true, true, 0, true)]
-    public void A_mission_is_asked_now_after_its_retry_delay_or_after_ten_seconds_when_the_forge_said_its_repository_moved_never_sooner_for_a_controller_that_failed(int? askedSecondsAgo, bool nudged, bool controllerFailed, int unused, bool asks)
+    [InlineData(null, false, false, true)]
+    [InlineData(5, false, false, false)]
+    [InlineData(44, false, false, false)]
+    [InlineData(45, false, false, true)]
+    [InlineData(9, true, false, false)]
+    [InlineData(10, true, false, true)]
+    [InlineData(12, false, false, false)]
+    [InlineData(12, true, true, false)]
+    [InlineData(45, true, true, true)]
+    public void A_mission_is_asked_now_after_its_retry_delay_or_after_ten_seconds_when_the_forge_said_its_repository_moved_never_sooner_for_a_controller_that_failed(int? askedSecondsAgo, bool nudged, bool controllerFailed, bool asks)
     {
-        _ = unused;
         var now = DateTimeOffset.UtcNow;
         DateTimeOffset? asked = askedSecondsAgo is { } seconds ? now.AddSeconds(-seconds) : null;
 

@@ -57,6 +57,9 @@ var webhookSecret = builder.Configuration.GetSection(GitHubOptions.SectionName).
 if (!string.IsNullOrWhiteSpace(webhookSecret))
 {
     builder.Services.AddSingleton<IForgeEvents>(provider => new GitHubForgeEvents(webhookSecret, provider.GetRequiredService<TimeProvider>()));
+    builder.Services.AddRateLimiter(limits => limits.AddPolicy(ForgeEventEndpoints.Policy, context => System.Threading.RateLimiting.RateLimitPartition.GetConcurrencyLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new System.Threading.RateLimiting.ConcurrencyLimiterOptions { PermitLimit = 8, QueueLimit = 64 })));
 }
 builder.Services.AddSingleton(provider => PullRequestSourceFactory.Create(builder.Configuration, builder.Environment.ContentRootPath, provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ForgeTransport>()));
 // Approving: recording the operator's decision, with its trail and the global stop. Nothing here runs anything yet.

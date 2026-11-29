@@ -75,6 +75,11 @@ public sealed class GitHubForgeEventsTests
     [InlineData("workflow_run", "completed", null, ForgeEventReach.Work)]
     [InlineData("workflow_run", "in_progress", null, ForgeEventReach.None)]
     [InlineData("push", null, null, ForgeEventReach.Work)]
+    [InlineData("create", null, null, ForgeEventReach.Work)]
+    [InlineData("delete", null, null, ForgeEventReach.Work)]
+    [InlineData("pull_request", "opened", null, ForgeEventReach.TableAndWork)]
+    [InlineData("pull_request", null, null, ForgeEventReach.None)]
+    [InlineData("status", null, "failure", ForgeEventReach.TableAndWork)]
     public void An_event_reads_the_table_again_only_when_it_changes_what_the_table_shows_and_one_check_of_a_suite_never_does(string kind, string? action, string? state, ForgeEventReach reach) =>
         GitHubForgeEvents.ReachOf(kind, action, state).Should().Be(reach);
 
@@ -126,5 +131,19 @@ public sealed class GitHubForgeEventsTests
         events.Receive("pull_request", "d-1", "sha256=" + new string('0', 64), Body()).Should().Be(ForgeEventOutcome.Refused);
 
         events.Receive("pull_request", "d-1", Sign(Body()), Body()).Should().Be(ForgeEventOutcome.Accepted, "an unsigned copy posted first must not make the real event be ignored");
+    }
+
+    [Fact]
+    public void A_signed_body_that_cannot_be_read_does_not_use_up_its_identifier_and_headers_of_another_form_are_not_plausible()
+    {
+        var events = new GitHubForgeEvents(Secret);
+        var broken = Encoding.UTF8.GetBytes("not json");
+
+        events.Receive("pull_request", "d-1", Sign(broken), broken).Should().Be(ForgeEventOutcome.Refused);
+        events.Receive("pull_request", "d-1", Sign(Body()), Body()).Should().Be(ForgeEventOutcome.Accepted, "the redelivery of a fixed body is taken");
+
+        events.Plausible(name => name switch { "X-GitHub-Event" => "push", "X-GitHub-Delivery" => "d-2", "X-Hub-Signature-256" => Sign(Body()), _ => null }).Should().BeTrue();
+        events.Plausible(name => name switch { "X-GitHub-Event" => "push", "X-Hub-Signature-256" => Sign(Body()), _ => null }).Should().BeFalse("no identifier");
+        events.Plausible(name => name switch { "X-GitHub-Event" => "push", "X-GitHub-Delivery" => "d-2", "X-Hub-Signature-256" => "sha1=00", _ => null }).Should().BeFalse("not a signature of the right form");
     }
 }

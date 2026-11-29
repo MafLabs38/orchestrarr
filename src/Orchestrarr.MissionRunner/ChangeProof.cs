@@ -156,6 +156,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         _ = await OnMachineAsync(machine, "docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1; true", quick, cancellationToken);
         var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
         Keep(evidence, kind, build);
+        evidence.Add($"{MissionEvidence.AfterKind}{kind}");
         if (build.ExitCode != 0 || build.TimedOut)
         {
             var outcome = build.TimedOut ? "timed out" : $"exit {build.ExitCode}";
@@ -171,10 +172,11 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             evidence, [], Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
     }
 
-    private static string BeforeSaid(List<string> evidence) => MissionEvidence.BeforeHeld(evidence) switch
+    private static string BeforeSaid(List<string> evidence) => (MissionEvidence.BeforeHeld(evidence), MissionEvidence.BeforeTimedOut(evidence)) switch
     {
-        true => "; they passed on the default branch before the change too",
-        false => "; they did not pass on the default branch before the change, and they pass on it",
+        (true, _) => "; they passed on the default branch before the change too",
+        (false, true) => "; on the default branch before the change they ran out of time, which says nothing either way",
+        (false, false) => "; they did not pass on the default branch before the change, and they pass on it",
         _ => string.Empty,
     };
 
@@ -190,6 +192,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         var run = await OnMachineAsync(machine, $"cd ~/work/base && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
         Keep(evidence, MissionEvidence.BeforeStep, run);
         evidence.Add($"{MissionEvidence.BeforeCommit}{head}");
+        evidence.Add($"{MissionEvidence.BeforeKind}{kind}");
         _ = await OnMachineAsync(machine, "rm -rf ~/work/base; docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1; true", TimeSpan.FromMinutes(5), cancellationToken);
         var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
         await report(run.ExitCode == 0 && !run.TimedOut ? "The checks pass on the default branch as it is" : $"The checks do not pass on the default branch as it is ({outcome})");

@@ -25,7 +25,7 @@ public sealed class WorkItemCatalogOptions
     /// <summary>How many repositories are read from the forge at the same time: the rate limit is shared. With a source that reads several at once, how many batches.</summary>
     public int ForgeParallelism { get; set; } = 4;
 
-    /// <summary>How many repositories one batch reads, with a source that reads several at once (ADR 0060).</summary>
+    /// <summary>How many repositories one batch reads, with a source that reads several at once (ADR 0060); the source may cap it at what one query of its own holds (GitHub: ten).</summary>
     public int ForgeBatchSize { get; set; } = 10;
 
     /// <summary>How long the events of the forge about repositories are gathered before those repositories are read again: they come in bursts (the suites of a push, the pull requests of a bot).</summary>
@@ -64,6 +64,9 @@ public sealed class WorkItemCatalog : IDisposable
     private bool _readAgain;
     private bool _readAgainRefresh;
     private bool _enriching;
+
+    // What the one more reading reads: every repository when a read of the fleet asked for it (null), else only the repositories that the forge named meanwhile
+    private HashSet<string>? _readAgainOnly;
 
     // When the read that each repository shows started: an older read that ends later never replaces a newer one (a slow poll after the read of an event)
     private readonly Dictionary<string, DateTimeOffset> _shownSince = new(StringComparer.OrdinalIgnoreCase);
@@ -182,24 +185,46 @@ public sealed class WorkItemCatalog : IDisposable
         _ = Task.Run(ReadChangedAsync, _shutdown.Token);
     }
 
-    // Read with a refresh: the conditional requests of the transport make what did not change cost nothing (ADR 0060)
+    // Read with a refresh, through the same path as the polls: when a reading goes on, the repositories named are read just after it (never beside it, never twice at once), else they are read now. A fault is logged
     private async Task ReadChangedAsync()
     {
-        List<string> repositories;
         try
         {
             await Task.Delay(_options.EventGathering, _time, _shutdown.Token);
-        }
-        finally
-        {
+            List<string> repositories;
             lock (_state)
             {
                 repositories = [.. _changed];
                 _changed.Clear();
                 _gathering = false;
+                if (_enriching)
+                {
+                    if (!_readAgain || _readAgainOnly is not null)
+                    {
+                        _readAgainOnly ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        _readAgainOnly.UnionWith(repositories);
+                    }
+                    _readAgain = true;
+                    _readAgainRefresh = true;
+                    return;
+                }
+                _enriching = true;
+                _enrichment = Task.Run(() => EnrichThenAgainAsync(repositories, refresh: true), _shutdown.Token);
             }
         }
-        await EnrichAsync(repositories, refresh: true);
+        catch (OperationCanceledException) when (_shutdown.IsCancellationRequested)
+        {
+            // Shutting down
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Reading again the repositories that the forge named failed");
+            lock (_state)
+            {
+                _changed.Clear();
+                _gathering = false;
+            }
+        }
     }
 
     public async Task<WorkItem?> FindAsync(string id, CancellationToken cancellationToken)
@@ -249,6 +274,7 @@ public sealed class WorkItemCatalog : IDisposable
         {
             _readAgain = true;
             _readAgainRefresh |= refresh;
+            _readAgainOnly = null;
             return _enrichment;
         }
 
@@ -279,17 +305,23 @@ public sealed class WorkItemCatalog : IDisposable
                     }
 
                     refresh = _readAgainRefresh;
+                    var only = _readAgainOnly;
                     _readAgain = false;
                     _readAgainRefresh = false;
-                    repositories = [.. _last.Items.Where(WaitsForPullRequests).Select(i => i.RepositoryFullName!).Distinct(StringComparer.OrdinalIgnoreCase)];
+                    _readAgainOnly = null;
+                    repositories = [.. _last.Items.Where(WaitsForPullRequests).Select(i => i.RepositoryFullName!).Where(repository => only is null || only.Contains(repository)).Distinct(StringComparer.OrdinalIgnoreCase)];
                 }
             }
         }
         finally
         {
+            // Whatever ended the reading, nothing it was asked stays behind for an unrelated one
             lock (_state)
             {
                 _enriching = false;
+                _readAgain = false;
+                _readAgainRefresh = false;
+                _readAgainOnly = null;
             }
         }
     }

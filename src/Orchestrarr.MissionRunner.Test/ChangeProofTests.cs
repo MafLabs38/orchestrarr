@@ -215,6 +215,8 @@ public sealed class ChangeProofTests : IDisposable
         dossier.EvidenceDigests.Should().NotContain(MissionEvidence.FailedWithBase);
         dossier.Commit.Should().Be(Pushed, "a failure before is what a repair is about: the agent works all the same");
         dossier.WhatChangedAndWhy.Should().Contain(said);
+        dossier.EvidenceDigests.Should().Contain("before:kind=node").And.Contain("after:kind=node");
+        MissionEvidence.RecipeChanged(dossier.EvidenceDigests).Should().BeFalse();
         var before = machine.Scripts.FindIndex(script => script.Contains("cd ~/work/base &&", StringComparison.Ordinal));
         var removed = machine.Scripts.FindIndex(script => script.Contains("rm -rf ~/work/base", StringComparison.Ordinal));
         var agent = machine.Scripts.FindIndex(script => script.Contains("claude -p", StringComparison.Ordinal));
@@ -230,6 +232,7 @@ public sealed class ChangeProofTests : IDisposable
         var (noClone, cloned, _) = await Run(new Machine { BeforeExit = 1, BaseCloneFails = true });
 
         MissionEvidence.BeforeTimedOut(timedOut.EvidenceDigests).Should().BeTrue();
+        timedOut.WhatChangedAndWhy.Should().Contain("ran out of time, which says nothing either way");
         timedOut.EvidenceDigests.Should().Contain(entry => entry.StartsWith(MissionEvidence.BeforeCommit, StringComparison.Ordinal));
         MissionEvidence.BeforeHeld(noClone.EvidenceDigests).Should().BeNull("nothing ran before");
         noClone.Commit.Should().Be(Pushed, "the agent works all the same");
