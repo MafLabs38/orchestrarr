@@ -461,6 +461,55 @@
       ],
       "images": [],
       "deployed": false
+    },
+    {
+      "fullName": "orchestrarr-sandbox/edge-stack-c",
+      "archived": false,
+      "fork": false,
+      "dependabot": {
+        "state": "on",
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "other": 0,
+        "total": 0
+      },
+      "codeScanning": {
+        "state": "on",
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "other": 0,
+        "total": 0
+      },
+      "secretScanning": {
+        "state": "on",
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "other": 0,
+        "total": 0
+      },
+      "dependabotPullRequests": 1,
+      "ci": {
+        "workflow": "CI",
+        "status": "completed",
+        "conclusion": "success",
+        "failed": false
+      },
+      "appIds": [
+        "edge-stack"
+      ],
+      "images": [
+        "nginx:1.14",
+        "redis:4.0",
+        "postgres:9.6",
+        "hashicorp/http-echo:latest"
+      ],
+      "deployed": true
     }
   ],
   "images": [
@@ -671,6 +720,65 @@
         }
       ],
       "repositoryFullName": "orchestrarr-sandbox/edge-stack-b"
+    },
+    {
+      "reference": "nginx:1.14",
+      "status": "behind",
+      "current": "1.14",
+      "latest": "1.28",
+      "change": "major",
+      "users": [
+        {
+          "environmentId": "lab-prod",
+          "environmentName": "lab-prod (sandbox production)",
+          "name": "edge-web"
+        }
+      ],
+      "repositoryFullName": "orchestrarr-sandbox/edge-stack-c"
+    },
+    {
+      "reference": "redis:4.0",
+      "status": "behind",
+      "current": "4.0",
+      "latest": "8.0",
+      "change": "major",
+      "users": [
+        {
+          "environmentId": "lab-prod",
+          "environmentName": "lab-prod (sandbox production)",
+          "name": "edge-cache"
+        }
+      ],
+      "repositoryFullName": "orchestrarr-sandbox/edge-stack-c"
+    },
+    {
+      "reference": "postgres:9.6",
+      "status": "behind",
+      "current": "9.6",
+      "latest": "17",
+      "change": "major",
+      "users": [
+        {
+          "environmentId": "lab-prod",
+          "environmentName": "lab-prod (sandbox production)",
+          "name": "edge-db"
+        }
+      ],
+      "repositoryFullName": "orchestrarr-sandbox/edge-stack-c"
+    },
+    {
+      "reference": "hashicorp/http-echo:latest",
+      "status": "floating",
+      "current": "latest",
+      "change": "none",
+      "users": [
+        {
+          "environmentId": "lab-prod",
+          "environmentName": "lab-prod (sandbox production)",
+          "name": "edge-app"
+        }
+      ],
+      "repositoryFullName": "orchestrarr-sandbox/edge-stack-c"
     }
   ]
 }

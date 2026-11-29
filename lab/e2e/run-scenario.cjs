@@ -185,7 +185,8 @@ const tickText = (tick) => (typeof tick === 'string' ? tick : tick.text);
 const scopeOf = (tick) => (typeof tick === 'string' ? null : new RegExp(`(^|[^\\w-])(${org.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/)?${tick.repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`));
 function rowMatches(row, tick) {
   if (!String(row.description ?? '').includes(tickText(tick))) return false;
-  return typeof tick === 'string' || namesRepository(JSON.stringify(row), org, tick.repo);
+  // the row's own fields: its warnings name every repository of the table
+  return typeof tick === 'string' || namesRepository(`${row.application ?? ''} ${row.workItemId ?? ''} ${row.source ?? ''}`, org, tick.repo);
 }
 
 async function tickAndValidate(page, ticks) {
@@ -211,7 +212,8 @@ async function tickAndValidate(page, ticks) {
   page.on('response', async (r) => { if (r.url().includes('/api/v1/plan/validate')) validation = `${r.status()} ${(await r.text().catch(() => '')).slice(0, 700)}`; });
   await page.getByRole('button', { name: UI.validate }).click();
   const started = page.getByText(UI.started).first();
-  await started.waitFor({ timeout: 150000 }).catch(() => {});
+  // a rehearsal validates many problems at once: its answer takes longer
+  await started.waitFor({ timeout: scenario.instances ? 600000 : 150000 }).catch(() => {});
   const answer = (await started.innerText().catch(() => '')) || '(no answer)';
   console.log('answer:', answer);
   // The reasons are in the block that holds the answer
@@ -249,8 +251,15 @@ async function followRehearsal(page, known) {
 
 // Each instance on its own repositories: how its problems ended, then what it expects on the forge
 async function judgeInstances(page, ours) {
+  // A problem is an instance's when its title holds one of the texts it ticked; a problem whose title is not the text of its row (an alerts row is "2 alerts" on the screen and "2 dependency alerts" in the flow)
+  // is the instance's when it is on its repository and no other instance there claims it by its title
+  const onRepository = (problem, instance) => namesRepository(problem.repository ?? '', org, instance.primary);
+  const byTitle = (problem, instance) => (instance.scenario.tick ?? []).some((text) => String(problem.title ?? '').includes(text));
   for (const instance of scenario.instances) {
-    const own = ours.filter((problem) => instance.repos.some((repo) => namesRepository(problem.repository ?? '', org, repo)) && (instance.scenario.tick ?? []).some((text) => String(problem.title ?? '').includes(text)));
+    let own = ours.filter((problem) => onRepository(problem, instance) && byTitle(problem, instance));
+    if (own.length === 0) {
+      own = ours.filter((problem) => onRepository(problem, instance) && !scenario.instances.some((other) => other !== instance && onRepository(problem, other) && byTitle(problem, other)));
+    }
     const ends = own.map((problem) => problem.state).join(', ') || 'no problem found';
     const want = instance.scenario.ends === 'escalated' ? 'escalated' : 'closed';
     expect(own.length > 0 && own.every((problem) => problem.state === want), `${instance.name}: its problems are ${want} (${ends})`);
