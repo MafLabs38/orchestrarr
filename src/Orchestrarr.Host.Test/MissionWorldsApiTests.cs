@@ -170,17 +170,29 @@ public sealed class MissionWorldsApiTests
         public Task<AgentReply> RunAsync(AgentRequest request, CancellationToken cancellationToken)
         {
             var decision = decisions.Length == 0 ? "grant" : decisions[Math.Min(Interlocked.Increment(ref _asked) - 1, decisions.Length - 1)];
+            // "none": the model did not answer, so the controller gives no decision
+            if (decision == "none")
+            {
+                return Task.FromResult(new AgentReply(false, string.Empty, "the model did not answer"));
+            }
             return Task.FromResult(new AgentReply(true, decision == "grant" ? """{"decision":"grant","reasons":["the evidence supports the claim"],"remarks":""}""" : """{"decision":"send_back","reasons":["the pipeline is not shown"],"remarks":"show the pipeline of the merge commit"}""", null));
         }
     }
 
     private sealed class WorldsFactory(FakeForge forge, params string[] decisions) : AccountsApiFactory
     {
+        // A clock that a test moves itself; the real one when unset
+        public TimeProvider? Clock { get; init; }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
             builder.ConfigureTestServices(services =>
             {
+                if (Clock is { } clock)
+                {
+                    services.AddSingleton<TimeProvider>(clock);
+                }
                 services.AddSingleton<IAgentGateway>(new SaysGateway(decisions));
                 services.AddSingleton<IPullRequestFacts>(forge);
                 services.AddSingleton<IForgeActs>(forge);
@@ -318,6 +330,29 @@ public sealed class MissionWorldsApiTests
 
     private static Task<string?> ClaimAsyncById(AccountsApiFactory factory, string missionId) =>
         Task.FromResult(factory.Services.GetRequiredService<ProblemConductor>().AcceptedCommit(missionId));
+
+    [Fact]
+    public async Task An_event_of_the_forge_never_makes_a_controller_that_gave_no_decision_be_asked_again_sooner()
+    {
+        // The controller answers with no decision: it is asked once, and waits for the retry delay whatever the forge says
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var factory = new WorldsFactory(new FakeForge(), "none") { Clock = clock };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var repository = factory.Services.GetRequiredService<IMissionStore>().Get(staging)!.Frame.Repositories[0];
+
+        await driver.PassAsync(Ct);
+        clock.Advance(TimeSpan.FromSeconds(20));
+        driver.Nudge(repository);
+        await driver.PassAsync(Ct);
+        driver.Nudge("example/another");
+        await driver.PassAsync(Ct);
+
+        factory.Services.GetRequiredService<MissionProgress>().Lines(staging).Count(line => line.Contains("the controller reads the dossier", StringComparison.Ordinal)).Should().Be(1, "a stream of events cannot make the controller be asked in a loop");
+    }
 
     [Theory]
     [InlineData(MissionEvidence.RefusedConflict, "conflicts with its base branch")]

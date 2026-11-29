@@ -48,18 +48,34 @@ public sealed partial class ForgeTransport
     private readonly ConcurrentDictionary<string, KeptAnswer> _answers = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Lazy<Task<Answer>>> _inFlight = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string Family, ForgeCallPriority Priority), Counter> _counts = new();
-    private readonly ConcurrentDictionary<string, ForgeLimit> _limits = new(StringComparer.OrdinalIgnoreCase);
+    // The rate limits as the forge last said them, for each credential (each has its own) and resource
+    private readonly ConcurrentDictionary<(string Credential, string Resource), ForgeLimit> _limits = new();
     private readonly TimeProvider _time;
+    private readonly TimeSpan _flightTimeout;
+    private readonly long _maxBodyBytes;
     private long _merged;
     private long _heldBack;
     private long _sequence;
+    private long _keptBytes;
 
-    public ForgeTransport(TimeProvider? time = null, double displayReserve = 0.2, double missionReserve = 0.05)
+    /// <param name="time">The clock of the deadlines and of the resets of the rate limits.</param>
+    /// <param name="displayReserve">The share of a rate limit that what only shows things leaves untouched (<c>GitHub:DisplayReserve</c>).</param>
+    /// <param name="missionReserve">The share of a rate limit that the facts of a mission leave to the acts (<c>GitHub:MissionReserve</c>).</param>
+    /// <param name="flightTimeout">How long one read may take, whoever waits for it: a read that hangs never keeps its place.</param>
+    /// <param name="maxBodyBytes">The biggest answer that is read; a bigger one is refused before it is kept.</param>
+    public ForgeTransport(TimeProvider? time = null, double displayReserve = 0.2, double missionReserve = 0.05, TimeSpan? flightTimeout = null, long maxBodyBytes = 16 * 1024 * 1024)
     {
         _time = time ?? TimeProvider.System;
         DisplayReserve = displayReserve;
         MissionReserve = missionReserve;
+        _flightTimeout = flightTimeout ?? TimeSpan.FromSeconds(60);
+        _maxBodyBytes = maxBodyBytes;
     }
+
+    /// <summary>How many bytes of answers are kept at most; past it the oldest half is let go. An answer bigger than <see cref="MaxKeptAnswerBytes"/> is never kept.</summary>
+    public const long MaxKeptBytes = 64L * 1024 * 1024;
+
+    public const long MaxKeptAnswerBytes = 1024 * 1024;
 
     /// <summary>The share of a rate limit that what only shows things leaves untouched.</summary>
     public double DisplayReserve { get; }
@@ -69,24 +85,14 @@ public sealed partial class ForgeTransport
 
     /// <summary>A handler for one client: the transport, then the network (or <paramref name="inner"/> in tests). Redirects are never followed: a credential goes to the configured address only.</summary>
     public HttpMessageHandler Handler(ForgeCallPriority priority, HttpMessageHandler? inner = null) =>
-        new ForgeHandler(this, priority) { InnerHandler = inner ?? new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2) } };
+        new ForgeHandler(this, priority) { InnerHandler = inner ?? new SocketsHttpHandler { AllowAutoRedirect = false, PooledConnectionLifetime = TimeSpan.FromMinutes(2), ConnectTimeout = TimeSpan.FromSeconds(15) } };
 
     /// <summary>What was asked and what is left, now.</summary>
     public ForgeUsage Usage() => new(
         [.. _counts.OrderBy(entry => entry.Key.Family, StringComparer.Ordinal).ThenBy(entry => entry.Key.Priority).Select(entry => new ForgeCallCount(entry.Key.Family, entry.Key.Priority, entry.Value.Full, entry.Value.NotModified, entry.Value.Failed))],
-        [.. _limits.Values.OrderBy(limit => limit.Resource, StringComparer.Ordinal)],
+        [.. _limits.Values.OrderBy(limit => limit.Resource, StringComparer.Ordinal).ThenBy(limit => limit.Remaining)],
         Interlocked.Read(ref _merged),
         Interlocked.Read(ref _heldBack));
-
-    /// <summary>Lets go of what is kept for a repository: an event of the forge said it changed (ADR 0060), so the next read of its addresses is a full one, not a conditional one that could be answered from an older ETag.</summary>
-    public void Forget(string repository)
-    {
-        var prefix = $"/repos/{repository}/";
-        foreach (var key in _answers.Keys.Where(key => key.Contains(prefix, StringComparison.OrdinalIgnoreCase)))
-        {
-            _answers.TryRemove(key, out _);
-        }
-    }
 
     // The family of an address: what follows the repository, without numbers, identifiers or the query ("pulls/{n}/files" is "pulls/files"); "graphql" for the GraphQL endpoint
     internal static string FamilyOf(Uri uri)
@@ -97,7 +103,12 @@ public sealed partial class ForgeTransport
             return "graphql";
         }
         var match = RepositoryPath().Match(path);
-        var rest = match.Success ? match.Groups[1].Value : path.Trim('/');
+        if (!match.Success)
+        {
+            // An address outside a repository (an installation, a user) is counted under its first word only: the names of an organisation or a user are never in the counts
+            return path.Trim('/').Split('/').FirstOrDefault(word => word.Length > 0 && !Identifier().IsMatch(word)) is { } first ? $"{first}/*" : "other";
+        }
+        var rest = match.Groups[1].Value;
         var words = rest.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(word => !Identifier().IsMatch(word));
         return string.Join('/', words) is { Length: > 0 } family ? family : "repository";
     }
@@ -107,13 +118,13 @@ public sealed partial class ForgeTransport
     private Counter CountOf(Uri uri, ForgeCallPriority priority) => _counts.GetOrAdd((FamilyOf(uri), priority), _ => new Counter());
 
     // Held back before it is sent: a read whose priority keeps a reserve, of a rate limit known to be below it
-    private bool HoldsBack(Uri uri, ForgeCallPriority priority)
+    private bool HoldsBack(Uri uri, ForgeCallPriority priority, string credential)
     {
         if (priority == ForgeCallPriority.Act)
         {
             return false;
         }
-        if (!_limits.TryGetValue(ResourceOf(uri), out var limit) || limit.Limit <= 0)
+        if (!_limits.TryGetValue((credential, ResourceOf(uri)), out var limit) || limit.Limit <= 0)
         {
             return false;
         }
@@ -125,7 +136,7 @@ public sealed partial class ForgeTransport
         return limit.Remaining < limit.Limit * reserve;
     }
 
-    private void Note(HttpResponseMessage response)
+    private void Note(HttpResponseMessage response, string credential)
     {
         if (!response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues) || !int.TryParse(remainingValues.FirstOrDefault(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var remaining))
         {
@@ -136,31 +147,68 @@ public sealed partial class ForgeTransport
             ? DateTimeOffset.FromUnixTimeSeconds(epoch)
             : null;
         var resource = response.Headers.TryGetValues("X-RateLimit-Resource", out var resourceValues) ? resourceValues.FirstOrDefault() ?? "core" : "core";
-        _limits[resource] = new ForgeLimit(resource, remaining, limit, resets);
+        _limits[(credential, resource)] = new ForgeLimit(resource, remaining, limit, resets);
     }
 
+    // Bounded by count and by bytes: past either, the oldest half is let go; an answer too big to be worth keeping is not kept
     private void Keep(string key, KeptAnswer answer)
     {
-        if (_answers.Count >= MaxKeptAnswers)
+        if (answer.Answer.Body.Length > MaxKeptAnswerBytes)
         {
-            foreach (var old in _answers.OrderBy(entry => entry.Value.Sequence).Take(MaxKeptAnswers / 2).Select(entry => entry.Key).ToList())
+            return;
+        }
+        if (_answers.Count >= MaxKeptAnswers || Interlocked.Read(ref _keptBytes) + answer.Answer.Body.Length > MaxKeptBytes)
+        {
+            foreach (var old in _answers.OrderBy(entry => entry.Value.Sequence).Take(Math.Max(1, _answers.Count / 2)).Select(entry => entry.Key).ToList())
             {
-                _answers.TryRemove(old, out _);
+                if (_answers.TryRemove(old, out var gone))
+                {
+                    Interlocked.Add(ref _keptBytes, -gone.Answer.Body.Length);
+                }
             }
         }
+        if (_answers.TryGetValue(key, out var replaced))
+        {
+            Interlocked.Add(ref _keptBytes, -replaced.Answer.Body.Length);
+        }
         _answers[key] = answer;
+        Interlocked.Add(ref _keptBytes, answer.Answer.Body.Length);
     }
 
-    // The key of a read: the address and a digest of the credential that asked
-    private static string KeyOf(HttpRequestMessage request)
+    // A digest of the credential that asked: what is kept, merged and budgeted is per credential
+    private static string CredentialOf(HttpRequestMessage request) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(request.Headers.Authorization?.ToString() ?? string.Empty)))[..16];
+
+    // The key of a read: the address and the digest of the credential that asked
+    private static string KeyOf(HttpRequestMessage request) => $"{CredentialOf(request)} {request.RequestUri}";
+
+    // The body of an answer, refused past the bound: the size limit of the client would only be checked after it was all read
+    private async Task<byte[]> BodyAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
-        var credential = request.Headers.Authorization?.ToString() ?? string.Empty;
-        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(credential)))[..16];
-        return $"{digest} {request.RequestUri}";
+        if (response.Content.Headers.ContentLength > _maxBodyBytes)
+        {
+            throw new HttpRequestException($"The answer of the forge is bigger than {_maxBodyBytes} bytes.");
+        }
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, cancellationToken)) > 0)
+        {
+            if (buffer.Length + read > _maxBodyBytes)
+            {
+                throw new HttpRequestException($"The answer of the forge is bigger than {_maxBodyBytes} bytes.");
+            }
+            await buffer.WriteAsync(chunk.AsMemory(0, read), cancellationToken);
+        }
+        return buffer.ToArray();
     }
 
-    private async Task<Answer> SendOnceAsync(HttpRequestMessage request, ForgeCallPriority priority, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
+    // The read that a flight sends: bounded in time whoever waits for it, so that a read that hangs never keeps its place
+    private async Task<Answer> SendOnceAsync(HttpRequestMessage request, ForgeCallPriority priority, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
     {
+        using var deadline = new CancellationTokenSource(_flightTimeout, _time);
+        var cancellationToken = deadline.Token;
         var uri = request.RequestUri!;
         var counter = CountOf(uri, priority);
         var key = KeyOf(request);
@@ -169,13 +217,13 @@ public sealed partial class ForgeTransport
             request.Headers.TryAddWithoutValidation("If-None-Match", kept.ETag);
         }
         using var response = await send(request, cancellationToken);
-        Note(response);
+        Note(response, CredentialOf(request));
         if (response.StatusCode == HttpStatusCode.NotModified && kept is not null)
         {
             Interlocked.Increment(ref counter.NotModified);
             return kept.Answer with { Status = HttpStatusCode.OK };
         }
-        var body = await response.Content.ReadAsByteArrayAsync(cancellationToken);
+        var body = await BodyAsync(response, cancellationToken);
         var answer = Answer.Of(response, body);
         if (response.IsSuccessStatusCode)
         {
@@ -195,25 +243,25 @@ public sealed partial class ForgeTransport
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, ForgeCallPriority priority, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
     {
         var uri = request.RequestUri!;
-        if (HoldsBack(uri, priority))
+        var credential = CredentialOf(request);
+        if (HoldsBack(uri, priority, credential))
         {
             Interlocked.Increment(ref _heldBack);
-            var resource = ResourceOf(uri);
-            TimeSpan? wait = _limits.TryGetValue(resource, out var limit) && limit.ResetsAt is { } resets ? resets - _time.GetUtcNow() : null;
+            TimeSpan? wait = _limits.TryGetValue((credential, ResourceOf(uri)), out var limit) && limit.ResetsAt is { } resets ? resets - _time.GetUtcNow() : null;
             throw new ForgeRateLimitedException(HttpStatusCode.TooManyRequests, wait);
         }
-        // A write is sent as it is, counted, never kept nor merged
-        if (request.Method != HttpMethod.Get)
+        // A write is sent as it is, counted, never kept nor merged; so is every call of an act, which reads what it has just written and must not be given an older answer
+        if (request.Method != HttpMethod.Get || priority == ForgeCallPriority.Act)
         {
             var counter = CountOf(uri, priority);
             var response = await send(request, cancellationToken);
-            Note(response);
+            Note(response, credential);
             Interlocked.Increment(ref response.IsSuccessStatusCode ? ref counter.Full : ref counter.Failed);
             return response;
         }
         // The same read asked while it is going on is not sent again: the first caller sends it (whatever happens to its own wait), the others share its answer
         var key = KeyOf(request);
-        var mine = new Lazy<Task<Answer>>(() => SendOnceAsync(request, priority, send, CancellationToken.None));
+        var mine = new Lazy<Task<Answer>>(() => SendOnceAsync(request, priority, send));
         var flight = _inFlight.GetOrAdd(key, mine);
         var owner = ReferenceEquals(flight, mine);
         try

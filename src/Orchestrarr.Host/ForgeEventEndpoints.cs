@@ -18,7 +18,7 @@ internal static class ForgeEventEndpoints
 
     public static void MapForgeEvents(this WebApplication app)
     {
-        if (app.Services.GetService<ForgeEvents>() is not { } events)
+        if (app.Services.GetService<IForgeEvents>() is not { } events)
         {
             return;
         }
@@ -26,23 +26,24 @@ internal static class ForgeEventEndpoints
         events.RepositoryChanged += app.Services.GetRequiredService<WorkItemCatalog>().RepositoryChanged;
         if (app.Services.GetService<MissionDriver>() is { } driver)
         {
-            events.RepositoryWorked += _ => driver.Nudge();
+            events.RepositoryWorked += driver.Nudge;
         }
         app.MapPost(Route, async (HttpContext context, CancellationToken cancellationToken) =>
         {
-            if (await BodyAsync(context.Request, cancellationToken) is not { } body)
+            if (await BodyAsync(context.Request, events.MaxBodyBytes, cancellationToken) is not { } body)
             {
                 return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
             }
-            var outcome = events.Receive(context.Request.Headers["X-GitHub-Event"].FirstOrDefault(), context.Request.Headers["X-GitHub-Delivery"].FirstOrDefault(), context.Request.Headers["X-Hub-Signature-256"].FirstOrDefault(), body);
+            // The headers are passed as they came: what they mean is the provider's of the forge
+            var outcome = events.Receive(name => context.Request.Headers[name].FirstOrDefault(), body);
             return outcome == ForgeEventOutcome.Refused ? Results.Unauthorized() : Results.Accepted();
         }).AllowAnonymous();
     }
 
     // The body, or null when it is bigger than an event that says where to read again
-    private static async Task<byte[]?> BodyAsync(HttpRequest request, CancellationToken cancellationToken)
+    private static async Task<byte[]?> BodyAsync(HttpRequest request, int maxBytes, CancellationToken cancellationToken)
     {
-        if (request.ContentLength > ForgeEvents.MaxBodyBytes)
+        if (request.ContentLength > maxBytes)
         {
             return null;
         }
@@ -51,7 +52,7 @@ internal static class ForgeEventEndpoints
         int read;
         while ((read = await request.Body.ReadAsync(chunk, cancellationToken)) > 0)
         {
-            if (buffer.Length + read > ForgeEvents.MaxBodyBytes)
+            if (buffer.Length + read > maxBytes)
             {
                 return null;
             }

@@ -10,7 +10,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 ORG="${LAB_ORG:?set LAB_ORG to the test-bed organisation}"
 RUN="${LAB_WORKDIR:-$HOME/.cache/orchestrarr-lab}/forward"
-EVENTS="pull_request,check_suite,check_run,status,push,workflow_run,create,delete"
+# the kinds that the control plane takes (GitHubForgeEvents.Kinds without the ones it ignores whole): a check run of a job is never sent
+EVENTS="pull_request,check_suite,status,push,workflow_run,create,delete"
 mkdir -p "$RUN"
 
 case "${1:-}" in

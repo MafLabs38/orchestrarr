@@ -7,7 +7,7 @@ namespace Orchestrarr.Host.Test;
 
 public sealed class ForgeEventsApiFactory : AccountsApiFactory
 {
-    public const string Secret = "the secret of the events";
+    public const string Secret = "the secret of the events of the forge, long enough";
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -49,7 +49,7 @@ public sealed class ForgeEventsApiTests(ForgeEventsApiFactory factory) : IClassF
     public async Task A_body_bigger_than_an_event_is_not_read()
     {
         var client = factory.CreateClient();
-        var body = new byte[Orchestrarr.Core.Forge.ForgeEvents.MaxBodyBytes + 1];
+        var body = new byte[Orchestrarr.Providers.GitHub.GitHubForgeEvents.MaxBody + 1];
 
         (await client.SendAsync(Event(body, Sign(body)), Ct)).StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
     }
@@ -63,6 +63,6 @@ public sealed class NoForgeEventsApiTests(AccountsApiFactory factory) : IClassFi
         var events = await factory.CreateClient().PostAsync("/api/v1/forge/events", new StringContent("{}"), TestContext.Current.CancellationToken);
 
         events.StatusCode.Should().NotBe(HttpStatusCode.Accepted, "nothing takes an event");
-        factory.Services.GetService(typeof(Orchestrarr.Core.Forge.ForgeEvents)).Should().BeNull("without a secret the events are not received at all");
+        factory.Services.GetService(typeof(Orchestrarr.Core.Forge.IForgeEvents)).Should().BeNull("without a secret the events are not received at all");
     }
 }

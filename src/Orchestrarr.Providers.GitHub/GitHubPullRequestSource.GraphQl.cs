@@ -9,7 +9,7 @@ namespace Orchestrarr.Providers.GitHub;
 
 /// <summary>
 /// The pull requests of several repositories in one GraphQL query (ADR 0060): for each repository its open pull requests, with what the table shows of each (its mergeability and the checks of its head), where
-/// the REST API takes one call for the list and two or three for each pull request. GraphQL has a rate limit of its own, and such a query costs it about one point.
+/// the REST API takes one call for the list and two or three for each pull request. GraphQL has a rate limit of its own, in points: such a query costs about three points a repository (about thirty for ten).
 /// A repository with more open pull requests than one page, or that the query cannot read, is read the REST way: what GraphQL does not say whole is never taken for whole.
 /// </summary>
 public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
