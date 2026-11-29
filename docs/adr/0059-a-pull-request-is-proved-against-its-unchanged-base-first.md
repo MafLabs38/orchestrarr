@@ -16,7 +16,7 @@ Until now the staging proof of a pull request built and tested the merge result 
 4. **When the base fails and the change passes**, the claim says so neutrally, and **a grant on it is overruled by the code**: the change either mends the base or makes failing checks pass by weakening them, and no list of file names tells the two apart (the recipe, a manifest such as `package.json` or `pyproject.toml`, or a test runner's configuration all define what the checks run), so a person judges. A different recipe for the change than for its base does not escape it: the base's failure is recorded whatever the change runs.
 5. **A failure is shared only when the base and the change ran the same recipe**, and the hand-over says what was compared: the exit codes, not the failing tests, so the failure is "not shown to be the change's alone", and the change's own output is an open point.
 
-6. *(2026-11-29)* **The free agent's work runs the application's checks on the default branch as it is, before the agent works** (FR-WLD-13, D-93: the proof records the checks on the base for every change, a repair included). It is a clone of its own, removed before the agent starts, and its result is written `before:exit=N` (`MissionEvidence.BeforeStep`, `BeforeHeld`): a fact for the controller, with its own line, and never a stop. On a repair (a red pipeline, a failed release) a failure before and a pass after is the proof that the repair holds; none of the rules of attribution of points 3 and 4 reads it.
+6. *(2026-11-29)* **The free agent's work runs the application's checks on the default branch as it is, before the agent works** (FR-WLD-13, D-93: the proof records the checks on the base for every change, a repair included). It is a clone of its own, removed before the agent starts, and its result is written `before:commit=<sha>` and `before:exit=N:sha256=…` (`exit=timeout` for a run out of time, which says nothing of the repair; `MissionEvidence.BeforeStep`, `BeforeCommit`, `BeforeHeld`, `BeforeTimedOut`). Unlike point 1, a clone that cannot be prepared, or a repository with nothing to build, leaves no `before:` evidence and the agent works on: the controller is then told nothing of the base: a fact for the controller, with its own line, and never a stop. On a repair (a red pipeline, a failed release) a failure before and a pass after is the proof that the repair holds; none of the rules of attribution of points 3 and 4 reads it.
 
 ## What this does not do
 
@@ -32,5 +32,5 @@ Until now the staging proof of a pull request built and tested the merge result 
 
 ## Where
 
-- `StagingProof` (the runner); `MissionEvidence.BaselineStep`, `BaselineCommit`, `BaselineHeld`, `FailedWithBase`; the fact and the rule of `ControllerAgent`; the override in `ProblemConductor.DecideAsync`.
+- `StagingProof` (the runner); `ChangeProof.RunBeforeAsync` (the free agent's run before it works); `MissionEvidence.BaselineStep`, `BaselineCommit`, `BaselineHeld`, `FailedWithBase`; the fact and the rule of `ControllerAgent`; the override in `ProblemConductor.DecideAsync`.
 - `lab/sandbox.sh` (a plant merged into the base), `lab/scenarios/CASE-20.json`.

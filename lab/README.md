@@ -51,7 +51,7 @@ After the control plane of the test bed is restarted, check that its mission run
 
 ## The rehearsal
 
-`lab/scenarios/REHEARSAL.json` is the general case: instances of the ticked cases, each moved onto a repository of the test bed (an original or a copy, `lab/sandbox.sh copy`), planted, ticked and validated at once, and each judged on its own at the end by its own expectations. Several instances may share a repository, as a busy day would: the flow takes the problems of one repository one at a time. Two instances that plant findings on one repository, or tick the same text there, are refused. It grows with every case that is ticked, toward several instances of each of the 21 cases at once.
+`lab/scenarios/REHEARSAL.json` is the general case: instances of the cases that a scenario plays (ticked, or ticked in part such as 14 and 20), each moved onto a repository of the test bed (an original or a copy, `lab/sandbox.sh copy`), planted, ticked and validated at once, and each judged on its own at the end by its own expectations. Several instances may share a repository, as a busy day would: the flow takes the problems of one repository one at a time. Two instances that plant findings on one repository, or tick the same text there, are refused. It grows with every case that is ticked, toward several instances of each of the 21 cases at once.
 
 ```bash
 node lab/e2e/run-scenario.cjs lab/scenarios/REHEARSAL.json   # same environment as a scenario; LAB_MAX_SECONDS to a few hours
@@ -63,5 +63,5 @@ A copy needs, on the control plane of the sandbox, the same declarations as its 
 
 ## The events of the forge
 
-The control plane of the sandbox is on a private network: `lab/forward-events.sh start <url>` forwards the events of every test-bed repository to it with GitHub's own tool (`gh webhook forward`, the extension `cli/gh-webhook`), one outgoing connection per repository, signed with the secret of `LAB_WEBHOOK_SECRET_FILE` (the `GitHub:WebhookSecret` of the control plane). `lab/forward-events.sh stop` ends them. Nothing is opened to the internet.
+The control plane of the sandbox is on a private network: `lab/forward-events.sh start <url>` forwards the events of every repository pinned in `lab/seeds.json` to it with GitHub's own tool (`gh webhook forward`, the extension `cli/gh-webhook`), one outgoing connection per repository, signed with the secret of `LAB_WEBHOOK_SECRET_FILE` (the `GitHub:WebhookSecret` of the control plane). Needs `LAB_ORG`, a `GH_TOKEN` that may create the webhooks of those repositories, `jq` and `gh extension install cli/gh-webhook`. The extension takes the secret on its command line only, so it is visible in the process list of the developer's machine: use a secret of the lab's sandbox, never one of a deployment. `lab/forward-events.sh stop` ends them. Nothing is opened to the internet.
 

@@ -18,6 +18,6 @@ Portarr says *which* repositories have dependency pull requests waiting (it coun
 
 ## Consequences
 
-- The cost of reading GitHub grows with the fleet: it is paced (one read per repository per five minutes unless asked, bounded parallelism, a rate limit has its own code). Conditional requests (ETags) and a GraphQL query are later optimizations.
+- The cost of reading GitHub grows with the fleet: it is paced (one read per repository per five minutes unless asked, bounded parallelism, a rate limit has its own code). Conditional requests (ETags) and a GraphQL query are later optimizations. *(2026-11-29, [ADR 0060](0060-the-forge-is-read-sparingly-batched-conditional-budgeted-and-told-by-events.md): built. Every read is conditional, the table reads ten repositories per GraphQL query, and an event of the forge reads its repository again within `WorkItems:EventGathering`.)*
 - A repository kept by Renovate only gets no card today, since Portarr does not count Renovate's pull requests, until point 5 is decided.
 - One forge and one token per instance for now; a repository's forge will come from the environment description when a second forge arrives.
