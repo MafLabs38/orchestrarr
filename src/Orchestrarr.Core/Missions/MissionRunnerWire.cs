@@ -85,7 +85,7 @@ public static class MissionEvidence
 
     /// <summary>
     /// The step of a free agent's work that runs the application's checks on the default branch as it is, before the agent works (FR-WLD-13): a fact of the dossier, never a reason to stop or to escalate, since on a repair a
-    /// failure before is what is expected and a pass after is the proof that the repair holds (FR-MAN-6, ADR 0059).
+    /// failure before is what is expected, and a pass after is consistent with a repair, never a proof on its own (FR-MAN-6, ADR 0059).
     /// </summary>
     public const string BeforeStep = "before";
 

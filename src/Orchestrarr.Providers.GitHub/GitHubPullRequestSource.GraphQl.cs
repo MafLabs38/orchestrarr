@@ -63,33 +63,57 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
 
         foreach (var chunk in asked.Chunk(RepositoriesPerQuery))
         {
-            IReadOnlyDictionary<string, PullRequestList?> read;
+            // The gates of the repositories of the chunk, taken in one order: a read of one of them by the single-repository path waits for this one and shares what it keeps
+            var gates = chunk.OrderBy(repository => repository, StringComparer.OrdinalIgnoreCase).Select(repository => _locks.GetOrAdd(repository, _ => new SemaphoreSlim(1, 1))).ToList();
+            var taken = 0;
             try
             {
-                read = await QueryAsync(chunk, cancellationToken);
+                foreach (var gate in gates)
+                {
+                    await gate.WaitAsync(cancellationToken);
+                    taken++;
+                }
+                await ReadChunkAsync(chunk, refresh, results, cancellationToken);
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            finally
             {
-                throw;
-            }
-            catch (ForgeRateLimitedException)
-            {
-                throw;
-            }
-            // The query as a whole did not answer, timed out included (a timeout is not the caller giving up): each repository is read the REST way
-            catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException)
-            {
-                // The query as a whole did not answer: each repository is read the REST way
-                read = chunk.ToDictionary(repository => repository, _ => (PullRequestList?)null, StringComparer.OrdinalIgnoreCase);
-            }
-            foreach (var repository in chunk)
-            {
-                results[repository] = read.TryGetValue(repository, out var list) && list is not null
-                    ? PullRequestsRead.Of(Kept(repository, list))
-                    : await ByRestAsync(repository, refresh, cancellationToken);
+                foreach (var gate in gates.Take(taken))
+                {
+                    gate.Release();
+                }
             }
         }
         return results;
+    }
+
+    // Called with the gates of the chunk held
+    private async Task ReadChunkAsync(string[] chunk, bool refresh, Dictionary<string, PullRequestsRead> results, CancellationToken cancellationToken)
+    {
+        IReadOnlyDictionary<string, PullRequestList?> read;
+        try
+        {
+            read = await QueryAsync(chunk, cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (ForgeRateLimitedException)
+        {
+            throw;
+        }
+        // The query as a whole did not answer, timed out included (a timeout is not the caller giving up): each repository is read the REST way
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException)
+        {
+            // The query as a whole did not answer: each repository is read the REST way
+            read = chunk.ToDictionary(repository => repository, _ => (PullRequestList?)null, StringComparer.OrdinalIgnoreCase);
+        }
+        foreach (var repository in chunk)
+        {
+            results[repository] = read.TryGetValue(repository, out var list) && list is not null
+                ? PullRequestsRead.Of(Kept(repository, list))
+                : await ByRestAsync(repository, refresh, cancellationToken);
+        }
     }
 
     private PullRequestList Kept(string repository, PullRequestList list)
@@ -102,7 +126,8 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
     {
         try
         {
-            return PullRequestsRead.Of(await ListDependencyPullRequestsAsync(repository, refresh, cancellationToken));
+            // The gate of the repository is held by the batch: read under it, never take it again
+            return PullRequestsRead.Of(await ListHeldAsync(repository, refresh, cancellationToken));
         }
         catch (Exception exception) when ((exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested) && exception is not ForgeRateLimitedException)
         {

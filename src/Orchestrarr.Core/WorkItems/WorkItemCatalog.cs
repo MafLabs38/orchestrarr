@@ -370,7 +370,7 @@ public sealed class WorkItemCatalog : IDisposable
         try
         {
             var read = await batch.ListManyAsync(repositories, refresh, cancellationToken);
-            return [.. repositories.Select(repository => (repository, Remembered(repository, read.TryGetValue(repository, out var one) ? one : PullRequestsRead.Failure(SourceError.InvalidResponse, null))))];
+            return [.. repositories.Select(repository => (repository, Remembered(repository, read.TryGetValue(repository, out var one) ? one : MissingFrom(repository))))];
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -378,6 +378,13 @@ public sealed class WorkItemCatalog : IDisposable
             var error = SourceErrors.From(ex);
             return [.. repositories.Select(repository => (repository, PullRequestsRead.Failure(error, _lastGood.TryGetValue(repository, out var previous) ? previous : null)))];
         }
+    }
+
+    // A repository that a batch's answer does not hold keeps what was read of it last, as a failure of the whole batch does
+    private PullRequestsRead MissingFrom(string repository)
+    {
+        _lastGood.TryGetValue(repository, out var previous);
+        return PullRequestsRead.Failure(SourceError.InvalidResponse, previous);
     }
 
     private PullRequestsRead Remembered(string repository, PullRequestsRead read)

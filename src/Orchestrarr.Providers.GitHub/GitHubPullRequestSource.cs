@@ -95,20 +95,26 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
         await gate.WaitAsync(cancellationToken);
         try
         {
-            var now = _time.GetUtcNow();
-            if (!refresh && _cache.TryGetValue(repositoryFullName, out var cached) && now - cached.At < TimeSpan.FromSeconds(_options.CacheSeconds))
-            {
-                return cached.List;
-            }
-
-            var list = await ReadAsync(repositoryFullName, cancellationToken);
-            _cache[repositoryFullName] = (now, list);
-            return list;
+            return await ListHeldAsync(repositoryFullName, refresh, cancellationToken);
         }
         finally
         {
             gate.Release();
         }
+    }
+
+    // The reading of one repository, with its gate held by the caller
+    private async Task<PullRequestList> ListHeldAsync(string repositoryFullName, bool refresh, CancellationToken cancellationToken)
+    {
+        var now = _time.GetUtcNow();
+        if (!refresh && _cache.TryGetValue(repositoryFullName, out var cached) && now - cached.At < TimeSpan.FromSeconds(_options.CacheSeconds))
+        {
+            return cached.List;
+        }
+
+        var list = await ReadAsync(repositoryFullName, cancellationToken);
+        _cache[repositoryFullName] = (now, list);
+        return list;
     }
 
     private static Uri Normalize(Uri url, string key, bool allowLoopbackHttp)

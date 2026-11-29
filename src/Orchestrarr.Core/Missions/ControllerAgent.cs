@@ -76,7 +76,7 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         text.AppendLine(CultureInvariant($"  checks of the code that failed: {(input.Facts.FailedChecks.Count == 0 ? "none" : string.Join(", ", input.Facts.FailedChecks))}"));
         if (input.Mission.World == World.Staging && MissionEvidence.BeforeHeld(input.Dossier.EvidenceDigests) is { } before)
         {
-            // The runner's own run on the default branch before a free agent worked (FR-WLD-13): on a repair, a failure before and a pass after is the proof that the repair holds
+            // The runner's own run on the default branch before a free agent worked (FR-WLD-13): on a repair, a failure before and a pass after is consistent with a repair, never a proof on its own
             var outcome = "FAILED (on a repair, what is expected)";
             if (before)
             {

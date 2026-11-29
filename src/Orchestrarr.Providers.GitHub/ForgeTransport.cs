@@ -57,6 +57,7 @@ public sealed partial class ForgeTransport
     private long _heldBack;
     private long _sequence;
     private long _keptBytes;
+    private readonly Lock _keeping = new();
 
     /// <param name="time">The clock of the deadlines and of the resets of the rate limits.</param>
     /// <param name="displayReserve">The share of a rate limit that what only shows things leaves untouched (<c>GitHub:DisplayReserve</c>).</param>
@@ -171,28 +172,32 @@ public sealed partial class ForgeTransport
     }
 
     // Bounded by count and by bytes: past either, the oldest half is let go; an answer too big to be worth keeping is not kept
+    // Bounded by count and by bytes: past either, the oldest half is let go; an answer too big to be worth keeping is not kept. One keeper at a time, so that the count of the bytes stays true
     private void Keep(string key, KeptAnswer answer)
     {
         if (answer.Answer.Body.Length > MaxKeptAnswerBytes)
         {
             return;
         }
-        if (_answers.Count >= MaxKeptAnswers || Interlocked.Read(ref _keptBytes) + answer.Answer.Body.Length > MaxKeptBytes)
+        lock (_keeping)
         {
-            foreach (var old in _answers.OrderBy(entry => entry.Value.Sequence).Take(Math.Max(1, _answers.Count / 2)).Select(entry => entry.Key).ToList())
+            if (_answers.Count >= MaxKeptAnswers || _keptBytes + answer.Answer.Body.Length > MaxKeptBytes)
             {
-                if (_answers.TryRemove(old, out var gone))
+                foreach (var old in _answers.OrderBy(entry => entry.Value.Sequence).Take(Math.Max(1, _answers.Count / 2)).Select(entry => entry.Key).ToList())
                 {
-                    Interlocked.Add(ref _keptBytes, -gone.Answer.Body.Length);
+                    if (_answers.TryRemove(old, out var gone))
+                    {
+                        _keptBytes -= gone.Answer.Body.Length;
+                    }
                 }
             }
+            if (_answers.TryGetValue(key, out var replaced))
+            {
+                _keptBytes -= replaced.Answer.Body.Length;
+            }
+            _answers[key] = answer;
+            _keptBytes += answer.Answer.Body.Length;
         }
-        if (_answers.TryGetValue(key, out var replaced))
-        {
-            Interlocked.Add(ref _keptBytes, -replaced.Answer.Body.Length);
-        }
-        _answers[key] = answer;
-        Interlocked.Add(ref _keptBytes, answer.Answer.Body.Length);
     }
 
     // A digest of the credential that asked: what is kept, merged and budgeted is per credential
