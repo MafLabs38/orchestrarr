@@ -198,10 +198,15 @@ internal static class PlanEndpoints
             var red = await sources.Pipelines.ReadAsync(entry.Repositories[0], cancellationToken);
             brief = brief with { Details = red.Count > 0 ? red : ["the forge says the pipeline of the default branch fails, and which workflow could not be read: run them all and repair the ones that fail"] };
         }
-        // An exposed secret is about the places where a credential is written: the kind and the place go to the lead, as data, never the value (CASE-13, ADR 0061). A place that is not known is looked for by the worker
+        // An exposed secret is about the places where a credential is written: the kind and the place go to the lead, as data, never the value (CASE-13, ADR 0061)
         if (row.Kind == ProblemKind.ExposedSecret && entry.Repositories.Count == 1)
         {
             var exposed = await sources.Secrets.ReadAsync(entry.Repositories[0], cancellationToken);
+            // A secret that the source does not place cannot be checked when the change comes back (what is masked and refused is read at its place): it is not started
+            if (!exposed.Any(place => place.Path is { Length: > 0 }))
+            {
+                return Refused("secretNotPlaced", entry.ProblemId);
+            }
             brief = brief with { Details = ExposedSecretFinding.Details(exposed) };
         }
         // The global stop is read again for each question: a row that waits for a free slot may be asked long after the request came

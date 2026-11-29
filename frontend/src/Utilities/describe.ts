@@ -471,6 +471,7 @@ const planRefusals = {
   noRepository: 'PlanRefusalNoRepository',
   noApproval: 'PlanRefusalNoApproval',
   notActionable: 'PlanRefusalNotActionable',
+  secretNotPlaced: 'PlanRefusalSecretNotPlaced',
   alreadyQueued: 'PlanRefusalAlreadyQueued',
 } as const;
 

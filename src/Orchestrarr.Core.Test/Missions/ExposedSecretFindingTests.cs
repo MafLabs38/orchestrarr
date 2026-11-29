@@ -23,11 +23,10 @@ public sealed class ExposedSecretFindingTests
         new ExposedSecretFinding("generic token", "app.py", line).Text.Should().Be("secret: generic token committed in app.py; its value is not given and is never needed");
 
     [Fact]
-    public void The_lead_is_told_each_place_or_that_the_worker_finds_it()
+    public void The_lead_is_told_each_place()
     {
         ExposedSecretFinding.Details([new("generic token", "app.py", 6), new(null, "config.yml", null)]).Should().Equal(
             "secret: generic token committed in app.py line 6; its value is not given and is never needed",
             "secret: a credential committed in config.yml; its value is not given and is never needed");
-        ExposedSecretFinding.Details([]).Should().ContainSingle().Which.Should().Contain("the worker finds it");
     }
 }

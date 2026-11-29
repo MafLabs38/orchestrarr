@@ -561,6 +561,7 @@
   "PlanRefusalOther": "refused",
   "PlanNothingStarted": "Nothing was started.",
   "PlanRefusalNotActionable": "nothing can act on it yet",
+  "PlanRefusalSecretNotPlaced": "the scanner did not say where the secret is written, so its removal could not be checked",
   "Machines": "Machines",
   "MachinesDescription": "The lab machines, as equipment in a clean room: what each is doing, whether it is fit to work, and how it has been used.",
   "MachineStateIdle": "Idle",
