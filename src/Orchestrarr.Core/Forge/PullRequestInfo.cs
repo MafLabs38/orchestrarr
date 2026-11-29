@@ -83,6 +83,15 @@ public interface IPullRequestSource
     Task<PullRequestList> ListDependencyPullRequestsAsync(string repositoryFullName, bool refresh, CancellationToken cancellationToken);
 }
 
+/// <summary>
+/// A source that reads the pull requests of several repositories at once (ADR 0060: one GraphQL query for ten repositories). The catalog uses it when the source offers it: each repository has its own answer,
+/// read or failed, and a rate limit or a cancellation goes up for the whole batch.
+/// </summary>
+public interface IPullRequestBatchSource
+{
+    Task<IReadOnlyDictionary<string, WorkItems.PullRequestsRead>> ListManyAsync(IReadOnlyList<string> repositories, bool refresh, CancellationToken cancellationToken);
+}
+
 /// <summary>Used when no forge is configured.</summary>
 public sealed class NoPullRequestSource : IPullRequestSource
 {

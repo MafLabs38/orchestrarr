@@ -262,6 +262,40 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_source_that_reads_several_repositories_at_once_is_given_them_by_batches_and_a_failed_batch_fails_each_of_them()
+    {
+        var forge = Substitute.For<IPullRequestSource, IPullRequestBatchSource>();
+        forge.Configured.Returns(true);
+        forge.Kind.Returns("fake");
+        var batches = new List<int>();
+        ((IPullRequestBatchSource)forge).ListManyAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var asked = call.Arg<IReadOnlyList<string>>();
+            lock (batches)
+            {
+                batches.Add(asked.Count);
+            }
+            if (asked.Contains("example/r25"))
+            {
+                return Task.FromException<IReadOnlyDictionary<string, PullRequestsRead>>(new ForgeRateLimitedException(System.Net.HttpStatusCode.TooManyRequests, null));
+            }
+            return Task.FromResult<IReadOnlyDictionary<string, PullRequestsRead>>(asked.ToDictionary(repository => repository, _ => PullRequestsRead.Of(One(7)), StringComparer.OrdinalIgnoreCase));
+        });
+        _source.Kind.Returns("test");
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(Snapshot([.. Enumerable.Range(1, 25).Select(i => Repository($"example/r{i}", pullRequests: 1))])));
+        _catalog = new WorkItemCatalog(_source, forge, new NoPowers(), _time, _options, NullLogger<WorkItemCatalog>.Instance);
+
+        await _catalog.GetAsync(refresh: false, CancellationToken.None);
+        await _catalog.EnrichmentIdle;
+
+        batches.Should().BeEquivalentTo([10, 10, 5], "25 repositories are three reads, not twenty-five");
+        await forge.DidNotReceiveWithAnyArgs().ListDependencyPullRequestsAsync(default!, default, TestContext.Current.CancellationToken);
+        var items = _catalog.Peek()!.Items;
+        items.Single(item => item.RepositoryFullName == "example/r1").PullRequests.Items.Select(p => p.Number).Should().Equal(7);
+        items.Single(item => item.RepositoryFullName == "example/r25").PullRequests.Error.Should().Be(SourceError.RateLimited, "a batch that fails says so on each of its repositories");
+    }
+
+    [Fact]
     public async Task The_catalog_can_be_peeked_without_reading_anything()
     {
         var catalog = Catalog(Repository(pullRequests: 1));

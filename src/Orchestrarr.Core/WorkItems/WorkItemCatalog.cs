@@ -22,8 +22,11 @@ public sealed class WorkItemCatalogOptions
     /// <summary>The time allowed to read the pull requests of the whole fleet; what is not read by then has timed out.</summary>
     public TimeSpan ForgeTimeBudget { get; set; } = TimeSpan.FromSeconds(60);
 
-    /// <summary>How many repositories are read from the forge at the same time: the rate limit is shared.</summary>
+    /// <summary>How many repositories are read from the forge at the same time: the rate limit is shared. With a source that reads several at once, how many batches.</summary>
     public int ForgeParallelism { get; set; } = 4;
+
+    /// <summary>How many repositories one batch reads, with a source that reads several at once (ADR 0060).</summary>
+    public int ForgeBatchSize { get; set; } = 10;
 }
 
 /// <summary>
@@ -242,6 +245,18 @@ public sealed class WorkItemCatalog : IDisposable
             using var budget = new CancellationTokenSource(_options.ForgeTimeBudget, _time);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(_shutdown.Token, budget.Token);
             var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, _options.ForgeParallelism), CancellationToken = linked.Token };
+            // A source that reads several repositories at once is given them by batches, each repository applied as its answer comes (ADR 0060)
+            if (_forge is IPullRequestBatchSource batch)
+            {
+                await Parallel.ForEachAsync(repositories.Chunk(Math.Max(1, _options.ForgeBatchSize)), parallel, async (chunk, token) =>
+                {
+                    foreach (var (repository, read) in await ReadManyAsync(batch, chunk, refresh, token))
+                    {
+                        Apply(repository, read);
+                    }
+                });
+                return;
+            }
             await Parallel.ForEachAsync(repositories, parallel, async (repository, token) =>
             {
                 Apply(repository, await ReadAsync(repository, refresh, token));
@@ -257,6 +272,31 @@ public sealed class WorkItemCatalog : IDisposable
         {
             // Shutting down
         }
+    }
+
+    // A batch that fails as a whole (a rate limit, the network) fails each of its repositories, with what was last read of each
+    private async Task<IReadOnlyList<(string Repository, PullRequestsRead Read)>> ReadManyAsync(IPullRequestBatchSource batch, string[] repositories, bool refresh, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var read = await batch.ListManyAsync(repositories, refresh, cancellationToken);
+            return [.. repositories.Select(repository => (repository, Remembered(repository, read.TryGetValue(repository, out var one) ? one : PullRequestsRead.Failure(SourceError.InvalidResponse, null))))];
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Reading the pull requests of {Count} repositories from the {Kind} forge failed", repositories.Length, _forge.Kind);
+            var error = SourceErrors.From(ex);
+            return [.. repositories.Select(repository => (repository, PullRequestsRead.Failure(error, _lastGood.TryGetValue(repository, out var previous) ? previous : null)))];
+        }
+    }
+
+    private PullRequestsRead Remembered(string repository, PullRequestsRead read)
+    {
+        if (read.Status == PullRequestsStatus.Read)
+        {
+            _lastGood[repository] = read;
+        }
+        return read;
     }
 
     private async Task<PullRequestsRead> ReadAsync(string repository, bool refresh, CancellationToken cancellationToken)
