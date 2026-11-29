@@ -296,6 +296,33 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
     }
 
     [Fact]
+    public async Task An_event_of_the_forge_reads_again_the_repositories_it_named_gathered_and_never_one_the_table_does_not_show()
+    {
+        Serve("example/a", One(1));
+        Serve("example/b", One(2));
+        var catalog = Catalog(Repository("example/a", pullRequests: 1), Repository("example/b", pullRequests: 1));
+        await catalog.GetAsync(refresh: false, CancellationToken.None);
+        await catalog.EnrichmentIdle;
+        Serve("example/a", One(9));
+        _forge.ClearReceivedCalls();
+
+        catalog.RepositoryChanged("example/a");
+        catalog.RepositoryChanged("example/a");
+        catalog.RepositoryChanged("example/unknown");
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        _time.Advance(_options.EventGathering);
+        for (var i = 0; i < 100 && catalog.Peek()!.Items.Single(item => item.RepositoryFullName == "example/a").PullRequests.Items.Single().Number != 9; i++)
+        {
+            await Task.Delay(20, TestContext.Current.CancellationToken);
+        }
+
+        catalog.Peek()!.Items.Single(item => item.RepositoryFullName == "example/a").PullRequests.Items.Select(p => p.Number).Should().Equal(9);
+        await _forge.Received(1).ListDependencyPullRequestsAsync("example/a", true, Arg.Any<CancellationToken>());
+        await _forge.DidNotReceive().ListDependencyPullRequestsAsync("example/b", Arg.Any<bool>(), Arg.Any<CancellationToken>());
+        await _forge.DidNotReceive().ListDependencyPullRequestsAsync("example/unknown", Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task The_catalog_can_be_peeked_without_reading_anything()
     {
         var catalog = Catalog(Repository(pullRequests: 1));

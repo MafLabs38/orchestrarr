@@ -27,6 +27,9 @@ public sealed class WorkItemCatalogOptions
 
     /// <summary>How many repositories one batch reads, with a source that reads several at once (ADR 0060).</summary>
     public int ForgeBatchSize { get; set; } = 10;
+
+    /// <summary>How long the events of the forge about repositories are gathered before those repositories are read again: they come in bursts (a check per job).</summary>
+    public TimeSpan EventGathering { get; set; } = TimeSpan.FromSeconds(2);
 }
 
 /// <summary>
@@ -61,6 +64,10 @@ public sealed class WorkItemCatalog : IDisposable
     private bool _readAgain;
     private bool _readAgainRefresh;
     private bool _enriching;
+
+    // The repositories that the forge said changed, gathered before they are read again (ADR 0060)
+    private readonly HashSet<string> _changed = new(StringComparer.OrdinalIgnoreCase);
+    private bool _gathering;
 
     public WorkItemCatalog(IFleetSource source, IPullRequestSource forge, IPowerPolicy powers, TimeProvider time, WorkItemCatalogOptions options, ILogger<WorkItemCatalog> logger)
     {
@@ -144,6 +151,52 @@ public sealed class WorkItemCatalog : IDisposable
         }
 
         return _last;
+    }
+
+    /// <summary>
+    /// The forge said that a repository changed (an event, ADR 0060): its pull requests are read again, with the other repositories that the forge named meanwhile, and the screens are told. A repository the
+    /// table does not show is not read. Returns at once.
+    /// </summary>
+    public void RepositoryChanged(string repository)
+    {
+        if (!_forge.Configured)
+        {
+            return;
+        }
+        lock (_state)
+        {
+            if (_last is null || !_last.Items.Any(item => WaitsForPullRequests(item) && string.Equals(item.RepositoryFullName, repository, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+            _changed.Add(repository);
+            if (_gathering)
+            {
+                return;
+            }
+            _gathering = true;
+        }
+        _ = Task.Run(ReadChangedAsync, _shutdown.Token);
+    }
+
+    // Read with a refresh: the conditional requests of the transport make what did not change cost nothing (ADR 0060)
+    private async Task ReadChangedAsync()
+    {
+        List<string> repositories;
+        try
+        {
+            await Task.Delay(_options.EventGathering, _time, _shutdown.Token);
+        }
+        finally
+        {
+            lock (_state)
+            {
+                repositories = [.. _changed];
+                _changed.Clear();
+                _gathering = false;
+            }
+        }
+        await EnrichAsync(repositories, refresh: true);
     }
 
     public async Task<WorkItem?> FindAsync(string id, CancellationToken cancellationToken)

@@ -75,7 +75,7 @@ internal static class MissionsServiceCollectionExtensions
         }
         if (options.Sandbox)
         {
-            services.AddSandboxMissions(configuration, isDevelopment).AddHostedService<MissionDriver>().AddHostedService<ProblemQueueDriver>();
+            services.AddSandboxMissions(configuration, isDevelopment).AddSingleton<MissionDriver>().AddHostedService(provider => provider.GetRequiredService<MissionDriver>()).AddHostedService<ProblemQueueDriver>();
         }
         return services;
     }

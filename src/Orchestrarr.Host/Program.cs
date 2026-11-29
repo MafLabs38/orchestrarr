@@ -43,6 +43,12 @@ builder.Services.AddSingleton((builder.Configuration.GetSection(RelevanceOptions
 builder.Services.AddSingleton<IIconSource>(provider => provider.GetRequiredService<IFleetSource>() as IIconSource ?? new NoIconSource());
 // One transport under every client of the forge: conditional reads, merged reads, the budget of the rate limit by priority, and the count of the calls (ADR 0060)
 builder.Services.AddSingleton(provider => new ForgeTransport(provider.GetRequiredService<TimeProvider>()));
+// The events of the forge (webhooks, ADR 0060), received only when a secret signs them
+var webhookSecret = builder.Configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>()?.WebhookSecret;
+if (!string.IsNullOrWhiteSpace(webhookSecret))
+{
+    builder.Services.AddSingleton(provider => new ForgeEvents(webhookSecret, provider.GetRequiredService<TimeProvider>()));
+}
 builder.Services.AddSingleton(provider => PullRequestSourceFactory.Create(builder.Configuration, builder.Environment.ContentRootPath, provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ForgeTransport>()));
 // Approving: recording the operator's decision, with its trail and the global stop. Nothing here runs anything yet.
 var approvals = builder.Configuration.GetSection(ApprovalsOptions.SectionName).Get<ApprovalsOptions>() ?? new ApprovalsOptions();
@@ -167,7 +173,8 @@ if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
 app.MapRunnerEndpoints(tasks);
 
 // What the forge was asked since the start and what is left of its rate limits (ADR 0060): counts and limits only, never an address of a repository or a credential
-api.MapGet("/forge/usage", (ForgeTransport forge) => Results.Ok(forge.Usage())).RequireAuthorization(Permissions.FleetRead);
+api.MapGet("/forge/usage", (ForgeTransport forge, IServiceProvider services) => Results.Ok(new ForgeCallsStatus(forge.Usage(), services.GetService<ForgeEvents>()?.State()))).RequireAuthorization(Permissions.FleetRead);
+app.MapForgeEvents();
 
 api.MapGet("/system/status", (WorkItemCatalog catalog, InfrastructureCatalog infrastructure, IApproverAccessor accessor, IKillSwitchControl killSwitch, ISecondFactorPolicy secondFactor, RunnerRegistry runners, HttpContext context) =>
 {

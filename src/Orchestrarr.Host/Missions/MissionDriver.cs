@@ -13,6 +13,10 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan Retry = TimeSpan.FromSeconds(45);
     private readonly Dictionary<string, DateTimeOffset> _askedAt = new(StringComparer.Ordinal);
+    private int _nudged;
+
+    /// <summary>The forge said that a repository changed (an event, ADR 0060): the missions that wait for the retry delay are asked about again at the next pass, not in up to 45 seconds.</summary>
+    public void Nudge() => Interlocked.Exchange(ref _nudged, 1);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -43,6 +47,10 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         if (services.GetService<PushCredentialLedger>() is { } ledger)
         {
             await ledger.SweepAsync(cancellationToken);
+        }
+        if (Interlocked.Exchange(ref _nudged, 0) == 1)
+        {
+            _askedAt.Clear();
         }
         foreach (var mission in missions.Recent(100).Where(candidate => candidate.State == MissionState.HandingOver))
         {
