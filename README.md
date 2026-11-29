@@ -26,6 +26,102 @@ Orchestrarr reads the findings of [Portarr](https://github.com/MafLabs38/portarr
 | [docs/adr/](docs/adr/) | Architecture decision records |
 | [CLAUDE.md](CLAUDE.md) | Rules for AI assistants working in this repository |
 
+## Install
+
+What a deployment does today: it reads the fleet (the findings of Portarr, the pull requests of the bots on GitHub, the code of the repositories you name) and shows the **decisions to take**, which a person approves with a second factor. It holds no write power on a deployment: merging, deploying and the agents run on a development test bed only (`Missions:Sandbox`, see the status above).
+
+**The standard install is one container and four things to give it.** Everything else is optional and off by default.
+
+| You need | Why | Where it goes |
+|---|---|---|
+| A Docker host and an https reverse proxy in front of it | The session cookie is `Secure`: the interface is served over https | `-p 8080:8080` behind the proxy |
+| A Portarr, its address and an API key | The source of the findings (vulnerable dependencies, images that are behind, broken applications) | `Portarr__BaseUrl`, `Portarr__ApiKey` |
+| One read-only GitHub token | The pull requests of the bots and their checks, the code of your repositories | `GitHub__Token` |
+| A description file | What Orchestrarr maintains: your applications and the repositories it reads | `Description__File` |
+| A first administrator | The first sign-in | `Auth__AdminUser`, `Auth__AdminPasswordFile` |
+
+### 1. The GitHub token
+
+A **fine-grained personal access token**, read-only, selected on the repositories that Orchestrarr follows:
+
+| Permission | Access | Used for |
+|---|---|---|
+| Pull requests | Read | The dependency pull requests of the bots |
+| Checks, Commit statuses | Read | Whether their pipelines pass (without *Commit statuses*, a repository that reports statuses shows unknown checks) |
+| Contents | Read | Where each version is written in the code (ADR 0028) |
+| Metadata | Read | Given with any of the above |
+
+To keep *Contents* on the described repositories only, give it to a second token, `GitHub__ContentsToken`; unset, `GitHub__Token` is used for both. The table reads the forge sparingly (ADR 0060): a refresh of ten repositories is one GraphQL query, and an answer that did not change costs nothing. Its use is shown at `GET /api/v1/forge/usage`. The token's rate limit is shared with every other tool that uses it: a token of its own is better.
+
+### 2. The description file
+
+YAML or JSON, mounted read-only (`Description__File`). The smallest one names the repositories and the applications built from them:
+
+```yaml
+environments:
+  - { id: prod, name: "production" }        # the identifiers of the environments of Portarr
+
+repositories:                                # read for the versions in the code (ADR 0028)
+  - { repository: example/shop, kind: dockerfile, paths: ["Dockerfile"], environment: prod }
+
+applications:
+  - { id: shop, kind: own, source: { repository: example/shop }, environments: [prod] }      # the application, as Portarr names it
+  - { id: "repository:example/shop", kind: own, source: example/shop, update: { promote: [patch, minor] } }   # optional: how far its updates may go
+```
+
+The sections and their fields are in the table under *Configuration* (`Description:File`).
+
+### 3. Start it
+
+```yaml
+# compose.yaml
+services:
+  orchestrarr:
+    image: ghcr.io/maflabs38/orchestrarr:<version>
+    restart: unless-stopped
+    ports: ["127.0.0.1:8080:8080"]           # the proxy on the same host; else the proxy's network, never every interface
+    volumes:
+      - orchestrarr-config:/config           # the database and the keys of the cookie: keep it on a local disk
+      - ./description.yaml:/etc/orchestrarr/description.yaml:ro
+      - ./secrets/admin-password:/run/secrets/admin-password:ro
+    environment:
+      Auth__AdminUser: admin
+      Auth__AdminPasswordFile: /run/secrets/admin-password
+      Description__File: /etc/orchestrarr/description.yaml
+      Portarr__BaseUrl: https://portarr.example
+    env_file: ./secrets/orchestrarr.env      # Portarr__ApiKey=…, GitHub__Token=… (never in the compose file)
+volumes:
+  orchestrarr-config:
+```
+
+Run **one** container on the volume: a second one on the same database refuses to start (the host holds a writer lock on `orchestrarr.db.lock`, `Orchestrarr.Storage/SqliteWriterLock`). The administrator is created at the first start only, from the file: **delete the file once you signed in** (it is read at no other start).
+
+On **Unraid**, the template [`deploy/unraid/orchestrarr.xml`](deploy/unraid/orchestrarr.xml) holds the same settings ([`deploy/unraid/README.md`](deploy/unraid/README.md) says how to install it by hand).
+
+### 4. Check it
+
+1. Sign in with the administrator, and create the accounts of the other people (**Accounts**).
+2. **System**: the source (Portarr) and the forge (GitHub) are read, and the description has no problem.
+3. **Decisions**: the rows of your applications, with the pull requests of the bots.
+
+Approving a decision needs a Runner and an operator enrolled on it with an authenticator app (the code is checked by the Runner, never by the control plane): see *Optional*.
+
+### 5. Keep it
+
+Back up `/config/orchestrarr.db` with SQLite's online backup (a copy of the file while the container runs can be torn), and see the paragraph after *Configuration* for the full queue, the trail and a rollout. An upgrade is a new image tag on the same volume.
+
+### Optional
+
+None of these is needed for the standard install; each one is a setting, off until you set it.
+
+| Option | What it adds | What it costs |
+|---|---|---|
+| **The events of GitHub** (webhooks, ADR 0060) | The table follows a pull request within seconds instead of at its next read | A secret (`GitHub__WebhookSecret`, 32 characters at least), the route `POST /api/v1/forge/events` alone exposed behind your reverse proxy, and a webhook on each repository (events *Pull requests*, *Check suites*, *Statuses*, *Pushes*, *Workflow runs*, content type JSON, that secret). Without it the table reads the forge on its own, which is cheap now |
+| **A Runner and the approvals** | Approved work runs (today: validating a pull request in a container, a repair on paper; this path is being replaced by the missions, ADR 0038) | A second process per environment, its token (`Tasks__Runners__0__…`), and each operator enrolled on it (see *Run in the sandbox*) |
+| **The agents** (`Agents__Enabled`) | A controller agent that reads what a worker did | The subscription token in a file; off by default |
+
+Orchestrarr is meant to be plugged in and work (D-115): no GitHub App to create, no route to open. The events and the Runner are there for who wants them.
+
 ## Releases
 
 A release is a pull request `develop → main`, merged with a **merge commit** (`main` refuses squash: semantic-release reads the commits of the pull request, [ADR 0009](docs/adr/0009-releases-are-decided-by-semantic-release-from-main.md)). The pipeline then picks the version from the Conventional Commits (`feat` minor, `fix` patch, below 1.0 a breaking change is a minor), tags it, publishes the GitHub release and the image `ghcr.io/maflabs38/orchestrarr:<version>`. The title of every pull request into `develop` is a Conventional Commit and decides the version. The cluster's GitOps repository follows the newest version tag.
