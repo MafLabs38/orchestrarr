@@ -61,12 +61,10 @@ public sealed class WorkItemCatalog : IDisposable
     private Task _enrichment = Task.CompletedTask;
 
     // A read of the fleet while the pull requests are still being read joins that reading instead of throwing it away; one more reading is made after it, with a refresh if one was asked
-    private bool _readAgain;
-    private bool _readAgainRefresh;
+    // The one more reading asked while a reading goes on (under the state lock)
+    private readonly PendingRead _pending = new();
     private bool _enriching;
 
-    // What the one more reading reads: every repository when a read of the fleet asked for it (null), else only the repositories that the forge named meanwhile
-    private HashSet<string>? _readAgainOnly;
 
     // When the read that each repository shows started: an older read that ends later never replaces a newer one (a slow poll after the read of an event)
     private readonly Dictionary<string, DateTimeOffset> _shownSince = new(StringComparer.OrdinalIgnoreCase);
@@ -200,13 +198,7 @@ public sealed class WorkItemCatalog : IDisposable
                 _gathering = false;
                 if (_enriching)
                 {
-                    if (!_readAgain || _readAgainOnly is not null)
-                    {
-                        _readAgainOnly ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        _readAgainOnly.UnionWith(repositories);
-                    }
-                    _readAgain = true;
-                    _readAgainRefresh = true;
+                    _pending.AskOnly(repositories);
                     return;
                 }
                 _enriching = true;
@@ -273,9 +265,7 @@ public sealed class WorkItemCatalog : IDisposable
 
         if (_enriching)
         {
-            _readAgain = true;
-            _readAgainRefresh |= refresh;
-            _readAgainOnly = null;
+            _pending.AskAll(refresh);
             return _enrichment;
         }
 
@@ -301,18 +291,13 @@ public sealed class WorkItemCatalog : IDisposable
                 await EnrichAsync(repositories, refresh);
                 lock (_state)
                 {
-                    if (!_readAgain || _last is null || _shutdown.IsCancellationRequested)
+                    if (_last is null || _shutdown.IsCancellationRequested || !_pending.Take(out refresh, out var only))
                     {
+                        _pending.Clear();
                         _enriching = false;
                         ended = true;
                         return;
                     }
-
-                    refresh = _readAgainRefresh;
-                    var only = _readAgainOnly;
-                    _readAgain = false;
-                    _readAgainRefresh = false;
-                    _readAgainOnly = null;
                     repositories = [.. _last.Items.Where(WaitsForPullRequests).Select(i => i.RepositoryFullName!).Where(repository => only is null || only.Contains(repository)).Distinct(StringComparer.OrdinalIgnoreCase)];
                 }
             }
@@ -325,9 +310,7 @@ public sealed class WorkItemCatalog : IDisposable
                 lock (_state)
                 {
                     _enriching = false;
-                    _readAgain = false;
-                    _readAgainRefresh = false;
-                    _readAgainOnly = null;
+                    _pending.Clear();
                 }
             }
         }
@@ -474,5 +457,52 @@ public sealed class WorkItemCatalog : IDisposable
     {
         var clean = new string([.. value.Where(c => !char.IsControl(c))]);
         return clean.Length > 120 ? clean[..120] : clean;
+    }
+
+    /// <summary>
+    /// The one more reading that is asked while a reading goes on: every repository (a read of the fleet asked it), or only the repositories that the forge named; a refresh if any ask was one. Used under the state lock.
+    /// </summary>
+    private sealed class PendingRead
+    {
+        private bool _asked;
+        private bool _refresh;
+        private HashSet<string>? _only;
+
+        // A read of the fleet: every repository, whatever was asked before
+        public void AskAll(bool refresh)
+        {
+            _asked = true;
+            _refresh |= refresh;
+            _only = null;
+        }
+
+        // An event: its repositories, unless every repository is already asked
+        public void AskOnly(IEnumerable<string> repositories)
+        {
+            if (!_asked || _only is not null)
+            {
+                _only ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                _only.UnionWith(repositories);
+            }
+            _asked = true;
+            _refresh = true;
+        }
+
+        // What was asked, and nothing left behind; false when nothing was asked
+        public bool Take(out bool refresh, out IReadOnlySet<string>? only)
+        {
+            refresh = _refresh;
+            only = _only;
+            var asked = _asked;
+            Clear();
+            return asked;
+        }
+
+        public void Clear()
+        {
+            _asked = false;
+            _refresh = false;
+            _only = null;
+        }
     }
 }
