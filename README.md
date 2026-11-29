@@ -65,8 +65,8 @@ repositories:                                # read for the versions in the code
   - { repository: example/shop, kind: dockerfile, paths: ["Dockerfile"], environment: prod }
 
 applications:
-  - { id: shop, kind: own, source: { repository: example/shop }, environments: [prod] }
-  - { id: "repository:example/shop", kind: own, source: example/shop, update: { promote: [patch, minor] } }
+  - { id: shop, kind: own, source: { repository: example/shop }, environments: [prod] }      # the application, as Portarr names it
+  - { id: "repository:example/shop", kind: own, source: example/shop, update: { promote: [patch, minor] } }   # optional: how far its updates may go
 ```
 
 The sections and their fields are in the table under *Configuration* (`Description:File`).
@@ -117,7 +117,7 @@ None of these is needed for the standard install; each one is a setting, off unt
 | Option | What it adds | What it costs |
 |---|---|---|
 | **The events of GitHub** (webhooks, ADR 0060) | The table follows a pull request within seconds instead of at its next read | A secret (`GitHub__WebhookSecret`, 32 characters at least), the route `POST /api/v1/forge/events` alone exposed behind your reverse proxy, and a webhook on each repository (events *Pull requests*, *Check suites*, *Statuses*, *Pushes*, *Workflow runs*, content type JSON, that secret). Without it the table reads the forge on its own, which is cheap now |
-| **A Runner and the approvals** | Approved work runs (today: validating a pull request in a container, a repair on paper) | A second process per environment, its token (`Tasks__Runners__0__…`), and each operator enrolled on it (see *Run in the sandbox*) |
+| **A Runner and the approvals** | Approved work runs (today: validating a pull request in a container, a repair on paper; this path is being replaced by the missions, ADR 0038) | A second process per environment, its token (`Tasks__Runners__0__…`), and each operator enrolled on it (see *Run in the sandbox*) |
 | **The agents** (`Agents__Enabled`) | A controller agent that reads what a worker did | The subscription token in a file; off by default |
 
 Orchestrarr is meant to be plugged in and work (D-115): no GitHub App to create, no route to open. The events and the Runner are there for who wants them.

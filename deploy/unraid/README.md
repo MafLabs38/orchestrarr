@@ -13,6 +13,11 @@
 
 The container runs as `99:100` (`--user`, the owner of Unraid's appdata), never as root.
 
+## Notes on the template
+
+- It pulls `latest`, as Unraid's templates do, so that an update is one click; below 1.0 a release may change things (ADR 0009): pin a version (`ghcr.io/maflabs38/orchestrarr:<version>`) to choose when.
+- Its `TemplateURL` and `Icon` point at the `main` branch: they answer once a release carries this folder.
+
 ## What a Community Applications listing will need
 
 - A stable release, so that the `latest` tag of `ghcr.io/maflabs38/orchestrarr` is one, and the package public on GHCR.
