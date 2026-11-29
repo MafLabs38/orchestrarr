@@ -176,6 +176,28 @@ public sealed class GitHubPullRequestSourceTests
     }
 
     [Fact]
+    public async Task A_slow_repository_does_not_hold_another_and_the_pull_requests_keep_their_order()
+    {
+        var release = new TaskCompletionSource();
+        List($"[{Pull(1)}]", "example/slow");
+        Serve(1, repository: "example/slow");
+        _handler.Held["/repos/example/slow/pulls"] = release.Task;
+        List($"[{Pull(4)}, {Pull(2)}, {Pull(3)}]");
+        Serve(2);
+        Serve(3);
+        Serve(4);
+        var source = Source();
+
+        var slow = ListAsync(source, "example/slow");
+        var fast = await ListAsync(source).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        fast.Items.Select(p => p.Number).Should().Equal([2, 3, 4], "read a few at a time, kept in the order of their numbers");
+        slow.IsCompleted.Should().BeFalse("one repository at a time is a lock per repository, never one for the whole forge");
+        release.SetResult();
+        (await slow).Items.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task At_most_the_configured_number_is_read_oldest_first_and_the_rest_is_said()
     {
         List($"[{Pull(3)}, {Pull(1)}, {Pull(2)}]");
@@ -533,12 +555,15 @@ public sealed class GitHubPullRequestSourceTests
         private readonly Dictionary<string, (string Body, HttpStatusCode Status, string? Link, TimeSpan? RetryAfter, string? Remaining)> _routes = [];
         private readonly List<HttpRequestMessage> _requests = [];
 
-        public IReadOnlyList<HttpRequestMessage> Requests => _requests;
+        public IReadOnlyList<HttpRequestMessage> Requests { get { lock (_requests) { return [.. _requests]; } } }
+
+        // A path whose answer waits until the test lets it go: what is read meanwhile is read beside it
+        public Dictionary<string, Task> Held { get; } = [];
 
         public void On(string path, string body, HttpStatusCode status = HttpStatusCode.OK, string? link = null, TimeSpan? retryAfter = null, string? remaining = null) =>
             _routes[path] = (body, status, link, retryAfter, remaining);
 
-        public int Calls(string path) => _requests.Count(r => r.RequestUri!.AbsolutePath == path || r.RequestUri.PathAndQuery == path);
+        public int Calls(string path) => Requests.Count(r => r.RequestUri!.AbsolutePath == path || r.RequestUri.PathAndQuery == path);
 
         // The route of the exact path and query, else of the path alone, else a 404.
         private (string Body, HttpStatusCode Status, string? Link, TimeSpan? RetryAfter, string? Remaining) Route(Uri uri)
@@ -551,10 +576,18 @@ public sealed class GitHubPullRequestSourceTests
             return _routes.TryGetValue(uri.AbsolutePath, out var byPath) ? byPath : ("{}", HttpStatusCode.NotFound, null, null, null);
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            _requests.Add(request);
+            lock (_requests)
+            {
+                _requests.Add(request);
+            }
+
             var uri = request.RequestUri!;
+            if (Held.TryGetValue(uri.AbsolutePath, out var hold))
+            {
+                await hold.WaitAsync(cancellationToken);
+            }
             var route = Route(uri);
             var response = new HttpResponseMessage(route.Item2) { Content = new StringContent(route.Item1, Encoding.UTF8, "application/json") };
             if (route.Item3 is not null)
@@ -572,7 +605,7 @@ public sealed class GitHubPullRequestSourceTests
                 response.Headers.TryAddWithoutValidation("X-RateLimit-Remaining", route.Item5);
             }
 
-            return Task.FromResult(response);
+            return response;
         }
     }
 

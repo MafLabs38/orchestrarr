@@ -15,5 +15,30 @@
   {
     "repository": "ledger-worker",
     "seed": "d2bfa8f4960099ce23e9e7bbec953bbab652c3c3"
+  },
+  {
+    "repository": "shop-api-b",
+    "seed": "b9160e284c97612620ec475669d8ea5467b7364e"
+  },
+  {
+    "repository": "ledger-worker-b",
+    "seed": "d2bfa8f4960099ce23e9e7bbec953bbab652c3c3"
+  },
+  {
+    "repository": "edge-stack-b",
+    "seed": "866c0b50664be903e7a6f5dd46534582772b6b21"
+  },
+  {
+    "repository": "pipeline-scenarios-b",
+    "seed": "160254d71b984966024127f569d5674be64a024e",
+    "red": true
+  },
+  {
+    "repository": "shop-api-c",
+    "seed": "b9160e284c97612620ec475669d8ea5467b7364e"
+  },
+  {
+    "repository": "ledger-worker-c",
+    "seed": "d2bfa8f4960099ce23e9e7bbec953bbab652c3c3"
   }
 ]

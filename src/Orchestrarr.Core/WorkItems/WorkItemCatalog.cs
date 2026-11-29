@@ -52,8 +52,12 @@ public sealed class WorkItemCatalog : IDisposable
     private readonly object _state = new();
     private volatile WorkItemReport? _last;
     private DateTimeOffset _lastAttempt;
-    private int _generation;
     private Task _enrichment = Task.CompletedTask;
+
+    // A read of the fleet while the pull requests are still being read joins that reading instead of throwing it away; one more reading is made after it, with a refresh if one was asked
+    private bool _readAgain;
+    private bool _readAgainRefresh;
+    private bool _enriching;
 
     public WorkItemCatalog(IFleetSource source, IPullRequestSource forge, IPowerPolicy powers, TimeProvider time, WorkItemCatalogOptions options, ILogger<WorkItemCatalog> logger)
     {
@@ -103,8 +107,7 @@ public sealed class WorkItemCatalog : IDisposable
                 lock (_state)
                 {
                     _last = new WorkItemReport(fleet.ReadAt, _source.Kind, items, Error: null, Stale: false, fleet.Applications, fleet.ObservedAt ?? fleet.ReadAt);
-                    _generation++;
-                    _enrichment = StartEnrichment(_generation, items, refresh);
+                    _enrichment = StartEnrichment(items, refresh);
                     enrichment = _enrichment;
                 }
 
@@ -175,18 +178,64 @@ public sealed class WorkItemCatalog : IDisposable
         })];
     }
 
-    private Task StartEnrichment(int generation, IReadOnlyList<WorkItem> items, bool refresh)
+    // Called under the state lock. A reading still going on is joined: under load, a refresh that started it over each time would never let it finish (seen in the rehearsal of the lab, 2026-11-29)
+    private Task StartEnrichment(IReadOnlyList<WorkItem> items, bool refresh)
     {
         if (!_forge.Configured)
         {
             return Task.CompletedTask;
         }
 
+        if (_enriching)
+        {
+            _readAgain = true;
+            _readAgainRefresh |= refresh;
+            return _enrichment;
+        }
+
         var repositories = items.Where(WaitsForPullRequests).Select(i => i.RepositoryFullName!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        return repositories.Count == 0 ? Task.CompletedTask : Task.Run(() => EnrichAsync(generation, repositories, refresh), _shutdown.Token);
+        if (repositories.Count == 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        _enriching = true;
+        return Task.Run(() => EnrichThenAgainAsync(repositories, refresh), _shutdown.Token);
     }
 
-    private async Task EnrichAsync(int generation, IReadOnlyList<string> repositories, bool refresh)
+    // The reading, then the one more that a read of the fleet asked for while it was going on, on the items as they are then. The flag is cleared under the same lock as it is read: an ask is never lost
+    private async Task EnrichThenAgainAsync(IReadOnlyList<string> repositories, bool refresh)
+    {
+        try
+        {
+            while (repositories.Count > 0)
+            {
+                await EnrichAsync(repositories, refresh);
+                lock (_state)
+                {
+                    if (!_readAgain || _last is null || _shutdown.IsCancellationRequested)
+                    {
+                        _enriching = false;
+                        return;
+                    }
+
+                    refresh = _readAgainRefresh;
+                    _readAgain = false;
+                    _readAgainRefresh = false;
+                    repositories = [.. _last.Items.Where(WaitsForPullRequests).Select(i => i.RepositoryFullName!).Distinct(StringComparer.OrdinalIgnoreCase)];
+                }
+            }
+        }
+        finally
+        {
+            lock (_state)
+            {
+                _enriching = false;
+            }
+        }
+    }
+
+    private async Task EnrichAsync(IReadOnlyList<string> repositories, bool refresh)
     {
         try
         {
@@ -195,14 +244,14 @@ public sealed class WorkItemCatalog : IDisposable
             var parallel = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, _options.ForgeParallelism), CancellationToken = linked.Token };
             await Parallel.ForEachAsync(repositories, parallel, async (repository, token) =>
             {
-                Apply(generation, repository, await ReadAsync(repository, refresh, token));
+                Apply(repository, await ReadAsync(repository, refresh, token));
             });
         }
         catch (OperationCanceledException exception) when (!_shutdown.IsCancellationRequested)
         {
             // The time budget is spent: what is still pending did not answer in time
             _logger.LogWarning(exception, "Reading the pull requests of the fleet from the {Kind} forge exceeded its time budget", _forge.Kind);
-            ApplyTimeout(generation);
+            ApplyTimeout();
         }
         catch (OperationCanceledException)
         {
@@ -226,11 +275,12 @@ public sealed class WorkItemCatalog : IDisposable
         }
     }
 
-    private void Apply(int generation, string repository, PullRequestsRead read)
+    // Applied to the items as they are now: a read of the fleet that came meanwhile keeps the rows of the same repositories
+    private void Apply(string repository, PullRequestsRead read)
     {
         lock (_state)
         {
-            if (_generation != generation || _last is null)
+            if (_last is null)
             {
                 return;
             }
@@ -245,11 +295,11 @@ public sealed class WorkItemCatalog : IDisposable
         Changed?.Invoke();
     }
 
-    private void ApplyTimeout(int generation)
+    private void ApplyTimeout()
     {
         lock (_state)
         {
-            if (_generation != generation || _last is null)
+            if (_last is null)
             {
                 return;
             }

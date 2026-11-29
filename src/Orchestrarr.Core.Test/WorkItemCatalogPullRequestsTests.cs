@@ -193,6 +193,33 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refresh_while_the_pull_requests_are_read_joins_that_reading_and_one_more_reading_follows_it()
+    {
+        var first = new TaskCompletionSource<PullRequestList>();
+        var calls = 0;
+        _forge.ListDependencyPullRequestsAsync("example/app", Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Interlocked.Increment(ref calls) == 1 ? first.Task : Task.FromResult(One(5)));
+        var catalog = Catalog(Repository(pullRequests: 1));
+
+        var answer = catalog.GetAsync(refresh: false, CancellationToken.None);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        _time.Advance(_options.ForgeFirstWait);
+        await answer;
+        _time.Advance(_options.MinRefreshInterval);
+        var again = catalog.GetAsync(refresh: true, CancellationToken.None);
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        _time.Advance(_options.ForgeFirstWait);
+        await again;
+
+        calls.Should().Be(1, "a refresh while the reading goes on does not start another one beside it nor throw it away");
+        first.SetResult(One(3));
+        await catalog.EnrichmentIdle;
+
+        calls.Should().Be(2, "one more reading follows, for the refresh that was asked");
+        await _forge.Received(1).ListDependencyPullRequestsAsync("example/app", true, Arg.Any<CancellationToken>());
+        catalog.Peek()!.Items.Single().PullRequests.Items.Select(p => p.Number).Should().Equal(5);
+    }
+
+    [Fact]
     public async Task What_the_forge_has_not_answered_when_the_time_budget_is_spent_has_timed_out()
     {
         _forge.ListDependencyPullRequestsAsync("example/app", Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(async call =>

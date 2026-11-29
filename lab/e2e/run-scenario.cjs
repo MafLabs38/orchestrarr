@@ -9,10 +9,18 @@ const path = require('path');
 const { execFileSync, spawn } = require('child_process');
 const { chromium } = require('playwright');
 
-const scenarioPath = process.argv[2];
+const { compose, writeComposed, namesRepository } = require('./rehearsal.cjs');
+
+let scenarioPath = process.argv[2];
 if (!scenarioPath) { console.error('usage: run-scenario.cjs <scenario.json>'); process.exit(2); }
-const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
 const url = process.env.LAB_URL, user = process.env.LAB_USER, org = process.env.LAB_ORG;
+let scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
+// A rehearsal ("cases"): the instances of the scenarios it names are composed into one, planted and ticked at once, and each is checked on its own at the end (rehearsal.cjs)
+const rehearsalFile = scenario.cases ? scenarioPath : null;
+if (scenario.cases) {
+  scenario = compose(scenario, path.dirname(path.resolve(scenarioPath)), org);
+  scenarioPath = writeComposed(scenario, path.dirname(path.resolve(scenarioPath)));
+}
 const password = process.env.LAB_PASSWORD ?? (process.env.LAB_PASSWORD_FILE ? fs.readFileSync(process.env.LAB_PASSWORD_FILE, 'utf8').trim() : undefined);
 if (!url || !user || !password || !org) { console.error('set LAB_URL, LAB_USER, LAB_PASSWORD or LAB_PASSWORD_FILE, and LAB_ORG'); process.exit(2); }
 const maxSeconds = Number(process.env.LAB_MAX_SECONDS ?? 900);
@@ -36,6 +44,8 @@ const expect = (ok, text) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`); i
 // The state of a pull request on the forge, or NOT_FOUND when there is none (never an exception on that: the run goes on and reports).
 // A pull request is named by its branch, or by its title when the lab did not choose it (a repair's number is only known along the way): "{0}" is the number of the first planted pull request
 let plantedNumbers = [];
+// In a rehearsal, each pull request the lab planted, with its repository and title: "{0}" in an instance's expectation is its own first planted pull request
+let plantedLines = [];
 let followed = [];
 function prState(want) {
   try {
@@ -144,7 +154,7 @@ async function waitForPlantedRows(page, planted) {
     const shown = await shownNow();
     // The table keeps what it read for a few minutes: right after a reset it may still show the closed pull request of the run before, next to the new one. What is ticked must be on one row.
     const rows = await problemRowsOf(page);
-    const unique = (scenario.tick ?? []).every((text) => rows.filter((row) => String(row.description ?? '').includes(text)).length === 1);
+    const unique = (scenario.tick ?? []).every((tick) => rows.filter((row) => rowMatches(row, tick)).length === 1);
     if (planted.every((n) => shown.has(n)) && unique) { await page.reload(); return true; }
     await page.waitForTimeout(5000);
   }
@@ -168,16 +178,26 @@ async function waitForFreshHeads(page) {
   return false;
 }
 
+// A tick is a text of the row, or, in a rehearsal, a text and the repository whose row it is (several repositories hold the same case)
+const tickText = (tick) => (typeof tick === 'string' ? tick : tick.text);
+const scopeOf = (tick) => (typeof tick === 'string' ? null : new RegExp(`(^|[^\\w-])(${org.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/)?${tick.repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`));
+function rowMatches(row, tick) {
+  if (!String(row.description ?? '').includes(tickText(tick))) return false;
+  return typeof tick === 'string' || namesRepository(JSON.stringify(row), org, tick.repo);
+}
+
 async function tickAndValidate(page, ticks) {
   let selectionOk = true;
-  for (const pattern of ticks ?? []) {
+  for (const tick of ticks ?? []) {
+    const pattern = tickText(tick);
     // the table fills in after the page has loaded
     await page.waitForFunction((text) => document.body.innerText.includes(text), pattern, { timeout: 60000 }).catch(() => {});
     // Only the table of the decisions to take: the decisions taken below it list what earlier runs did
     const toTake = page.getByRole('table', { name: 'Decisions to take' });
-    const row = toTake.locator('tbody tr', { hasText: pattern }).first();
-    const matching = await toTake.locator('tbody tr', { hasText: pattern }).count();
-    expect(matching === 1, `the table lists exactly one problem with "${pattern}" (lists ${matching})`);
+    const rows = scopeOf(tick) ? toTake.locator('tbody tr', { hasText: pattern }).filter({ hasText: scopeOf(tick) }) : toTake.locator('tbody tr', { hasText: pattern });
+    const row = rows.first();
+    const matching = await rows.count();
+    expect(matching === 1, `the table lists exactly one problem with "${pattern}"${typeof tick === 'string' ? '' : ` on ${tick.repo}`} (lists ${matching})`);
     // the runner may still be putting its machine back after the previous run: the row is not selectable until it asks for work again
     if (matching === 1) await row.getByRole('checkbox').first().check({ timeout: RUNNER_BACK_MS }); else selectionOk = false;
   }
@@ -202,6 +222,52 @@ async function tickAndValidate(page, ticks) {
 // "lastWorld": the world where the chain ends when the application is not deployed by the product (a compose stack is merged, not deployed): Git; the release world by default
 // "endsWithoutDone": how many missions may end without being done in this round (a problem that the control plane ends at once, such as a pull request that conflicts with its base)
 // "ends": "escalated": the round ends well when its problem is escalated to a person (the agent cannot solve it): nothing goes on, and what it merged is what the round expects (nothing, by default)
+// A rehearsal: every problem of this validation goes on until it is closed, escalated, failed or set aside, and no mission is still going; then each instance is judged on its own
+const ENDED = new Set(['closed', 'escalated', 'failed', 'setAside']);
+async function followRehearsal(page, known) {
+  await page.getByRole('link', { name: UI.missions }).click();
+  const begin = Date.now();
+  let last = '', ours = [], mine = [];
+  while ((Date.now() - begin) / 1000 < maxSeconds) {
+    mine = (await missionsOf(page)).filter((m) => !known.has(m.id));
+    ours = (await apiList(page, '/api/v1/flow')).filter((problem) => Date.parse(problem.startedAt) >= runStart);
+    const counts = {};
+    for (const problem of ours) counts[problem.state] = (counts[problem.state] ?? 0) + 1;
+    const label = `${ours.length} problems: ${Object.entries(counts).map(([state, n]) => `${n} ${state}`).join(', ')}; ${mine.filter((m) => m.state !== 'Ended' && m.state !== 'Accepted').length} missions going`;
+    if (label !== last) { console.log(`[${Math.round((Date.now() - begin) / 1000)}s] ${label}`); last = label; }
+    if (ours.length >= scenario.tick.length && ours.every((problem) => ENDED.has(problem.state)) && mine.every((m) => m.state === 'Ended' || m.state === 'Accepted')) break;
+    await page.waitForTimeout(15000);
+  }
+  followed = mine;
+  expect(ours.length >= scenario.tick.length && ours.every((problem) => ENDED.has(problem.state)), `every problem of the rehearsal came to an end (${last})`);
+  for (const problem of ours.filter((p) => !ENDED.has(p.state))) console.log(`  still ${problem.state}: ${problem.repository} ${problem.title}`);
+  return ours;
+}
+
+// Each instance on its own repositories: how its problems ended, then what it expects on the forge
+async function judgeInstances(page, ours) {
+  for (const instance of scenario.instances) {
+    const own = ours.filter((problem) => instance.repos.some((repo) => namesRepository(problem.repository ?? '', org, repo)) && (instance.scenario.tick ?? []).some((text) => String(problem.title ?? '').includes(text)));
+    const ends = own.map((problem) => problem.state).join(', ') || 'no problem found';
+    const want = instance.scenario.ends === 'escalated' ? 'escalated' : 'closed';
+    expect(own.length > 0 && own.every((problem) => problem.state === want), `${instance.name}: its problems are ${want} (${ends})`);
+    plantedNumbers = (instance.scenario.plants ?? []).filter((plant) => !plant.merge).map((plant) => plantedLines.find((line) => line.repo === plant.repo && line.title === plant.title)?.number);
+    for (const pr of instance.scenario.expect?.pullRequests ?? []) {
+      const state = prState(pr);
+      expect(state === pr.state, `${instance.name}: ${pr.repo} ${pr.title ?? pr.branch} is ${pr.state} (is ${state})`);
+    }
+    for (const file of instance.scenario.expect?.files ?? []) checkFile(file);
+    for (const repo of instance.scenario.expect?.greenPipelines ?? []) checkGreenPipelines(repo);
+    // What the missions of its own problems said along the way
+    if ((instance.scenario.expect?.progress ?? []).length > 0) {
+      const ids = new Set(own.map((problem) => problem.problemId));
+      const lines = [];
+      for (const mission of followed.filter((m) => ids.has(m.problemId))) lines.push(...((await apiList(page, `/api/v1/missions/${mission.id}`)).progress ?? []));
+      for (const text of instance.scenario.expect.progress) expect(lines.some((line) => line.includes(text)), `${instance.name}: the missions said "${text}"`);
+    }
+  }
+}
+
 async function followMissions(page, known, round = scenario) {
   await page.getByRole('link', { name: UI.missions }).click();
   const begin = Date.now();
@@ -250,6 +316,7 @@ async function followMissions(page, known, round = scenario) {
       console.log(output);
       planted = [...output.matchAll(/planted #(\d+)/g)].map((m) => Number(m[1]));
       plantedNumbers = planted;
+      plantedLines = [...output.matchAll(/^(\S+): planted #(\d+) \((.*)\)$/gm)].map((m) => ({ repo: m[1], number: Number(m[2]), title: m[3] }));
     }
     else if (scenario.findings) fs.writeFileSync(findingsFile, JSON.stringify(Object.fromEntries(Object.entries(scenario.findings).map(([repo, list]) => [`${org}/${repo}`, list]))));
 
@@ -279,7 +346,8 @@ async function followMissions(page, known, round = scenario) {
     if (bot) for (const signal of ['SIGINT', 'SIGTERM', 'exit']) process.once(signal, () => { try { process.kill(-bot.pid, 'SIGTERM'); } catch { /* already gone */ } if (signal !== 'exit') process.exit(130); });
     if (await tickAndValidate(page, scenario.tick)) {
       // 4. the missions go on, and the final state is read from the forge, not from the interface
-      await followMissions(page, known);
+      if (scenario.instances) await judgeInstances(page, await followRehearsal(page, known));
+      else await followMissions(page, known);
     }
     // A second round: a bot makes again the pull requests that conflicted with the base, and the maintainer ticks them again
     if (scenario.then) {
@@ -293,7 +361,7 @@ async function followMissions(page, known, round = scenario) {
       expect(await waitForFreshHeads(page), 'the table shows the commits that the bot made');
       if (await tickAndValidate(page, scenario.then.tick)) await followMissions(page, knownNow, scenario.then);
     }
-    for (const want of (scenario.then ?? scenario).expect?.pullRequests ?? []) {
+    for (const want of scenario.instances ? [] : (scenario.then ?? scenario).expect?.pullRequests ?? []) {
       const state = prState(want);
       expect(state === want.state, `${want.repo} ${want.title ?? want.branch} is ${want.state} (is ${state})`);
     }
@@ -317,6 +385,7 @@ async function followMissions(page, known, round = scenario) {
     if (setup && !keep) {
       try { console.log(sandbox('reset', ...repos)); } catch (error) { expect(false, `the final reset failed: ${String(error.message).split('\n')[0]}`); }
     }
+    if (rehearsalFile) fs.rmSync(scenarioPath, { force: true });
   }
   console.log(failures.length ? `\n${scenario.case}: NOT ticked (${failures.length} failure(s))` : `\n${scenario.case}: ticked`);
   process.exit(failures.length ? 1 : 0);
