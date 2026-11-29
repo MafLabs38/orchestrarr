@@ -8,6 +8,7 @@ public sealed class StagingProofTests
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
     private static readonly string Head = new('a', 40);
     private static readonly string Tree = new('7', 40);
+    private static readonly string BaseSha = new('b', 40);
 
     private sealed class ScriptedShell(Func<string, IReadOnlyList<string>, ShellResult> answer) : IShell
     {
@@ -30,6 +31,10 @@ public sealed class StagingProofTests
     // What the staging machine answers to each step, with the build left to the caller
     private static ShellResult Step(string script, string files, Func<ShellResult> build, bool cloneFails = false)
     {
+        if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
+        {
+            return Ok($"BASE {BaseSha}\n{files}");
+        }
         if (script.Contains("git clone", StringComparison.Ordinal))
         {
             return cloneFails ? new ShellResult(1, "fatal: CONFLICT (content): Merge conflict in package-lock.json", TimedOut: false) : Ok($"HEAD {Head}\nTREE {Tree}\n");
@@ -38,11 +43,15 @@ public sealed class StagingProofTests
         {
             return Ok(files);
         }
+        if (script.Contains("~/work/base", StringComparison.Ordinal))
+        {
+            return Ok("4 passing");
+        }
         return build();
     }
 
     // A staging machine that has the pull request at <Head>, the given files, and a build that ends with the given code
-    private static ScriptedShell Machine(string files, int buildExit = 0, string head = "")
+    private static ScriptedShell Machine(string files, int buildExit = 0, string head = "", int baseExit = 0, string? baseFiles = null)
     {
         var sha = head.Length > 0 ? head : Head;
         return new ScriptedShell((file, arguments) =>
@@ -52,6 +61,10 @@ public sealed class StagingProofTests
                 return Ok();
             }
             var script = arguments[^1];
+            if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
+            {
+                return Ok($"BASE {BaseSha}\n{baseFiles ?? files}");
+            }
             if (script.Contains("git clone", StringComparison.Ordinal))
             {
                 return Ok($"HEAD {sha}\nTREE {Tree}\n package.json | 2 +-\n 1 file changed\n");
@@ -59,6 +72,10 @@ public sealed class StagingProofTests
             if (script.Contains("ls -1", StringComparison.Ordinal))
             {
                 return Ok(files);
+            }
+            if (script.Contains("~/work/base", StringComparison.Ordinal))
+            {
+                return new ShellResult(baseExit, baseExit == 0 ? "4 passing" : "ConnectionRefusedError: localhost:6379", TimedOut: false);
             }
             return new ShellResult(buildExit, buildExit == 0 ? "4 passing" : "1 failing", TimedOut: false);
         });
@@ -293,6 +310,103 @@ public sealed class StagingProofTests
     }
 
     [Fact]
+    public async Task The_checks_run_first_on_the_unchanged_base_in_a_tree_of_their_own_and_their_result_is_kept()
+    {
+        var shell = Machine("package.json\n");
+
+        var dossier = await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        var steps = shell.Calls.Where(call => call.Contains("npm test", StringComparison.Ordinal)).ToList();
+        steps.Should().HaveCount(2);
+        steps[0].Should().Contain("cd ~/work/base &&", "the base runs first, apart from the merge result");
+        shell.Calls.Should().Contain(call => call.Contains("git clone --quiet repo base", StringComparison.Ordinal) && call.Contains("rev-parse origin/HEAD", StringComparison.Ordinal), "the base is a clone of its own, so git works in it as in the change");
+        MissionEvidence.BaselineHeld(dossier.EvidenceDigests).Should().BeTrue();
+        dossier.EvidenceDigests.Should().Contain($"baseline:commit={BaseSha}");
+        dossier.Claim.Should().Contain("as its unchanged base does");
+    }
+
+    [Fact]
+    public async Task A_failure_that_the_unchanged_base_shares_is_not_the_changes_and_no_agent_repairs_it()
+    {
+        var shell = new RepairingShell(Tree, new string('6', 40), baseFails: true);
+        var options = Options();
+        options.Repair = new RepairSettings { DockerfileFile = WriteTemp("FROM scratch"), TokenFile = WriteTemp("token"), Attempts = 1 };
+
+        var dossier = await new StagingProof(shell, options, new RepairAgent(shell, options)).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        MissionEvidence.BaselineHeld(dossier.EvidenceDigests).Should().BeFalse();
+        dossier.Claim.Should().Contain("neither does its unchanged base");
+        dossier.OpenPoints.Should().HaveCount(2).And.Contain(point => point.Contains("localhost:6379")).And.Contain(point => point.StartsWith("The change fails too", StringComparison.Ordinal));
+        dossier.EvidenceDigests![0].Should().Be(MissionEvidence.FailedWithBase, "first, so that no bound on the evidence drops it");
+        dossier.Complex.Should().BeTrue("a person makes the staging or the base whole");
+        dossier.EvidenceDigests.Should().Contain(MissionEvidence.FailedWithBase, "the control plane overrules a grant on it");
+        dossier.Files.Should().BeNull();
+        shell.AgentRan.Should().BeFalse("a failure the base shares is not repaired on the change");
+    }
+
+    [Fact]
+    public async Task A_change_that_passes_where_its_base_failed_is_said_so_and_a_base_that_timed_out_failed()
+    {
+        var dossier = await new StagingProof(Machine("package.json\n", baseExit: 1), Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.Claim.Should().Contain("its unchanged base did not pass there and the change does");
+        dossier.EvidenceDigests.Should().NotContain(MissionEvidence.FailedWithBase);
+        dossier.OpenPoints.Should().BeEmpty();
+        MissionEvidence.BaselineHeld(["baseline:exit=timeout:sha256=00"]).Should().BeFalse();
+        MissionEvidence.BaselineHeld(["node:exit=0:sha256=00"]).Should().BeNull("a proof that did not run the base says nothing of it");
+    }
+
+    [Theory]
+    [InlineData(128, "fatal: not a git repository")]
+    [InlineData(0, "no base line")]
+    [InlineData(0, "BASE abc123")]
+    public async Task A_base_that_cannot_be_prepared_is_refused_and_the_change_is_not_built(int exit, string output)
+    {
+        static bool IsPrepare(string script) => script.Contains("clone --quiet repo base", StringComparison.Ordinal);
+        var machine = Machine("package.json\n");
+        ShellResult Answer(string file, IReadOnlyList<string> arguments)
+        {
+            if (file == "ssh" && IsPrepare(arguments[^1]))
+            {
+                return new ShellResult(exit, output, TimedOut: false);
+            }
+            return machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result;
+        }
+        var shell = new ScriptedShell(Answer);
+
+        var refused = await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        refused.Claim.Should().Contain("could not be prepared");
+        refused.Complex.Should().BeTrue();
+        MissionEvidence.BaselineHeld(refused.EvidenceDigests).Should().BeNull("a setup failure is not a base that fails");
+        shell.Calls.Should().NotContain(call => call.Contains("cd ~/work/repo && docker run", StringComparison.Ordinal), "nothing is built when the base could not be prepared");
+    }
+
+    [Fact]
+    public async Task A_base_with_nothing_to_build_is_not_run_and_the_change_goes_on_as_before()
+    {
+        var newProject = await new StagingProof(Machine("package.json\n", buildExit: 1, baseFiles: "README.md\n"), Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        MissionEvidence.BaselineHeld(newProject.EvidenceDigests).Should().BeNull("the base has nothing to build: its recipe is its own");
+        newProject.EvidenceDigests.Should().NotContain(MissionEvidence.FailedWithBase);
+        newProject.Claim.Should().Contain("does NOT pass");
+    }
+
+    [Fact]
+    public async Task A_base_that_times_out_failed_whatever_its_exit_code_says()
+    {
+        var shell = new RepairingShell(Tree, new string('6', 40), baseTimesOut: true);
+        var options = Options();
+        options.Repair = new RepairSettings { DockerfileFile = WriteTemp("FROM scratch"), TokenFile = WriteTemp("token"), Attempts = 1 };
+
+        var dossier = await new StagingProof(shell, options, new RepairAgent(shell, options)).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.EvidenceDigests.Should().Contain(entry => entry.StartsWith("baseline:exit=timeout:", StringComparison.Ordinal));
+        dossier.EvidenceDigests.Should().Contain(MissionEvidence.FailedWithBase);
+        shell.AgentRan.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Without_an_agent_or_with_a_build_that_timed_out_nothing_is_repaired()
     {
         var shell = Machine("package.json\n", buildExit: 1);
@@ -311,9 +425,11 @@ public sealed class StagingProofTests
     }
 
     // A staging machine on which the first build fails, the agent changes server.js, and the steps then pass
-    private sealed class RepairingShell(string firstTree, string repairedTree) : IShell
+    private sealed class RepairingShell(string firstTree, string repairedTree, bool baseFails = false, bool baseTimesOut = false) : IShell
     {
         private bool _agentRan;
+
+        public bool AgentRan => _agentRan;
 
         public Task<ShellResult> RunAsync(string file, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken) => RunAsync(file, arguments, null!, timeout, cancellationToken);
 
@@ -324,6 +440,10 @@ public sealed class StagingProofTests
                 return Task.FromResult(new ShellResult(0, string.Empty, TimedOut: false));
             }
             var script = arguments[^1];
+            if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
+            {
+                return Task.FromResult(new ShellResult(0, $"BASE {new string('b', 40)}\npackage.json\n", TimedOut: false));
+            }
             if (script.Contains("git clone", StringComparison.Ordinal))
             {
                 return Task.FromResult(new ShellResult(0, $"HEAD {new string('a', 40)}\nTREE {firstTree}\n", TimedOut: false));
@@ -331,6 +451,14 @@ public sealed class StagingProofTests
             if (script.Contains("ls -1", StringComparison.Ordinal))
             {
                 return Task.FromResult(new ShellResult(0, "package.json\n", TimedOut: false));
+            }
+            if (script.Contains("~/work/base", StringComparison.Ordinal))
+            {
+                if (baseTimesOut)
+                {
+                    return Task.FromResult(new ShellResult(0, "still waiting for the cache", TimedOut: true));
+                }
+                return Task.FromResult(baseFails ? new ShellResult(1, "ConnectionRefusedError: localhost:6379", TimedOut: false) : new ShellResult(0, "4 passing", TimedOut: false));
             }
             if (script.Contains("docker run --rm -i", StringComparison.Ordinal))
             {

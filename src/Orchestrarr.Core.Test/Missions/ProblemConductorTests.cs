@@ -1088,6 +1088,43 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Theory]
+    [InlineData("Grant", "shared", ProblemState.Escalated)]
+    [InlineData("SendBack", "shared", ProblemState.Escalated)]
+    [InlineData("End", "shared", ProblemState.Escalated)]
+    [InlineData("Grant", "base failed", ProblemState.Escalated)]
+    [InlineData("SendBack", "base failed", ProblemState.InProgress)]
+    [InlineData("Grant", "base passed", ProblemState.InProgress)]
+    public async Task A_change_in_staging_whose_unchanged_base_failed_is_a_persons_to_judge(string kind, string baseline, ProblemState expected)
+    {
+        var conductor = Conductor();
+        var sharedFailure = baseline == "shared";
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        IReadOnlyList<string> evidence = baseline switch
+        {
+            "shared" => [MissionEvidence.FailedWithBase, "baseline:exit=1:sha256=aa", "python:exit=1:sha256=bb"],
+            "base failed" => ["baseline:exit=1:sha256=aa", "python:exit=0:sha256=bb"],
+            _ => ["baseline:exit=0:sha256=aa", "python:exit=0:sha256=bb"],
+        };
+        await conductor.HandOverAsync(id, DossierFor(id) with { EvidenceDigests = evidence }, Ct);
+
+        var result = await conductor.DecideAsync(id, new ControllerDecision(Enum.Parse<ControllerDecisionKind>(kind), ["the controller's reason"], kind == "SendBack" ? "repair it" : null), Ct);
+
+        _problems.Get("problem-1")!.State.Should().Be(expected, "a failure that the base shares is a person's whatever the controller decided; a change that passes where its base failed is a person's; a send-back proves it again");
+        if (sharedFailure)
+        {
+            result.Mandate.Should().BeNull("no work on the change mends a failure that its base shares");
+            _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("unchanged base both fail"));
+        }
+        if (baseline == "base failed" && kind == "Grant")
+        {
+            result.Mandate.Should().BeNull("a change that makes failing checks pass either mends the base or weakens its checks: a person judges");
+            _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains("passes where its unchanged base failed"));
+        }
+    }
+
+    [Theory]
     [InlineData("")]
     [InlineData("deploy:refused")]
     [InlineData("deploy:exit=0:sha256=aa")]

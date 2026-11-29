@@ -1,0 +1,51 @@
+{
+  "case": "CASE-20",
+  "title": "The staging is proved healthy before anything changes: the base needs a cache that the pipeline runs and the staging does not, so a dependency bump that fails there is not blamed on the change, not repaired, and escalated",
+  "repos": [
+    "ledger-worker"
+  ],
+  "findings": {
+    "ledger-worker": []
+  },
+  "plants": [
+    {
+      "repo": "ledger-worker",
+      "branch": "lab/case-20-cache",
+      "kind": "patch",
+      "patch": "CASE-20-cache.patch",
+      "merge": true,
+      "title": "feat: the ledger keeps its totals in a Redis cache",
+      "body": "The history of the project: a test that needs a Redis cache, which the pipeline runs beside the tests and the staging does not."
+    },
+    {
+      "repo": "ledger-worker",
+      "branch": "lab/case-20-requests",
+      "kind": "pip-bump",
+      "package": "requests",
+      "from": "2.19.1",
+      "version": "2.20.0",
+      "title": "build(deps): Bump requests from 2.19.1 to 2.20.0",
+      "body": "A minor bump, as a bot would open it: it passes in the pipeline, where the cache runs."
+    }
+  ],
+  "tick": [
+    "2.20.0"
+  ],
+  "ends": "escalated",
+  "expect": {
+    "progress": ["neither does its unchanged base"],
+    "pullRequests": [
+      {
+        "repo": "ledger-worker",
+        "branch": "lab/case-20-requests",
+        "state": "OPEN"
+      },
+      {
+        "repo": "ledger-worker",
+        "title": "fix: dependency update of orchestrarr-sandbox/ledger-worker",
+        "state": "NOT_FOUND",
+        "thisRun": true
+      }
+    ]
+  }
+}

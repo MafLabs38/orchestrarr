@@ -315,7 +315,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         new($"{mission.Repository}: {claim}", claim, evidence, [claim], complex, complex ? claim : null, head);
 
     private static void Keep(List<string> evidence, string step, ShellResult result) =>
-        evidence.Add($"{step}:exit={result.ExitCode}:sha256={Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(result.Output)))}");
+        evidence.Add(MissionEvidence.StepExit(step, result.ExitCode, result.TimedOut, Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(result.Output)))));
 
     private static string Short(string sha) => sha.Length > 8 ? sha[..8] : sha;
 

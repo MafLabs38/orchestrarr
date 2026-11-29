@@ -1,0 +1,32 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index d35e21a..ecdf5c4 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -3,6 +3,11 @@ on: [push, pull_request]
+ jobs:
+   build:
+     runs-on: ubuntu-22.04
++    services:
++      redis:
++        image: redis:7-alpine
++        ports:
++          - 6379:6379
+     steps:
+       - uses: actions/checkout@v2
+       - uses: actions/setup-python@v2
+diff --git a/tests/test_cache.py b/tests/test_cache.py
+new file mode 100644
+index 0000000..f9583af
+--- /dev/null
++++ b/tests/test_cache.py
+@@ -0,0 +1,10 @@
++import os
++import socket
++
++
++def test_the_cache_answers():
++    # The ledger keeps its totals in a Redis cache: the pipeline runs one beside the tests
++    host = os.environ.get("CACHE_HOST", "localhost")
++    with socket.create_connection((host, 6379), timeout=3) as cache:
++        cache.sendall(b"PING\r\n")
++        assert cache.recv(16).startswith(b"+PONG")

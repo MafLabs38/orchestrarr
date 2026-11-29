@@ -167,6 +167,19 @@ wait_checks() {
   done
 }
 
+# Squash-merges a pull request of the lab once its checks passed, pinned to the head they passed on
+merge_after_checks() {
+  local repo="$1" pr="$2" head attempt
+  for attempt in 1 2 3; do
+    # called on the left of ||, where set -e does not apply: a wait that fails stops here, and a merge is never asked for without the head it is pinned to
+    head=$(wait_checks "$repo" "$pr") || return 1
+    [ -n "$head" ] || return 1
+    if gh pr merge "$pr" -R "$ORG/$repo" --squash --admin --match-head-commit "$head" >/dev/null 2>"${TMPDIR:-/tmp}/lab-merge-$$.err"; then rm -f "${TMPDIR:-/tmp}/lab-merge-$$.err"; return 0; fi
+    if [ "$attempt" = 3 ] || ! grep -qiE 'status check|queued|in progress|pending|base branch policy' "${TMPDIR:-/tmp}/lab-merge-$$.err"; then cat "${TMPDIR:-/tmp}/lab-merge-$$.err" >&2; rm -f "${TMPDIR:-/tmp}/lab-merge-$$.err"; return 1; fi
+    sleep 15
+  done
+}
+
 reset_one() {
   local repo="$1" dir; dir=$(clone "$repo")
   has_seed "$dir" "$repo" || { echo "$repo: no seed, nothing to restore" >&2; return 1; }
@@ -189,19 +202,13 @@ reset_one() {
   # that rule lists the administrators as able to bypass it: the rule of the required checks lists no one, so the forge still waits for them. A test bed that lets the administrators bypass the checks too would merge
   # the seed without them (it is pinned, and checked against its tag above)
   # The forge can still list a required check as queued when the rollup already shows the earlier ones as passed: a merge it refuses for that is asked for again after the checks are waited for again
-  local head attempt
   # A red seed is restored with its red pipelines: its checks fail by design, so the merge is pinned to the head that was pushed and does not wait for them
   if [ "$(pinned_red "$repo")" = true ]; then
-    head=$(gh pr view "$pr" -R "$ORG/$repo" --json headRefOid --jq .headRefOid)
+    local head; head=$(gh pr view "$pr" -R "$ORG/$repo" --json headRefOid --jq .headRefOid)
     gh pr merge "$pr" -R "$ORG/$repo" --squash --admin --match-head-commit "$head" >/dev/null || return 1
+  else
+    merge_after_checks "$repo" "$pr" || return 1
   fi
-  for attempt in 1 2 3; do
-    [ "$(pinned_red "$repo")" = true ] && break
-    head=$(wait_checks "$repo" "$pr")
-    if gh pr merge "$pr" -R "$ORG/$repo" --squash --admin --match-head-commit "$head" >/dev/null 2>"${TMPDIR:-/tmp}/lab-merge-$$.err"; then rm -f "${TMPDIR:-/tmp}/lab-merge-$$.err"; break; fi
-    if [ "$attempt" = 3 ] || ! grep -qiE 'status check|queued|in progress|pending|base branch policy' "${TMPDIR:-/tmp}/lab-merge-$$.err"; then cat "${TMPDIR:-/tmp}/lab-merge-$$.err" >&2; rm -f "${TMPDIR:-/tmp}/lab-merge-$$.err"; return 1; fi
-    sleep 15
-  done
   # A repository may delete the branch of a merged pull request by itself: one that is already gone is not an error
   delete_branch "$dir" "$branch"
   git -C "$dir" fetch -q --prune --tags --force origin
@@ -224,6 +231,7 @@ cmd_reset() {
 #   pip-bump: "package", "from", "version" (a pinned line of requirements.txt)
 #   npm-bump: "package", "from", "version"  (the version the seed holds, checked; the lock file follows), "patches" (optional: files next to the scenario, applied with git apply)
 #   patch: "patch" (a file next to the scenario, applied with git apply)
+#   "merge": true (any kind): the pull request is merged into the base once its checks pass, as the history of the project (a fault of the base, CASE-20); the plants after it start from that base
 # What Dependabot does when the base already holds the version it proposed: it says so and closes its pull request
 close_useless() {
   local repo="$1" branch="$2" package="$3" current="$4"
@@ -299,6 +307,13 @@ plant_one() {
     return 0
   fi
   local pr; pr=$(gh pr create -R "$ORG/$repo" --base "$BASE" --head "$branch" --title "$title" --body "$body" | grep -oE '[0-9]+$')
+  if [ "$(jq -r '.merge // false' <<<"$item")" = true ]; then
+    merge_after_checks "$repo" "$pr" || return 1
+    delete_branch "$dir" "$branch"
+    git -C "$dir" fetch -q --prune origin
+    echo "$repo: planted on $BASE through #$pr ($title)"
+    return 0
+  fi
   echo "$repo: planted #$pr ($title)"
 }
 
