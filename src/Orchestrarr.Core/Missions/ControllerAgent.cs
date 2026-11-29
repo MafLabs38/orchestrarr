@@ -77,9 +77,16 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         if (input.Mission.World == World.Staging && MissionEvidence.BeforeHeld(input.Dossier.EvidenceDigests) is { } before)
         {
             // The runner's own run on the default branch before a free agent worked (FR-WLD-13): on a repair, a failure before and a pass after is the proof that the repair holds
-            text.AppendLine(before
-                ? "  the application's checks on the default branch before the agent's change, run by the runner on the staging machine: passed"
-                : "  the application's checks on the default branch before the agent's change, run by the runner on the staging machine: FAILED (on a repair, what is expected)");
+            var outcome = "FAILED (on a repair, what is expected)";
+            if (before)
+            {
+                outcome = "passed";
+            }
+            else if (MissionEvidence.BeforeTimedOut(input.Dossier.EvidenceDigests))
+            {
+                outcome = "TIMED OUT (it says nothing of the repair)";
+            }
+            text.AppendLine(CultureInvariant($"  the application's checks on the default branch before the agent's change, run by the runner on the staging machine: {outcome}"));
         }
         if (input.Mission.World == World.Staging && MissionEvidence.BaselineHeld(input.Dossier.EvidenceDigests) is { } held)
         {

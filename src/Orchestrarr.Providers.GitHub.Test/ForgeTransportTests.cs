@@ -20,6 +20,13 @@ public sealed class ForgeTransportTests
         public bool FirstHangs { get; set; }
         public string Body { get; set; } = """{ "ok": true }""";
 
+        // The clock the reset of the rate limit follows, and whether the forge says when it resets at all
+        public TimeProvider Clock { get; set; } = TimeProvider.System;
+        public bool SaysReset { get; set; } = true;
+
+        // The body sent as a stream with no length, as a chunked answer
+        public bool Chunked { get; set; }
+
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             lock (Sent)
@@ -35,16 +42,26 @@ public sealed class ForgeTransportTests
                 await Task.Delay(Timeout.Infinite, cancellationToken);
             }
             var etag = $"\"{Body.GetHashCode(StringComparison.Ordinal):x}\"";
+            HttpContent content = Chunked ? new StreamContent(new UnseekableStream(Encoding.UTF8.GetBytes(Body))) : new StringContent(Body, Encoding.UTF8, "application/json");
             var response = request.Method == HttpMethod.Get && request.Headers.TryGetValues("If-None-Match", out var asked) && asked.Contains(etag)
                 ? new HttpResponseMessage(HttpStatusCode.NotModified)
-                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Body, Encoding.UTF8, "application/json") };
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
             response.Headers.TryAddWithoutValidation("ETag", etag);
             response.Headers.TryAddWithoutValidation("X-RateLimit-Remaining", Remaining.ToString(System.Globalization.CultureInfo.InvariantCulture));
             response.Headers.TryAddWithoutValidation("X-RateLimit-Limit", "5000");
             response.Headers.TryAddWithoutValidation("X-RateLimit-Resource", request.RequestUri.AbsolutePath.EndsWith("/graphql", StringComparison.Ordinal) ? "graphql" : "core");
-            response.Headers.TryAddWithoutValidation("X-RateLimit-Reset", DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (SaysReset)
+            {
+                response.Headers.TryAddWithoutValidation("X-RateLimit-Reset", Clock.GetUtcNow().AddHours(1).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
             return response;
         }
+    }
+
+    // A stream that does not know its length: what a chunked answer is
+    private sealed class UnseekableStream(byte[] bytes) : MemoryStream(bytes)
+    {
+        public override bool CanSeek => false;
     }
 
     private static HttpClient Client(ForgeTransport transport, ForgeCallPriority priority, Forge forge, string token = "t1")
@@ -94,7 +111,6 @@ public sealed class ForgeTransportTests
 
         var one = client.GetStringAsync("repos/o/r/commits/abc1234/check-runs", Ct);
         var two = client.GetStringAsync("repos/o/r/commits/abc1234/check-runs", Ct);
-        await Task.Delay(50, Ct);
         forge.Hold.SetResult();
 
         (await one).Should().Be(await two);
@@ -127,23 +143,72 @@ public sealed class ForgeTransportTests
         {
             await again.Should().NotThrowAsync();
         }
-        transport.Usage().Limits.Should().ContainSingle().Which.Remaining.Should().Be(remaining);
+        if (priority == ForgeCallPriority.Act)
+        {
+            transport.Usage().Limits.Should().BeEmpty("the act credentials are short-lived and never held back: their limits are not kept");
+        }
+        else
+        {
+            transport.Usage().Limits.Should().ContainSingle().Which.Remaining.Should().Be(remaining);
+        }
     }
 
     [Fact]
-    public async Task A_read_that_hangs_gives_up_its_place_at_its_deadline_and_the_next_one_is_sent()
+    public async Task A_reader_held_back_is_let_go_at_the_reset_and_a_limit_with_no_reset_holds_nothing_back()
     {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var forge = new Forge { Remaining = 100, Clock = clock };
+        var transport = new ForgeTransport(clock);
+        var client = Client(transport, ForgeCallPriority.Display, forge);
+        await client.GetStringAsync("repos/o/r/branches/main", Ct);
+        var held = () => client.GetStringAsync("repos/o/r/pulls", Ct);
+        await held.Should().ThrowAsync<ForgeRateLimitedException>();
+
+        clock.Advance(TimeSpan.FromHours(1) + TimeSpan.FromSeconds(1));
+
+        await held.Should().NotThrowAsync("the reset passed: the read is sent, and tells the new limit");
+        var silent = new Forge { Remaining = 1, SaysReset = false };
+        var other = new ForgeTransport();
+        var reader = Client(other, ForgeCallPriority.Display, silent);
+        await reader.GetStringAsync("repos/o/r/branches/main", Ct);
+        var next = () => reader.GetStringAsync("repos/o/r/pulls", Ct);
+        await next.Should().NotThrowAsync("a limit whose reset is not known would never be let go");
+    }
+
+    [Fact]
+    public async Task A_read_that_hangs_fails_at_its_deadline_for_everyone_who_waits_and_the_next_one_is_sent()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var forge = new Forge { FirstHangs = true };
-        var transport = new ForgeTransport(flightTimeout: TimeSpan.FromMilliseconds(200));
+        var transport = new ForgeTransport(clock, flightTimeout: TimeSpan.FromSeconds(60));
         var client = Client(transport, ForgeCallPriority.Display, forge);
 
-        var first = () => client.GetStringAsync("repos/o/r/pulls", Ct);
-        await first.Should().ThrowAsync<OperationCanceledException>();
-        await Task.Delay(50, Ct);
-        var again = await client.GetStringAsync("repos/o/r/pulls", Ct);
+        var first = client.GetStringAsync("repos/o/r/pulls", Ct);
+        var joined = client.GetStringAsync("repos/o/r/pulls", Ct);
+        clock.Advance(TimeSpan.FromSeconds(61));
 
-        again.Should().Contain("ok");
+        await ((Func<Task>)(() => first)).Should().ThrowAsync<HttpRequestException>().WithMessage("*did not answer within 60 seconds*");
+        await ((Func<Task>)(() => joined)).Should().ThrowAsync<HttpRequestException>("whoever joined the read is let go at its deadline too");
+        (await client.GetStringAsync("repos/o/r/pulls", Ct)).Should().Contain("ok");
         forge.Sent.Should().HaveCount(2, "the dead read did not keep its place");
+    }
+
+    [Fact]
+    public async Task The_first_caller_giving_up_does_not_take_the_answer_away_from_the_one_that_joined()
+    {
+        var forge = new Forge { Hold = new TaskCompletionSource() };
+        var transport = new ForgeTransport();
+        var client = Client(transport, ForgeCallPriority.Mission, forge);
+        using var giveUp = new CancellationTokenSource();
+
+        var first = client.GetStringAsync("repos/o/r/pulls", giveUp.Token);
+        var joined = client.GetStringAsync("repos/o/r/pulls", Ct);
+        await giveUp.CancelAsync();
+        forge.Hold.SetResult();
+
+        await ((Func<Task>)(() => first)).Should().ThrowAsync<OperationCanceledException>();
+        (await joined).Should().Contain("ok");
+        forge.Sent.Should().ContainSingle();
     }
 
     [Fact]
@@ -151,12 +216,12 @@ public sealed class ForgeTransportTests
     {
         var forge = new Forge { Remaining = 100 };
         var transport = new ForgeTransport();
-        await Client(transport, ForgeCallPriority.Act, forge, "merge-token").GetStringAsync("repos/o/r/branches/main", Ct);
+        await Client(transport, ForgeCallPriority.Mission, forge, "facts-token").GetStringAsync("repos/o/r/branches/main", Ct);
 
         var reader = () => Client(transport, ForgeCallPriority.Display, forge, "read-token").GetStringAsync("repos/o/r/pulls", Ct);
 
-        await reader.Should().NotThrowAsync("the merge token being low says nothing of the reader's quota");
-        transport.Usage().Limits.Should().HaveCount(2);
+        await reader.Should().NotThrowAsync("another token being low says nothing of the reader's quota");
+        transport.Usage().Limits.Should().HaveCount(2).And.Contain(limit => limit.Reader == ForgeCallPriority.Mission);
     }
 
     [Fact]
@@ -168,7 +233,6 @@ public sealed class ForgeTransportTests
 
         var one = client.GetStringAsync("repos/o/r/git/ref/heads/main", Ct);
         var two = client.GetStringAsync("repos/o/r/git/ref/heads/main", Ct);
-        await Task.Delay(50, Ct);
         forge.Hold.SetResult();
         await Task.WhenAll(one, two);
         await client.GetStringAsync("repos/o/r/git/ref/heads/main", Ct);
@@ -186,6 +250,9 @@ public sealed class ForgeTransportTests
         var read = () => client.GetStringAsync("repos/o/r/git/trees/HEAD", Ct);
 
         await read.Should().ThrowAsync<HttpRequestException>().WithMessage("*bigger than 1000 bytes*");
+        forge.Chunked = true;
+        await read.Should().ThrowAsync<HttpRequestException>("an answer that says no length is bounded while it is read").WithMessage("*bigger than 1000 bytes*");
+        forge.Sent.Should().OnlyContain(line => line.EndsWith(" -", StringComparison.Ordinal), "an answer that was refused is never kept for a conditional read");
     }
 
     [Fact]
@@ -204,7 +271,11 @@ public sealed class ForgeTransportTests
     [Theory]
     [InlineData("https://api.forge.example/repos/o/r/pulls/12/files?page=2", "pulls/files")]
     [InlineData("https://api.forge.example/repos/o/r/commits/0123456789abcdef0123456789abcdef01234567/check-runs", "commits/check-runs")]
-    [InlineData("https://api.forge.example/repos/o/r/git/trees/HEAD?recursive=1", "git/trees/HEAD")]
+    [InlineData("https://api.forge.example/repos/o/r/git/trees/HEAD?recursive=1", "git/trees")]
+    [InlineData("https://api.forge.example/repos/o/r/contents/.github/workflows/ci.yml?ref=main", "contents/*")]
+    [InlineData("https://api.forge.example/repos/o/r/branches/feature-secret-name", "branches/*")]
+    [InlineData("https://api.forge.example/repos/o/r/rules/branches/develop", "rules/*")]
+    [InlineData("https://api.forge.example/repos/o/r/git/ref/heads/agent/p-1a2b", "git/ref")]
     [InlineData("https://api.forge.example/repos/o/r", "repository")]
     [InlineData("https://api.forge.example/graphql", "graphql")]
     [InlineData("https://forge.example/api/v3/repos/o/r/compare/a1b2c3d...e4f5a6b", "compare")]

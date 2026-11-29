@@ -42,6 +42,17 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
 
     public void Dispose() => _catalog?.Dispose();
 
+    // A read that waits on the test's clock is let go by moving the clock until it is done, never once on a guess (a busy machine may register the wait late)
+    private async Task<T> Settled<T>(Task<T> task, TimeSpan step)
+    {
+        for (var i = 0; i < 400 && !task.IsCompleted; i++)
+        {
+            _time.Advance(step);
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+        return await task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
     [Fact]
     public async Task A_work_item_with_pull_requests_waiting_gets_them_from_the_forge()
     {
@@ -200,15 +211,9 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
         _forge.ListDependencyPullRequestsAsync("example/app", Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Interlocked.Increment(ref calls) == 1 ? first.Task : Task.FromResult(One(5)));
         var catalog = Catalog(Repository(pullRequests: 1));
 
-        var answer = catalog.GetAsync(refresh: false, CancellationToken.None);
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        _time.Advance(_options.ForgeFirstWait);
-        await answer;
+        await Settled(catalog.GetAsync(refresh: false, TestContext.Current.CancellationToken), _options.ForgeFirstWait);
         _time.Advance(_options.MinRefreshInterval);
-        var again = catalog.GetAsync(refresh: true, CancellationToken.None);
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        _time.Advance(_options.ForgeFirstWait);
-        await again;
+        await Settled(catalog.GetAsync(refresh: true, TestContext.Current.CancellationToken), _options.ForgeFirstWait);
 
         calls.Should().Be(1, "a refresh while the reading goes on does not start another one beside it nor throw it away");
         first.SetResult(One(3));
@@ -309,11 +314,11 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
         catalog.RepositoryChanged("example/a");
         catalog.RepositoryChanged("example/a");
         catalog.RepositoryChanged("example/unknown");
-        await Task.Delay(50, TestContext.Current.CancellationToken);
-        _time.Advance(_options.EventGathering);
-        for (var i = 0; i < 100 && catalog.Peek()!.Items.Single(item => item.RepositoryFullName == "example/a").PullRequests.Items.Single().Number != 9; i++)
+        // The gathering waits on the test's clock: it is moved until the read of the event is done, never once on a guess
+        for (var i = 0; i < 200 && catalog.Peek()!.Items.Single(item => item.RepositoryFullName == "example/a").PullRequests.Items.Single().Number != 9; i++)
         {
-            await Task.Delay(20, TestContext.Current.CancellationToken);
+            _time.Advance(_options.EventGathering / 4);
+            await Task.Delay(5, TestContext.Current.CancellationToken);
         }
 
         catalog.Peek()!.Items.Single(item => item.RepositoryFullName == "example/a").PullRequests.Items.Select(p => p.Number).Should().Equal(9);

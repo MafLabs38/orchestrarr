@@ -9,7 +9,7 @@ const path = require('path');
 const { execFileSync, spawn } = require('child_process');
 const { chromium } = require('playwright');
 
-const { compose, writeComposed, namesRepository } = require('./rehearsal.cjs');
+const { compose, writeComposed, namesRepository, repositoryPattern } = require('./rehearsal.cjs');
 
 let scenarioPath = process.argv[2];
 if (!scenarioPath) { console.error('usage: run-scenario.cjs <scenario.json>'); process.exit(2); }
@@ -182,7 +182,7 @@ async function waitForFreshHeads(page) {
 
 // A tick is a text of the row, or, in a rehearsal, a text and the repository whose row it is (several repositories hold the same case)
 const tickText = (tick) => (typeof tick === 'string' ? tick : tick.text);
-const scopeOf = (tick) => (typeof tick === 'string' ? null : new RegExp(`(^|[^\\w-])(${org.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/)?${tick.repo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`));
+const scopeOf = (tick) => (typeof tick === 'string' ? null : repositoryPattern(org, tick.repo));
 function rowMatches(row, tick) {
   if (!String(row.description ?? '').includes(tickText(tick))) return false;
   // the row's own fields: its warnings name every repository of the table

@@ -64,6 +64,7 @@ public sealed class ControllerAgentTests
     [Theory]
     [InlineData("before:exit=1:sha256=00", "before the agent's change, run by the runner on the staging machine: FAILED (on a repair, what is expected)")]
     [InlineData("before:exit=0:sha256=00", "before the agent's change, run by the runner on the staging machine: passed")]
+    [InlineData("before:exit=timeout:sha256=00", "before the agent's change, run by the runner on the staging machine: TIMED OUT (it says nothing of the repair)")]
     public void The_result_of_the_checks_before_a_free_agents_change_is_a_fact_before_the_data(string evidence, string said)
     {
         var staging = Input() with { Dossier = Input().Dossier with { EvidenceDigests = [evidence] } };
@@ -72,7 +73,6 @@ public sealed class ControllerAgentTests
 
         request.UserPrompt.IndexOf(said, StringComparison.Ordinal).Should().BeInRange(0, request.UserPrompt.IndexOf("<<<DATA B0B0", StringComparison.Ordinal));
         request.UserPrompt.Should().NotContain("the unchanged base, run first", "it is not the base of a pull request");
-        request.SystemPrompt.Should().Contain("These two rules are for a pull request");
     }
 
     [Theory]

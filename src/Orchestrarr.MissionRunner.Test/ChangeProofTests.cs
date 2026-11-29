@@ -73,6 +73,10 @@ public sealed class ChangeProofTests : IDisposable
 
         // The checks on the default branch before the agent works: null when the repository's base has nothing to build
         public int? BeforeExit { get; set; }
+
+        public bool BeforeTimesOut { get; set; }
+
+        public bool BaseCloneFails { get; set; }
         public bool LeakTokens { get; set; }
         public string? Prompt { get; private set; }
         public string? Setup { get; private set; }
@@ -114,10 +118,18 @@ public sealed class ChangeProofTests : IDisposable
             Scripts.Add(script);
             if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
             {
+                if (BaseCloneFails)
+                {
+                    return new ShellResult(128, "fatal: could not clone", false);
+                }
                 return new ShellResult(0, BeforeExit is null ? "README.md\n" : "package.json\npackage-lock.json\n", false);
             }
             if (script.Contains("cd ~/work/base &&", StringComparison.Ordinal))
             {
+                if (BeforeTimesOut)
+                {
+                    return new ShellResult(0, "still running", true);
+                }
                 return new ShellResult(BeforeExit ?? 0, BeforeExit == 0 ? "4 passing" : "1 failing: the pipeline is red", false);
             }
             if (script.Contains("git clone", StringComparison.Ordinal))
@@ -209,6 +221,19 @@ public sealed class ChangeProofTests : IDisposable
         before.Should().BeGreaterThan(-1);
         removed.Should().BeGreaterThan(before);
         agent.Should().BeGreaterThan(removed, "the agent starts on a machine where the run before left nothing");
+    }
+
+    [Fact]
+    public async Task A_run_before_that_times_out_is_said_so_with_the_commit_and_a_base_that_cannot_be_cloned_leaves_no_word_of_it()
+    {
+        var (timedOut, _, _) = await Run(new Machine { BeforeExit = 0, BeforeTimesOut = true });
+        var (noClone, cloned, _) = await Run(new Machine { BeforeExit = 1, BaseCloneFails = true });
+
+        MissionEvidence.BeforeTimedOut(timedOut.EvidenceDigests).Should().BeTrue();
+        timedOut.EvidenceDigests.Should().Contain(entry => entry.StartsWith(MissionEvidence.BeforeCommit, StringComparison.Ordinal));
+        MissionEvidence.BeforeHeld(noClone.EvidenceDigests).Should().BeNull("nothing ran before");
+        noClone.Commit.Should().Be(Pushed, "the agent works all the same");
+        cloned.Scripts.Should().NotContain(script => script.Contains("cd ~/work/base &&", StringComparison.Ordinal));
     }
 
     [Fact]

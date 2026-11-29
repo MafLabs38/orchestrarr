@@ -45,7 +45,12 @@ builder.Services.AddSingleton<IIconSource>(provider => provider.GetRequiredServi
 builder.Services.AddSingleton(provider =>
 {
     var github = builder.Configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>() ?? new GitHubOptions();
-    return new ForgeTransport(provider.GetRequiredService<TimeProvider>(), github.DisplayReserve, github.MissionReserve);
+    // The reserves keep their order (the facts of a mission go on after the table stops), and the deadline and the bound of a read are the ones of the clients
+    if (github.MissionReserve < 0 || github.MissionReserve > github.DisplayReserve || github.DisplayReserve >= 1)
+    {
+        throw new InvalidOperationException("GitHub:MissionReserve and GitHub:DisplayReserve must keep 0 <= MissionReserve <= DisplayReserve < 1.");
+    }
+    return new ForgeTransport(provider.GetRequiredService<TimeProvider>(), github.DisplayReserve, github.MissionReserve, TimeSpan.FromSeconds(Math.Max(1, github.TimeoutSeconds)), Math.Max(1, github.MaxResponseBytes));
 });
 // The events of the forge (webhooks, ADR 0060), received only when a secret signs them
 var webhookSecret = builder.Configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>()?.WebhookSecret;

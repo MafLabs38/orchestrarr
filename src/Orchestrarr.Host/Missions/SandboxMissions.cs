@@ -323,8 +323,8 @@ internal static class SandboxMissionsExtensions
                 provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoDependencyFindings()]));
     }
 
-    // The transport of the forge that the host registered; a host that has none (a test) gets one of its own
-    private static ForgeTransport TransportOf(IServiceProvider provider) => provider.GetService<ForgeTransport>() ?? new ForgeTransport();
+    // The transport of the forge that the host registered (one for every client: one budget, one count)
+    private static ForgeTransport TransportOf(IServiceProvider provider) => provider.GetRequiredService<ForgeTransport>();
 }
 
 /// <summary>The one reader of the forge for the facts of a mission, or none when no token is set.</summary>

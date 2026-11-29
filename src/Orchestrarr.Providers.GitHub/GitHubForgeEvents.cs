@@ -11,7 +11,7 @@ namespace Orchestrarr.Providers.GitHub;
 /// instead of finding it at its next poll. An event is taken only when it is signed with the shared secret (HMAC-SHA256 of the body, compared in constant time); a delivery that comes twice is taken
 /// once. The event carries no order: it only says where to read again, and the reading is the readers' own, on the forge, as before.
 /// </summary>
-public sealed class GitHubForgeEvents : IForgeEvents
+public sealed partial class GitHubForgeEvents : IForgeEvents
 {
     /// <summary>The kinds of event that are taken; what each one changes is told by <see cref="ReachOf"/>.</summary>
     public static readonly IReadOnlySet<string> Kinds = new HashSet<string>(StringComparer.Ordinal) { "pull_request", "check_suite", "check_run", "status", "push", "workflow_run", "create", "delete" };
@@ -25,7 +25,8 @@ public sealed class GitHubForgeEvents : IForgeEvents
     /// <summary>The shortest secret: the route is open to anyone who can reach it, and a short secret could be guessed by trying.</summary>
     public const int MinSecretLength = 32;
 
-    private const int RememberedDeliveries = 1000;
+    // Two keys an event (its identifier and its body): a thousand events remembered
+    private const int RememberedDeliveries = 2000;
     private readonly byte[] _key;
     private readonly TimeProvider _time;
     private readonly Queue<string> _deliveries = new();
@@ -55,7 +56,13 @@ public sealed class GitHubForgeEvents : IForgeEvents
     /// <summary>Work ended or moved on a repository (a push, a run that finished): what waits for the forge (the missions) asks again. Nothing is read because of it alone. A listener must not wait.</summary>
     public event Action<string>? RepositoryWorked;
 
-    public ForgeEventsState State() => new(Interlocked.Read(ref _accepted), Interlocked.Read(ref _ignored), Interlocked.Read(ref _refused), _lastAt);
+    public ForgeEventsState State()
+    {
+        lock (_seen)
+        {
+            return new(Interlocked.Read(ref _accepted), Interlocked.Read(ref _ignored), Interlocked.Read(ref _refused), _lastAt);
+        }
+    }
 
     public ForgeEventOutcome Receive(Func<string, string?> header, byte[] body)
     {
@@ -71,7 +78,10 @@ public sealed class GitHubForgeEvents : IForgeEvents
             Interlocked.Increment(ref _refused);
             return ForgeEventOutcome.Refused;
         }
-        _lastAt = _time.GetUtcNow();
+        lock (_seen)
+        {
+            _lastAt = _time.GetUtcNow();
+        }
         // A delivery always says who it is; one that came already (by its identifier, or by its body, which the identifier does not sign) is taken once
         if (string.IsNullOrEmpty(delivery))
         {
@@ -162,7 +172,7 @@ public sealed class GitHubForgeEvents : IForgeEvents
             using var document = JsonDocument.Parse(body);
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("repository", out var named) || named.ValueKind != JsonValueKind.Object
-                || !named.TryGetProperty("full_name", out var name) || name.GetString() is not { } fullName || !RepositoryName.IsMatch(fullName))
+                || !named.TryGetProperty("full_name", out var name) || name.GetString() is not { } fullName || !RepositoryName().IsMatch(fullName))
             {
                 return false;
             }
@@ -177,5 +187,7 @@ public sealed class GitHubForgeEvents : IForgeEvents
         }
     }
 
-    private static readonly System.Text.RegularExpressions.Regex RepositoryName = new(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/[A-Za-z0-9_.-]{1,100}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(250));
+    // The same shape as a repository name that the readers of the forge accept: an owner that does not end with a hyphen, a name that is not only dots
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/(?!\.+$)[A-Za-z0-9_.-]{1,100}$", System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
+    private static partial System.Text.RegularExpressions.Regex RepositoryName();
 }

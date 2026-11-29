@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Hosting;
@@ -52,6 +53,25 @@ public sealed class ForgeEventsApiTests(ForgeEventsApiFactory factory) : IClassF
         var body = new byte[Orchestrarr.Providers.GitHub.GitHubForgeEvents.MaxBody + 1];
 
         (await client.SendAsync(Event(body, Sign(body)), Ct)).StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+    }
+}
+
+public sealed class ForgeUsageApiTests(AccountsApiFactory factory) : IClassFixture<AccountsApiFactory>
+{
+    [Fact]
+    public async Task The_use_of_the_forge_is_read_by_a_person_signed_in_and_never_names_a_credential()
+    {
+        var anonymous = await factory.CreateClient().GetAsync("/api/v1/forge/usage", TestContext.Current.CancellationToken);
+        anonymous.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(Orchestrarr.Host.Accounts.RequestIntegrityMiddleware.HeaderName, "test");
+        (await client.PostAsJsonAsync("/api/v1/auth/login", new { name = AccountsApiFactory.AdminName, password = AccountsApiFactory.AdminPassword }, TestContext.Current.CancellationToken)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var answer = await client.GetAsync("/api/v1/forge/usage", TestContext.Current.CancellationToken);
+        var body = await answer.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+        answer.StatusCode.Should().Be(HttpStatusCode.OK);
+        body.Should().Contain("\"calls\"").And.Contain("\"limits\"").And.NotContain("Bearer");
     }
 }
 

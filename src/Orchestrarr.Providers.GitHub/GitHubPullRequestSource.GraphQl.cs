@@ -27,7 +27,7 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
             number title isDraft createdAt headRefName headRefOid mergeStateStatus
             author { __typename login }
             labels(first: 20) { nodes { name } }
-            commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { nodes {
+            commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
               __typename
               ... on CheckRun { name status conclusion }
               ... on StatusContext { context state }
@@ -68,11 +68,16 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
             {
                 read = await QueryAsync(chunk, cancellationToken);
             }
-            catch (Exception exception) when (exception is ForgeRateLimitedException || exception is OperationCanceledException)
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw;
             }
-            catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException)
+            catch (ForgeRateLimitedException)
+            {
+                throw;
+            }
+            // The query as a whole did not answer, timed out included (a timeout is not the caller giving up): each repository is read the REST way
+            catch (Exception exception) when (exception is HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException)
             {
                 // The query as a whole did not answer: each repository is read the REST way
                 read = chunk.ToDictionary(repository => repository, _ => (PullRequestList?)null, StringComparer.OrdinalIgnoreCase);
@@ -99,8 +104,9 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
         {
             return PullRequestsRead.Of(await ListDependencyPullRequestsAsync(repository, refresh, cancellationToken));
         }
-        catch (Exception exception) when (exception is not OperationCanceledException && exception is not ForgeRateLimitedException)
+        catch (Exception exception) when ((exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested) && exception is not ForgeRateLimitedException)
         {
+            // One repository that fails, timed out included, fails alone: the others of the batch keep what they read
             return PullRequestsRead.Failure(SourceErrors.From(exception), _cache.TryGetValue(repository, out var cached) ? PullRequestsRead.Of(cached.List) : null);
         }
     }
@@ -161,6 +167,11 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
     // The checks of the head, as the REST reading judges them: the check runs if there are any, else the commit statuses
     private ChecksState ChecksOf(GraphQlPullRequest node)
     {
+        // Checks that GraphQL did not give whole are not judged: a failing one may be past the page
+        if (node.Commits?.Nodes?.FirstOrDefault()?.Commit?.StatusCheckRollup?.Contexts?.PageInfo?.HasNextPage == true)
+        {
+            return ChecksState.Unknown;
+        }
         var contexts = node.Commits?.Nodes?.FirstOrDefault()?.Commit?.StatusCheckRollup?.Contexts?.Nodes ?? [];
         var runs = contexts.Where(context => context.TypeName == "CheckRun").Select(context => new GitHubCheckRun(context.Status?.ToLowerInvariant(), context.Conclusion?.ToLowerInvariant(), context.Name)).ToList();
         if (runs.Count > 0)
@@ -190,9 +201,14 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
     }
 
     // GitHub.com answers GraphQL at /graphql beside the REST root; a GitHub Enterprise Server at /api/graphql beside /api/v3
-    private Uri GraphQlAddress => _http.BaseAddress is { } root && root.AbsolutePath.EndsWith("/api/v3/", StringComparison.OrdinalIgnoreCase)
-        ? new Uri(root, "../graphql")
-        : new Uri(_http.BaseAddress!, "graphql");
+    internal Uri GraphQlAddress
+    {
+        get
+        {
+            var root = _http.BaseAddress ?? throw new InvalidOperationException("The client of the forge has no address.");
+            return root.AbsolutePath.EndsWith("/api/v3/", StringComparison.OrdinalIgnoreCase) ? new Uri(root, "../graphql") : new Uri(root, "graphql");
+        }
+    }
 
     private sealed record GraphQlRequest(string Query, IReadOnlyDictionary<string, string> Variables);
 
@@ -218,7 +234,9 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
 
     private sealed record GraphQlCommit(GraphQlRollup? StatusCheckRollup);
 
-    private sealed record GraphQlRollup(GraphQlNodes<GraphQlContext>? Contexts);
+    private sealed record GraphQlRollup(GraphQlPage<GraphQlContext>? Contexts);
+
+    private sealed record GraphQlPage<T>(GraphQlPageInfo? PageInfo, IReadOnlyList<T>? Nodes);
 
     private sealed record GraphQlContext([property: JsonPropertyName("__typename")] string? TypeName, string? Name, string? Status, string? Conclusion, string? Context, string? State);
 }

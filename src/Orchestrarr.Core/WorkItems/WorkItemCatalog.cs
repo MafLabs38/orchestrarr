@@ -65,6 +65,9 @@ public sealed class WorkItemCatalog : IDisposable
     private bool _readAgainRefresh;
     private bool _enriching;
 
+    // When the read that each repository shows started: an older read that ends later never replaces a newer one (a slow poll after the read of an event)
+    private readonly Dictionary<string, DateTimeOffset> _shownSince = new(StringComparer.OrdinalIgnoreCase);
+
     // The repositories that the forge said changed, gathered before they are read again (ADR 0060)
     private readonly HashSet<string> _changed = new(StringComparer.OrdinalIgnoreCase);
     private bool _gathering;
@@ -303,23 +306,25 @@ public sealed class WorkItemCatalog : IDisposable
             {
                 await Parallel.ForEachAsync(repositories.Chunk(Math.Max(1, _options.ForgeBatchSize)), parallel, async (chunk, token) =>
                 {
+                    var started = _time.GetUtcNow();
                     foreach (var (repository, read) in await ReadManyAsync(batch, chunk, refresh, token))
                     {
-                        Apply(repository, read);
+                        Apply(repository, read, started);
                     }
                 });
                 return;
             }
             await Parallel.ForEachAsync(repositories, parallel, async (repository, token) =>
             {
-                Apply(repository, await ReadAsync(repository, refresh, token));
+                var started = _time.GetUtcNow();
+                Apply(repository, await ReadAsync(repository, refresh, token), started);
             });
         }
         catch (OperationCanceledException exception) when (!_shutdown.IsCancellationRequested)
         {
             // The time budget is spent: what is still pending did not answer in time
             _logger.LogWarning(exception, "Reading the pull requests of the fleet from the {Kind} forge exceeded its time budget", _forge.Kind);
-            ApplyTimeout();
+            ApplyTimeout(repositories);
         }
         catch (OperationCanceledException)
         {
@@ -369,14 +374,15 @@ public sealed class WorkItemCatalog : IDisposable
     }
 
     // Applied to the items as they are now: a read of the fleet that came meanwhile keeps the rows of the same repositories
-    private void Apply(string repository, PullRequestsRead read)
+    private void Apply(string repository, PullRequestsRead read, DateTimeOffset started)
     {
         lock (_state)
         {
-            if (_last is null)
+            if (_last is null || (_shownSince.TryGetValue(repository, out var shown) && started < shown))
             {
                 return;
             }
+            _shownSince[repository] = started;
 
             _last = _last with
             {
@@ -388,7 +394,8 @@ public sealed class WorkItemCatalog : IDisposable
         Changed?.Invoke();
     }
 
-    private void ApplyTimeout()
+    // Only the rows of the repositories of this reading: another reading (an event's, one more after a refresh) may still be going on for the others
+    private void ApplyTimeout(IReadOnlyList<string> repositories)
     {
         lock (_state)
         {
@@ -401,7 +408,7 @@ public sealed class WorkItemCatalog : IDisposable
             {
                 Items = [.. _last.Items.Select(item =>
                 {
-                    if (item.PullRequests.Status != PullRequestsStatus.Pending)
+                    if (item.PullRequests.Status != PullRequestsStatus.Pending || !repositories.Contains(item.RepositoryFullName, StringComparer.OrdinalIgnoreCase))
                     {
                         return item;
                     }

@@ -51,7 +51,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
 
         // The application's checks on the default branch as it is, before the agent works: a fact for the controller, never a stop (FR-WLD-13, ADR 0059); on a repair a failure here is what is expected
-        await RunBeforeAsync(machine, evidence, report, cancellationToken);
+        await RunBeforeAsync(machine, head, evidence, report, cancellationToken);
 
         await report("Preparing the free agent on the staging machine");
         var dockerfile = await File.ReadAllTextAsync(settings.FreeDockerfileFile!, cancellationToken);
@@ -179,16 +179,17 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     };
 
     // In a clone of its own, removed after the run, so that the agent works on a clean tree; a clone that fails or a repository with nothing to build leaves no evidence of it
-    private async Task RunBeforeAsync(string machine, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    private async Task RunBeforeAsync(string machine, string head, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
     {
         var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && ls -1", TimeSpan.FromMinutes(5), cancellationToken);
-        if (prepared.ExitCode != 0 || StagingProof.Recipe(prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal)) is not (var kind, { } command))
+        if (prepared.ExitCode != 0 || prepared.TimedOut || StagingProof.Recipe(prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal)) is not (var kind, { } command))
         {
             return;
         }
         await report($"Running the application's checks on the default branch as it is ({kind}), before the agent works");
         var run = await OnMachineAsync(machine, $"cd ~/work/base && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
         Keep(evidence, MissionEvidence.BeforeStep, run);
+        evidence.Add($"{MissionEvidence.BeforeCommit}{head}");
         _ = await OnMachineAsync(machine, "rm -rf ~/work/base; docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1; true", TimeSpan.FromMinutes(5), cancellationToken);
         var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
         await report(run.ExitCode == 0 && !run.TimedOut ? "The checks pass on the default branch as it is" : $"The checks do not pass on the default branch as it is ({outcome})");

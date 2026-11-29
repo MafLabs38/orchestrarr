@@ -27,8 +27,8 @@ public sealed record ForgeUsage(IReadOnlyList<ForgeCallCount> Calls, IReadOnlyLi
 /// <summary>One family of address (<c>pulls</c>, <c>commits/check-runs</c>, <c>graphql</c>...) and how its calls ended: <c>Full</c> cost the rate limit, <c>NotModified</c> did not (304).</summary>
 public sealed record ForgeCallCount(string Family, ForgeCallPriority Priority, long Full, long NotModified, long Failed);
 
-/// <summary>A rate limit as the forge last said it (<c>X-RateLimit-Resource</c>: core, graphql, search...).</summary>
-public sealed record ForgeLimit(string Resource, int Remaining, int Limit, DateTimeOffset? ResetsAt);
+/// <summary>A rate limit as the forge last said it (<c>X-RateLimit-Resource</c>: core, graphql, search...), for the credential of one kind of reader (each token has its own).</summary>
+public sealed record ForgeLimit(string Resource, int Remaining, int Limit, DateTimeOffset? ResetsAt, ForgeCallPriority Reader);
 
 /// <summary>
 /// The one way to the forge for every reader and writer of the product (ADR 0060). It sits under the HTTP clients of the GitHub providers and makes the calls cheap without their knowing:
@@ -108,9 +108,18 @@ public sealed partial class ForgeTransport
             // An address outside a repository (an installation, a user) is counted under its first word only: the names of an organisation or a user are never in the counts
             return path.Trim('/').Split('/').FirstOrDefault(word => word.Length > 0 && !Identifier().IsMatch(word)) is { } first ? $"{first}/*" : "other";
         }
-        var rest = match.Groups[1].Value;
-        var words = rest.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(word => !Identifier().IsMatch(word));
-        return string.Join('/', words) is { Length: > 0 } family ? family : "repository";
+        var words = match.Groups[1].Value.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (words.Length == 0)
+        {
+            return "repository";
+        }
+        // What follows a word that names a branch, a file or a ref is a name of the repository's (a branch, a path): never in the counts
+        return words[0] switch
+        {
+            "contents" or "branches" or "rules" => $"{words[0]}/*",
+            "git" when words.Length > 1 => $"git/{words[1]}",
+            _ => string.Join('/', words.Where(word => !Identifier().IsMatch(word)).Take(2)) is { Length: > 0 } family ? family : "repository",
+        };
     }
 
     private static string ResourceOf(Uri uri) => FamilyOf(uri) == "graphql" ? "graphql" : "core";
@@ -128,7 +137,8 @@ public sealed partial class ForgeTransport
         {
             return false;
         }
-        if (limit.ResetsAt is { } resets && resets <= _time.GetUtcNow())
+        // A limit whose reset is not known, or has passed, holds nothing back: a read that is held back is never sent, so nothing else would ever tell it that the limit came back
+        if (limit.ResetsAt is not { } resets || resets <= _time.GetUtcNow())
         {
             return false;
         }
@@ -136,8 +146,18 @@ public sealed partial class ForgeTransport
         return limit.Remaining < limit.Limit * reserve;
     }
 
-    private void Note(HttpResponseMessage response, string credential)
+    // The limits of the credentials of what reads (the act credentials are short-lived: one App token a call, one installation token a mission; they are never held back, so their limits are not kept);
+    // a limit whose reset passed is let go
+    private void Note(HttpResponseMessage response, string credential, ForgeCallPriority priority)
     {
+        if (priority == ForgeCallPriority.Act)
+        {
+            return;
+        }
+        foreach (var passed in _limits.Where(entry => entry.Value.ResetsAt is { } at && at <= _time.GetUtcNow()).Select(entry => entry.Key).ToList())
+        {
+            _limits.TryRemove(passed, out _);
+        }
         if (!response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues) || !int.TryParse(remainingValues.FirstOrDefault(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var remaining))
         {
             return;
@@ -147,7 +167,7 @@ public sealed partial class ForgeTransport
             ? DateTimeOffset.FromUnixTimeSeconds(epoch)
             : null;
         var resource = response.Headers.TryGetValues("X-RateLimit-Resource", out var resourceValues) ? resourceValues.FirstOrDefault() ?? "core" : "core";
-        _limits[(credential, resource)] = new ForgeLimit(resource, remaining, limit, resets);
+        _limits[(credential, resource)] = new ForgeLimit(resource, remaining, limit, resets, priority);
     }
 
     // Bounded by count and by bytes: past either, the oldest half is let go; an answer too big to be worth keeping is not kept
@@ -209,21 +229,39 @@ public sealed partial class ForgeTransport
     {
         using var deadline = new CancellationTokenSource(_flightTimeout, _time);
         var cancellationToken = deadline.Token;
-        var uri = request.RequestUri!;
+        var uri = request.RequestUri ?? throw new InvalidOperationException("A read of the forge has no address.");
         var counter = CountOf(uri, priority);
         var key = KeyOf(request);
         if (_answers.TryGetValue(key, out var kept))
         {
             request.Headers.TryAddWithoutValidation("If-None-Match", kept.ETag);
         }
-        using var response = await send(request, cancellationToken);
-        Note(response, CredentialOf(request));
+        HttpResponseMessage response;
+        byte[] body;
+        try
+        {
+            response = await send(request, cancellationToken);
+        }
+        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
+        {
+            // The deadline of the read is a failure of the read, never taken for the caller giving up
+            throw new HttpRequestException($"The forge did not answer within {_flightTimeout.TotalSeconds:0} seconds.", new TimeoutException(exception.Message, exception));
+        }
+        using var answered = response;
+        Note(response, CredentialOf(request), priority);
         if (response.StatusCode == HttpStatusCode.NotModified && kept is not null)
         {
             Interlocked.Increment(ref counter.NotModified);
             return kept.Answer with { Status = HttpStatusCode.OK };
         }
-        var body = await BodyAsync(response, cancellationToken);
+        try
+        {
+            body = await BodyAsync(response, cancellationToken);
+        }
+        catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
+        {
+            throw new HttpRequestException($"The forge did not answer within {_flightTimeout.TotalSeconds:0} seconds.", new TimeoutException(exception.Message, exception));
+        }
         var answer = Answer.Of(response, body);
         if (response.IsSuccessStatusCode)
         {
@@ -242,7 +280,7 @@ public sealed partial class ForgeTransport
 
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, ForgeCallPriority priority, Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send, CancellationToken cancellationToken)
     {
-        var uri = request.RequestUri!;
+        var uri = request.RequestUri ?? throw new InvalidOperationException("A call of the forge has no address.");
         var credential = CredentialOf(request);
         if (HoldsBack(uri, priority, credential))
         {
@@ -255,7 +293,7 @@ public sealed partial class ForgeTransport
         {
             var counter = CountOf(uri, priority);
             var response = await send(request, cancellationToken);
-            Note(response, credential);
+            Note(response, credential, priority);
             Interlocked.Increment(ref response.IsSuccessStatusCode ? ref counter.Full : ref counter.Failed);
             return response;
         }

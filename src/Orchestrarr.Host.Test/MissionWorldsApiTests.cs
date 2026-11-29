@@ -181,18 +181,11 @@ public sealed class MissionWorldsApiTests
 
     private sealed class WorldsFactory(FakeForge forge, params string[] decisions) : AccountsApiFactory
     {
-        // A clock that a test moves itself; the real one when unset
-        public TimeProvider? Clock { get; init; }
-
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
             builder.ConfigureTestServices(services =>
             {
-                if (Clock is { } clock)
-                {
-                    services.AddSingleton<TimeProvider>(clock);
-                }
                 services.AddSingleton<IAgentGateway>(new SaysGateway(decisions));
                 services.AddSingleton<IPullRequestFacts>(forge);
                 services.AddSingleton<IForgeActs>(forge);
@@ -331,27 +324,22 @@ public sealed class MissionWorldsApiTests
     private static Task<string?> ClaimAsyncById(AccountsApiFactory factory, string missionId) =>
         Task.FromResult(factory.Services.GetRequiredService<ProblemConductor>().AcceptedCommit(missionId));
 
-    [Fact]
-    public async Task An_event_of_the_forge_never_makes_a_controller_that_gave_no_decision_be_asked_again_sooner()
+    [Theory]
+    [InlineData(null, false, false, 0, true)]
+    [InlineData(5, false, false, 0, false)]
+    [InlineData(46, false, false, 0, true)]
+    [InlineData(5, true, false, 0, false)]
+    [InlineData(12, true, false, 0, true)]
+    [InlineData(12, false, false, 0, false)]
+    [InlineData(12, true, true, 0, false)]
+    [InlineData(46, true, true, 0, true)]
+    public void A_mission_is_asked_now_after_its_retry_delay_or_after_ten_seconds_when_the_forge_said_its_repository_moved_never_sooner_for_a_controller_that_failed(int? askedSecondsAgo, bool nudged, bool controllerFailed, int unused, bool asks)
     {
-        // The controller answers with no decision: it is asked once, and waits for the retry delay whatever the forge says
-        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
-        using var factory = new WorldsFactory(new FakeForge(), "none") { Clock = clock };
-        _ = await StartProblemAsync(factory);
-        using var runner = Runner(factory);
-        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
-        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
-        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
-        var repository = factory.Services.GetRequiredService<IMissionStore>().Get(staging)!.Frame.Repositories[0];
+        _ = unused;
+        var now = DateTimeOffset.UtcNow;
+        DateTimeOffset? asked = askedSecondsAgo is { } seconds ? now.AddSeconds(-seconds) : null;
 
-        await driver.PassAsync(Ct);
-        clock.Advance(TimeSpan.FromSeconds(20));
-        driver.Nudge(repository);
-        await driver.PassAsync(Ct);
-        driver.Nudge("example/another");
-        await driver.PassAsync(Ct);
-
-        factory.Services.GetRequiredService<MissionProgress>().Lines(staging).Count(line => line.Contains("the controller reads the dossier", StringComparison.Ordinal)).Should().Be(1, "a stream of events cannot make the controller be asked in a loop");
+        MissionDriver.AsksNow(asked, nudged, controllerFailed, now).Should().Be(asks);
     }
 
     [Theory]

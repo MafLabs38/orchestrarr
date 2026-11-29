@@ -117,4 +117,14 @@ public sealed class GitHubForgeEventsTests
         events.Receive("pull_request", null, Sign(Body()), Body()).Should().Be(ForgeEventOutcome.Refused);
         events.Receive(name => name switch { "X-GitHub-Event" => "pull_request", "X-GitHub-Delivery" => "d-9", "X-Hub-Signature-256" => Sign(Body()), _ => null }, Body()).Should().Be(ForgeEventOutcome.Accepted, "the headers are read by the provider");
     }
+
+    [Fact]
+    public void A_refused_copy_does_not_use_up_the_identifier_nor_the_body_of_the_real_event()
+    {
+        var events = new GitHubForgeEvents(Secret);
+
+        events.Receive("pull_request", "d-1", "sha256=" + new string('0', 64), Body()).Should().Be(ForgeEventOutcome.Refused);
+
+        events.Receive("pull_request", "d-1", Sign(Body()), Body()).Should().Be(ForgeEventOutcome.Accepted, "an unsigned copy posted first must not make the real event be ignored");
+    }
 }

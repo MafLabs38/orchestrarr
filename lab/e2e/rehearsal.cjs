@@ -67,6 +67,7 @@ function writeComposed(composite, dir) {
 }
 
 // A row of the table belongs to a repository when it names it whole: shop-api is not shop-api-b
-const namesRepository = (text, org, repo) => new RegExp(`(^|[^\\w-])(${escape(org)}/)?${escape(repo)}(?![\\w-])`).test(text);
+const repositoryPattern = (org, repo) => new RegExp(`(^|[^\\w-])(${escape(org)}/)?${escape(repo)}(?![\\w-])`);
+const namesRepository = (text, org, repo) => repositoryPattern(org, repo).test(text);
 
-module.exports = { compose, writeComposed, namesRepository, moved };
+module.exports = { compose, writeComposed, namesRepository, repositoryPattern, moved };

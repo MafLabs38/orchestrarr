@@ -646,6 +646,34 @@ public sealed class GitHubPullRequestSourceTests
         _handler.Calls("/repos/example/web/pulls").Should().Be(1);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError, "{}")]
+    [InlineData(HttpStatusCode.OK, "not json")]
+    public async Task A_query_that_fails_whole_reads_each_repository_the_rest_way(HttpStatusCode status, string body)
+    {
+        _handler.On("/graphql", body, status);
+        List($"[{Pull(1)}]");
+        Serve(1);
+
+        var read = await Source().ListManyAsync(["example/app"], refresh: false, TestContext.Current.CancellationToken);
+
+        read["example/app"].Items.Should().ContainSingle();
+        _handler.Calls("/repos/example/app/pulls").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Past_the_configured_number_the_list_is_said_cut_and_an_enterprise_server_is_asked_at_its_own_address()
+    {
+        _handler.On("/graphql", GraphQl((Node(3) + ", " + Node(1) + ", " + Node(2), false)));
+
+        var read = await Source(o => o.MaxPullRequests = 2).ListManyAsync(["example/app"], refresh: false, TestContext.Current.CancellationToken);
+
+        read["example/app"].Items.Select(p => p.Number).Should().Equal(1, 2);
+        read["example/app"].Truncated.Should().BeTrue();
+        Source(o => o.ApiUrl = new Uri("https://forge.example/api/v3/")).GraphQlAddress.Should().Be(new Uri("https://forge.example/api/graphql"));
+        Source().GraphQlAddress.Should().Be(new Uri("https://api.github.com/graphql"));
+    }
+
     [Fact]
     public async Task A_rate_limit_of_graphql_goes_up_and_a_read_kept_in_the_cache_is_not_asked_again()
     {

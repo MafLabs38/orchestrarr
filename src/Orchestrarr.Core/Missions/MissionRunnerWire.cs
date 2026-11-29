@@ -89,6 +89,12 @@ public static class MissionEvidence
     /// </summary>
     public const string BeforeStep = "before";
 
+    /// <summary>Written with the run before the free agent works: the commit of the default branch it ran on.</summary>
+    public const string BeforeCommit = "before:commit=";
+
+    /// <summary>Whether the run before the free agent worked ran out of time: it says nothing of the repair, neither way.</summary>
+    public static bool BeforeTimedOut(IEnumerable<string>? evidence) => (evidence ?? []).Any(entry => entry.StartsWith($"{BeforeStep}:exit=timeout", StringComparison.Ordinal));
+
     /// <summary>Whether the runner says that the application's checks passed on the unchanged base of a pull request (true), failed there (false), or did not run them (null).</summary>
     public static bool? BaselineHeld(IEnumerable<string>? evidence) => StepHeld(evidence, BaselineStep);
 
