@@ -125,6 +125,7 @@ public sealed partial class GitHubInfrastructureSource : IInfrastructureSource
         {
             return (null, "not a repository name");
         }
+        // Asked conditionally by the transport (ADR 0060): a tree that did not change costs no rate limit
         using var tree = await _http.GetAsync($"repos/{repository}/git/trees/HEAD?recursive=1", cancellationToken);
         if (tree.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
         {

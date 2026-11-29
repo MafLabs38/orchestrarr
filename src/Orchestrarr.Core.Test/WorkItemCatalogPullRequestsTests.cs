@@ -42,6 +42,17 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
 
     public void Dispose() => _catalog?.Dispose();
 
+    // A read that waits on the test's clock is let go by moving the clock until it is done, never once on a guess (a busy machine may register the wait late)
+    private async Task<T> Settled<T>(Task<T> task, TimeSpan step)
+    {
+        for (var i = 0; i < 400 && !task.IsCompleted; i++)
+        {
+            _time.Advance(step);
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+        return await task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+    }
+
     [Fact]
     public async Task A_work_item_with_pull_requests_waiting_gets_them_from_the_forge()
     {
@@ -193,6 +204,27 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_refresh_while_the_pull_requests_are_read_joins_that_reading_and_one_more_reading_follows_it()
+    {
+        var first = new TaskCompletionSource<PullRequestList>();
+        var calls = 0;
+        _forge.ListDependencyPullRequestsAsync("example/app", Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Interlocked.Increment(ref calls) == 1 ? first.Task : Task.FromResult(One(5)));
+        var catalog = Catalog(Repository(pullRequests: 1));
+
+        await Settled(catalog.GetAsync(refresh: false, TestContext.Current.CancellationToken), _options.ForgeFirstWait);
+        _time.Advance(_options.MinRefreshInterval);
+        await Settled(catalog.GetAsync(refresh: true, TestContext.Current.CancellationToken), _options.ForgeFirstWait);
+
+        calls.Should().Be(1, "a refresh while the reading goes on does not start another one beside it nor throw it away");
+        first.SetResult(One(3));
+        await catalog.EnrichmentIdle;
+
+        calls.Should().Be(2, "one more reading follows, for the refresh that was asked");
+        await _forge.Received(1).ListDependencyPullRequestsAsync("example/app", true, Arg.Any<CancellationToken>());
+        catalog.Peek()!.Items.Single().PullRequests.Items.Select(p => p.Number).Should().Equal(5);
+    }
+
+    [Fact]
     public async Task What_the_forge_has_not_answered_when_the_time_budget_is_spent_has_timed_out()
     {
         _forge.ListDependencyPullRequestsAsync("example/app", Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(async call =>
@@ -232,6 +264,96 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
         await _catalog!.EnrichmentIdle;
 
         peak.Should().BeInRange(1, _options.ForgeParallelism);
+    }
+
+    [Fact]
+    public async Task A_source_that_reads_several_repositories_at_once_is_given_them_by_batches_and_a_failed_batch_fails_each_of_them()
+    {
+        var forge = Substitute.For<IPullRequestSource, IPullRequestBatchSource>();
+        forge.Configured.Returns(true);
+        forge.Kind.Returns("fake");
+        var batches = new List<int>();
+        ((IPullRequestBatchSource)forge).ListManyAsync(Arg.Any<IReadOnlyList<string>>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            var asked = call.Arg<IReadOnlyList<string>>();
+            lock (batches)
+            {
+                batches.Add(asked.Count);
+            }
+            if (asked.Contains("example/r25"))
+            {
+                return Task.FromException<IReadOnlyDictionary<string, PullRequestsRead>>(new ForgeRateLimitedException(System.Net.HttpStatusCode.TooManyRequests, null));
+            }
+            return Task.FromResult<IReadOnlyDictionary<string, PullRequestsRead>>(asked.ToDictionary(repository => repository, _ => PullRequestsRead.Of(One(7)), StringComparer.OrdinalIgnoreCase));
+        });
+        _source.Kind.Returns("test");
+        _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(Snapshot([.. Enumerable.Range(1, 25).Select(i => Repository($"example/r{i}", pullRequests: 1))])));
+        _catalog = new WorkItemCatalog(_source, forge, new NoPowers(), _time, _options, NullLogger<WorkItemCatalog>.Instance);
+
+        await _catalog.GetAsync(refresh: false, CancellationToken.None);
+        await _catalog.EnrichmentIdle;
+
+        batches.Should().BeEquivalentTo([10, 10, 5], "25 repositories are three reads, not twenty-five");
+        await forge.DidNotReceiveWithAnyArgs().ListDependencyPullRequestsAsync(default!, default, TestContext.Current.CancellationToken);
+        var items = _catalog.Peek()!.Items;
+        items.Single(item => item.RepositoryFullName == "example/r1").PullRequests.Items.Select(p => p.Number).Should().Equal(7);
+        items.Single(item => item.RepositoryFullName == "example/r25").PullRequests.Error.Should().Be(SourceError.RateLimited, "a batch that fails says so on each of its repositories");
+    }
+
+    [Fact]
+    public async Task An_event_of_the_forge_reads_again_the_repositories_it_named_gathered_and_never_one_the_table_does_not_show()
+    {
+        Serve("example/a", One(1));
+        Serve("example/b", One(2));
+        var catalog = Catalog(Repository("example/a", pullRequests: 1), Repository("example/b", pullRequests: 1));
+        await catalog.GetAsync(refresh: false, CancellationToken.None);
+        await catalog.EnrichmentIdle;
+        Serve("example/a", One(9));
+        _forge.ClearReceivedCalls();
+
+        catalog.RepositoryChanged("example/a");
+        catalog.RepositoryChanged("example/a");
+        catalog.RepositoryChanged("example/unknown");
+        // The gathering waits on the test's clock: it is moved until the read of the event is done, never once on a guess
+        for (var i = 0; i < 200 && catalog.Peek()!.Items.Single(item => item.RepositoryFullName == "example/a").PullRequests.Items.Single().Number != 9; i++)
+        {
+            _time.Advance(_options.EventGathering / 4);
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+
+        catalog.Peek()!.Items.Single(item => item.RepositoryFullName == "example/a").PullRequests.Items.Select(p => p.Number).Should().Equal(9);
+        await _forge.Received(1).ListDependencyPullRequestsAsync("example/a", true, Arg.Any<CancellationToken>());
+        await _forge.DidNotReceive().ListDependencyPullRequestsAsync("example/b", Arg.Any<bool>(), Arg.Any<CancellationToken>());
+        await _forge.DidNotReceive().ListDependencyPullRequestsAsync("example/unknown", Arg.Any<bool>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task An_event_that_comes_while_a_reading_goes_on_reads_its_repository_alone_just_after_that_reading()
+    {
+        var first = new TaskCompletionSource<PullRequestList>();
+        var reads = new System.Collections.Concurrent.ConcurrentQueue<(string Repository, bool Refresh)>();
+        _forge.ListDependencyPullRequestsAsync(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(call =>
+        {
+            reads.Enqueue((call.ArgAt<string>(0), call.ArgAt<bool>(1)));
+            return call.ArgAt<string>(0) == "example/a" && reads.Count(read => read.Repository == "example/a") == 1 ? first.Task : Task.FromResult(One(4));
+        });
+        var catalog = Catalog(Repository("example/a", pullRequests: 1), Repository("example/b", pullRequests: 1));
+        await Settled(catalog.GetAsync(refresh: false, TestContext.Current.CancellationToken), _options.ForgeFirstWait);
+
+        catalog.RepositoryChanged("example/a");
+        for (var i = 0; i < 4000 && reads.Count(read => read.Repository == "example/a") < 2; i++)
+        {
+            _time.Advance(_options.EventGathering / 4);
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+            if (i == 20)
+            {
+                first.TrySetResult(One(3));
+            }
+        }
+        await catalog.EnrichmentIdle.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        reads.Where(read => read.Repository == "example/a").Should().HaveCount(2, "the reading that went on, then the event's, never both at once").And.ContainSingle(read => read.Refresh);
+        reads.Count(read => read.Repository == "example/b").Should().Be(1, "the event named a alone");
     }
 
     [Fact]

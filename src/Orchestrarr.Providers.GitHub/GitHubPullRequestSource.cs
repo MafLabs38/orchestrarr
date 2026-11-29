@@ -22,8 +22,13 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
     private readonly GitHubOptions _options;
     private readonly Uri _webUrl;
     private readonly TimeProvider _time;
-    private readonly Dictionary<string, (DateTimeOffset At, PullRequestList List)> _cache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly SemaphoreSlim _lock = new(1, 1);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTimeOffset At, PullRequestList List)> _cache = new(StringComparer.OrdinalIgnoreCase);
+
+    // One reading at a time per repository (two asks for the same one wait for each other and share the cache), never one for the whole forge: the catalog reads several repositories at once (ForgeParallelism)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _locks = new(StringComparer.OrdinalIgnoreCase);
+
+    // How many pull requests of one repository are read at the same time (each is a few calls): the rate limit is shared with the other repositories
+    private const int PullRequestParallelism = 4;
 
     internal GitHubPullRequestSource(HttpClient http, GitHubOptions options, Uri webUrl, TimeProvider time)
     {
@@ -86,23 +91,30 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
     {
         ValidateRepository(repositoryFullName);
 
-        await _lock.WaitAsync(cancellationToken);
+        var gate = _locks.GetOrAdd(repositoryFullName, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
         try
         {
-            var now = _time.GetUtcNow();
-            if (!refresh && _cache.TryGetValue(repositoryFullName, out var cached) && now - cached.At < TimeSpan.FromSeconds(_options.CacheSeconds))
-            {
-                return cached.List;
-            }
-
-            var list = await ReadAsync(repositoryFullName, cancellationToken);
-            _cache[repositoryFullName] = (now, list);
-            return list;
+            return await ListHeldAsync(repositoryFullName, refresh, cancellationToken);
         }
         finally
         {
-            _lock.Release();
+            gate.Release();
         }
+    }
+
+    // The reading of one repository, with its gate held by the caller
+    private async Task<PullRequestList> ListHeldAsync(string repositoryFullName, bool refresh, CancellationToken cancellationToken)
+    {
+        var now = _time.GetUtcNow();
+        if (!refresh && _cache.TryGetValue(repositoryFullName, out var cached) && now - cached.At < TimeSpan.FromSeconds(_options.CacheSeconds))
+        {
+            return cached.List;
+        }
+
+        var list = await ReadAsync(repositoryFullName, cancellationToken);
+        _cache[repositoryFullName] = (now, list);
+        return list;
     }
 
     private static Uri Normalize(Uri url, string key, bool allowLoopbackHttp)
@@ -160,11 +172,11 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
             .OrderBy(pr => pr.Number)
             .ToList();
 
-        var result = new List<PullRequestInfo>(Math.Min(bots.Count, _options.MaxPullRequests));
-        foreach (var pr in bots.Take(_options.MaxPullRequests))
-        {
-            result.Add(await ReadOneAsync(repository, pr, cancellationToken));
-        }
+        // Read a few at a time, kept in the order of their numbers
+        var taken = bots.Take(_options.MaxPullRequests).ToList();
+        var result = new PullRequestInfo[taken.Count];
+        await Parallel.ForEachAsync(Enumerable.Range(0, taken.Count), new ParallelOptions { MaxDegreeOfParallelism = PullRequestParallelism, CancellationToken = cancellationToken },
+            async (index, token) => result[index] = await ReadOneAsync(repository, taken[index], token));
 
         return new PullRequestList(result, Truncated: morePages || bots.Count > _options.MaxPullRequests);
     }
@@ -305,6 +317,7 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
             && (response.Headers.RetryAfter is not null || (response.Headers.TryGetValues("X-RateLimit-Remaining", out var remaining) && remaining.Contains("0")));
     }
 
+    // Conditional requests, merging and the budget are the transport's (ForgeTransport, ADR 0060), under every client of the forge
     private async Task<(T? Body, string? Next)> GetAsync<T>(string path, CancellationToken cancellationToken)
     {
         using var response = await _http.GetAsync(path, cancellationToken);

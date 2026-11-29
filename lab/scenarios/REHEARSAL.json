@@ -1,0 +1,66 @@
+{
+  "case": "REHEARSAL",
+  "title": "The rehearsal of the flow: instances of the ticked cases on the repositories of the test bed and their copies, planted, ticked and validated at once, each judged on its own at the end. It grows with every case that is ticked, toward several instances of each of the 21.",
+  "cases": [
+    {
+      "scenario": "CASE-07.json"
+    },
+    {
+      "scenario": "CASE-02.json",
+      "as": {
+        "shop-api": "shop-api-b"
+      }
+    },
+    {
+      "scenario": "CASE-16.json",
+      "as": {
+        "shop-api": "shop-api-b"
+      }
+    },
+    {
+      "scenario": "CASE-03.json",
+      "as": {
+        "shop-api": "shop-api-c"
+      }
+    },
+    {
+      "scenario": "CASE-06.json"
+    },
+    {
+      "scenario": "CASE-20.json",
+      "as": {
+        "ledger-worker": "ledger-worker-b"
+      }
+    },
+    {
+      "scenario": "CASE-04.json"
+    },
+    {
+      "scenario": "CASE-05.json",
+      "as": {
+        "edge-stack": "edge-stack-b"
+      }
+    },
+    {
+      "scenario": "CASE-04.json",
+      "as": {
+        "edge-stack": "edge-stack-c"
+      }
+    },
+    {
+      "scenario": "CASE-09.json",
+      "as": {
+        "ledger-worker": "ledger-worker-c"
+      }
+    },
+    {
+      "scenario": "CASE-08.json"
+    },
+    {
+      "scenario": "CASE-14.json",
+      "as": {
+        "pipeline-scenarios": "pipeline-scenarios-b"
+      }
+    }
+  ]
+}

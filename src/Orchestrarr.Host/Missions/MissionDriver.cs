@@ -13,6 +13,16 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan Retry = TimeSpan.FromSeconds(45);
     private readonly Dictionary<string, DateTimeOffset> _askedAt = new(StringComparer.Ordinal);
+    // The repositories that the forge said moved since the last pass, and the missions whose controller gave no decision (an event never makes the controller be asked again sooner for those)
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _nudges = new();
+    private readonly HashSet<string> _controllerFailed = new(StringComparer.Ordinal);
+    private static readonly TimeSpan NudgedRetry = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// The forge said that work moved on a repository (an event, ADR 0060): the missions of that repository that wait for the retry delay are asked about again at the next pass, not in up to 45 seconds; never one
+    /// asked less than ten seconds ago, nor one whose controller gave no decision, so that a stream of events cannot make the controller be asked in a loop.
+    /// </summary>
+    public void Nudge(string repository) => _nudges.Enqueue(repository);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -44,15 +54,38 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         {
             await ledger.SweepAsync(cancellationToken);
         }
-        foreach (var mission in missions.Recent(100).Where(candidate => candidate.State == MissionState.HandingOver))
+        var nudged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (_nudges.TryDequeue(out var repository))
         {
-            if (_askedAt.TryGetValue(mission.Id, out var at) && time.GetUtcNow() - at < Retry)
+            nudged.Add(repository);
+        }
+        var waiting = missions.Recent(100).Where(candidate => candidate.State == MissionState.HandingOver).ToList();
+        // What is kept of a mission goes when it no longer waits
+        _controllerFailed.IntersectWith(waiting.Select(mission => mission.Id));
+        foreach (var mission in waiting)
+        {
+            DateTimeOffset? asked = _askedAt.TryGetValue(mission.Id, out var at) ? at : null;
+            if (!AsksNow(asked, nudged.Count > 0 && mission.Frame.Repositories.Any(nudged.Contains), _controllerFailed.Contains(mission.Id), time.GetUtcNow()))
             {
                 continue;
             }
             _askedAt[mission.Id] = time.GetUtcNow();
             await DecideAsync(mission, cancellationToken);
         }
+    }
+
+    /// <summary>
+    /// Whether a mission that waits is asked about now: never asked, or asked longer ago than the retry delay; or, when the forge said that work moved on its repository, asked at least ten seconds ago,
+    /// unless its controller gave no decision (an event never makes a controller that failed be asked sooner, ADR 0060).
+    /// </summary>
+    internal static bool AsksNow(DateTimeOffset? askedAt, bool nudged, bool controllerFailed, DateTimeOffset now)
+    {
+        if (askedAt is not { } asked)
+        {
+            return true;
+        }
+        var since = now - asked;
+        return since >= Retry || (nudged && !controllerFailed && since >= NudgedRetry);
     }
 
     // The worker of the staging world made the change and justified each change to a pipeline file (ADR 0057); the worlds after it merge and release that same change, so their controller reads the same justification. Read
@@ -90,10 +123,12 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         var outcome = await controller.DecideAsync(new ControllerInput(mission, WithStagingJustification(missions, dossiers, mission, dossier), view, problems.Get(mission.ProblemId)?.Entry.Brief), cancellationToken);
         if (outcome.Decision is not { } decision)
         {
+            _controllerFailed.Add(mission.Id);
             progress.Add(mission.Id, $"the controller gave no decision ({outcome.Failure}); it will be asked again");
             live.Publish(LiveTopics.Missions, mission.Id);
             return;
         }
+        _controllerFailed.Remove(mission.Id);
         if (decision.Kind == ControllerDecisionKind.SendBack && decision.Remarks is { } remarks)
         {
             progress.Remark(mission.Id, remarks);

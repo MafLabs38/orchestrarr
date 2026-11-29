@@ -83,9 +83,40 @@ public static class MissionEvidence
     /// <summary>Whether the runner says that the change and its unchanged base both fail in staging.</summary>
     public static bool FailedWithBaseIn(IEnumerable<string>? evidence) => (evidence ?? []).Contains(FailedWithBase);
 
-    /// <summary>Whether the runner says that the application's checks passed on the unchanged base (true), failed there (false), or did not run them (null).</summary>
-    public static bool? BaselineHeld(IEnumerable<string>? evidence) =>
-        (evidence ?? []).Select(entry => entry.Split(":sha256=")[0]).FirstOrDefault(step => step.StartsWith($"{BaselineStep}:exit=", StringComparison.Ordinal)) is { } found
+    /// <summary>
+    /// The step of a free agent's work that runs the application's checks on the default branch as it is, before the agent works (FR-WLD-13): a fact of the dossier, never a reason to stop or to escalate, since on a repair a
+    /// failure before is what is expected, and a pass after is consistent with a repair, never a proof on its own (FR-MAN-6, ADR 0059).
+    /// </summary>
+    public const string BeforeStep = "before";
+
+    /// <summary>Written with the run before the free agent works: the commit of the default branch it ran on.</summary>
+    public const string BeforeCommit = "before:commit=";
+
+    /// <summary>The recipe of the checks that the run before the free agent ran, and the one that ran on its pushed commit: a change of recipe changes what the checks run.</summary>
+    public const string BeforeKind = "before:kind=";
+
+    public const string AfterKind = "after:kind=";
+
+    /// <summary>Whether the checks before the free agent worked and the ones on its commit ran different recipes (a manifest added or replaced): then a pass after says nothing of the failure before.</summary>
+    public static bool RecipeChanged(IEnumerable<string>? evidence)
+    {
+        var said = (evidence ?? []).ToList();
+        var before = said.FirstOrDefault(entry => entry.StartsWith(BeforeKind, StringComparison.Ordinal))?[BeforeKind.Length..];
+        var after = said.FirstOrDefault(entry => entry.StartsWith(AfterKind, StringComparison.Ordinal))?[AfterKind.Length..];
+        return before is not null && after is not null && !string.Equals(before, after, StringComparison.Ordinal);
+    }
+
+    /// <summary>Whether the run before the free agent worked ran out of time: it says nothing of the repair, neither way.</summary>
+    public static bool BeforeTimedOut(IEnumerable<string>? evidence) => (evidence ?? []).Any(entry => entry.StartsWith($"{BeforeStep}:exit=timeout", StringComparison.Ordinal));
+
+    /// <summary>Whether the runner says that the application's checks passed on the unchanged base of a pull request (true), failed there (false), or did not run them (null).</summary>
+    public static bool? BaselineHeld(IEnumerable<string>? evidence) => StepHeld(evidence, BaselineStep);
+
+    /// <summary>Whether the runner says that the application's checks passed on the default branch before a free agent's change (true), failed there (false), or did not run them (null).</summary>
+    public static bool? BeforeHeld(IEnumerable<string>? evidence) => StepHeld(evidence, BeforeStep);
+
+    private static bool? StepHeld(IEnumerable<string>? evidence, string step) =>
+        (evidence ?? []).Select(entry => entry.Split(":sha256=")[0]).FirstOrDefault(entry => entry.StartsWith($"{step}:exit=", StringComparison.Ordinal)) is { } found
             ? found.EndsWith(":exit=0", StringComparison.Ordinal)
             : null;
 

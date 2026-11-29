@@ -41,7 +41,27 @@ builder.Services.AddSingleton<IFleetSource>(provider => FleetSourceFactory.Creat
 builder.Services.AddSingleton((builder.Configuration.GetSection(RelevanceOptions.SectionName).Get<RelevanceOptions>() ?? new RelevanceOptions()).ToPolicy() with { ActOnProblems = builder.Configuration.GetValue<bool>("Missions:Sandbox") });
 // The icons come from the source of the fleet when it serves them (Portarr does), otherwise there are none
 builder.Services.AddSingleton<IIconSource>(provider => provider.GetRequiredService<IFleetSource>() as IIconSource ?? new NoIconSource());
-builder.Services.AddSingleton(provider => PullRequestSourceFactory.Create(builder.Configuration, builder.Environment.ContentRootPath, provider.GetRequiredService<TimeProvider>()));
+// One transport under every client of the forge: conditional reads, merged reads, the budget of the rate limit by priority, and the count of the calls (ADR 0060)
+builder.Services.AddSingleton(provider =>
+{
+    var github = builder.Configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>() ?? new GitHubOptions();
+    // The reserves keep their order (the facts of a mission go on after the table stops), and the deadline and the bound of a read are the ones of the clients
+    if (github.MissionReserve < 0 || github.MissionReserve > github.DisplayReserve || github.DisplayReserve >= 1)
+    {
+        throw new InvalidOperationException("GitHub:MissionReserve and GitHub:DisplayReserve must keep 0 <= MissionReserve <= DisplayReserve < 1.");
+    }
+    return new ForgeTransport(provider.GetRequiredService<TimeProvider>(), github.DisplayReserve, github.MissionReserve, TimeSpan.FromSeconds(Math.Max(1, github.TimeoutSeconds)), Math.Max(1, github.MaxResponseBytes));
+});
+// The events of the forge (webhooks, ADR 0060), received only when a secret signs them
+var webhookSecret = builder.Configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>()?.WebhookSecret;
+if (!string.IsNullOrWhiteSpace(webhookSecret))
+{
+    builder.Services.AddSingleton<IForgeEvents>(provider => new GitHubForgeEvents(webhookSecret, provider.GetRequiredService<TimeProvider>()));
+    builder.Services.AddRateLimiter(limits => limits.AddPolicy(ForgeEventEndpoints.Policy, context => System.Threading.RateLimiting.RateLimitPartition.GetConcurrencyLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new System.Threading.RateLimiting.ConcurrencyLimiterOptions { PermitLimit = 8, QueueLimit = 64 })));
+}
+builder.Services.AddSingleton(provider => PullRequestSourceFactory.Create(builder.Configuration, builder.Environment.ContentRootPath, provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ForgeTransport>()));
 // Approving: recording the operator's decision, with its trail and the global stop. Nothing here runs anything yet.
 var approvals = builder.Configuration.GetSection(ApprovalsOptions.SectionName).Get<ApprovalsOptions>() ?? new ApprovalsOptions();
 approvals.Validate();
@@ -80,7 +100,7 @@ builder.Services.AddSingleton<IInfrastructureSource>(provider =>
 {
     var github = builder.Configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>() ?? new GitHubOptions();
     var reader = github.ForContents();
-    return string.IsNullOrWhiteSpace(reader.Token) ? new NoInfrastructureSource() : GitHubInfrastructureSource.Create(reader, time: provider.GetRequiredService<TimeProvider>());
+    return string.IsNullOrWhiteSpace(reader.Token) ? new NoInfrastructureSource() : GitHubInfrastructureSource.Create(reader, provider.GetRequiredService<ForgeTransport>().Handler(ForgeCallPriority.Display), provider.GetRequiredService<TimeProvider>());
 });
 builder.Services.AddSingleton(builder.Configuration.GetSection(InfrastructureCatalogOptions.SectionName).Get<InfrastructureCatalogOptions>() ?? new InfrastructureCatalogOptions());
 builder.Services.AddSingleton(provider =>
@@ -163,6 +183,10 @@ if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
 }
 // The routes of the runners carry their own token and no session: they are mapped outside the group that needs a person
 app.MapRunnerEndpoints(tasks);
+
+// What the forge was asked since the start and what is left of its rate limits (ADR 0060): counts and limits only, never an address of a repository or a credential
+api.MapGet("/forge/usage", (ForgeTransport forge, IServiceProvider services) => Results.Ok(new ForgeCallsStatus(forge.Usage(), services.GetService<IForgeEvents>()?.State()))).RequireAuthorization(Permissions.FleetRead);
+app.MapForgeEvents();
 
 api.MapGet("/system/status", (WorkItemCatalog catalog, InfrastructureCatalog infrastructure, IApproverAccessor accessor, IKillSwitchControl killSwitch, ISecondFactorPolicy secondFactor, RunnerRegistry runners, HttpContext context) =>
 {

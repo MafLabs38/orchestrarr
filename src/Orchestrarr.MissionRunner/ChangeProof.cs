@@ -50,6 +50,9 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             return Refused(mission, $"The repository could not be fetched on the staging machine: {Last(clone.Output)}");
         }
 
+        // The application's checks on the default branch as it is, before the agent works: a fact for the controller, never a stop (FR-WLD-13, ADR 0059); on a repair a failure here is what is expected
+        await RunBeforeAsync(machine, head, evidence, report, cancellationToken);
+
         await report("Preparing the free agent on the staging machine");
         var dockerfile = await File.ReadAllTextAsync(settings.FreeDockerfileFile!, cancellationToken);
         // The tag follows the content of the Dockerfile: a new Dockerfile is a new image, an old one is never run by mistake
@@ -141,6 +144,8 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         {
             // A repository that holds nothing the runner builds (its pipelines, its scripts) is proved by its pipeline on the forge, which the Git world requires green on the exact head (ADR 0055)
             evidence.Add(MissionEvidence.NoBuild);
+            // Said, so that a change that removed what defined the checks is seen against the run before (it fails closed)
+            evidence.Add($"{MissionEvidence.AfterKind}none");
             evidence.Add($"{MissionEvidence.ArtifactTree}{tree}");
             evidence.Add($"{MissionEvidence.Repair}{count}");
             await report($"The agent pushed {count} file(s); the repository has nothing that the runner builds, so its pipeline on the forge is the proof");
@@ -153,6 +158,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         _ = await OnMachineAsync(machine, "docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1; true", quick, cancellationToken);
         var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
         Keep(evidence, kind, build);
+        evidence.Add($"{MissionEvidence.AfterKind}{kind}");
         if (build.ExitCode != 0 || build.TimedOut)
         {
             var outcome = build.TimedOut ? "timed out" : $"exit {build.ExitCode}";
@@ -164,8 +170,53 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         await report($"The pushed commit passes the steps of the repository ({count} file(s))");
         return new MissionHandOver(
             $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)} and the steps of the repository ({kind}) pass on it, on a staging machine that was restored to its reference and qualified before the job.",
-            $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The agent said: {said}. The steps were run by the runner on that commit: {Last(build.Output)}. What the change is, the control plane reads on the forge.",
+            $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The agent said: {said}. The steps were run by the runner on that commit: {Last(build.Output)}{BeforeSaid(evidence)}. What the change is, the control plane reads on the forge.",
             evidence, [], Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
+    }
+
+    private static string BeforeSaid(List<string> evidence) => (MissionEvidence.BeforeHeld(evidence), MissionEvidence.BeforeTimedOut(evidence)) switch
+    {
+        (true, _) => "; they passed on the default branch before the change too",
+        (false, true) => "; on the default branch before the change they ran out of time, which says nothing either way",
+        (false, false) => "; they did not pass on the default branch before the change, and they pass on it",
+        _ => string.Empty,
+    };
+
+    // In a clone of its own, removed after the run, so that the agent works on a clean tree; a clone that fails or a repository with nothing to build leaves no evidence of it
+    private async Task RunBeforeAsync(string machine, string head, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RunBeforeOnMachineAsync(machine, head, evidence, report, cancellationToken);
+        }
+        finally
+        {
+            // The clone goes whatever happened (a clone that failed half way, nothing to build, a stop): the agent starts on a machine where the run before left nothing
+            _ = await OnMachineAsync(machine, "rm -rf ~/work/base; docker ps -aq | xargs -r docker rm -f >/dev/null 2>&1; true", TimeSpan.FromMinutes(5), CancellationToken.None);
+        }
+    }
+
+    private async Task RunBeforeOnMachineAsync(string machine, string head, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    {
+        var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && ls -1", TimeSpan.FromMinutes(5), cancellationToken);
+        // What could not be run is said too, so that a change of recipe is seen against it (it fails closed): a base that could not be read, or that has nothing to build
+        if (prepared.ExitCode != 0 || prepared.TimedOut)
+        {
+            evidence.Add($"{MissionEvidence.BeforeKind}unknown");
+            return;
+        }
+        if (StagingProof.Recipe(prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal)) is not (var kind, { } command))
+        {
+            evidence.Add($"{MissionEvidence.BeforeKind}none");
+            return;
+        }
+        await report($"Running the application's checks on the default branch as it is ({kind}), before the agent works");
+        var run = await OnMachineAsync(machine, $"cd ~/work/base && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
+        Keep(evidence, MissionEvidence.BeforeStep, run);
+        evidence.Add($"{MissionEvidence.BeforeCommit}{head}");
+        evidence.Add($"{MissionEvidence.BeforeKind}{kind}");
+        var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
+        await report(run.ExitCode == 0 && !run.TimedOut ? "The checks pass on the default branch as it is" : $"The checks do not pass on the default branch as it is ({outcome})");
     }
 
     // What is told to the agent: the frame of the runner (what the machine is, what must not leave it, how the work is handed over), then the task of the lead, then what the controller said of a try that was sent back

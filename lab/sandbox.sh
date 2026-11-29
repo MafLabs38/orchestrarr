@@ -6,6 +6,7 @@
 #   lab/sandbox.sh reset <repo...>|--all    close the open pull requests, delete the work branches, restore the seed tree
 #   lab/sandbox.sh plant <scenario.json>    plant the faults of a scenario: a branch and a pull request for each (lab/scenarios/)
 #   lab/sandbox.sh rebase <scenario.json>   what a dependency bot does when the base moved: the open pull requests of a scenario are made again on the base as it is now
+#   lab/sandbox.sh copy <repo> <copy>       a copy of a test-bed repository for the rehearsal: a new repository of the organisation at the same seed, with the same rules, pinned
 #
 # A development tool, not part of the product: it writes to the test-bed organisation only, with the token it is given.
 # The repository rules stay what they are (pull request required, no force push): the seed tree is restored by a pull request
@@ -218,6 +219,36 @@ reset_one() {
   run_pipelines "$repo"
 }
 
+# A copy of a test-bed repository, for the rehearsal (several instances of the cases at once): a new public repository of the test-bed organisation, its branches at the seed of the source, the same rulesets
+# and merge settings, its seed pinned in lab/seeds.json (red as its source is). A copy that already exists at that seed is left as it is.
+cmd_copy() {
+  local src="$1" copy="$2" dir seed red main
+  valid_name "$src"; valid_name "$copy"
+  [[ "$copy" != */* ]] || { echo "refused: '$copy' is a repository name, not a path" >&2; return 1; }
+  dir=$(clone "$src")
+  has_seed "$dir" "$src" || { echo "$src: no seed, nothing to copy" >&2; return 1; }
+  seed=$(pinned_seed "$src"); red=$(pinned_red "$src")
+  if [ "$(pinned_seed "$copy")" = "$seed" ] && gh api "repos/$ORG/$copy" >/dev/null 2>&1; then echo "$copy: already a copy of $src at its seed"; return 0; fi
+  [ -z "$(pinned_seed "$copy")" ] || { echo "refused: $copy is pinned to another seed" >&2; return 1; }
+  gh api "repos/$ORG/$copy" >/dev/null 2>&1 && { echo "refused: $ORG/$copy exists and is not a copy of $src" >&2; return 1; }
+  gh repo create "$ORG/$copy" --public --description "A copy of $src for the rehearsal of the lab (test bed, not a real project)" >/dev/null
+  # The branches are pushed before the rules exist: the rules forbid what a copy needs once (a push to develop and main)
+  main=$(git -C "$dir" ls-remote --heads origin main | wc -l)
+  git -C "$dir" push -q "https://github.com/$ORG/$copy.git" "$seed:refs/heads/$BASE" "refs/tags/lab-seed:refs/tags/lab-seed"
+  if [ "$main" -gt 0 ]; then git -C "$dir" push -q "https://github.com/$ORG/$copy.git" "$seed:refs/heads/main"; fi
+  gh api -X PATCH "repos/$ORG/$copy" -f default_branch="$BASE" \
+    -F allow_merge_commit="$(gh api "repos/$ORG/$src" --jq .allow_merge_commit)" -F allow_squash_merge="$(gh api "repos/$ORG/$src" --jq .allow_squash_merge)" \
+    -F allow_rebase_merge="$(gh api "repos/$ORG/$src" --jq .allow_rebase_merge)" -F delete_branch_on_merge="$(gh api "repos/$ORG/$src" --jq .delete_branch_on_merge)" >/dev/null
+  local id
+  for id in $(gh api "repos/$ORG/$src/rulesets" --jq '.[] | select(.source_type == "Repository") | .id'); do
+    gh api "repos/$ORG/$src/rulesets/$id" | jq '{name, target, enforcement, conditions, rules, bypass_actors}' | gh api -X POST "repos/$ORG/$copy/rulesets" --input - >/dev/null
+  done
+  local tmp; tmp=$(mktemp)
+  jq --arg r "$copy" --arg s "$seed" --argjson red "${red:-false}" '. + [if $red then {repository: $r, seed: $s, red: true} else {repository: $r, seed: $s} end]' "$SEEDS_FILE" > "$tmp" && cat "$tmp" > "$SEEDS_FILE" && rm -f "$tmp"
+  echo "$copy: a copy of $src at ${seed:0:7}, with its rules, pinned in $SEEDS_FILE (commit that file)"
+  run_pipelines "$copy"
+}
+
 cmd_reset() {
   local repos=("$@")
   if [ "${repos[0]:-}" = "--all" ]; then mapfile -t repos < <(pinned_repositories); fi
@@ -340,5 +371,6 @@ case "${1:-}" in
   reset-one) shift; reset_one "$1" ;;  # one repository, in a process of its own so that set -e applies to every step
   rebase) shift; [ $# -eq 1 ] || { echo "usage: rebase <scenario.json>" >&2; exit 2; }; cmd_rebase "$1" ;;
   plant) shift; [ $# -eq 1 ] || { echo "usage: plant <scenario.json>" >&2; exit 2; }; cmd_plant "$1" ;;
-  *) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  copy) shift; [ $# -eq 2 ] || { echo "usage: copy <repo> <copy>" >&2; exit 2; }; cmd_copy "$1" "$2" ;;
+  *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

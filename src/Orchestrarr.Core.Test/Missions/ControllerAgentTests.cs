@@ -62,6 +62,32 @@ public sealed class ControllerAgentTests
     }
 
     [Theory]
+    [InlineData("before:exit=1:sha256=00", "before the agent's change, run by the runner on the staging machine: FAILED (on a repair, what is expected)")]
+    [InlineData("before:exit=0:sha256=00", "before the agent's change, run by the runner on the staging machine: passed")]
+    [InlineData("before:exit=timeout:sha256=00", "before the agent's change, run by the runner on the staging machine: TIMED OUT (it says nothing of the repair)")]
+    public void The_result_of_the_checks_before_a_free_agents_change_is_a_fact_before_the_data(string evidence, string said)
+    {
+        var staging = Input() with { Dossier = Input().Dossier with { EvidenceDigests = [evidence] } };
+
+        var request = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1)).Build(staging, boundary: "B0B0");
+
+        request.UserPrompt.IndexOf(said, StringComparison.Ordinal).Should().BeInRange(0, request.UserPrompt.IndexOf("<<<DATA B0B0", StringComparison.Ordinal));
+        request.UserPrompt.Should().NotContain("the unchanged base, run first", "it is not the base of a pull request");
+    }
+
+    [Fact]
+    public void A_change_of_the_recipe_of_the_checks_between_before_and_after_is_a_fact_for_the_controller()
+    {
+        var changed = Input() with { Dossier = Input().Dossier with { EvidenceDigests = ["before:exit=1:sha256=00", "before:kind=python", "after:kind=node"] } };
+        var same = Input() with { Dossier = Input().Dossier with { EvidenceDigests = ["before:exit=1:sha256=00", "before:kind=node", "after:kind=node"] } };
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
+
+        agent.Build(changed, boundary: "B0B0").UserPrompt.Should().Contain("ran different recipes");
+        agent.Build(same, boundary: "B0B0").UserPrompt.Should().NotContain("ran different recipes");
+        agent.Build(changed, boundary: "B0B0").SystemPrompt.Should().Contain("never a proof on its own");
+    }
+
+    [Theory]
     [InlineData("baseline:exit=1:sha256=00", "on the staging machine: FAILED")]
     [InlineData("baseline:exit=0:sha256=00", "on the staging machine: passed")]
     public void The_result_of_the_checks_on_the_unchanged_base_is_a_fact_before_the_data_and_only_in_staging(string evidence, string said)

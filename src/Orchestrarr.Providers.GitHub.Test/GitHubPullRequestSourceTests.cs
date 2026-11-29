@@ -176,6 +176,49 @@ public sealed class GitHubPullRequestSourceTests
     }
 
     [Fact]
+    public async Task A_refresh_asks_again_conditionally_and_an_answer_that_did_not_change_costs_no_full_read()
+    {
+        _handler.WithETags = true;
+        List($"[{Pull(1)}, {Pull(2)}]");
+        Serve(1);
+        Serve(2);
+        // As the product runs it: under the transport of the forge (ADR 0060)
+        var transport = new ForgeTransport();
+        var source = GitHubPullRequestSource.Create(new GitHubOptions { Token = "ghp_secret" }, _time, transport.Handler(ForgeCallPriority.Display, _handler));
+
+        var first = await ListAsync(source);
+        var full = transport.Usage().Calls.Sum(count => count.Full);
+        var again = await ListAsync(source, refresh: true);
+
+        again.Items.Select(p => p.Number).Should().Equal(first.Items.Select(p => p.Number));
+        again.Items.Select(p => p.Checks).Should().Equal(first.Items.Select(p => p.Checks), "the body kept from the last answer is read again");
+        transport.Usage().Calls.Sum(count => count.Full).Should().Be(full, "every call of the second read came back as 304 Not Modified, which costs no rate limit");
+        transport.Usage().Calls.Sum(count => count.NotModified).Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task A_slow_repository_does_not_hold_another_and_the_pull_requests_keep_their_order()
+    {
+        var release = new TaskCompletionSource();
+        List($"[{Pull(1)}]", "example/slow");
+        Serve(1, repository: "example/slow");
+        _handler.Held["/repos/example/slow/pulls"] = release.Task;
+        List($"[{Pull(4)}, {Pull(2)}, {Pull(3)}]");
+        Serve(2);
+        Serve(3);
+        Serve(4);
+        var source = Source();
+
+        var slow = ListAsync(source, "example/slow");
+        var fast = await ListAsync(source).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        fast.Items.Select(p => p.Number).Should().Equal([2, 3, 4], "read a few at a time, kept in the order of their numbers");
+        slow.IsCompleted.Should().BeFalse("one repository at a time is a lock per repository, never one for the whole forge");
+        release.SetResult();
+        (await slow).Items.Should().ContainSingle();
+    }
+
+    [Fact]
     public async Task At_most_the_configured_number_is_read_oldest_first_and_the_rest_is_said()
     {
         List($"[{Pull(3)}, {Pull(1)}, {Pull(2)}]");
@@ -528,17 +571,147 @@ public sealed class GitHubPullRequestSourceTests
         }
     }
 
+    // A GraphQL answer for repositories r0, r1...: each a list of pull requests (or null), and whether it has another page
+    private static string GraphQl(params (string Nodes, bool More)?[] repositories)
+    {
+        static string Page(bool more) => more ? "true" : "false";
+        var parts = repositories.Select((repository, index) => repository is { } r
+            ? "\"r" + index + "\": { \"pullRequests\": { \"pageInfo\": { \"hasNextPage\": " + Page(r.More) + " }, \"nodes\": [ " + r.Nodes + " ] } }"
+            : "\"r" + index + "\": null");
+        return "{ \"data\": { " + string.Join(", ", parts) + " } }";
+    }
+
+    private static string Node(int number, string login = "dependabot", string type = "Bot", string contexts = """{ "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS" }""", string merge = "CLEAN") =>
+        $$"""{ "number": {{number}}, "title": "Bump a from 1.0.0 to 1.0.1", "isDraft": false, "createdAt": "2026-11-01T09:38:16Z", "headRefName": "bot/x-{{number}}", "headRefOid": "{{Sha1}}", "mergeStateStatus": "{{merge}}", "author": { "__typename": "{{type}}", "login": "{{login}}" }, "labels": { "nodes": [] }, "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "contexts": { "nodes": [ {{contexts}} ] } } } } ] } }""";
+
+    [Fact]
+    public async Task Several_repositories_are_read_in_one_graphql_query_and_give_what_the_rest_reading_gives()
+    {
+        _handler.On("/graphql", GraphQl((Node(2) + ", " + Node(1), false), (Node(5, merge: "DIRTY"), false)));
+        List($"[{Pull(1)}, {Pull(2)}]");
+        Serve(1);
+        Serve(2);
+        var source = Source();
+
+        var read = await source.ListManyAsync(["example/app", "example/web"], refresh: false, TestContext.Current.CancellationToken);
+        var rest = await ListAsync(Source(), "example/app");
+
+        read["example/app"].Items.Should().BeEquivalentTo(rest.Items, "the table shows the same thing whichever way it was read");
+        read["example/web"].Items.Should().ContainSingle().Which.Merge.Should().Be(MergeState.Conflicting);
+        _handler.Calls("/graphql").Should().Be(1, "one query for both repositories");
+        _handler.Bodies.Should().ContainSingle(body => body.Contains("\"o0\":\"example\"", StringComparison.Ordinal) && body.Contains("\"n1\":\"web\"", StringComparison.Ordinal));
+        _handler.Bodies.Single(body => body.Contains("query", StringComparison.Ordinal)).Should().NotContain("example/web", "the names go as variables, never into the text of the query");
+    }
+
+    [Theory]
+    [InlineData("""{ "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "FAILURE" }""", ChecksState.Failing)]
+    [InlineData("""{ "__typename": "CheckRun", "name": "build", "status": "IN_PROGRESS", "conclusion": null }""", ChecksState.Pending)]
+    [InlineData("""{ "__typename": "CheckRun", "name": "sonarqube", "status": "COMPLETED", "conclusion": "FAILURE" }""", ChecksState.NotRun)]
+    [InlineData("""{ "__typename": "StatusContext", "context": "ci/legacy", "state": "PENDING" }""", ChecksState.Pending)]
+    [InlineData("""{ "__typename": "StatusContext", "context": "ci/legacy", "state": "ERROR" }""", ChecksState.Failing)]
+    [InlineData("", ChecksState.Unknown)]
+    public async Task The_checks_read_by_graphql_are_judged_as_the_rest_reading_judges_them(string contexts, ChecksState expected)
+    {
+        _handler.On("/graphql", GraphQl((Node(1, contexts: contexts), false)));
+
+        var read = await Source(o => o.ChecksThatNeedSecrets = ["sonarqube"]).ListManyAsync(["example/app"], refresh: false, TestContext.Current.CancellationToken);
+
+        read["example/app"].Items.Single().Checks.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task A_bot_is_named_as_the_settings_name_it_and_a_person_is_not_listed()
+    {
+        _handler.On("/graphql", GraphQl((Node(1) + ", " + Node(2, login: "someone", type: "User"), false)));
+
+        var read = await Source().ListManyAsync(["example/app"], refresh: false, TestContext.Current.CancellationToken);
+
+        read["example/app"].Items.Should().ContainSingle().Which.Author.Should().Be("dependabot[bot]");
+    }
+
+    [Fact]
+    public async Task A_repository_with_another_page_or_that_the_query_could_not_read_is_read_the_rest_way()
+    {
+        _handler.On("/graphql", GraphQl((Node(1), true), null));
+        List($"[{Pull(1)}]");
+        Serve(1);
+        List($"[{Pull(4)}]", "example/web");
+        Serve(4, repository: "example/web");
+
+        var read = await Source().ListManyAsync(["example/app", "example/web"], refresh: false, TestContext.Current.CancellationToken);
+
+        read["example/app"].Items.Should().ContainSingle();
+        read["example/web"].Items.Should().ContainSingle().Which.Number.Should().Be(4);
+        _handler.Calls("/repos/example/app/pulls").Should().Be(1, "a list that GraphQL did not give whole is read the REST way");
+        _handler.Calls("/repos/example/web/pulls").Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError, "{}")]
+    [InlineData(HttpStatusCode.OK, "not json")]
+    public async Task A_query_that_fails_whole_reads_each_repository_the_rest_way(HttpStatusCode status, string body)
+    {
+        _handler.On("/graphql", body, status);
+        List($"[{Pull(1)}]");
+        Serve(1);
+
+        var read = await Source().ListManyAsync(["example/app"], refresh: false, TestContext.Current.CancellationToken);
+
+        read["example/app"].Items.Should().ContainSingle();
+        _handler.Calls("/repos/example/app/pulls").Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Past_the_configured_number_the_list_is_said_cut_and_an_enterprise_server_is_asked_at_its_own_address()
+    {
+        _handler.On("/graphql", GraphQl((Node(3) + ", " + Node(1) + ", " + Node(2), false)));
+
+        var read = await Source(o => o.MaxPullRequests = 2).ListManyAsync(["example/app"], refresh: false, TestContext.Current.CancellationToken);
+
+        read["example/app"].Items.Select(p => p.Number).Should().Equal(1, 2);
+        read["example/app"].Truncated.Should().BeTrue();
+        Source(o => o.ApiUrl = new Uri("https://forge.example/api/v3/")).GraphQlAddress.Should().Be(new Uri("https://forge.example/api/graphql"));
+        Source().GraphQlAddress.Should().Be(new Uri("https://api.github.com/graphql"));
+    }
+
+    [Fact]
+    public async Task A_rate_limit_of_graphql_fails_the_repositories_not_read_yet_and_a_read_kept_in_the_cache_is_not_asked_again()
+    {
+        _handler.On("/graphql", GraphQl((Node(1), false)));
+        var source = Source();
+        await source.ListManyAsync(["example/app"], refresh: false, TestContext.Current.CancellationToken);
+        await source.ListManyAsync(["example/app"], refresh: false, TestContext.Current.CancellationToken);
+        _handler.Calls("/graphql").Should().Be(1, "the second read is the one kept for the cache duration");
+
+        _handler.On("/graphql", """{ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }""");
+        var limited = await source.ListManyAsync(["example/app"], refresh: true, TestContext.Current.CancellationToken);
+
+        limited["example/app"].Error.Should().Be(Orchestrarr.Core.WorkItems.SourceError.RateLimited, "a rate limit fails the repositories not read yet, with what was read of them last");
+        limited["example/app"].Items.Should().ContainSingle();
+    }
+
     private sealed class RoutingHandler : HttpMessageHandler
     {
         private readonly Dictionary<string, (string Body, HttpStatusCode Status, string? Link, TimeSpan? RetryAfter, string? Remaining)> _routes = [];
         private readonly List<HttpRequestMessage> _requests = [];
 
-        public IReadOnlyList<HttpRequestMessage> Requests => _requests;
+        public IReadOnlyList<HttpRequestMessage> Requests { get { lock (_requests) { return [.. _requests]; } } }
+
+        // A path whose answer waits until the test lets it go: what is read meanwhile is read beside it
+        public Dictionary<string, Task> Held { get; } = [];
+
+        // The bodies of the requests that carried one (a GraphQL query)
+        public List<string> Bodies { get; } = [];
+
+        // Answers that carry an ETag, and that answer 304 Not Modified when they are asked again with it; how many 304s were given
+        public bool WithETags { get; set; }
+
+        public int NotModified { get; private set; }
 
         public void On(string path, string body, HttpStatusCode status = HttpStatusCode.OK, string? link = null, TimeSpan? retryAfter = null, string? remaining = null) =>
             _routes[path] = (body, status, link, retryAfter, remaining);
 
-        public int Calls(string path) => _requests.Count(r => r.RequestUri!.AbsolutePath == path || r.RequestUri.PathAndQuery == path);
+        public int Calls(string path) => Requests.Count(r => r.RequestUri!.AbsolutePath == path || r.RequestUri.PathAndQuery == path);
 
         // The route of the exact path and query, else of the path alone, else a 404.
         private (string Body, HttpStatusCode Status, string? Link, TimeSpan? RetryAfter, string? Remaining) Route(Uri uri)
@@ -551,12 +724,43 @@ public sealed class GitHubPullRequestSourceTests
             return _routes.TryGetValue(uri.AbsolutePath, out var byPath) ? byPath : ("{}", HttpStatusCode.NotFound, null, null, null);
         }
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
-            _requests.Add(request);
+            lock (_requests)
+            {
+                _requests.Add(request);
+            }
+            if (request.Content is not null)
+            {
+                var sent = await request.Content.ReadAsStringAsync(cancellationToken);
+                lock (_requests)
+                {
+                    Bodies.Add(sent);
+                }
+            }
+
             var uri = request.RequestUri!;
+            if (Held.TryGetValue(uri.AbsolutePath, out var hold))
+            {
+                await hold.WaitAsync(cancellationToken);
+            }
+
+            var tag = $"\"{uri.PathAndQuery.GetHashCode(StringComparison.Ordinal):x}\"";
+            if (WithETags && request.Headers.TryGetValues("If-None-Match", out var asked) && asked.Contains(tag))
+            {
+                lock (_requests)
+                {
+                    NotModified++;
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NotModified);
+            }
             var route = Route(uri);
             var response = new HttpResponseMessage(route.Item2) { Content = new StringContent(route.Item1, Encoding.UTF8, "application/json") };
+            if (WithETags && route.Item2 == HttpStatusCode.OK)
+            {
+                response.Headers.TryAddWithoutValidation("ETag", tag);
+            }
             if (route.Item3 is not null)
             {
                 response.Headers.TryAddWithoutValidation("Link", route.Item3);
@@ -572,7 +776,7 @@ public sealed class GitHubPullRequestSourceTests
                 response.Headers.TryAddWithoutValidation("X-RateLimit-Remaining", route.Item5);
             }
 
-            return Task.FromResult(response);
+            return response;
         }
     }
 

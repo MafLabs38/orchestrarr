@@ -1088,6 +1088,32 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Theory]
+    [InlineData("before:kind=python", "before:exit=1:sha256=aa", ProblemState.Escalated)]
+    [InlineData("before:kind=node", "before:exit=1:sha256=aa", ProblemState.InProgress)]
+    [InlineData("before:kind=none", null, ProblemState.Escalated)]
+    [InlineData("before:kind=unknown", null, ProblemState.Escalated)]
+    [InlineData("before:kind=none", "after:kind=none", ProblemState.InProgress)]
+    [InlineData("before:kind=python", "before:exit=0:sha256=aa", ProblemState.Escalated)]
+    public async Task A_grant_of_a_free_agents_change_that_changes_the_recipe_of_the_checks_goes_to_a_person_whatever_they_did_before(string before, string? ran, ProblemState expected)
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        IReadOnlyList<string> evidence = ran switch
+        {
+            null => [before, "node:exit=0:sha256=bb", "after:kind=node"],
+            "after:kind=none" => [before, "build:none", ran],
+            _ => [ran, before, "node:exit=0:sha256=bb", "after:kind=node"],
+        };
+        await conductor.HandOverAsync(id, DossierFor(id) with { EvidenceDigests = evidence }, Ct);
+
+        await conductor.DecideAsync(id, Grant(), Ct);
+
+        _problems.Get("problem-1")!.State.Should().Be(expected, "a pass under another recipe says nothing of the failure before; under the same one the controller judges");
+    }
+
+    [Theory]
     [InlineData("Grant", "shared", ProblemState.Escalated)]
     [InlineData("SendBack", "shared", ProblemState.Escalated)]
     [InlineData("End", "shared", ProblemState.Escalated)]

@@ -70,3 +70,4 @@ data/
 
 # Images the maintainer drops here to be turned into assets: never committed
 import-image/
+lab/scenarios/.rehearsal.json

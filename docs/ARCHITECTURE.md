@@ -385,6 +385,7 @@ The principle of the maintainer: **the frame is enforced by the environment, nev
 | **Checks by code** | The preconditions of section 6 | Control plane |
 | **The controller** | A second look, independent | Control plane |
 | **The kill switch** | Stops every mission, revokes every mandate; unknown counts as stopped | Control plane, polled by every runner |
+| **The events of the forge** | An event only says where to read again; it is taken only when its body carries the HMAC-SHA256 signature of `GitHub:WebhookSecret` (≥ 32 characters), a delivery is taken once, the body is bounded; no secret, no route | Control plane (`ForgeEventEndpoints`, the provider of the forge; ADR 0060) |
 | **The audit trail** | Every mandate, refusal, act and decision, in an order that cannot be rewritten | Control plane, also shipped out of its host |
 
 **Prompt injection** [FR-SAF-3]. What the agent reads (a pull request, a changelog, a repository) can try to steer it. The design assumes that **will happen**: nothing the agent reads can widen its frame, because the frame is not in its instructions. The credential that matters most, the model subscription token, is held outside the workspace and reaches the model provider only.
@@ -506,5 +507,6 @@ The **API** stays REST, first, and the live hub carries what changes (topics for
 8. **The workshop and release hosts.**
 9. **Where the act gateway of the Git world runs** (a host apart from every agent sandbox) and how its identity on the forge is held.
 10. **The form of the approval authority's own channel** (a page of the authority, a push to a device, a separate interface), and that the authority is **a second service to install** next to the control plane's single container (Q-36).
+11. **Where the forge sends its events on a deployment** (a public address in front of that route only, or the webhook of a GitHub App), and whether the reading uses a GitHub App's quota instead of a person's token (ADR 0060, Q-39, Q-40).
 
 **Configuration, not facts of the product**: the model of each agent role, the integration branch per repository, the number of staging slots.

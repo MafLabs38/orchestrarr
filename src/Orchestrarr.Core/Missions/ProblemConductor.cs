@@ -262,6 +262,13 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
                 _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: the runner says the change and its unchanged base both fail in staging: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
                 return await EscalateAsync(run, mission, "the change and its unchanged base both fail on the staging machine: a person makes the staging or the base whole");
             }
+            // A free agent's change that changes the recipe of the checks (it may have replaced or removed what the checks run): a grant on it is overruled by the code, and a person judges (ADR 0059 point 6)
+            // Whatever the checks did before: a change of what defines them (another manifest, none left) is out of proportion with a maintenance (ADR 0055), and a base that could not be read counts as another recipe: it fails closed
+            if (mission.World == World.Staging && decision.Kind == ControllerDecisionKind.Grant && MissionEvidence.RecipeChanged(dossiers.Get(mission.Id)?.EvidenceDigests))
+            {
+                _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: the change changes the recipe of the checks: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
+                return await EscalateAsync(run, mission, "the change changes the recipe of the checks (what defines them was replaced or removed): a person judges whether it mends the code or replaces what the checks run");
+            }
             // A change that passes where its unchanged base failed either mends the base or makes failing checks pass by weakening them, and no list of file names tells the two apart (a recipe, a manifest, a runner's
             // configuration all define what the checks run): a grant on it is overruled by the code, and a person judges (ADR 0059 point 4)
             if (mission.World == World.Staging && decision.Kind == ControllerDecisionKind.Grant && MissionEvidence.BaselineHeld(dossiers.Get(mission.Id)?.EvidenceDigests) == false)

@@ -40,7 +40,8 @@ public sealed class GitHubInfrastructureSourceTests
     {
         Tree("example/infra", Entry("apps/a.yaml", ShaA));
         Blob("example/infra", ShaA, "image: a:1\n");
-        var source = Source();
+        // As the product runs it: under the transport of the forge (ADR 0060)
+        var source = GitHubInfrastructureSource.Create(new GitHubOptions { Token = "ghp_secret" }, new ForgeTransport().Handler(ForgeCallPriority.Display, _handler));
         await source.ReadAsync([Scope()], TestContext.Current.CancellationToken);
         await source.ReadAsync([Scope()], TestContext.Current.CancellationToken);
         _handler.Calls($"/repos/example/infra/git/blobs/{ShaA}").Should().Be(1);
@@ -50,6 +51,7 @@ public sealed class GitHubInfrastructureSourceTests
         var snapshot = await source.ReadAsync([Scope()], TestContext.Current.CancellationToken);
 
         snapshot.Files.Single().Content.Should().Be("image: a:2\n");
+        _handler.NotModified.Should().Be(1, "the tree that did not change came back as 304 Not Modified, which costs no rate limit, and the changed one was read whole");
     }
 
     [Fact]
@@ -191,12 +193,23 @@ public sealed class GitHubInfrastructureSourceTests
 
         public int Calls(string path) => _paths.Count(p => p == path);
 
+        // The tag of an answer is its body: an answer asked again with the tag of the same body is 304 Not Modified
+        public int NotModified { get; private set; }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             var path = request.RequestUri!.AbsolutePath;
             _paths.Add(path);
             var route = _routes.TryGetValue(path, out var found) ? found : ("{}", HttpStatusCode.NotFound);
-            return Task.FromResult(new HttpResponseMessage(route.Item2) { Content = new StringContent(route.Item1, Encoding.UTF8, "application/json") });
+            var tag = $"\"{route.Item1.GetHashCode(StringComparison.Ordinal):x}\"";
+            if (route.Item2 == HttpStatusCode.OK && request.Headers.TryGetValues("If-None-Match", out var asked) && asked.Contains(tag))
+            {
+                NotModified++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotModified));
+            }
+            var response = new HttpResponseMessage(route.Item2) { Content = new StringContent(route.Item1, Encoding.UTF8, "application/json") };
+            response.Headers.TryAddWithoutValidation("ETag", tag);
+            return Task.FromResult(response);
         }
     }
 }

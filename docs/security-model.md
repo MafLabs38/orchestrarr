@@ -107,7 +107,7 @@ An agent is never recognised by what it says. It is recognised by **what it hold
 
 | Attempt | What stops it | Who enforces it | State |
 |---|---|---|---|
-| Someone calls the API without being signed in | A session is required for every route | The host | 🟢 |
+| Someone calls the API without being signed in | A session is required for every route, except the events of the forge when a webhook secret is set: each is checked by its HMAC-SHA256 signature and can only make a repository be read again (ADR 0060) | The host | 🟢 |
 | A signed-in person who is not an operator approves | The permission `approvals.create` of the role is checked on the route, and the role is read from the database at every request | The host | 🟢 |
 | A task written in the queue without an operator (a rogue line, a control plane taken over) | The Runner checks the one-time code with a secret the control plane never holds, one use per time step, with a lockout; the batch must also be in the approval journal; its rights list refuses whatever the task says | The Runner | 🟢 (ADR 0017); validation and repair run in containers (ADR 0024); merging is a dry run; the journal still shares the control plane's host (see ADR 0017, what the first slice settled) |
 | A process asks Vault for credentials | Vault answers only to the workload identity of the launcher of that environment, and only from that environment's roles (a launcher of another environment gets nothing) | Vault | 🔵 |

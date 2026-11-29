@@ -170,6 +170,11 @@ public sealed class MissionWorldsApiTests
         public Task<AgentReply> RunAsync(AgentRequest request, CancellationToken cancellationToken)
         {
             var decision = decisions.Length == 0 ? "grant" : decisions[Math.Min(Interlocked.Increment(ref _asked) - 1, decisions.Length - 1)];
+            // "none": the model did not answer, so the controller gives no decision
+            if (decision == "none")
+            {
+                return Task.FromResult(new AgentReply(false, string.Empty, "the model did not answer"));
+            }
             return Task.FromResult(new AgentReply(true, decision == "grant" ? """{"decision":"grant","reasons":["the evidence supports the claim"],"remarks":""}""" : """{"decision":"send_back","reasons":["the pipeline is not shown"],"remarks":"show the pipeline of the merge commit"}""", null));
         }
     }
@@ -318,6 +323,24 @@ public sealed class MissionWorldsApiTests
 
     private static Task<string?> ClaimAsyncById(AccountsApiFactory factory, string missionId) =>
         Task.FromResult(factory.Services.GetRequiredService<ProblemConductor>().AcceptedCommit(missionId));
+
+    [Theory]
+    [InlineData(null, false, false, true)]
+    [InlineData(5, false, false, false)]
+    [InlineData(44, false, false, false)]
+    [InlineData(45, false, false, true)]
+    [InlineData(9, true, false, false)]
+    [InlineData(10, true, false, true)]
+    [InlineData(12, false, false, false)]
+    [InlineData(12, true, true, false)]
+    [InlineData(45, true, true, true)]
+    public void A_mission_is_asked_now_after_its_retry_delay_or_after_ten_seconds_when_the_forge_said_its_repository_moved_never_sooner_for_a_controller_that_failed(int? askedSecondsAgo, bool nudged, bool controllerFailed, bool asks)
+    {
+        var now = DateTimeOffset.UtcNow;
+        DateTimeOffset? asked = askedSecondsAgo is { } seconds ? now.AddSeconds(-seconds) : null;
+
+        MissionDriver.AsksNow(asked, nudged, controllerFailed, now).Should().Be(asks);
+    }
 
     [Theory]
     [InlineData(MissionEvidence.RefusedConflict, "conflicts with its base branch")]

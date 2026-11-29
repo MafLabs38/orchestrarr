@@ -31,6 +31,15 @@ public sealed class GitHubOptions
     /// </summary>
     public string? ContentsToken { get; set; }
 
+    /// <summary>The secret shared with the forge that signs its events (webhooks, ADR 0060). Without one, the events are not received and the forge is polled as before. At least 32 characters.</summary>
+    public string? WebhookSecret { get; set; }
+
+    /// <summary>The share of each rate limit that what only shows things (the table, the code) leaves untouched (ADR 0060): lower it when the token is not shared with other tools.</summary>
+    public double DisplayReserve { get; set; } = 0.2;
+
+    /// <summary>The share of each rate limit that the facts of a mission leave to the acts (ADR 0060).</summary>
+    public double MissionReserve { get; set; } = 0.05;
+
     /// <summary>The same address and limits with another token: the one of an act, which is never the one that reads.</summary>
     public GitHubOptions WithToken(string? token) => new()
     {
