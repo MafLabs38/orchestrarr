@@ -246,6 +246,7 @@ export type CeilingReason =
   | 'notLongTermSupport'
   | 'managedByPlatform'
   | 'majorNeedsPlan'
+  | 'newCredentialToPlace'
   | 'notInScope'
   | 'managedByAutomation'
   | 'codeDiffersFromRunning'

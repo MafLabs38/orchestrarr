@@ -497,7 +497,8 @@ public sealed class DecisionTableTests
         var alert = Table(Item(pulls: [], findings: [new Finding(FindingKind.DependencyAlerts, Severity.Danger, 1)], read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\""), [Everything]).Single();
         row.Kind.Should().Be(ProblemKind.ExposedSecret);
         row.GoesUpTo.Should().NotBe(Ceiling.NoAction, "a free agent takes the credential out of the code in staging (ADR 0061); its rotation stays the maintainer's");
-        (row.GoesUpTo, row.Why, row.CanStopBeforeProduction).Should().Be((alert.GoesUpTo, alert.Why, alert.CanStopBeforeProduction), "it goes by the same gates as a dependency alert");
+        alert.GoesUpTo.Should().Be(Ceiling.Production, "the same gates let a dependency alert go to production");
+        (row.GoesUpTo, row.Why, row.CanStopBeforeProduction).Should().Be((Ceiling.MergeIntoDevelop, CeilingReason.NewCredentialToPlace, false), "the release waits for the maintainer's new credential (ADR 0061)");
 
         Table(item, Described(promote: "\"patch\", \"minor\", \"major\""), [new RunnerAcceptance([TaskKind.ValidatePullRequest], ["example/*"], FreeAgent: false)]).Single()
             .Should().Match<ProblemRow>(unsolved => unsolved.GoesUpTo == Ceiling.NoAction && unsolved.Why == CeilingReason.NoRunner, "no runner has a free agent");

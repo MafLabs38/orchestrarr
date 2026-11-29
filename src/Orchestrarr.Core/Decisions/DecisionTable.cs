@@ -64,6 +64,9 @@ public enum CeilingReason
     /// <summary>A new major version of an image: not a tag to bump, a change to read about and to plan.</summary>
     MajorNeedsPlan,
 
+    /// <summary>An exposed secret is taken out of the code and merged, never deployed by Orchestrarr: the new credential is the maintainer's to place in the configuration before the release (ADR 0061).</summary>
+    NewCredentialToPlace,
+
     /// <summary>The image is written in no repository of the description: add the repository that deploys it to the description, or leave it out of the scope.</summary>
     NotInScope,
 
@@ -459,6 +462,11 @@ public static class DecisionTable
                 continue;
             }
             var (ceiling, why, canStop) = CeilingOf(item, null, applications, runners);
+            // An exposed secret stops at the merge: the code then reads a credential that only the maintainer can rotate and place (ADR 0061)
+            if (rows[index].Kind == ProblemKind.ExposedSecret && ceiling > Ceiling.MergeIntoDevelop)
+            {
+                (ceiling, why, canStop) = (Ceiling.MergeIntoDevelop, CeilingReason.NewCredentialToPlace, false);
+            }
             rows[index] = rows[index] with { GoesUpTo = ceiling, Why = why, CanStopBeforeProduction = canStop, UpdateClass = null };
         }
     }

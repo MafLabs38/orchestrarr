@@ -466,6 +466,8 @@
   "WhyShortManagedByPlatform": "With K3s",
   "WhyMajorNeedsPlan": "A new major version: not a tag to bump but a change to read about and to plan (a database needs its data migrated).",
   "WhyShortMajorNeedsPlan": "Major: plan it",
+  "WhyNewCredentialToPlace": "The secret is taken out of the code and merged, not deployed: rotate it, place the new one in the configuration, then release.",
+  "WhyShortNewCredentialToPlace": "Stops at develop: rotate first",
   "KindFloatingImage": "Image with a moving tag",
   "KindShortFloatingImage": "Tag",
   "KindDormantRepository": "Dormant repository",

@@ -169,7 +169,8 @@ internal static class PlanEndpoints
         {
             return Refused("notActionable");
         }
-        var ceiling = CeilingOf(chosen);
+        // An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061)
+        var ceiling = row.Kind == ProblemKind.ExposedSecret ? World.Git : CeilingOf(chosen);
         var entry = PlanEntryFactory.From(row, approver, time.GetUtcNow(), ceiling, SandboxBudget);
         if (entry is null)
         {
