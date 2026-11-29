@@ -26,8 +26,8 @@ These come from writing the template. Each one is a step where a person can fail
 
 | Point | Today | What could make it lighter (a proposal) |
 |---|---|---|
-| Who owns the appdata | The image runs as its own non-root user; the template runs it as `99:100` | To check: the database, the cookie's keys and the lock are written as `99:100` in appdata |
+| Who owns the appdata | The image runs as its own non-root user; the template runs it as `99:100` | Checked on 2026-11-29 with another imposed user on a bind-mounted folder: the database, the cookie's keys and the lock are written, the health answers, the sign-in holds. To check once on Unraid itself, as `99:100` |
 | Https | The session cookie is `Secure` by default: over plain `http://IP:port` the sign-in does not hold | A person on their own network sets *Cookie security* to `SameAsRequest`, which the host accepts and warns about in its log; or a reverse proxy in front |
 | The first administrator | A password file to create in appdata before the first start | A first-start page that asks for the administrator, as the *arr applications do |
-| The description file | Written by hand in YAML | A starter file written at the first start, or the description edited from the interface |
+| The description file | Written by hand in YAML; the smallest one of the README is read with no problem (checked on 2026-11-29) | A starter file written at the first start, or the description edited from the interface |
 | Portarr | Required: without it Orchestrarr has nothing to read | Said in the overview and in *Requires*; Portarr listed beside it |
