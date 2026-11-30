@@ -24,6 +24,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: MafLabs38/review-kit/decisions@56032b4c1caffc4ae4a217638b70751158dd0d8b # v1.0.0
+      - uses: MafLabs38/review-kit/decisions@28cf0c55ba76e967cf314d9180df30acdf428e89 # v1.1.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}

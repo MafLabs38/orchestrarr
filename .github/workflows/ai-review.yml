@@ -1,11 +1,16 @@
 # Advisory AI review of pull requests by the five agents of MafLabs38/review-kit (tests, quality, security, architecture, spec).
-# Their rules, their personas and the action that runs them live in review-kit, at the commit pinned below (Dependabot proposes the next).
+# Their rules, their personas and the actions that run them live in review-kit, at the commit pinned below (Dependabot proposes the next).
 # What this project adds: its threat model (docs/THREAT-MODEL.md) and its notes for an agent (.claude/review/<agent>.md).
 # They never block a merge: SonarQube, CodeQL and the tests do; the register of decisions (review-decisions.yml) is checked apart.
 #
 # Runs when a PR is opened or marked ready, not on every push (subscription quota). To review again after new commits, add the
 # "ai-review" label: each agent then reviews what changed since the commit it last reviewed. Two rounds are the rule (review-triage).
-# A pull request labelled "skip-quality" is not reviewed. Without the secret the review is skipped, it does not fail.
+# A pull request labelled "skip-quality" is not reviewed. Without the secret the review is skipped and says so.
+#
+# Two jobs per agent: `review` runs the model with no write permission on GitHub (read-only tools, no shell, no file written, a link
+# that leaves the checkout refused); `publish` has no model, refuses a report that looks like it carries a secret, and only edits the
+# Actions bot's own comment. It does NOT protect against an author of a branch of this repository: a pull request runs the workflow
+# file of its own branch; pull requests from forks never get the secrets.
 name: AI review
 
 on:
@@ -20,60 +25,75 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A job cannot test a secret in its own condition: this one says whether the secret exists
-  guard:
+  # A job cannot test a secret in its own condition: this one says whether the secret exists, and lists the agents once
+  enabled:
     name: ai-review (token)
     runs-on: ubuntu-latest
     outputs:
-      enabled: ${{ steps.check.outputs.enabled }}
+      on: ${{ steps.check.outputs.on }}
+      matrix: ${{ steps.check.outputs.matrix }}
     steps:
       - id: check
         env:
           TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
-          if [ -n "$TOKEN" ]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; else echo "enabled=false" >> "$GITHUB_OUTPUT"; echo "::notice::No CLAUDE_CODE_OAUTH_TOKEN secret: the AI review is skipped."; fi
+          echo 'matrix={"include":[{"agent":"test-reviewer","model":"claude-sonnet-5-5"},{"agent":"quality-reviewer","model":"claude-sonnet-5-5"},{"agent":"spec-reviewer","model":"claude-sonnet-5-5"},{"agent":"security-reviewer","model":"claude-opus-5-5"},{"agent":"architecture-reviewer","model":"claude-opus-5-5"}]}' >> "$GITHUB_OUTPUT"
+          if [ -n "$TOKEN" ]; then echo "on=true" >> "$GITHUB_OUTPUT"; else echo "on=false" >> "$GITHUB_OUTPUT"; echo "::warning title=AI review is off::No CLAUDE_CODE_OAUTH_TOKEN secret: the review agents did not run."; fi
 
   review:
     name: ai-review (${{ matrix.agent }})
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: guard
-    # No secrets for pull requests from forks; drafts are reviewed once ready
+    needs: enabled
     if: >-
-      needs.guard.outputs.enabled == 'true' &&
+      needs.enabled.outputs.on == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       !github.event.pull_request.draft &&
       !contains(github.event.pull_request.labels.*.name, 'skip-quality') &&
       (github.event.action != 'labeled' || github.event.label.name == 'ai-review')
+    # Nothing to write on GitHub from here: a model steered by a hostile diff can change nothing
     permissions:
       contents: read
-      pull-requests: write
+      pull-requests: read
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - { agent: test-reviewer, model: claude-sonnet-5-5 }
-          - { agent: quality-reviewer, model: claude-sonnet-5-5 }
-          - { agent: spec-reviewer, model: claude-sonnet-5-5 }
-          - { agent: security-reviewer, model: claude-opus-5-5 }
-          - { agent: architecture-reviewer, model: claude-opus-5-5 }
+      matrix: ${{ fromJSON(needs.enabled.outputs.matrix) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           # The model must not be able to read the GITHUB_TOKEN from .git/config
           persist-credentials: false
-      - uses: MafLabs38/review-kit@56032b4c1caffc4ae4a217638b70751158dd0d8b # v1.0.0
+      - uses: MafLabs38/review-kit@28cf0c55ba76e967cf314d9180df30acdf428e89 # v1.1.0
         with:
           agent: ${{ matrix.agent }}
           model: ${{ matrix.model }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
+  publish:
+    name: ai-review publish (${{ matrix.agent }})
+    runs-on: ubuntu-latest
+    needs: [enabled, review]
+    if: ${{ always() && needs.enabled.outputs.on == 'true' && needs.review.result != 'skipped' }}
+    permissions:
+      contents: read
+      pull-requests: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.enabled.outputs.matrix) }}
+    steps:
+      - uses: MafLabs38/review-kit/publish@28cf0c55ba76e967cf314d9180df30acdf428e89 # v1.1.0
+        with:
+          agent: ${{ matrix.agent }}
+          model: ${{ matrix.model }}
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+
   unlabel:
     name: ai-review (unlabel)
     runs-on: ubuntu-latest
-    needs: review
+    needs: publish
     if: always() && github.event.action == 'labeled' && github.event.label.name == 'ai-review'
     permissions:
       pull-requests: write
