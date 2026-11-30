@@ -31,3 +31,5 @@ Five review agents read every pull request (and CodeQL and SonarQube read the co
 - The agents still judge differently from one run to the next, since they are models: the register reduces the noise, it does not remove it. It does not replace the author's check of each finding in the code.
 - The protocol is product-independent: its common part (the checker, the job, the README of the register, the instruction for the agents, the skill `review-triage`, which is also kept in this repository under `.claude/skills/review-triage/`) lives in the organisation's template repository and is copied into each product; a product adds its own register and ADR.
 - Setting the `review-decisions` job as a required check is a repository setting (`repos/orchestrarr.yaml` of the template repository), done by the maintainer.
+
+*Update of 2026-11-30 ([ADR 0064](0064-the-review-agents-come-from-review-kit-and-follow-its-rules.md)): the agents, their rules and the checker of the register now come from `MafLabs38/review-kit`; the levels are blocking, to fix and nit, and the older ones are still read.*
