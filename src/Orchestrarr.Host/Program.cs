@@ -144,7 +144,17 @@ app.UseOrchestrarrSecurity();
 // A change made through the API (an approval, the stop, an option, an account) is told to every screen once it has succeeded
 var live = app.Services.GetRequiredService<ILiveNotifier>();
 app.UseMiddleware<LiveChangeMiddleware>();
-app.Services.GetRequiredService<WorkItemCatalog>().Changed += () => live.Publish(LiveTopics.Problems);
+// The status carries what the bell says of the last reading (the exposed secrets, ADR 0061): it is told when that changes, not on every change of the table
+var workItems = app.Services.GetRequiredService<WorkItemCatalog>();
+var exposedSecrets = new ExposedSecretsStatus();
+workItems.Changed += () =>
+{
+    live.Publish(LiveTopics.Problems);
+    if (exposedSecrets.Changed(workItems.Peek()))
+    {
+        live.Publish(LiveTopics.Status);
+    }
+};
 app.Services.GetRequiredService<RunnerRegistry>().Changed += () => live.Publish(LiveTopics.Status);
 
 var api = app.MapGroup("/api/v1");
@@ -193,7 +203,7 @@ api.MapGet("/system/status", (WorkItemCatalog catalog, InfrastructureCatalog inf
     // The status never reads the fleet: it says what the last read found, and nothing before the first one
     var report = catalog.Peek();
     var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0-dev";
-    return Results.Ok(new SystemStatus("Orchestrarr", version, new SourceStatus(catalog.SourceKind, catalog.SourceConfigured, report?.ReadAt, report?.Error, report?.Stale ?? false), new ForgeStatus(catalog.ForgeKind, catalog.ForgeConfigured), ApprovalEndpoints.StatusOf(accessor, context, killSwitch, secondFactor.Required), new StorageStatus(storage.Kind), runners.Snapshot(), CodeStatusReader.Of(infrastructure, report)));
+    return Results.Ok(new SystemStatus("Orchestrarr", version, new SourceStatus(catalog.SourceKind, catalog.SourceConfigured, report?.ReadAt, report?.Error, report?.Stale ?? false), new ForgeStatus(catalog.ForgeKind, catalog.ForgeConfigured), ApprovalEndpoints.StatusOf(accessor, context, killSwitch, secondFactor.Required), new StorageStatus(storage.Kind), runners.Snapshot(), CodeStatusReader.Of(infrastructure, report), ExposedSecretsStatus.Of(report)));
 }).RequireAuthorization(Permissions.FleetRead);
 
 // An unknown route of the API is a 404 for a person who signed in (a 401 for anybody else: the fallback policy), never the page of the interface
@@ -214,8 +224,8 @@ public partial class Program;
 
 namespace Orchestrarr.Host
 {
-    /// <summary>What <c>GET /api/v1/system/status</c> answers.</summary>
-    public sealed record SystemStatus(string Name, string Version, SourceStatus Source, ForgeStatus Forge, ApprovalStatus Approvals, StorageStatus Storage, IReadOnlyList<RunnerStatus> Runners, CodeStatus Code);
+    /// <summary>What <c>GET /api/v1/system/status</c> answers. <c>ExposedSecrets</c>: the repositories in which the last read found a credential committed (FR-NOT-3, ADR 0061), told in the bell at once and for as long as the scanner reports it: removing it from the code does not revoke it.</summary>
+    public sealed record SystemStatus(string Name, string Version, SourceStatus Source, ForgeStatus Forge, ApprovalStatus Approvals, StorageStatus Storage, IReadOnlyList<RunnerStatus> Runners, CodeStatus Code, IReadOnlyList<string> ExposedSecrets);
 
     /// <summary>What is wrong with the code of the scope as it was read last (the bell tells it): a repository that could not be read, a reading that failed, an environment the fleet does not know.</summary>
     public sealed record CodeStatus(IReadOnlyList<RepositoryProblem> Problems, IReadOnlyList<ScopeWarning> Warnings, string? Error);

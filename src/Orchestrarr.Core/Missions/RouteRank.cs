@@ -2,7 +2,7 @@ namespace Orchestrarr.Core.Missions;
 
 /// <summary>
 /// The rank of an operation in the route of its lot (ADR 0055): what **changes what the others run on** goes first, so that a batch ticked in any order is done in the order that works. (0) a **pipeline that is red** on the main branch (nothing of the lot merges until it is green); (1) the **runtime**: the base image
-/// that a container is built on, which fixes the version of the language; (2) the **security alerts**, whose fixes need that runtime; (3) the **updates of libraries and pipeline tools**, pull requests of a bot; (4) the rest (a
+/// that a container is built on, which fixes the version of the language; (2) the **security alerts** (and an exposed secret), whose fixes need that runtime; (3) the **updates of libraries and pipeline tools**, pull requests of a bot; (4) the rest (a
 /// moving tag, a code or a CI problem). It is a default for the kinds of operation the product knows, ordered before the arrival (the priority of ADR 0050 does not order the line); it is not a graph of dependencies.
 /// </summary>
 public static class RouteRank
@@ -34,6 +34,8 @@ public static class RouteRank
         (Decisions.ProblemKind.FailingCi, _) => Pipeline,
         (_, Decisions.ProblemNature.BaseImageUpdate) => Runtime,
         (Decisions.ProblemKind.DependencyAlert, _) => Alert,
+        // An exposed secret is a security problem: it goes with the alerts, after a red pipeline (nothing merges before it is green) and the runtime (ADR 0061)
+        (Decisions.ProblemKind.ExposedSecret, _) => Alert,
         (Decisions.ProblemKind.DependencyUpdate, _) => Update,
         _ => Other,
     };

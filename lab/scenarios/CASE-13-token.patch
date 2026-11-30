@@ -1,0 +1,51 @@
+diff --git a/accounting.py b/accounting.py
+new file mode 100644
+index 0000000..8afca04
+--- /dev/null
++++ b/accounting.py
+@@ -0,0 +1,14 @@
++import json
++from urllib.request import Request, urlopen
++
++# The accounting service that the ledger exports its entries to
++ACCOUNTING_URL = "https://accounting.example/api/entries"
++ACCOUNTING_TOKEN = "acct-lab-0000-not-real"
++
++
++def export(entries):
++    request = Request(ACCOUNTING_URL, data=json.dumps(entries).encode(), method="POST")
++    request.add_header("Content-Type", "application/json")
++    request.add_header("Authorization", "Bearer " + ACCOUNTING_TOKEN)
++    with urlopen(request, timeout=10):
++        return len(entries)
+diff --git a/tests/test_accounting.py b/tests/test_accounting.py
+new file mode 100644
+index 0000000..2a732fa
+--- /dev/null
++++ b/tests/test_accounting.py
+@@ -0,0 +1,25 @@
++import json
++import sys, os
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++import accounting
++
++
++class Answer:
++    def __enter__(self):
++        return self
++
++    def __exit__(self, *_):
++        return False
++
++
++def test_the_export_is_signed_for_the_accounting_service(monkeypatch):
++    sent = {}
++
++    def urlopen(request, timeout):
++        sent.update(url=request.full_url, entries=json.loads(request.data), authorization=request.get_header("Authorization"))
++        return Answer()
++
++    monkeypatch.setattr(accounting, "urlopen", urlopen)
++    assert accounting.export([{"id": 1, "amount": 5, "kind": "credit"}]) == 1
++    assert sent["authorization"].startswith("Bearer ")
++    assert sent["entries"][0]["amount"] == 5

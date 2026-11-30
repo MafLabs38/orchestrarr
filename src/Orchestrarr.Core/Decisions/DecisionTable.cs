@@ -64,6 +64,9 @@ public enum CeilingReason
     /// <summary>A new major version of an image: not a tag to bump, a change to read about and to plan.</summary>
     MajorNeedsPlan,
 
+    /// <summary>An exposed secret is taken out of the code and merged, never deployed by Orchestrarr: the new credential is the maintainer's to place in the configuration before the release (ADR 0061).</summary>
+    NewCredentialToPlace,
+
     /// <summary>The image is written in no repository of the description: add the repository that deploys it to the description, or leave it out of the scope.</summary>
     NotInScope,
 
@@ -429,9 +432,10 @@ public static class DecisionTable
             : (Ceiling.MergeIntoDevelop, CeilingReason.UpdateClassStopsBeforeProduction, false);
     }
 
-    // The problems that have no pull request and that a worker agent solves in staging (ADR 0048, ADR 0051, ADR 0055): a dependency alert, an image that has a newer version, an image run under a tag that moves, a pipeline that is red on the main branch. An image that the platform or
+    // The problems that have no pull request and that a worker agent solves in staging (ADR 0048, ADR 0051, ADR 0055, ADR 0061): a dependency alert, an image that has a newer version, an image run under a tag that moves, a pipeline that is red on the main branch, a credential committed in
+    // the code (removed from the code; its rotation stays the maintainer's). An image that the platform or
     // an automation keeps, that is not written in the code that was read, or that differs from what runs, stays without action, with its own reason: only the reasons below leave a row that an agent can work on.
-    private static readonly ProblemKind[] SolvedInStaging = [ProblemKind.DependencyAlert, ProblemKind.ImageUpdate, ProblemKind.FloatingImage, ProblemKind.FailingCi];
+    private static readonly ProblemKind[] SolvedInStaging = [ProblemKind.DependencyAlert, ProblemKind.ImageUpdate, ProblemKind.FloatingImage, ProblemKind.FailingCi, ProblemKind.ExposedSecret];
 
     private static readonly CeilingReason[] LeavesAnAgentWork = [CeilingReason.NoActionDefined, CeilingReason.MajorNeedsPlan];
 
@@ -458,6 +462,11 @@ public static class DecisionTable
                 continue;
             }
             var (ceiling, why, canStop) = CeilingOf(item, null, applications, runners);
+            // An exposed secret stops at the merge: the code then reads a credential that only the maintainer can rotate and place (ADR 0061)
+            if (rows[index].Kind == ProblemKind.ExposedSecret && ceiling > Ceiling.MergeIntoDevelop)
+            {
+                (ceiling, why, canStop) = (Ceiling.MergeIntoDevelop, CeilingReason.NewCredentialToPlace, false);
+            }
             rows[index] = rows[index] with { GoesUpTo = ceiling, Why = why, CanStopBeforeProduction = canStop, UpdateClass = null };
         }
     }
@@ -465,7 +474,7 @@ public static class DecisionTable
     private static bool WrittenHere(ProblemRow row, string repository) =>
         row.Locations is { } places && places.Any(place => string.Equals(place.Repository, repository, StringComparison.OrdinalIgnoreCase) && place.Managed is null);
 
-    // What has no action yet (an alert, a secret, a failing build, an image): shown, with "no action defined" (SPEC Q-30)
+    // What has no action yet (an alert, a secret, a failing build, an image): shown, with "no action defined" (SPEC Q-30); the kinds that a free agent solves are then given their chain on the test bed (ActOnProblemsWithNoPullRequest)
     private static void AddOtherProblems(List<ProblemRow> rows, WorkItem item, RelevancePolicy policy, InfrastructureIndex? infrastructure, bool dormant = false)
     {
         var application = item.RepositoryFullName ?? item.Title;

@@ -345,20 +345,27 @@ public static partial class ChangePolicy
     private static string LineText(string? patch) =>
         patch is null ? string.Empty : string.Join('\n', patch.Split('\n').Where(line => line.StartsWith('+') || line.StartsWith('-')).Select(line => line.TrimEnd('\r')));
 
+    // The same, for an exposed secret (ADR 0061): each exposed value is masked, and a file whose value could not be read has its lines taken out said and not shown
+    private static string LineText(BranchFile file, SecretRedaction redaction) =>
+        string.Join('\n', LineText(file.Patch).Split('\n').Where(line => line.Length > 0).Select(line => line.StartsWith('-') && redaction.HidesRemovedOf(file.Path) ? RemovedNotShown : redaction.Mask(line)));
+
+    private const string RemovedNotShown = "-[a line taken out, not shown]";
+
     private const int StatCharacters = 3_000;
     private const int LinesCharacters = 8_000;
     private const int MaxShownFiles = 40;
 
     /// <summary>
     /// What the controller reads of a change (ADR 0048): the size of every file, then the changed lines of the files that are not generated, from the forge's patches. A cut is said. The lines are the worker's own text: the
-    /// controller reads them as data.
+    /// controller reads them as data. For an exposed secret (<paramref name="redaction"/>, ADR 0061) the exposed value is masked wherever it shows, and the lines taken out of a file whose value could not be read are said and not
+    /// shown: no prompt and no store of the control plane holds the credential, and the controller still sees every other line.
     /// </summary>
-    public static string Reading(BranchChange change)
+    public static string Reading(BranchChange change, SecretRedaction? redaction = null)
     {
         ArgumentNullException.ThrowIfNull(change);
         var stat = string.Join("; ", change.Files.Take(MaxShownFiles).Select(file => $"{file.Path} ({file.Status}, {file.Changes} lines)"));
         var shown = change.Files.Where(file => !IsGenerated(file.Path) && file.Patch is { Length: > 0 }).Take(MaxShownFiles).ToList();
-        var lines = string.Join('\n', shown.Select(file => LineText(file.Patch)));
+        var lines = string.Join('\n', shown.Select(file => redaction is null ? LineText(file.Patch) : LineText(file, redaction)));
         var cut = stat.Length > StatCharacters || lines.Length > LinesCharacters || change.Files.Count > MaxShownFiles;
         var statText = stat.Length > StatCharacters ? stat[..StatCharacters] : stat;
         var linesText = lines.Length > LinesCharacters ? lines[..LinesCharacters] : lines;

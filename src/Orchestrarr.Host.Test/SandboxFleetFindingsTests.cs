@@ -39,6 +39,24 @@ public sealed class SandboxFleetFindingsTests
     }
 
     [Fact]
+    public async Task A_planted_credential_is_a_secret_scanning_alert_and_not_a_dependency_alert()
+    {
+        var file = Path.GetTempFileName();
+        await File.WriteAllTextAsync(file, """{ "o/shop": [ { "kind": "secret", "type": "generic token", "path": "app.py", "line": 7 }, { "kind": "advisory", "package": "lodash" } ] }""", Ct);
+        try
+        {
+            var shop = (await new SandboxFleetFindings(new Fleet(Repository("o/shop", 0)), file).ReadAsync(Ct)).Repositories.Single();
+
+            shop.SecretScanningAlerts.Should().Be(1);
+            shop.DependencyAlerts.Counts.Total.Should().Be(1, "only the advisory is about a dependency");
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
     public async Task A_missing_file_plants_nothing()
     {
         var snapshot = await new SandboxFleetFindings(new Fleet(Repository("o/stack", 0)), "/nonexistent/findings.json").ReadAsync(Ct);

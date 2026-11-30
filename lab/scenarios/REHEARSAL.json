@@ -61,6 +61,12 @@
       "as": {
         "pipeline-scenarios": "pipeline-scenarios-b"
       }
+    },
+    {
+      "scenario": "CASE-13.json",
+      "as": {
+        "ledger-worker": "ledger-worker-c"
+      }
     }
   ]
 }

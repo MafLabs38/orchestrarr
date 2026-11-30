@@ -49,7 +49,7 @@ internal static class PlanEndpoints
         api.MapGet("/plan", (IServiceProvider services) => Results.Ok(new PlanStatus(services.GetService<ProblemStarter>() is not null))).RequireAuthorization(Permissions.FleetRead);
         api.MapPost("/plan/validate", async (ValidatePlanRequest request, HttpContext context, IApproverAccessor accessor, WorkItemCatalog catalog, IApplicationCatalog applications, RunnerRegistry runners, IBatchQueue queue,
             IProblemHistory history, IApprovalStore approvalStore, TimeProvider time, RelevancePolicy policy, InfrastructureCatalog infrastructure, ProblemConductor conductor, IServiceProvider services,
-            LeadPlanner lead, IDependencyFindings findings, IPipelineFailures pipelines, AgentsOptions agents, IMissionAudit audit, IStopSignal stop, ILiveNotifier live, CancellationToken ct) =>
+            LeadPlanner lead, IDependencyFindings findings, IPipelineFailures pipelines, IExposedSecrets secrets, AgentsOptions agents, IMissionAudit audit, IStopSignal stop, ILiveNotifier live, CancellationToken ct) =>
         {
             var (approver, refusal) = ApprovalEndpoints.Authorize(accessor, context);
             if (approver is null)
@@ -90,7 +90,8 @@ internal static class PlanEndpoints
             }
             using var tracked = planned?.Track(plannedRows);
             live.Publish(LiveTopics.Missions);
-            var planning = rows.Select((chosen, index) => PrepareAsync(chosen, table, approver.Subject, lead, new ProblemSources(findings, pipelines), conductor, audit, stop, NotAsked(index, agents.LeadMaxRows), time, ct)).ToList();
+            var sources = new ProblemSources(findings, pipelines, secrets);
+            var planning = rows.Select((chosen, index) => PrepareAsync(chosen, table, approver.Subject, lead, sources, conductor, audit, stop, NotAsked(index, agents.LeadMaxRows), time, ct)).ToList();
             // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the lots
             // go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
             var placed = new ValidatedProblem?[planning.Count];
@@ -168,7 +169,8 @@ internal static class PlanEndpoints
         {
             return Refused("notActionable");
         }
-        var ceiling = CeilingOf(chosen);
+        // An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061)
+        var ceiling = row.Kind == ProblemKind.ExposedSecret ? World.Git : CeilingOf(chosen);
         var entry = PlanEntryFactory.From(row, approver, time.GetUtcNow(), ceiling, SandboxBudget);
         if (entry is null)
         {
@@ -196,6 +198,17 @@ internal static class PlanEndpoints
         {
             var red = await sources.Pipelines.ReadAsync(entry.Repositories[0], cancellationToken);
             brief = brief with { Details = red.Count > 0 ? red : ["the forge says the pipeline of the default branch fails, and which workflow could not be read: run them all and repair the ones that fail"] };
+        }
+        // An exposed secret is about the places where a credential is written: the kind and the place go to the lead, as data, never the value (CASE-13, ADR 0061)
+        if (row.Kind == ProblemKind.ExposedSecret && entry.Repositories.Count == 1)
+        {
+            var exposed = await sources.Secrets.ReadAsync(entry.Repositories[0], cancellationToken);
+            // A secret that the source does not place cannot be checked when the change comes back (what is masked and refused is read at its place): it is not started
+            if (!exposed.Any(place => place.Path is { Length: > 0 }))
+            {
+                return Refused("secretNotPlaced", entry.ProblemId);
+            }
+            brief = brief with { Details = ExposedSecretFinding.Details(exposed) };
         }
         // The global stop is read again for each question: a row that waits for a free slot may be asked long after the request came
         if (stop.Engaged)
@@ -235,4 +248,4 @@ internal static class PlanEndpoints
 }
 
 /// <summary>What the control plane reads about a problem before the lead plans it: the findings about its dependencies, and the pipelines that are red on its default branch.</summary>
-internal sealed record ProblemSources(IDependencyFindings Findings, IPipelineFailures Pipelines);
+internal sealed record ProblemSources(IDependencyFindings Findings, IPipelineFailures Pipelines, IExposedSecrets Secrets);

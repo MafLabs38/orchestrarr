@@ -27,6 +27,8 @@ export interface SystemStatus {
     warnings: { subject: string; reason: string }[];
     error: string | null;
   };
+  // The repositories in which the last read found a credential committed: told in the bell for as long as the scanner reports it
+  exposedSecrets: string[];
 }
 
 export type TaskKind = 'validatePullRequest' | 'mergePullRequest' | 'repairPullRequest';
@@ -244,6 +246,7 @@ export type CeilingReason =
   | 'notLongTermSupport'
   | 'managedByPlatform'
   | 'majorNeedsPlan'
+  | 'newCredentialToPlace'
   | 'notInScope'
   | 'managedByAutomation'
   | 'codeDiffersFromRunning'

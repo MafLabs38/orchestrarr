@@ -320,7 +320,9 @@ internal static class SandboxMissionsExtensions
             // What the lab planted for a repository wins (its fake advisories, the grain of sand); else what the forge says of the alerts of the repository
             .AddSingleton<IDependencyFindings>(provider => new FirstDependencyFindings([
                 string.IsNullOrWhiteSpace(missions.SandboxFindingsFile) ? new NoDependencyFindings() : new FileDependencyFindings(missions.SandboxFindingsFile),
-                provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoDependencyFindings()]));
+                provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoDependencyFindings()]))
+            // Where the lab planted a credential (CASE-13): the kind and the place, never the value
+            .AddSingleton<IExposedSecrets>(_ => string.IsNullOrWhiteSpace(missions.SandboxFindingsFile) ? new NoExposedSecrets() : new FileExposedSecrets(missions.SandboxFindingsFile));
     }
 
     // The transport of the forge that the host registered (one for every client: one budget, one count)
