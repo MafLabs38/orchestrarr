@@ -476,6 +476,7 @@ const planRefusals = {
   secretNotPlaced: 'PlanRefusalSecretNotPlaced',
   alreadyQueued: 'PlanRefusalAlreadyQueued',
   notAdmitted: 'PlanRefusalNotAdmitted',
+  notAdmittedReach: 'PlanRefusalNotAdmittedReach',
 } as const;
 
 // Why a ticked row was not started, from the code of the server

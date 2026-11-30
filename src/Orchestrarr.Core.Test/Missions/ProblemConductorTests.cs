@@ -847,6 +847,7 @@ public sealed class ProblemConductorTests : IDisposable
         var refused = await StartStaged(Conductor(), Entry(max: World.Staging) with { ProblemId = "problem-2" });
         refused.Failures.Should().Equal([PreconditionFailure.AgentBranchCouldReachWriteCredentials], "a free agent pushes its branch in the staging world");
         refused.FrameReasons.Should().Equal(["the workflow x.yml runs on the agent's branch (push) with a secret"], "what did not decide is not said");
+        refused.Refusal.Should().StartWith("the repository is not admitted:").And.NotContain("Git world", "no merge was judged");
     }
 
     [Fact]

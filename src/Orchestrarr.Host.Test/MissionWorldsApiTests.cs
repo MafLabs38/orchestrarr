@@ -401,6 +401,17 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_repository_refused_for_the_reach_of_its_pushed_branch_alone_says_so()
+    {
+        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(false, true, ["the workflow ci.yml runs on the agent's branch (push) with a secret"])) };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        refused.Refusal.Should().Be("notAdmittedReach", "no merge is in question");
+    }
+
+    [Fact]
     public async Task A_repository_not_admitted_with_nothing_read_of_it_says_the_conductors_words()
     {
         using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(null, false, [])) };

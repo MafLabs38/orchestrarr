@@ -193,7 +193,9 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
             {
                 // The audit says what decided, as the forge showed it, not only which check failed
                 await BestEffortAsync(MissionAuditEvents.ProblemNotAdmitted, entry.ProblemId, Text($"application {entry.ApplicationId}: {string.Join(", ", frame.Failures)}; {string.Join("; ", frame.Reasons)}"));
-                return ConductResult.Fail($"the repository is not admitted to the Git world: {string.Join("; ", frame.Failures.Select(FrameRefusal))}", frame.Failures) with { FrameReasons = frame.Reasons };
+                // A problem that stops in staging is refused for the reach of its pushed branch alone: no merge was judged, and the words say so
+                var what = highest >= World.Git ? "the repository is not admitted to the Git world" : "the repository is not admitted";
+                return ConductResult.Fail($"{what}: {string.Join("; ", frame.Failures.Select(FrameRefusal))}", frame.Failures) with { FrameReasons = frame.Reasons };
             }
             if (!await RequiredAsync(MissionAuditEvents.ProblemStarted, entry.ProblemId, Text($"application {entry.ApplicationId}, validated by {entry.Validation.By}, up to {highest}, staging {(usesStaging ? "used" : "declared none")}{LeadSummary(entry.Plan)}"), cancellationToken))
             {

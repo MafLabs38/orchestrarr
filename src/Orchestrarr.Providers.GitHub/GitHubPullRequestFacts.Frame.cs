@@ -16,8 +16,12 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
     // A workflow is a few kilobytes: a far larger file is not read (the frame is then unknown)
     private const long MaxWorkflowBytes = 512 * 1024;
 
-    // The text of a workflow by the id of its content (a blob never changes): bounded, cleared when it is full
+    // The text of a workflow by the id of its content (a blob never changes): bounded in number and in size, cleared when it is full
     private const int MaxBlobs = 500;
+
+    private const long MaxCachedCharacters = 8 * 1024 * 1024;
+
+    private long _cachedCharacters;
 
     private readonly ConcurrentDictionary<string, string> _blobs = new(StringComparer.Ordinal);
 
@@ -118,11 +122,15 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             return null;
         }
         var text = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded.Replace("\n", string.Empty, StringComparison.Ordinal)));
-        if (_blobs.Count >= MaxBlobs)
+        if (_blobs.Count >= MaxBlobs || Interlocked.Read(ref _cachedCharacters) + text.Length > MaxCachedCharacters)
         {
             _blobs.Clear();
+            Interlocked.Exchange(ref _cachedCharacters, 0);
         }
-        _blobs[blob] = text;
+        if (_blobs.TryAdd(blob, text))
+        {
+            Interlocked.Add(ref _cachedCharacters, text.Length);
+        }
         return text;
     }
 }

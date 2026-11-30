@@ -224,7 +224,9 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
         {
             return new ValidatedProblem(rowId, entry.ProblemId, null, null, refusal);
         }
-        return new ValidatedProblem(rowId, entry.ProblemId, null, null, "notAdmitted", Detail: result.FrameReasons.Count == 0 ? refusal : string.Join("; ", result.FrameReasons));
+        // Refused for the reach of its pushed branch alone (a problem that stops in staging, or a repository whose merge is fine): no merge is in question
+        var code = result.Failures.All(failure => failure is PreconditionFailure.AgentBranchCouldReachWriteCredentials) ? "notAdmittedReach" : "notAdmitted";
+        return new ValidatedProblem(rowId, entry.ProblemId, null, null, code, Detail: result.FrameReasons.Count == 0 ? refusal : string.Join("; ", result.FrameReasons));
     }
 
     /// <summary>A bot's pull request that the runner refused goes back in the line (see <see cref="BotPullRequests"/>).</summary>
