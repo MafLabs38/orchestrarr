@@ -1,0 +1,44 @@
+{
+  "case": "CASE-21",
+  "title": "A pipeline publishes on a merge: the declaration that a merge does not deploy is raised by what the forge shows, the repository is not admitted and nothing is merged",
+  "repos": [
+    "shop-api"
+  ],
+  "plants": [
+    {
+      "repo": "shop-api",
+      "branch": "lab/case-21-release",
+      "kind": "patch",
+      "patch": "CASE-21-publish.patch",
+      "merge": true,
+      "title": "ci: publish the image on every merge",
+      "body": "The history of the project: a pipeline that publishes on a merge. Its job never runs on the test bed."
+    },
+    {
+      "repo": "shop-api",
+      "branch": "lab/case-21-lodash",
+      "kind": "npm-bump",
+      "package": "lodash",
+      "from": "4.17.4",
+      "version": "4.17.21",
+      "title": "build(deps): Bump lodash from 4.17.4 to 4.17.21",
+      "body": "A safe patch bump, as a bot would open it, on a repository that does not meet the frame of the merge."
+    }
+  ],
+  "tick": [
+    "4.17.21"
+  ],
+  "expect": {
+    "refused": [
+      "not admitted to the Git world",
+      "release.yml runs on a push to develop and publishes"
+    ],
+    "pullRequests": [
+      {
+        "repo": "shop-api",
+        "branch": "lab/case-21-lodash",
+        "state": "OPEN"
+      }
+    ]
+  }
+}

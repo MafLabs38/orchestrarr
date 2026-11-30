@@ -67,11 +67,12 @@ internal sealed class SandboxWithdrawals : IApprovalWithdrawals
 }
 
 /// <summary>
-/// **Sandbox only.** The facts of a problem that is a pull request, read from GitHub by the control plane itself: the head and base commits, the checks of the head, the paths that change. What a source of the facts
-/// of a deployment would read from the rulesets and the workflows (merging does not deploy, no tag, no credential in reach of the agent) is **declared here to hold**, because the test bed has no agent identity to
-/// confine; it is said in the log at start (`SandboxNotice`).
+/// **Sandbox only.** The facts of a problem that is a pull request, read from GitHub by the control plane itself: the head and base commits, the checks of the head, the paths that change, and the frame of the merge in
+/// the repository (whether a merge may deploy, whether the agent's branch could reach a write credential: <see cref="FrameReadings"/>, ADR 0063), read on every check. What a source of the facts of a deployment would
+/// read from the rulesets (no tag, the agent's identity confined to its branches) is **declared here to hold**, because the test bed has no agent identity to confine; it is said in the log at start (`SandboxNotice`).
 /// </summary>
-internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pulls, IMissionStore missions, IDossierStore dossiers, ISandboxHealth? health = null, RepairRegistry? repairs = null) : IFactsSource
+internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pulls, IMissionStore missions, IDossierStore dossiers, ISandboxHealth? health = null, RepairRegistry? repairs = null, FrameReadings? frames = null)
+    : IFactsSource
 {
     private static readonly TimeSpan ForgeDeadline = TimeSpan.FromSeconds(20);
 
@@ -91,6 +92,12 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
     {
         ArgumentNullException.ThrowIfNull(query);
         var entry = problems.Get(query.ProblemId)?.Entry;
+        // The frame is the repository's: read now, also for a problem that is not stored yet (its admission) or that has nothing on the forge yet. Unknown counts as failing
+        var frame = (entry?.Repositories ?? query.Frame.Repositories) is [var repository] && frames is not null
+            ? await frames.ReadAsync(repository, cancellationToken)
+            : RepositoryFrame.Unknown("the repository of the problem is not known");
+        var mayDeploy = frame.MergeMayDeploy;
+        var cannotReach = frame.BranchCanReachWriteCredential is { } reaches ? !reaches : (bool?)null;
         // The forge is read within a time of its own: this is called while the lock of the problem is held, and a slow forge must not hold its stop
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(ForgeDeadline);
@@ -119,10 +126,10 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
                 WayBackKnown: true,
                 // The dossier names the commit that the agent finished at, and that is the commit that the control plane audited
                 WorkerClaimMatchesFacts: query.Dossier?.Commit is { } stated && string.Equals(stated, branch.Sha, StringComparison.Ordinal),
-                MergeMayDeploy: false,
+                MergeMayDeploy: mayDeploy,
                 ExecutedFilesTouched: branch.Paths.Any(path => path.StartsWith(".github/", StringComparison.Ordinal)),
                 TagCreationBlocked: true,
-                BranchCannotReachWriteCredentials: true,
+                BranchCannotReachWriteCredentials: cannotReach,
                 HeadCommit: branch.Sha,
                 IdentityConfinedToItsBranches: true,
                 ChangedPaths: branch.Paths,
@@ -145,7 +152,8 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         if (entry is null || read is null || !read.TargetsDefaultBranch)
         {
             // A problem with no pull request and no change handed over has nothing on the forge to read: that is not a budget that ran out (the other facts are unknown, which fails their checks)
-            return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WayBackKnown: null, WorkerClaimMatchesFacts: false);
+            return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WayBackKnown: null, WorkerClaimMatchesFacts: false,
+                MergeMayDeploy: mayDeploy, TagCreationBlocked: true, BranchCannotReachWriteCredentials: cannotReach, IdentityConfinedToItsBranches: true);
         }
         // Once the pull request is merged, what runs is the commit that the merge made on the base branch: the commit, the checks and the tree that the later worlds are about
         var commit = read.Merged && read.MergeCommit is { } merged ? merged : read.HeadSha;
@@ -161,10 +169,10 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             WayBackKnown: true,
             // The dossier of the staging world names the commit that the repair started from, which is not the head of the pull request that carries the repair
             WorkerClaimMatchesFacts: query.Dossier?.Commit is { } claimed && (string.Equals(claimed, commit, StringComparison.Ordinal) || string.Equals(claimed, repairs?.FixOf(query.ProblemId)?.OriginalHead, StringComparison.Ordinal)),
-            MergeMayDeploy: false,
+            MergeMayDeploy: mayDeploy,
             ExecutedFilesTouched: read.ChangedPaths.Any(path => path.StartsWith(".github/", StringComparison.Ordinal)),
             TagCreationBlocked: true,
-            BranchCannotReachWriteCredentials: true,
+            BranchCannotReachWriteCredentials: cannotReach,
             HeadCommit: commit,
             IdentityConfinedToItsBranches: true,
             ChangedPaths: read.ChangedPaths,
@@ -252,7 +260,7 @@ internal sealed class SandboxNotice(World highest, ILogger<SandboxNotice> logger
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        logger.LogWarning("Missions:Sandbox is on: the approvals are made by an authority in this process with no code to type, every application is granted up to {World}{Limits}, the act gateway MERGES pull requests on the repositories of Missions:SandboxMergeRepositories with Missions:SandboxMergeToken (nothing is merged without both), and the frame is DECLARED to hold, as is the way back (the previous version is read by the runner when it deploys, after the authorisation) (merging does not deploy, no tag can be created, no credential is in reach of the branch, the identity is confined to its branches). A deployment never sets it.", highest, limits is { Count: > 0 } ? $" (lowered for {string.Join(", ", limits.Select(limit => $"{limit.Key}: {limit.Value}"))})" : string.Empty);
+        logger.LogWarning("Missions:Sandbox is on: the approvals are made by an authority in this process with no code to type, every application is granted up to {World}{Limits}, the act gateway MERGES pull requests on the repositories of Missions:SandboxMergeRepositories with Missions:SandboxMergeToken (nothing is merged without both), and the frame is DECLARED to hold, as is the way back (the previous version is read by the runner when it deploys, after the authorisation) (no tag can be created, the identity is confined to its branches; whether a merge may deploy and whether a credential is in reach of the branch are read from the forge, ADR 0063). A deployment never sets it.", highest, limits is { Count: > 0 } ? $" (lowered for {string.Join(", ", limits.Select(limit => $"{limit.Key}: {limit.Value}"))})" : string.Empty);
         return Task.CompletedTask;
     }
 
@@ -266,7 +274,7 @@ internal static class SandboxMissionsExtensions
     {
         if (!isDevelopment)
         {
-            throw new InvalidOperationException("Missions:Sandbox is for a development host only: it declares the frame to hold and approves with an account of its own.");
+            throw new InvalidOperationException("Missions:Sandbox is for a development host only: it declares part of the frame to hold and approves with an account of its own.");
         }
         var github = configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>() ?? new GitHubOptions();
         var missions = configuration.GetSection(MissionsOptions.SectionName).Get<MissionsOptions>() ?? new MissionsOptions();
@@ -316,6 +324,8 @@ internal static class SandboxMissionsExtensions
                 : new GuardedPushCredentials(GitHubAppPushCredentials.Create(github, missions.SandboxAgentAppClientId, File.ReadAllText(missions.SandboxAgentAppKeyFile), TransportOf(provider).Handler(ForgeCallPriority.Act),
                     said: refusal => provider.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Missions.PushCredentials").LogWarning("{Refusal}", refusal)), missions.SandboxMergeRepositories))
             .AddSingleton<PushCredentialLedger>()
+            .AddSingleton<IRepositoryFrames>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoRepositoryFrames())
+            .AddSingleton<FrameReadings>()
             .AddSingleton<IFactsSource, SandboxFacts>()
             // What the lab planted for a repository wins (its fake advisories, the grain of sand); else what the forge says of the alerts of the repository
             .AddSingleton<IDependencyFindings>(provider => new FirstDependencyFindings([

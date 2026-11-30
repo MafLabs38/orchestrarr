@@ -475,6 +475,7 @@ const planRefusals = {
   notActionable: 'PlanRefusalNotActionable',
   secretNotPlaced: 'PlanRefusalSecretNotPlaced',
   alreadyQueued: 'PlanRefusalAlreadyQueued',
+  notAdmitted: 'PlanRefusalNotAdmitted',
 } as const;
 
 // Why a ticked row was not started, from the code of the server

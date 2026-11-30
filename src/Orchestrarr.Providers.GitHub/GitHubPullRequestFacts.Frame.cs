@@ -1,0 +1,105 @@
+using System.Collections.Concurrent;
+using System.Text.Json;
+using Orchestrarr.Core.Missions;
+
+namespace Orchestrarr.Providers.GitHub;
+
+/// <summary>
+/// The frame of the merge in a repository, read now from GitHub (ADR 0063): the default branch and its head, the settings of its workflows (the rights of the default token, whether Actions may approve pull requests) and the
+/// workflows of that head. What cannot be read is unknown, never a guess; the workflows are read by the commit of their content, so a head that did not change them costs no more than the listing.
+/// </summary>
+public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
+{
+    // A repository has a few workflows: far more than that is not read (the frame is then unknown)
+    private const int MaxWorkflows = 50;
+
+    // The text of a workflow by the id of its content (a blob never changes): bounded, cleared when it is full
+    private const int MaxBlobs = 500;
+
+    private readonly ConcurrentDictionary<string, string> _blobs = new(StringComparer.Ordinal);
+
+    public async Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, CancellationToken cancellationToken)
+    {
+        if (!RepositoryName().IsMatch(repository))
+        {
+            return RepositoryFrame.Unknown("the repository's name is not one the forge knows");
+        }
+        if (await ReadAsync(repository, cancellationToken) is not { } head)
+        {
+            return RepositoryFrame.Unknown("the default branch of the repository could not be read");
+        }
+        try
+        {
+            var settings = await SettingsAsync(repository, cancellationToken);
+            var workflows = await WorkflowsAsync(repository, head.HeadSha, cancellationToken);
+            return RepositoryFrame.Judge(head.Branch, settings, workflows, mergeDeclaredNotToDeploy);
+        }
+        catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return RepositoryFrame.Unknown("the forge did not answer");
+        }
+    }
+
+    private async Task<ActionsSettings?> SettingsAsync(string repository, CancellationToken cancellationToken)
+    {
+        using var settings = await GetAsync($"repos/{repository}/actions/permissions/workflow", cancellationToken);
+        return settings is not null && settings.RootElement.TryGetProperty("default_workflow_permissions", out var token) && token.GetString() is { } rights
+            && settings.RootElement.TryGetProperty("can_approve_pull_request_reviews", out var approve) && approve.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? new ActionsSettings(string.Equals(rights, "read", StringComparison.Ordinal), approve.GetBoolean())
+            : null;
+    }
+
+    // The workflows of the commit: none when the folder does not exist, null when they could not all be read
+    private async Task<IReadOnlyList<WorkflowFile>?> WorkflowsAsync(string repository, string sha, CancellationToken cancellationToken)
+    {
+        using var response = await _http.GetAsync(new Uri($"repos/{repository}/contents/.github/workflows?ref={sha}", UriKind.Relative), cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            return [];
+        }
+        if (!response.IsSuccessStatusCode)
+        {
+            return null;
+        }
+        using var listing = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+        if (listing.RootElement.ValueKind != JsonValueKind.Array || listing.RootElement.GetArrayLength() > MaxWorkflows)
+        {
+            return null;
+        }
+        var found = new List<WorkflowFile>();
+        foreach (var entry in listing.RootElement.EnumerateArray())
+        {
+            var path = entry.GetProperty("path").GetString() ?? string.Empty;
+            if (!string.Equals(entry.GetProperty("type").GetString(), "file", StringComparison.Ordinal) || !WorkflowStructure.IsWorkflow(path))
+            {
+                continue;
+            }
+            if (entry.GetProperty("sha").GetString() is not { } blob || !Sha().IsMatch(blob) || await BlobAsync(repository, blob, cancellationToken) is not { } text)
+            {
+                return null;
+            }
+            found.Add(new WorkflowFile(path, text));
+        }
+        return found;
+    }
+
+    private async Task<string?> BlobAsync(string repository, string blob, CancellationToken cancellationToken)
+    {
+        if (_blobs.TryGetValue(blob, out var known))
+        {
+            return known;
+        }
+        using var content = await GetAsync($"repos/{repository}/git/blobs/{blob}", cancellationToken);
+        if (content is null || !content.RootElement.TryGetProperty("encoding", out var encoding) || encoding.GetString() != "base64" || content.RootElement.GetProperty("content").GetString() is not { } encoded)
+        {
+            return null;
+        }
+        var text = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encoded.Replace("\n", string.Empty, StringComparison.Ordinal)));
+        if (_blobs.Count >= MaxBlobs)
+        {
+            _blobs.Clear();
+        }
+        _blobs[blob] = text;
+        return text;
+    }
+}

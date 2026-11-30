@@ -38,6 +38,27 @@ public sealed class ApplicationCatalogTests
         a.CanRollBack.Should().BeFalse();
         a.HasCheckAfterDeploy.Should().BeFalse();
         a.PromotesAutomatically.Should().BeEmpty("nothing is promoted unless the description says which classes may be");
+        a.MergeDoesNotDeploy.Should().BeFalse("a merge is known not to deploy only when the description says so");
+    }
+
+    [Theory]
+    [InlineData("false", true)]
+    [InlineData("\"false\"", true)]
+    [InlineData("true", false)]
+    [InlineData("\"True\"", false)]
+    public void A_merge_is_declared_not_to_deploy_only_by_mergeDeploys_false(string value, bool declared)
+    {
+        var catalog = ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "a", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{value}} } } ] }""");
+
+        catalog.Find("a")!.MergeDoesNotDeploy.Should().Be(declared);
+    }
+
+    [Fact]
+    public void A_mergeDeploys_that_is_not_true_or_false_stops_the_start()
+    {
+        var read = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "a", "kind": "own", "source": "x", "promote": { "mergeDeploys": "no" } } ] }""");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage("*mergeDeploys of 'a' is true or false*");
     }
 
     [Fact]

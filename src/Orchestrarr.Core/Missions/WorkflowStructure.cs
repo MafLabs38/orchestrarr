@@ -174,7 +174,11 @@ public static class WorkflowStructure
         public static Workflow Empty { get; } = new([], null, [], [], []);
     }
 
-    private static Workflow? Read(string text)
+    /// <summary>
+    /// The root of a workflow read as YAML, **bounded**: a text with an alias, more events or a deeper nesting than any workflow has is not read (null), nor one whose root is not a mapping. What does not read
+    /// as YAML is null too, never an exception.
+    /// </summary>
+    internal static YamlMappingNode? Root(string text)
     {
         try
         {
@@ -198,7 +202,20 @@ public static class WorkflowStructure
             }
             var stream = new YamlStream();
             stream.Load(new StringReader(text));
-            if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlMappingNode root)
+            return stream.Documents.Count == 0 ? null : stream.Documents[0].RootNode as YamlMappingNode;
+        }
+        catch (Exception failure) when (failure is YamlException or ArgumentException or InvalidOperationException or InvalidCastException)
+        {
+            // A duplicate key, an alias that points nowhere: what does not read is not a workflow
+            return null;
+        }
+    }
+
+    private static Workflow? Read(string text)
+    {
+        try
+        {
+            if (Root(text) is not { } root)
             {
                 return null;
             }

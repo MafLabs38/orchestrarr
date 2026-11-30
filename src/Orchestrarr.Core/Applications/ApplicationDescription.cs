@@ -27,6 +27,7 @@ public enum QualifyMode
 /// <param name="CanRollBack">How the previous version is restored is described.</param>
 /// <param name="HasCheckAfterDeploy">A check after the deployment is described.</param>
 /// <param name="PromotesAutomatically">The classes of update that may reach production by themselves; the others stop before.</param>
+/// <param name="MergeDoesNotDeploy">The description declares that a merge into the repository's default branch does not deploy (<c>promote.mergeDeploys: false</c>, ADR 0063): the only way a merge is known not to deploy.</param>
 public sealed record ApplicationDescription(
     string Id,
     string Kind,
@@ -34,7 +35,8 @@ public sealed record ApplicationDescription(
     QualifyMode Qualify,
     bool CanRollBack,
     bool HasCheckAfterDeploy,
-    IReadOnlyList<UpdateKind> PromotesAutomatically);
+    IReadOnlyList<UpdateKind> PromotesAutomatically,
+    bool MergeDoesNotDeploy = false);
 
 /// <summary>The descriptions the product knows, and a version that changes whenever one of them does: an approval records it (ADR 0019).</summary>
 public interface IApplicationCatalog
@@ -113,8 +115,19 @@ public sealed class ApplicationCatalog : IApplicationCatalog
             raw.Qualify?.Mode ?? QualifyMode.Unknown,
             !string.IsNullOrWhiteSpace(raw.Promote?.Rollback),
             !string.IsNullOrWhiteSpace(raw.Promote?.Check),
-            [.. (raw.Update?.Promote ?? []).Where(promoted => promoted is UpdateKind.Patch or UpdateKind.Minor or UpdateKind.Major).Distinct()]);
+            [.. (raw.Update?.Promote ?? []).Where(promoted => promoted is UpdateKind.Patch or UpdateKind.Minor or UpdateKind.Major).Distinct()],
+            MergeDeploysOf(raw) == false);
     }
+
+    // true or false, written as a boolean or as the text of one (a YAML description is read as text); anything else is a mistake said at the start
+    private static bool? MergeDeploysOf(RawApplication raw) => raw.Promote?.MergeDeploys switch
+    {
+        null or { ValueKind: JsonValueKind.Null } => null,
+        { ValueKind: JsonValueKind.True } => true,
+        { ValueKind: JsonValueKind.False } => false,
+        { ValueKind: JsonValueKind.String } text when bool.TryParse(text.GetString(), out var value) => value,
+        _ => throw new InvalidOperationException($"The mergeDeploys of '{raw.Id}' is true or false."),
+    };
 
     // The source is written as a name (a repository, an image) or as an object that says which: { repository: ... } or { image: ... }
     private static string? SourceOf(JsonElement? source) => source switch
@@ -131,7 +144,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
 
     private sealed record RawQualify(QualifyMode? Mode);
 
-    private sealed record RawPromote(string? Rollback, string? Check);
+    private sealed record RawPromote(string? Rollback, string? Check, JsonElement? MergeDeploys);
 
     private sealed record RawUpdate(List<UpdateKind>? Promote);
 }

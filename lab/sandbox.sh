@@ -186,6 +186,8 @@ reset_one() {
   has_seed "$dir" "$repo" || { echo "$repo: no seed, nothing to restore" >&2; return 1; }
   close_pull_requests "$repo"
   delete_work_branches "$dir"
+  # The settings of the workflows go back to the seed's too: a read-only default token, and Actions may not approve pull requests (the frame of the merge reads them, CASE-21)
+  gh api -X PUT "repos/$ORG/$repo/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false >/dev/null
   git -C "$dir" fetch -q --prune --tags --force origin
   # The tag is checked again after every fetch: a tag moved on the forge meanwhile (any token that writes the repository's refs can) is never used as the seed
   has_seed "$dir" "$repo" || return 1

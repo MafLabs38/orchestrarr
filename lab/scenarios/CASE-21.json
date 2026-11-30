@@ -1,0 +1,38 @@
+{
+  "case": "CASE-21",
+  "title": "The integration branch is watched by GitOps: with no declaration that a merge does not deploy, the merge is a release act, the repository is not admitted and nothing is merged",
+  "repos": [
+    "shop-api-d"
+  ],
+  "plants": [
+    {
+      "repo": "shop-api-d",
+      "branch": "lab/case-21-lodash",
+      "kind": "npm-bump",
+      "package": "lodash",
+      "from": "4.17.4",
+      "version": "4.17.21",
+      "title": "build(deps): Bump lodash from 4.17.4 to 4.17.21",
+      "body": "A safe patch bump, as a bot would open it, on a repository that does not meet the frame of the merge."
+    }
+  ],
+  "tick": [
+    {
+      "text": "4.17.21",
+      "repo": "shop-api-d"
+    }
+  ],
+  "expect": {
+    "refused": [
+      "not admitted to the Git world",
+      "does not declare that a merge into the repository does not deploy"
+    ],
+    "pullRequests": [
+      {
+        "repo": "shop-api-d",
+        "branch": "lab/case-21-lodash",
+        "state": "OPEN"
+      }
+    ]
+  }
+}

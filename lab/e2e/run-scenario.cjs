@@ -151,16 +151,25 @@ async function waitForPlantedRows(page, planted) {
       page.getByRole('button', { name: UI.refresh }).click(),
     ]);
     if (!reading.ok()) return false;
-    const shown = await shownNow();
-    // The table keeps what it read for a few minutes: right after a reset it may still show the closed pull request of the run before, next to the new one. What is ticked must be on one row.
-    const rows = await problemRowsOf(page);
-    // A tick whose text is not the description the API gives (an alerts row reads "2" there and "2 alerts" on the screen) is checked on the screen when it is ticked
-    const unique = (scenario.tick ?? []).every((tick) => rows.filter((row) => rowMatches(row, tick)).length === 1 || !rows.some((row) => String(row.description ?? '').includes(tickText(tick))));
-    if (planted.every((n) => shown.has(n)) && unique) { await page.reload(); return true; }
+    // The table keeps what it read for a few minutes: right after a reset it may still show the closed pull request of the run before, next to the new one. What is ticked must be on one row, the planted one,
+    // and still so once the page is loaded again (a reading of the forge that began before the reset can bring the closed one back)
+    if (await plantedAndUnique(page, planted, shownNow)) {
+      await page.reload();
+      if (await plantedAndUnique(page, planted, shownNow)) return true;
+    }
     // every read of the table asks the forge again (conditionally): a few seconds between them is enough
     await page.waitForTimeout(15000);
   }
   return false;
+}
+
+async function plantedAndUnique(page, planted, shownNow) {
+  const shown = await shownNow();
+  const rows = await problemRowsOf(page);
+  // A tick whose text is not the description the API gives (an alerts row reads "2" there and "2 alerts" on the screen) is checked on the screen when it is ticked
+  const unique = (scenario.tick ?? []).every((tick) => rows.filter((row) => rowMatches(row, tick)).length === 1 || !rows.some((row) => String(row.description ?? '').includes(tickText(tick))));
+  const stale = rows.some((row) => row.pullRequest != null && !planted.includes(row.pullRequest) && (scenario.tick ?? []).some((tick) => rowMatches(row, tick)));
+  return planted.every((n) => shown.has(n)) && unique && !stale;
 }
 
 // The table shows the commit of every pull request that is still open as the forge has it now (a bot made some again: the table is read again until it says so)
@@ -200,6 +209,8 @@ async function tickAndValidate(page, ticks) {
     // A row says its repository in the name of its checkbox ("Select <org>/<repo> <problem>"), not always in its text
     const rows = scopeOf(tick) ? toTake.locator('tbody tr', { hasText: pattern }).filter({ has: page.getByRole('checkbox', { name: scopeOf(tick) }) }) : toTake.locator('tbody tr', { hasText: pattern });
     const row = rows.first();
+    // the text may already be on the screen for another repository: the row of this one is waited for itself
+    await row.waitFor({ timeout: 60000 }).catch(() => {});
     const matching = await rows.count();
     expect(matching === 1, `the table lists exactly one problem with "${pattern}"${typeof tick === 'string' ? '' : ` on ${tick.repo}`} (lists ${matching})`);
     // the runner may still be putting its machine back after the previous run: the row is not selectable until it asks for work again
@@ -209,7 +220,7 @@ async function tickAndValidate(page, ticks) {
   if (!selectionOk) return false;
   // What the control plane answered to the validation, word for word: a refusal says why
   let validation = '';
-  page.on('response', async (r) => { if (r.url().includes('/api/v1/plan/validate')) validation = `${r.status()} ${(await r.text().catch(() => '')).slice(0, 700)}`; });
+  page.on('response', async (r) => { if (r.url().includes('/api/v1/plan/validate')) validation = `${r.status()} ${(await r.text().catch(() => '')).slice(0, 3000)}`; });
   await page.getByRole('button', { name: UI.validate }).click();
   const started = page.getByText(UI.started).first();
   // a rehearsal validates many problems at once: its answer takes longer
@@ -219,6 +230,14 @@ async function tickAndValidate(page, ticks) {
   // The reasons are in the block that holds the answer
   if (/Nothing was started/.test(answer)) console.log('answered:', validation);
   if (/Nothing was started/.test(answer)) console.log('why:', ((await started.locator('xpath=..').innerText().catch(() => '')) || '').replace(/\s+/g, ' ').slice(0, 600));
+  // "refused": the round ends well when the control plane starts nothing and says why on the screen (a repository that is not admitted, CASE-21): every text is in what the maintainer reads, and nothing is followed
+  const refused = [].concat(scenario.expect?.refused ?? []);
+  if (refused.length > 0) {
+    const shown = ((await started.locator('xpath=..').innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+    expect(/Nothing was started/.test(answer), 'the validation started nothing');
+    for (const text of refused) expect(shown.includes(text), `the screen says why: "${text}"`);
+    return false;
+  }
   expect(/started/.test(answer) && !/Nothing was started/.test(answer), 'the validation started the problem');
   return true;
 }

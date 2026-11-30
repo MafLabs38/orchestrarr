@@ -450,6 +450,8 @@ export interface ValidatedProblem {
   refusal: string | null;
   // It waits for its turn on its repository, where another problem is being done
   queued?: boolean;
+  // What decided a refusal when its code does not say it all (a repository that is not admitted: what the forge showed of it)
+  detail?: string | null;
 }
 
 // A lab machine and its state, as for equipment in a clean room (ADR 0047), with its statistics over a window

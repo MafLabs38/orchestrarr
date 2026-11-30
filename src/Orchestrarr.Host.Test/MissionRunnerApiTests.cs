@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Host.Missions;
@@ -53,6 +54,7 @@ public sealed class MissionRunnerApiTests
                     services.AddSingleton<IPullRequestFacts>(new FakeFacts(ForgeReadable ? new PullRequestFacts(Head, "base", false, ChecksState.Passing, ["package.json"], PathsComplete: true, BaseRef: "main", DefaultBranch: "main") : null));
                 });
             }
+            builder.ConfigureTestServices(services => services.AddSingleton<IRepositoryFrames>(new FixedFrames()));
             builder.UseEnvironment("Development");
             builder.UseSetting("Missions:Sandbox", "true");
             builder.UseSetting("Missions:StagingRunner", StagingRunner);
@@ -392,7 +394,7 @@ public sealed class MissionRunnerApiTests
         var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 7, Head);
         problems.Save(new ProblemRun("p-1", "example/shop", ProblemState.InProgress, DateTimeOffset.UtcNow, entry, World.Git, true, null!));
         var forge = new FakeFacts(new PullRequestFacts(Head, "base", false, ChecksState.Passing, ["package.json", ".github/workflows/ci.yml"], PathsComplete: true, BaseRef: "main", DefaultBranch: "main"));
-        var facts = new SandboxFacts(problems, forge, new InMemoryMissionStore(), new InMemoryDossierStore());
+        var facts = new SandboxFacts(problems, forge, new InMemoryMissionStore(), new InMemoryDossierStore(), frames: new FrameReadings(new FixedFrames(), new EmptyApplicationCatalog()));
         var dossier = new Dossier("m1", "claim", "why", [], [], false, null, new string('e', 40));
 
         var seen = await facts.FactsAsync(new FactsQuery("p-1", "m1", World.Staging, new MissionFrame(["example/shop"], [], "place"), dossier, null), Ct);
@@ -408,6 +410,28 @@ public sealed class MissionRunnerApiTests
 
         var unknown = await facts.FactsAsync(new FactsQuery("nobody", null, World.Staging, new MissionFrame([], [], "place"), null, null), Ct);
         unknown.BudgetAvailable.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task The_frame_of_the_merge_is_read_from_the_forge_with_what_the_description_declares_even_before_the_problem_is_stored()
+    {
+        var problems = new InMemoryProblemStore();
+        var read = new FixedFrames(new RepositoryFrame(true, null, ["the workflow .github/workflows/release.yml runs on a push to main and publishes"]));
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false } } ] }""");
+        var readings = new FrameReadings(read, catalog);
+        var facts = new SandboxFacts(problems, new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore(), frames: readings);
+
+        // The admission of a problem that is not stored yet: the repository is the one its frame names
+        var seen = await facts.FactsAsync(new FactsQuery("p-new", null, World.Git, new MissionFrame(["example/shop"], [], "start"), null, null), Ct);
+
+        seen.MergeMayDeploy.Should().BeTrue("a workflow that publishes on a merge raises the answer, whatever the description declares");
+        seen.BranchCannotReachWriteCredentials.Should().BeNull("what could not be read counts as reachable");
+        read.Read.Should().Equal(("example/shop", true));
+        readings.LastReasons("example/shop").Should().ContainSingle().Which.Should().Contain("release.yml");
+        readings.LastReasons("example/other").Should().BeEmpty();
+
+        var unread = new SandboxFacts(problems, new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore());
+        (await unread.FactsAsync(new FactsQuery("p-new", null, World.Git, new MissionFrame(["example/shop"], [], "start"), null, null), Ct)).MergeMayDeploy.Should().BeNull("with no reader of the forge the frame is unknown");
     }
 
     [Fact]

@@ -1,0 +1,17 @@
+diff --git a/.github/workflows/label.yml b/.github/workflows/label.yml
+new file mode 100644
+--- /dev/null
++++ b/.github/workflows/label.yml
+@@ -0,0 +1,12 @@
++name: label
++# The lab's image of a workflow of the base branch's context that runs the head of a pull request (CASE-21): its job never runs on the test bed
++on: pull_request_target
++jobs:
++  label:
++    if: github.repository == 'example/never'
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++        with:
++          ref: ${{ github.event.pull_request.head.sha }}
++      - run: npm test

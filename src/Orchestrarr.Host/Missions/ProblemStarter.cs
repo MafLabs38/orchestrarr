@@ -213,7 +213,19 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
         }
         return result.Ok
             ? new ValidatedProblem(id, entry.ProblemId, result.Mission?.Id, result.Mission?.World.ToString(), null)
-            : new ValidatedProblem(id, entry.ProblemId, null, null, result.Refusal ?? "refused");
+            : NotStarted(id, entry, result);
+    }
+
+    // A repository that is not admitted (ADR 0063) is told by its code, with what the forge showed of it (which workflow, which setting, what its description lacks), so that the maintainer knows what to change
+    private ValidatedProblem NotStarted(string rowId, PlanEntry entry, ConductResult result)
+    {
+        var refusal = result.Refusal ?? "refused";
+        if (!result.Failures.Any(ProblemConductor.IsFrameFailure))
+        {
+            return new ValidatedProblem(rowId, entry.ProblemId, null, null, refusal);
+        }
+        var reasons = entry.Repositories is [var repository] && services.GetService<FrameReadings>() is { } frames ? frames.LastReasons(repository) : [];
+        return new ValidatedProblem(rowId, entry.ProblemId, null, null, "notAdmitted", Detail: reasons.Count == 0 ? refusal : string.Join("; ", reasons));
     }
 
     /// <summary>A bot's pull request that the runner refused goes back in the line (see <see cref="BotPullRequests"/>).</summary>

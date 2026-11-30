@@ -181,6 +181,9 @@ public sealed class MissionWorldsApiTests
 
     private sealed class WorldsFactory(FakeForge forge, params string[] decisions) : AccountsApiFactory
     {
+        /// <summary>The frame of the merge that the forge would show (ADR 0063): admitted unless a test says otherwise.</summary>
+        public FixedFrames Frames { get; init; } = new();
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
@@ -188,6 +191,7 @@ public sealed class MissionWorldsApiTests
             {
                 services.AddSingleton<IAgentGateway>(new SaysGateway(decisions));
                 services.AddSingleton<IPullRequestFacts>(forge);
+                services.AddSingleton<IRepositoryFrames>(Frames);
                 services.AddSingleton<IForgeActs>(forge);
                 services.AddSingleton<IDefaultBranchSource>(forge);
                 services.AddSingleton<IBranchSource>(forge);
@@ -380,6 +384,20 @@ public sealed class MissionWorldsApiTests
         factory.Services.GetRequiredService<IProblemStore>().Get("p-b").Should().BeNull("a problem that waits is planned, not started");
         // the same problem validated again while it waits is not put in line twice
         (await starter.StartOrQueueAsync(Prepared("p-b", 8, "example/shop"), Ct)).Refusal.Should().Be("alreadyQueued");
+    }
+
+    [Fact]
+    public async Task A_repository_that_is_not_admitted_starts_nothing_and_says_what_the_forge_showed_of_it()
+    {
+        const string Why = "the workflow .github/workflows/release.yml runs on a push to main and publishes (an image, a package, a release, a manifest)";
+        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(true, false, [Why])) };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        refused.Should().BeEquivalentTo(new ValidatedProblem("row-p-a", "p-a", null, null, "notAdmitted", Detail: Why));
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-a").Should().BeNull("nothing ran");
+        factory.Frames.Read.Should().Contain(("example/shop", false), "the description of the test declares nothing: a merge is not known not to deploy");
     }
 
     private static async Task<HttpClient> Operator(AccountsApiFactory factory)
