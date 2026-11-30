@@ -258,6 +258,7 @@ public sealed class ProblemConductorTests : IDisposable
         _missions.ForProblem("problem-1").Should().ContainSingle("the plan stopped at the staging");
         _problems.Get("problem-1")!.Note.Should().Be("done up to the Staging world, as the lead planned", "an early stop of the lead is not a limit of the powers");
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Closed);
+        _missions.ForProblem("problem-1").Single().End.Should().Be(MissionEnd.DoneComplex, "the plan marked it complex, whatever the worker's dossier says (ADR 0062)");
         _audit.Events.Should().Contain(line => line.StartsWith("problem.started", StringComparison.Ordinal) && line.Contains("lead plan Staging") && line.Contains("marked complex"));
         _audit.Events.Should().Contain(line => line.StartsWith("lead.planned", StringComparison.Ordinal) && line.Contains("reason: only the proof is wanted"));
         _audit.Events.Should().Contain(line => line.StartsWith("lead.planned", StringComparison.Ordinal) && line.Contains("reason: a person tries it"));

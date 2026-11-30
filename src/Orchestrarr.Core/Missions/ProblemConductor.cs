@@ -326,7 +326,8 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     private async Task<ConductResult> GrantAsync(ProblemRun run, Mission mission, ControllerDecision decision, CancellationToken cancellationToken)
     {
         var dossier = dossiers.Get(mission.Id);
-        var complex = dossier?.Complex ?? false;
+        // Complex when the worker says so or when the plan said so (the lead's mark, or the control plane's for a framework out of support, ADR 0062): a person tries the application afterwards
+        var complex = (dossier?.Complex ?? false) || run.Entry.Plan?.Complex == true;
         if (mission.World == World.Release)
         {
             // The last world: the controller closes the problem on facts (FR-CTL-9), after the same checks
