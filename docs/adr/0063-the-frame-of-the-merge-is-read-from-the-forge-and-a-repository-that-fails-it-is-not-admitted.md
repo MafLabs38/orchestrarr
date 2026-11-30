@@ -37,3 +37,4 @@ ADR 0035 point 7 decided the frame of a merge: a merge that **may deploy** (or i
 - A secret behind an environment that requires a reviewer is allowed by FR-WLD-10b; this reading counts every secret that a workflow on the agent's branch reads, an environment or not (stricter: reading the environments' protection rules is not built).
 - A workflow that a person dispatches by hand is not read as running on a merge: it ships what a person chose to ship.
 - Reading the rulesets of the tags and of the branches (point 7).
+- Judging the merge's own tree (the base overlaid with the paths that the change touches): today the base and the change are judged each on its own and the stricter answer is kept.

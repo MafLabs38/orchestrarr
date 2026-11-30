@@ -209,6 +209,15 @@ public sealed class RepositoryFrameTests
         Judge(Workflow("  pull_request:\n", "      - run: make ${{ secrets.NPM_TOKEN }}\n")).BranchCanReachWriteCredential.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("${{ toJSON(secrets || github) }}")]
+    [InlineData("${{ join(secrets.*, ' ') }}")]
+    [InlineData("${{ format('{0}', secrets, github) }}")]
+    public void Every_way_of_handing_the_secrets_over_is_seen(string expression)
+    {
+        Judge(Workflow("  pull_request:\n", $"      - run: echo \"{expression}\"\n")).BranchCanReachWriteCredential.Should().BeTrue();
+    }
+
     [Fact]
     public void A_secret_hidden_after_a_quoted_end_of_expression_is_seen()
     {
