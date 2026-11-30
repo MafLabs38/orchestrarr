@@ -133,7 +133,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
                 Repository: entry.Repositories[0],
                 BaseCommit: change.OriginalHead,
                 ChangeReading: branch.Reading,
-                FrameReasons: frame.Reasons, FrameReachReasons: frame.ReachReasons);
+                FrameReasons: frame.Reasons, FrameReachReasons: frame.ReachReasons, FrameNotices: frame.Notices);
         }
         if (entry is not null && current is { } target && entry.Repositories.Count == 1)
         {
@@ -153,7 +153,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             // request the problem is not stored yet: the head that its plan entry names (the conductor's, never a worker's claim) is the change whose workflows are read
             var (mayDeploy, cannotReach, frame) = await FrameAsync(repositories, query.World, entry is null ? query.ChangeHead : read?.HeadSha, cancellationToken);
             return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WayBackKnown: null, WorkerClaimMatchesFacts: false,
-                MergeMayDeploy: mayDeploy, TagCreationBlocked: true, BranchCannotReachWriteCredentials: cannotReach, IdentityConfinedToItsBranches: true, FrameReasons: frame.Reasons, FrameReachReasons: frame.ReachReasons);
+                MergeMayDeploy: mayDeploy, TagCreationBlocked: true, BranchCannotReachWriteCredentials: cannotReach, IdentityConfinedToItsBranches: true, FrameReasons: frame.Reasons, FrameReachReasons: frame.ReachReasons, FrameNotices: frame.Notices);
         }
         // Once the pull request is merged, what runs is the commit that the merge made on the base branch: the commit, the checks and the tree that the later worlds are about
         var commit = read.Merged && read.MergeCommit is { } merged ? merged : read.HeadSha;
@@ -182,7 +182,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             Merged: read.Merged,
             BaseWasRedBeforeMerge: read.Merged ? read.BaseWasRed : null,
             Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], cancellationToken) : null,
-            FrameReasons: frameRead.Reasons, FrameReachReasons: frameRead.ReachReasons);
+            FrameReasons: frameRead.Reasons, FrameReachReasons: frameRead.ReachReasons, FrameNotices: frameRead.Notices);
     }
 
     // The frame is the repository's (ADR 0063): read now, also for a problem that is not stored yet (its admission) or that has nothing on the forge yet, with the workflows of the change when its head is known (they run on its

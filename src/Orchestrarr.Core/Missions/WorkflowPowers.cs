@@ -4,30 +4,32 @@ using YamlDotNet.RepresentationModel;
 namespace Orchestrarr.Core.Missions;
 
 /// <summary>
-/// What a workflow can do with what it is given (ADR 0063): write (a permission of the workflow or of a job), read a secret other than the token of the run, run on a runner of the repository's own, deploy to an environment,
-/// publish. Read on the text as written and as decoded: a step skipped by a condition still counts, as what is written is what may run. A workflow of another repository, an action of the repository, a cycle of calls are
+/// What a workflow can do with what it is given (ADR 0063): write (a permission of the workflow or of a job), run on a runner of the repository's own, deploy to an environment, publish; and the secrets it reads other than the
+/// token of the run, which are noted and not counted as a power (the maintainer, 2026-11-30: the risk of a plain secret, such as an analysis token, reaching a pushed branch is accepted and controlled afterwards). Read on the text as written and as decoded: a step skipped by a condition still counts, as what is written is what may run. A workflow of another repository, an action of the repository, a cycle of calls are
 /// not read: <see cref="Unreadable"/>.
 /// </summary>
 internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool Environment, bool Publishes, bool OwnRunner, bool Unreadable)
 {
-    public bool Reaches => Writes || Secrets || OwnRunner;
+    /// <summary>The secrets the workflow reads, by name ("every secret" when it hands the whole context over).</summary>
+    public IReadOnlyList<string> SecretNames { get; init; } = [];
+
+    public bool Reaches => Writes || OwnRunner;
 
     public bool Deploys => Reaches || Environment || Publishes;
 
     public static WorkflowPowers None { get; } = new(false, false, false, false, false, false);
 
     public WorkflowPowers With(WorkflowPowers other) =>
-        new(Writes || other.Writes, Secrets || other.Secrets, Environment || other.Environment, Publishes || other.Publishes, OwnRunner || other.OwnRunner, Unreadable || other.Unreadable);
+        new(Writes || other.Writes, Secrets || other.Secrets, Environment || other.Environment, Publishes || other.Publishes, OwnRunner || other.OwnRunner, Unreadable || other.Unreadable)
+        {
+            SecretNames = [.. SecretNames.Concat(other.SecretNames).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+        };
 
     public IEnumerable<string> ReachingParts()
     {
         if (Writes)
         {
             yield return "a write permission (an id token, packages, contents, deployments)";
-        }
-        if (Secrets)
-        {
-            yield return "a secret";
         }
         if (OwnRunner)
         {
@@ -54,7 +56,8 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     /// <summary>The powers of a workflow: its own, its jobs', and those of the workflows of the repository that its jobs call (through <paramref name="calls"/>).</summary>
     public static WorkflowPowers Of(YamlMappingNode root, string text, WorkflowCalls calls)
     {
-        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, "permissions")), SecretUse().IsMatch(text), false, Publishing().IsMatch(text), false, false);
+        var secrets = SecretUse().IsMatch(text);
+        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, "permissions")), secrets, false, Publishing().IsMatch(text), false, false) { SecretNames = secrets ? Names(text) : [] };
         if (Yaml.Child(root, "jobs") is not YamlMappingNode jobs)
         {
             return powers;
@@ -73,6 +76,13 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
             }
         }
         return powers;
+    }
+
+    // The secrets named in the text; the whole context handed over (or a name this reading cannot tell) is "every secret"
+    private static IReadOnlyList<string> Names(string text)
+    {
+        var names = SecretName().Matches(text).Select(match => match.Groups[1].Value).Where(name => !string.Equals(name, "GITHUB_TOKEN", StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        return names.Count == 0 ? ["every secret"] : names;
     }
 
     // A runner of the forge is named by one of its labels; a runner of the repository's own (a label of its own, a group, a list of labels, an expression) has the powers of its host: a kubeconfig, a cloud role, a socket
@@ -95,6 +105,9 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     // Every mention of the context counts but the token of the run named alone (`secrets || github`, `secrets.*`, `secrets,` hand it over as well): a word in a name or a comment counts too, on the safe side
     [GeneratedRegex(@"\bsecrets\b(?!\s*\.\s*GITHUB_TOKEN\b)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex SecretUse();
+
+    [GeneratedRegex(@"\bsecrets\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
+    private static partial Regex SecretName();
 
     // What publishes or deploys: an image, a package, a release, a manifest or a chart applied to a cluster, an infrastructure applied, a playbook, a cloud deployment, a GitOps tool
     [GeneratedRegex(@"docker\s+push|docker\s+image\s+push|buildx\s+build[^\n]*--push|\b(podman|buildah|crane)\s+push|skopeo\s+copy|docker/build-push-action|\b(npm|pnpm)\s+publish|\byarn\s+(npm\s+)?publish|twine\s+upload|\bgh\s+release\b|nuget\s+push|cargo\s+publish|helm\s+(push|upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook|docker(-|\s+)compose\s+(-f\s+\S+\s+)?up|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|semantic-release|goreleaser|action-gh-release|deploy-pages|actions-gh-pages",

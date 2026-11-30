@@ -416,6 +416,19 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_plain_secret_given_to_the_agents_branch_is_said_with_the_first_mission_and_refuses_nothing()
+    {
+        const string Notice = "the workflow ci.yml gives SONAR_TOKEN to the branches the agent pushes (pull_request): accepted, revoke it if it ever leaked";
+        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(FixedFrames.Admitted with { Notices = [Notice] }) };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var started = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        started.MissionId.Should().NotBeNull(started.Refusal);
+        factory.Services.GetRequiredService<MissionProgress>().LastNews(started.MissionId).Line.Should().Be($"noted: {Notice}");
+    }
+
+    [Fact]
     public async Task A_repository_not_admitted_with_nothing_read_of_it_says_the_conductors_words()
     {
         using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(null, false, [])) };

@@ -211,6 +211,14 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
                 progress.Add(mission.Id, $"the lead marked the problem complex: {plan.ComplexReason ?? "no reason given"}");
             }
         }
+        // A plain secret that the repository's CI gives to the branches the agent pushes is accepted, and said once, so that the maintainer knows which one to revoke if it ever leaked (ADR 0063)
+        if (result.Ok && result.Mission is { } started)
+        {
+            foreach (var notice in result.FrameNotices)
+            {
+                progress.Add(started.Id, $"noted: {notice}");
+            }
+        }
         return result.Ok
             ? new ValidatedProblem(id, entry.ProblemId, result.Mission?.Id, result.Mission?.World.ToString(), null)
             : NotStarted(id, entry, result);

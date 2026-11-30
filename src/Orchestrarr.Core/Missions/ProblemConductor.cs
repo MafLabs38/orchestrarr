@@ -24,6 +24,9 @@ public sealed record ConductResult(bool Ok, string? Refusal, IReadOnlyList<Preco
 
     /// <summary>What the source of the facts showed of the frame of the repository when a problem was not admitted (ADR 0063): which workflow, which setting, what the description lacks. Empty otherwise.</summary>
     public IReadOnlyList<string> FrameReasons { get; init; } = [];
+
+    /// <summary>What the frame of the repository only noted when the problem was admitted (ADR 0063): a plain secret that its CI gives to the branches the agent pushes, accepted. Empty otherwise.</summary>
+    public IReadOnlyList<string> FrameNotices { get; init; } = [];
 }
 
 /// <summary>What the conductor reaches outside itself: the facts it reads, the runners it names, the audit trail, the clock and the source of identifiers.</summary>
@@ -202,7 +205,9 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
                 return ConductResult.Fail("the audit trail cannot be written: no power is granted");
             }
             await RecordLeadAsync(entry);
-            return await OpenAsync(run, first, byRule ? MandateSource.StandingRule : MandateSource.PlanValidation);
+            // What the frame only noted (a plain secret given to the branches the agent pushes, accepted) goes with the first mission, for the screens
+            var opened = await OpenAsync(run, first, byRule ? MandateSource.StandingRule : MandateSource.PlanValidation);
+            return opened.Ok ? opened with { FrameNotices = frame.Notices } : opened;
         }, cancellationToken);
     }
 
@@ -388,18 +393,18 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     // starts in the Git world, and a problem that goes back to it is in the same case), the conductor makes them before it issues the mandate
     // What keeps a problem out (FR-WLD-10b, FR-WLD-11a): a problem whose approval reaches the Git world is held to the whole frame of the merge (an application with no staging starts there, and no crossing would check it
     // before the merge); any problem is held to the reach of a write credential from a pushed branch, as the free agent pushes in the staging world. The worlds are ordered: Staging, then Git, then Release
-    private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons)> AdmissionFailuresAsync(ProblemRun run, World highest, CancellationToken cancellationToken)
+    private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons, IReadOnlyList<string> Notices)> AdmissionFailuresAsync(ProblemRun run, World highest, CancellationToken cancellationToken)
     {
-        var (failures, reasons, reachReasons) = await GitFrameFailuresAsync(run, cancellationToken);
+        var (failures, reasons, reachReasons, notices) = await GitFrameFailuresAsync(run, cancellationToken);
         // What a refusal says is what decided it: for a problem that stops in staging, the reasons of the reach alone
-        return highest >= World.Git ? (failures, reasons) : ([.. failures.Where(failure => failure is PreconditionFailure.AgentBranchCouldReachWriteCredentials)], reachReasons);
+        return highest >= World.Git ? (failures, reasons, notices) : ([.. failures.Where(failure => failure is PreconditionFailure.AgentBranchCouldReachWriteCredentials)], reachReasons, notices);
     }
 
-    private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons, IReadOnlyList<string> ReachReasons)> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
+    private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons, IReadOnlyList<string> ReachReasons, IReadOnlyList<string> Notices)> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
     {
         // The head of the pull request that the plan entry names, when there is one: its own workflows are judged too (the source reads them, ADR 0063)
         var (failures, observed) = await CheckObservedAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: null, Issuing: false, new FactsScope(ChangeHead: run.Entry.HeadSha)), cancellationToken);
-        return ([.. failures.Where(IsFrameFailure)], observed.FrameReasons ?? [], observed.FrameReachReasons ?? observed.FrameReasons ?? []);
+        return ([.. failures.Where(IsFrameFailure)], observed.FrameReasons ?? [], observed.FrameReachReasons ?? observed.FrameReasons ?? [], observed.FrameNotices ?? []);
     }
 
     /// <summary>A failure that is the repository's frame of the merge (ADR 0063): the agent cannot change it, so a mission is never sent back for it, and a problem is not admitted with it.</summary>

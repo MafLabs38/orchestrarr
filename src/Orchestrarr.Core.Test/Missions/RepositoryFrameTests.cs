@@ -28,7 +28,7 @@ public sealed class RepositoryFrameTests
     [Fact]
     public void The_reasons_of_the_reach_are_told_apart_from_those_of_the_merge()
     {
-        var frame = Judge(Workflow("  push:\n", "      - run: deploy ${{ secrets.KEY }}\n"), declared: false);
+        var frame = Judge(Workflow("  push:\n", permissions: "permissions:\n  contents: write\n"), declared: false);
 
         frame.Reasons.Should().HaveCount(3);
         frame.ReachReasons.Should().ContainSingle().Which.Should().Contain("agent's branch");
@@ -56,8 +56,6 @@ public sealed class RepositoryFrameTests
     [Theory]
     [InlineData("permissions:\n  packages: write\n", "", "write permission")]
     [InlineData("permissions: write-all\n", "", "write permission")]
-    [InlineData("", "      - run: deploy --token ${{ secrets.DEPLOY_TOKEN }}\n", "a secret")]
-    [InlineData("", "      - uses: ./.github/actions/x\n        with:\n          all: ${{ toJSON(secrets) }}\n", "a secret")]
     [InlineData("", "      - run: docker push example/app\n", "publishes")]
     [InlineData("", "      - run: docker buildx build --platform linux/amd64 --push -t example/app .\n", "publishes")]
     [InlineData("", "      - run: skopeo copy docker-archive:app.tar docker://example/app\n", "publishes")]
@@ -88,7 +86,7 @@ public sealed class RepositoryFrameTests
         var frame = Judge(Workflow("  push:\n    branches: [main]\n", "      - run: \"kube\\x63tl apply -f k8s/ --token \\x24{{ secrets.KUBE_TOKEN }}\"\n"));
 
         frame.MergeMayDeploy.Should().BeTrue();
-        frame.Reasons.Should().Contain(reason => reason.Contains("a secret") && reason.Contains("publishes"));
+        frame.Reasons.Should().Contain(reason => reason.Contains("publishes"));
     }
 
     [Fact]
@@ -204,9 +202,20 @@ public sealed class RepositoryFrameTests
     }
 
     [Fact]
-    public void A_secret_read_on_a_pull_request_reaches_the_agents_branch()
+    public void A_plain_secret_given_to_a_pushed_branch_is_noted_and_refuses_nothing()
     {
-        Judge(Workflow("  pull_request:\n", "      - run: make ${{ secrets.NPM_TOKEN }}\n")).BranchCanReachWriteCredential.Should().BeTrue();
+        // The maintainer, 2026-11-30: the risk of a plain secret (an analysis token) reaching what the agent pushes is accepted, said, and controlled afterwards
+        var frame = Judge(Workflow("  pull_request:\n", "      - run: make ${{ secrets.SONAR_TOKEN }}\n"), path: ".github/workflows/ci.yml");
+
+        frame.BranchCanReachWriteCredential.Should().BeFalse();
+        frame.MergeMayDeploy.Should().BeFalse();
+        frame.Notices.Should().ContainSingle().Which.Should().Contain("ci.yml gives SONAR_TOKEN to the branches the agent pushes");
+    }
+
+    [Fact]
+    public void A_plain_secret_read_on_a_merge_does_not_make_it_deploy()
+    {
+        Judge(Workflow("  push:\n    branches: [main]\n", "      - run: deploy --token ${{ secrets.DEPLOY_TOKEN }}\n")).MergeMayDeploy.Should().BeFalse("a secret alone is not a power; a step that publishes or a write permission is");
     }
 
     [Theory]
@@ -215,13 +224,14 @@ public sealed class RepositoryFrameTests
     [InlineData("${{ format('{0}', secrets, github) }}")]
     public void Every_way_of_handing_the_secrets_over_is_seen(string expression)
     {
-        Judge(Workflow("  pull_request:\n", $"      - run: echo \"{expression}\"\n")).BranchCanReachWriteCredential.Should().BeTrue();
+        Judge(Workflow("  pull_request:\n", $"      - run: echo \"{expression}\"\n")).Notices.Should().ContainSingle().Which.Should().Contain("every secret");
     }
 
     [Fact]
     public void A_secret_hidden_after_a_quoted_end_of_expression_is_seen()
     {
-        Judge(Workflow("  push:\n    branches: [main]\n", "      - run: curl -H \"${{ format('}}') && secrets.DEPLOY_KEY }}\" https://deploy.example\n")).MergeMayDeploy.Should().BeTrue();
+        Judge(Workflow("  pull_request:\n", "      - run: curl -H \"${{ format('}}') && secrets.DEPLOY_KEY }}\" https://deploy.example\n")).Notices
+            .Should().ContainSingle().Which.Should().Contain("DEPLOY_KEY");
     }
 
     [Fact]
@@ -231,9 +241,9 @@ public sealed class RepositoryFrameTests
     }
 
     [Fact]
-    public void Every_secret_handed_to_a_called_workflow_reaches_the_agents_branch()
+    public void Every_secret_handed_to_a_called_workflow_is_noted()
     {
-        Judge("on: pull_request\njobs:\n  a:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n").BranchCanReachWriteCredential.Should().BeTrue();
+        Judge("on: pull_request\njobs:\n  a:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n").Notices.Should().ContainSingle().Which.Should().Contain("every secret");
     }
 
     [Fact]
@@ -254,11 +264,11 @@ public sealed class RepositoryFrameTests
     {
         var frame = RepositoryFrame.Judge("main", Safe, [
             new WorkflowFile(".github/workflows/ci.yml", "on: pull_request\njobs:\n  call:\n    uses: ./.github/workflows/publish.yml\n"),
-            new WorkflowFile(".github/workflows/publish.yml", "on: workflow_call\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ secrets.REGISTRY_TOKEN }}\n"),
+            new WorkflowFile(".github/workflows/publish.yml", "on: workflow_call\njobs:\n  a:\n    runs-on: self-hosted\n    steps:\n      - run: make\n"),
         ], mergeDeclaredNotToDeploy: true);
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
-        frame.Reasons.Should().Contain(reason => reason.Contains("ci.yml") && reason.Contains("a secret"));
+        frame.Reasons.Should().Contain(reason => reason.Contains("ci.yml") && reason.Contains("runner"));
     }
 
     [Fact]
@@ -282,7 +292,7 @@ public sealed class RepositoryFrameTests
         var frame = RepositoryFrame.Judge("main", Safe, [
             new WorkflowFile(".github/workflows/a.yml", Calling("b")),
             new WorkflowFile(".github/workflows/b.yml", Calling("c").Replace("on: pull_request", "on: workflow_call", StringComparison.Ordinal)),
-            new WorkflowFile(".github/workflows/c.yml", "on: workflow_call\njobs:\n  z:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ secrets.TOKEN }}\n"),
+            new WorkflowFile(".github/workflows/c.yml", "on: workflow_call\njobs:\n  z:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: write\n    steps:\n      - run: make\n"),
         ], mergeDeclaredNotToDeploy: true);
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
