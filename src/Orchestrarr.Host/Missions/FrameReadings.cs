@@ -21,11 +21,11 @@ internal sealed class FrameReadings(IRepositoryFrames frames, IApplicationCatalo
         var managed = view.Locations.FirstOrDefault(location => location.Managed is not null && string.Equals(location.Repository, repository, StringComparison.Ordinal));
         if (managed is not null)
         {
-            return frame.Worse(new RepositoryFrame(true, false, [$"{managed.Path} holds a line that {managed.Managed} rewrites: a GitOps controller watches the repository"]));
+            return frame.Worse(new RepositoryFrame(true, false, [$"{managed.Path} holds a line that {managed.Managed} rewrites: a GitOps controller watches the repository"]) { ReachReasons = [] });
         }
         // A repository whose code the product reads, and has not read yet (or could not): that signal is not known, so the merge is not known not to deploy
         return !view.Read && view.Scoped.Contains(repository, StringComparer.Ordinal)
-            ? frame.Worse(new RepositoryFrame(null, false, ["the code of the repository has not been read yet: whether a GitOps controller rewrites it is not known"]))
+            ? frame.Worse(new RepositoryFrame(null, false, ["the code of the repository has not been read yet: whether a GitOps controller rewrites it is not known"]) { ReachReasons = [] })
             : frame;
     }
 }

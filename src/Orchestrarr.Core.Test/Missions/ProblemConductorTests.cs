@@ -80,6 +80,8 @@ public sealed class ProblemConductorTests : IDisposable
         /// <summary>What the source says it read of the frame of the repository.</summary>
         public IReadOnlyList<string>? FrameReasons { get; set; }
 
+        public IReadOnlyList<string>? FrameReachReasons { get; set; }
+
         /// <summary>What the forge says the head is; null: the head is the commit that was asked about.</summary>
         public string? HeadCommit { get; set; }
 
@@ -88,7 +90,7 @@ public sealed class ProblemConductorTests : IDisposable
         public ValueTask<ObservedFacts> FactsAsync(FactsQuery query, CancellationToken cancellationToken)
         {
             Last = query;
-            return ValueTask.FromResult(new ObservedFacts(true, DiffSaysClean, CiGreen, ArtifactProved, WayBack, ClaimMatches, MergeMayDeploy, ExecutedFiles, TagsBlocked, BranchSafe, HeadCommit ?? query.Commit, Confined, Paths(), query.Repository, BaseCommit ?? query.BaseCommit, Merged: Merged, BaseWasRedBeforeMerge: BaseWasRed, FrameReasons: FrameReasons));
+            return ValueTask.FromResult(new ObservedFacts(true, DiffSaysClean, CiGreen, ArtifactProved, WayBack, ClaimMatches, MergeMayDeploy, ExecutedFiles, TagsBlocked, BranchSafe, HeadCommit ?? query.Commit, Confined, Paths(), query.Repository, BaseCommit ?? query.BaseCommit, Merged: Merged, BaseWasRedBeforeMerge: BaseWasRed, FrameReasons: FrameReasons, FrameReachReasons: FrameReachReasons));
         }
     }
 
@@ -840,8 +842,11 @@ public sealed class ProblemConductorTests : IDisposable
         (await StartStaged(Conductor(), Entry(max: World.Staging))).Ok.Should().BeTrue("nothing is merged: the frame of the merge does not bound a proof in staging");
 
         _facts.BranchSafe = false;
+        _facts.FrameReasons = ["the description does not declare that a merge does not deploy", "the workflow x.yml runs on the agent's branch (push) with a secret"];
+        _facts.FrameReachReasons = ["the workflow x.yml runs on the agent's branch (push) with a secret"];
         var refused = await StartStaged(Conductor(), Entry(max: World.Staging) with { ProblemId = "problem-2" });
         refused.Failures.Should().Equal([PreconditionFailure.AgentBranchCouldReachWriteCredentials], "a free agent pushes its branch in the staging world");
+        refused.FrameReasons.Should().Equal(["the workflow x.yml runs on the agent's branch (push) with a secret"], "what did not decide is not said");
     }
 
     [Fact]

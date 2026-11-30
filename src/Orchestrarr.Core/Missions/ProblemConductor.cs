@@ -388,15 +388,16 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     // before the merge); any problem is held to the reach of a write credential from a pushed branch, as the free agent pushes in the staging world. The worlds are ordered: Staging, then Git, then Release
     private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons)> AdmissionFailuresAsync(ProblemRun run, World highest, CancellationToken cancellationToken)
     {
-        var (failures, reasons) = await GitFrameFailuresAsync(run, cancellationToken);
-        return highest >= World.Git ? (failures, reasons) : ([.. failures.Where(failure => failure is PreconditionFailure.AgentBranchCouldReachWriteCredentials)], reasons);
+        var (failures, reasons, reachReasons) = await GitFrameFailuresAsync(run, cancellationToken);
+        // What a refusal says is what decided it: for a problem that stops in staging, the reasons of the reach alone
+        return highest >= World.Git ? (failures, reasons) : ([.. failures.Where(failure => failure is PreconditionFailure.AgentBranchCouldReachWriteCredentials)], reachReasons);
     }
 
-    private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons)> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
+    private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons, IReadOnlyList<string> ReachReasons)> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
     {
         // The head of the pull request that the plan entry names, when there is one: its own workflows are judged too (the source reads them, ADR 0063)
         var (failures, observed) = await CheckObservedAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: null, Issuing: false, new FactsScope(ChangeHead: run.Entry.HeadSha)), cancellationToken);
-        return ([.. failures.Where(IsFrameFailure)], observed.FrameReasons ?? []);
+        return ([.. failures.Where(IsFrameFailure)], observed.FrameReasons ?? [], observed.FrameReachReasons ?? observed.FrameReasons ?? []);
     }
 
     /// <summary>A failure that is the repository's frame of the merge (ADR 0063): the agent cannot change it, so a mission is never sent back for it, and a problem is not admitted with it.</summary>

@@ -26,6 +26,15 @@ public sealed class RepositoryFrameTests
         $"on:\n{on}{permissions}jobs:\n  a:\n    runs-on: ubuntu-latest\n{job}    steps:\n{step}";
 
     [Fact]
+    public void The_reasons_of_the_reach_are_told_apart_from_those_of_the_merge()
+    {
+        var frame = Judge(Workflow("  push:\n", "      - run: deploy ${{ secrets.KEY }}\n"), declared: false);
+
+        frame.Reasons.Should().HaveCount(3);
+        frame.ReachReasons.Should().ContainSingle().Which.Should().Contain("agent's branch");
+    }
+
+    [Fact]
     public void A_declared_repository_whose_pipeline_only_tests_is_admitted()
     {
         var frame = Judge(Ci);
@@ -169,6 +178,7 @@ public sealed class RepositoryFrameTests
     [InlineData("  push:\n    branches: ['agents?/**']\n")]
     [InlineData("  push:\n    branches: ['agent/case-*']\n")]
     [InlineData("  push:\n    branches: ['deploy/**']\n")]
+    [InlineData("  repository_dispatch:\n")]
     [InlineData("  push:\n    branches-ignore: ['agent/p-*', 'orchestrarr/**']\n")]
     [InlineData("  push:\n    branches-ignore: ['**-abcdef', '**sample**']\n")]
     [InlineData("  push:\n    branches-ignore: ['*/**']\n")]

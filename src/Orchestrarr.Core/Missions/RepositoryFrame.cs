@@ -19,10 +19,14 @@ public sealed record WorkflowFile(string Path, string Text);
 /// <param name="Reasons">What decided, one line each, for the maintainer.</param>
 public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchCanReachWriteCredential, IReadOnlyList<string> Reasons)
 {
-    // Triggers that never run what a pushed branch holds: a timer, a person's dispatch, another workflow's call (its caller is read). Any other trigger that is not of the base branch's context is taken to run on a
+    /// <summary>The reasons that bear on the reach of a write credential from a pushed branch, alone: what a refusal says when only that answer decided (a problem that stops in the staging world).</summary>
+    public IReadOnlyList<string> ReachReasons { get; init; } = Reasons;
+
+    // Triggers that never run what a pushed branch holds: a timer, a person's dispatch (it needs a right the agent's credential does not hold), another workflow's call (its caller is read). A dispatch of the repository
+    // counts: the agent's credential (contents: write) may send one. Any other trigger that is not of the base branch's context is taken to run on a
     // pushed branch, a tag and a release included, and one this reading does not know fails closed: the agent's identity is not confined by a rule that the control plane read (it may push any branch and create a tag,
     // ADR 0048), so only the protected default branch is out of its reach
-    private static readonly string[] NotOnAPushedBranch = ["schedule", "workflow_dispatch", "repository_dispatch", "workflow_call"];
+    private static readonly string[] NotOnAPushedBranch = ["schedule", "workflow_dispatch", "workflow_call"];
 
     /// <summary>
     /// The stricter of two readings: the base's workflows and the change's (a push of the agent's branch runs the workflows it holds, and a merge brings them to the default branch). What either raised wins; else what either
@@ -31,7 +35,10 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     public RepositoryFrame Worse(RepositoryFrame other)
     {
         ArgumentNullException.ThrowIfNull(other);
-        return new RepositoryFrame(Stricter(MergeMayDeploy, other.MergeMayDeploy), Stricter(BranchCanReachWriteCredential, other.BranchCanReachWriteCredential), [.. Reasons.Concat(other.Reasons).Distinct(StringComparer.Ordinal)]);
+        return new RepositoryFrame(Stricter(MergeMayDeploy, other.MergeMayDeploy), Stricter(BranchCanReachWriteCredential, other.BranchCanReachWriteCredential), [.. Reasons.Concat(other.Reasons).Distinct(StringComparer.Ordinal)])
+        {
+            ReachReasons = [.. ReachReasons.Concat(other.ReachReasons).Distinct(StringComparer.Ordinal)],
+        };
     }
 
     private static bool? Stricter(bool? one, bool? other)
@@ -55,6 +62,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(defaultBranch);
         var reasons = new List<string>();
+        var reach = new List<string>();
         bool deploys = false, deployUnknown = false, reaches = false, reachUnknown = false;
         if (!mergeDeclaredNotToDeploy)
         {
@@ -64,37 +72,37 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         if (settings is null)
         {
             reachUnknown = true;
-            reasons.Add("the settings of the repository's workflows could not be read");
+            Both(reasons, reach, "the settings of the repository's workflows could not be read");
         }
         else
         {
             if (!settings.DefaultTokenReadOnly)
             {
                 reaches = true;
-                reasons.Add("the default workflow token of the repository can write");
+                Both(reasons, reach, "the default workflow token of the repository can write");
             }
             if (settings.ActionsMayApprovePullRequests)
             {
                 reaches = true;
-                reasons.Add("the repository lets Actions approve pull requests");
+                Both(reasons, reach, "the repository lets Actions approve pull requests");
             }
         }
         if (workflows is null)
         {
             deployUnknown = reachUnknown = true;
-            reasons.Add("the workflows of the default branch could not be read");
+            Both(reasons, reach, "the workflows of the default branch could not be read");
             workflows = [];
         }
         var calls = new WorkflowCalls(workflows.ToDictionary(workflow => workflow.Path, workflow => WorkflowStructure.Root(workflow.Text), StringComparer.Ordinal));
         foreach (var workflow in workflows)
         {
-            var (deploy, reach, unreadable) = Judged(workflow, calls, defaultBranch, reasons);
+            var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, reasons, reach);
             deploys |= deploy;
-            reaches |= reach;
+            reaches |= reached;
             deployUnknown |= unreadable;
             reachUnknown |= unreadable;
         }
-        return new RepositoryFrame(Answer(deploys, deployUnknown), Answer(reaches, reachUnknown), reasons);
+        return new RepositoryFrame(Answer(deploys, deployUnknown), Answer(reaches, reachUnknown), reasons) { ReachReasons = reach };
     }
 
     // What one reading raised wins; else what could not be read is unknown
@@ -107,25 +115,32 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         return unknown ? null : false;
     }
 
-    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, List<string> reasons)
+    // A reason that bears on both answers
+    private static void Both(List<string> reasons, List<string> reach, string reason)
+    {
+        reasons.Add(reason);
+        reach.Add(reason);
+    }
+
+    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, List<string> reasons, List<string> reach)
     {
         try
         {
-            return Workflow(workflow, calls, defaultBranch, reasons);
+            return Workflow(workflow, calls, defaultBranch, reasons, reach);
         }
         catch (RegexMatchTimeoutException)
         {
-            reasons.Add($"the workflow {workflow.Path} could not be read in time: what cannot be read cannot be judged");
+            Both(reasons, reach, $"the workflow {workflow.Path} could not be read in time: what cannot be read cannot be judged");
             return (false, false, true);
         }
     }
 
     // One workflow: whether it runs on a merge with a power that deploys, whether it hands a write credential to a pushed branch, whether it could not be read
-    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, List<string> reasons)
+    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, List<string> reasons, List<string> reach)
     {
         if (calls.Root(workflow.Path) is not { } root)
         {
-            reasons.Add($"the workflow {workflow.Path} does not read: what cannot be read cannot be judged");
+            Both(reasons, reach, $"the workflow {workflow.Path} does not read: what cannot be read cannot be judged");
             return (false, false, true);
         }
         var triggers = Triggers(Yaml.Child(root, "on"));
@@ -133,7 +148,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         foreach (var trigger in WorkflowStructure.DangerousTriggers.Where(triggers.ContainsKey))
         {
             reaches = true;
-            reasons.Add($"the workflow {workflow.Path} runs on {trigger}, in the context of the base branch, where what the agent pushed could run with its credentials");
+            Both(reasons, reach, $"the workflow {workflow.Path} runs on {trigger}, in the context of the base branch, where what the agent pushed could run with its credentials");
         }
         // The text as written and as the forge decodes it (a quoted scalar may spell a word with escapes): both are read
         var powers = WorkflowPowers.Of(root, workflow.Text + "\n" + Yaml.Text(root), calls);
@@ -141,7 +156,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         if (onPushedBranch is not null && powers.Reaches)
         {
             reaches = true;
-            reasons.Add($"the workflow {workflow.Path} runs on the agent's branch ({Named(onPushedBranch)}) with {Said(powers.ReachingParts())}");
+            Both(reasons, reach, $"the workflow {workflow.Path} runs on the agent's branch ({Named(onPushedBranch)}) with {Said(powers.ReachingParts())}");
         }
         var onMerge = OnMerge(triggers, defaultBranch);
         if (onMerge is not null && powers.Deploys)
@@ -152,7 +167,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         // A call that could not be read leaves what it could do unknown; what was read of the caller still counts
         if (powers.Unreadable)
         {
-            reasons.Add($"the workflow {workflow.Path} calls a workflow or an action that is not read: what cannot be read cannot be judged");
+            Both(reasons, reach, $"the workflow {workflow.Path} calls a workflow or an action that is not read: what cannot be read cannot be judged");
         }
         return (deploys, reaches, powers.Unreadable);
     }
