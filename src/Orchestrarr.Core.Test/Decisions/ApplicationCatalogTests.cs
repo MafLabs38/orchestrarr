@@ -38,6 +38,31 @@ public sealed class ApplicationCatalogTests
         a.CanRollBack.Should().BeFalse();
         a.HasCheckAfterDeploy.Should().BeFalse();
         a.PromotesAutomatically.Should().BeEmpty("nothing is promoted unless the description says which classes may be");
+        a.MergeDoesNotDeploy.Should().BeFalse("a merge is known not to deploy only when the description says so");
+    }
+
+    [Theory]
+    [InlineData("false", true)]
+    [InlineData("\"false\"", true)]
+    [InlineData("true", false)]
+    [InlineData("\"True\"", false)]
+    [InlineData("null", false)]
+    public void A_merge_is_declared_not_to_deploy_only_by_mergeDeploys_false(string value, bool declared)
+    {
+        var catalog = ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{value}} } } ] }""");
+
+        catalog.Find("repository:example/a")!.MergeDoesNotDeploy.Should().Be(declared);
+    }
+
+    [Theory]
+    [InlineData("repository:example/a", "\"no\"", "*mergeDeploys of 'repository:example/a' is true or false*")]
+    [InlineData("repository:example/a", "0", "*mergeDeploys of 'repository:example/a' is true or false*")]
+    [InlineData("shop", "false", "*mergeDeploys of 'shop' is said of a repository*")]
+    public void A_mergeDeploys_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string value, string message)
+    {
+        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{value}} } } ] }""");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage(message);
     }
 
     [Fact]

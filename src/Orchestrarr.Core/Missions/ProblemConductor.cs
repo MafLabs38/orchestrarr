@@ -21,6 +21,12 @@ public sealed record ConductResult(bool Ok, string? Refusal, IReadOnlyList<Preco
     public static ConductResult Fail(string refusal, IReadOnlyList<PreconditionFailure>? failures = null) => new(false, refusal, failures ?? [], null, null);
 
     public static ConductResult Success(Mission mission, SignedMandate? mandate = null) => new(true, null, [], mission, mandate);
+
+    /// <summary>What the source of the facts showed of the frame of the repository when a problem was not admitted (ADR 0063): which workflow, which setting, what the description lacks. Empty otherwise.</summary>
+    public IReadOnlyList<string> FrameReasons { get; init; } = [];
+
+    /// <summary>What the frame of the repository only noted when the problem was admitted (ADR 0063): a plain secret that its CI gives to the branches the agent pushes, accepted. Empty otherwise.</summary>
+    public IReadOnlyList<string> FrameNotices { get; init; } = [];
 }
 
 /// <summary>What the conductor reaches outside itself: the facts it reads, the runners it names, the audit trail, the clock and the source of identifiers.</summary>
@@ -181,24 +187,27 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
             {
                 return ConductResult.Fail($"the plan of the lead is refused: {string.Join("; ", refused)}");
             }
+            // The run is kept by Open once the first mandate exists: a start that fails leaves nothing in progress
+            // The priority a person gave it in the line goes with it from its first mission (ADR 0056)
+            var run = new ProblemRun(entry.ProblemId, entry.ApplicationId, ProblemState.InProgress, time.GetUtcNow(), entry, highest, usesStaging, approval, first, Priority: Math.Clamp(priority, FlowPriority.Lowest, FlowPriority.Highest));
+            // The frame of the repository (ADR 0063), read before anything is recorded as started, so that no work is spent on a change that could never be merged
+            var frame = await AdmissionFailuresAsync(run, highest, cancellationToken);
+            if (frame.Failures.Count > 0)
+            {
+                // The audit says what decided, as the forge showed it, not only which check failed
+                await BestEffortAsync(MissionAuditEvents.ProblemNotAdmitted, entry.ProblemId, Text($"application {entry.ApplicationId}: {string.Join(", ", frame.Failures)}; {string.Join("; ", frame.Reasons)}"));
+                // A problem that stops in staging is refused for the reach of its pushed branch alone: no merge was judged, and the words say so
+                var what = highest >= World.Git ? "the repository is not admitted to the Git world" : "the repository is not admitted";
+                return ConductResult.Fail($"{what}: {string.Join("; ", frame.Failures.Select(FrameRefusal))}", frame.Failures) with { FrameReasons = frame.Reasons };
+            }
             if (!await RequiredAsync(MissionAuditEvents.ProblemStarted, entry.ProblemId, Text($"application {entry.ApplicationId}, validated by {entry.Validation.By}, up to {highest}, staging {(usesStaging ? "used" : "declared none")}{LeadSummary(entry.Plan)}"), cancellationToken))
             {
                 return ConductResult.Fail("the audit trail cannot be written: no power is granted");
             }
             await RecordLeadAsync(entry);
-            // The run is kept by Open once the first mandate exists: a start that fails leaves nothing in progress
-            // The priority a person gave it in the line goes with it from its first mission (ADR 0056)
-            var run = new ProblemRun(entry.ProblemId, entry.ApplicationId, ProblemState.InProgress, time.GetUtcNow(), entry, highest, usesStaging, approval, first, Priority: Math.Clamp(priority, FlowPriority.Lowest, FlowPriority.Highest));
-            if (first == World.Git)
-            {
-                // An application with no staging starts in the Git world: the frame of the merge is checked here too, since no crossing will do it (the diff, the CI and the executed files are checked at the merge itself)
-                var frame = await GitFrameFailuresAsync(run, cancellationToken);
-                if (frame.Count > 0)
-                {
-                    return ConductResult.Fail("the merge could deploy beyond the approval, or the agent could create tags or reach a write credential", frame);
-                }
-            }
-            return await OpenAsync(run, first, byRule ? MandateSource.StandingRule : MandateSource.PlanValidation);
+            // What the frame only noted (a plain secret given to the branches the agent pushes, accepted) goes with the first mission, for the screens
+            var opened = await OpenAsync(run, first, byRule ? MandateSource.StandingRule : MandateSource.PlanValidation);
+            return opened.Ok ? opened with { FrameNotices = frame.Notices } : opened;
         }, cancellationToken);
     }
 
@@ -382,11 +391,35 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
 
     // The frame of the merge in the Git world, read now: the merge that may deploy, the tags, a write credential, the identity of the agent. Where no crossing makes these checks (an application with no staging
     // starts in the Git world, and a problem that goes back to it is in the same case), the conductor makes them before it issues the mandate
-    private async Task<List<PreconditionFailure>> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
+    // What keeps a problem out (FR-WLD-10b, FR-WLD-11a): a problem whose approval reaches the Git world is held to the whole frame of the merge (an application with no staging starts there, and no crossing would check it
+    // before the merge); any problem is held to the reach of a write credential from a pushed branch, as the free agent pushes in the staging world. The worlds are ordered: Staging, then Git, then Release
+    private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons, IReadOnlyList<string> Notices)> AdmissionFailuresAsync(ProblemRun run, World highest, CancellationToken cancellationToken)
     {
-        var failures = await CheckFactsAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: null, Issuing: false, new FactsScope()), cancellationToken);
-        return [.. failures.Where(failure => failure is PreconditionFailure.MergeMayDeployUnderGitMandate or PreconditionFailure.AgentCouldCreateTags or PreconditionFailure.AgentBranchCouldReachWriteCredentials or PreconditionFailure.AgentIdentityNotConfined)];
+        var (failures, reasons, reachReasons, notices) = await GitFrameFailuresAsync(run, cancellationToken);
+        // What a refusal says is what decided it: for a problem that stops in staging, the reasons of the reach alone
+        return highest >= World.Git ? (failures, reasons, notices) : ([.. failures.Where(failure => failure is PreconditionFailure.AgentBranchCouldReachWriteCredentials)], reachReasons, notices);
     }
+
+    private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons, IReadOnlyList<string> ReachReasons, IReadOnlyList<string> Notices)> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
+    {
+        // The head of the pull request that the plan entry names, when there is one: its own workflows are judged too (the source reads them, ADR 0063)
+        var (failures, observed) = await CheckObservedAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: null, Issuing: false, new FactsScope(ChangeHead: run.Entry.HeadSha)), cancellationToken);
+        return ([.. failures.Where(IsFrameFailure)], observed.FrameReasons ?? [], observed.FrameReachReasons ?? observed.FrameReasons ?? [], observed.FrameNotices ?? []);
+    }
+
+    /// <summary>A failure that is the repository's frame of the merge (ADR 0063): the agent cannot change it, so a mission is never sent back for it, and a problem is not admitted with it.</summary>
+    public static bool IsFrameFailure(PreconditionFailure failure) =>
+        failure is PreconditionFailure.MergeMayDeployUnderGitMandate or PreconditionFailure.AgentCouldCreateTags or PreconditionFailure.AgentBranchCouldReachWriteCredentials or PreconditionFailure.AgentIdentityNotConfined;
+
+    // What a failure of the frame means, in words the maintainer reads (the facts source says what it read: the reasons of the repository's frame)
+    private static string FrameRefusal(PreconditionFailure failure) => failure switch
+    {
+        PreconditionFailure.MergeMayDeployUnderGitMandate => "a merge into it may deploy, which is the release world's act (merging it under a release mandate is not built)",
+        PreconditionFailure.AgentBranchCouldReachWriteCredentials => "a job that runs on the agent's branch could obtain a write credential",
+        PreconditionFailure.AgentCouldCreateTags => "the agent's identity could create tags or releases",
+        PreconditionFailure.AgentIdentityNotConfined => "the agent's identity could write to other branches than its own",
+        _ => failure.ToString(),
+    };
 
     private async Task<ConductResult> SendBackAsync(Mission mission, ProblemRun run)
     {

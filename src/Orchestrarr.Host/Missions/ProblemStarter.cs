@@ -211,9 +211,32 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
                 progress.Add(mission.Id, $"the lead marked the problem complex: {plan.ComplexReason ?? "no reason given"}");
             }
         }
+        // A plain secret that the repository's CI gives to the branches the agent pushes is accepted, and said once, so that the maintainer knows which one to revoke if it ever leaked (ADR 0063)
+        if (result.Ok && result.Mission is { } started)
+        {
+            foreach (var notice in result.FrameNotices)
+            {
+                progress.Add(started.Id, $"noted: {notice}");
+                // The progress of a mission is kept in memory: the trail keeps which secret to revoke
+                _ = await audit.RecordAsync(MissionAuditEvents.ProblemStarted, entry.ProblemId, $"noted: {notice}", CancellationToken.None);
+            }
+        }
         return result.Ok
             ? new ValidatedProblem(id, entry.ProblemId, result.Mission?.Id, result.Mission?.World.ToString(), null)
-            : new ValidatedProblem(id, entry.ProblemId, null, null, result.Refusal ?? "refused");
+            : NotStarted(id, entry, result);
+    }
+
+    // A repository that is not admitted (ADR 0063) is told by its code, with what the forge showed of it (which workflow, which setting, what its description lacks), so that the maintainer knows what to change
+    private static ValidatedProblem NotStarted(string rowId, PlanEntry entry, ConductResult result)
+    {
+        var refusal = result.Refusal ?? "refused";
+        if (!result.Failures.Any(ProblemConductor.IsFrameFailure))
+        {
+            return new ValidatedProblem(rowId, entry.ProblemId, null, null, refusal);
+        }
+        // Refused for the reach of its pushed branch alone (a problem that stops in staging, or a repository whose merge is fine): no merge is in question
+        var code = result.Failures.All(failure => failure is PreconditionFailure.AgentBranchCouldReachWriteCredentials) ? "notAdmittedReach" : "notAdmitted";
+        return new ValidatedProblem(rowId, entry.ProblemId, null, null, code, Detail: result.FrameReasons.Count == 0 ? refusal : string.Join("; ", result.FrameReasons));
     }
 
     /// <summary>A bot's pull request that the runner refused goes back in the line (see <see cref="BotPullRequests"/>).</summary>

@@ -11,7 +11,7 @@ namespace Orchestrarr.Core.Missions;
 public static class WorkflowStructure
 {
     // Triggers that run a workflow with the credentials of the base branch on what someone else wrote
-    private static readonly string[] DangerousTriggers = ["pull_request_target", "workflow_run", "issue_comment", "pull_request_review_comment"];
+    internal static readonly string[] DangerousTriggers = ["pull_request_target", "workflow_run", "issue_comment", "pull_request_review_comment"];
 
     // The conditions under which a step or a job still runs whenever the ones before it passed
     private static readonly string[] AlwaysRuns = ["success()", "always()", "!cancelled()"];
@@ -174,7 +174,11 @@ public static class WorkflowStructure
         public static Workflow Empty { get; } = new([], null, [], [], []);
     }
 
-    private static Workflow? Read(string text)
+    /// <summary>
+    /// The root of a workflow read as YAML, **bounded**: a text with an alias, more events or a deeper nesting than any workflow has is not read (null), nor one whose root is not a mapping. What does not read
+    /// as YAML is null too, never an exception.
+    /// </summary>
+    internal static YamlMappingNode? Root(string text)
     {
         try
         {
@@ -190,15 +194,28 @@ public static class WorkflowStructure
                     YamlDotNet.Core.Events.MappingEnd or YamlDotNet.Core.Events.SequenceEnd => -1,
                     _ => 0,
                 };
-                // Nor is one nested deeper than any workflow, which a recursive reading could not walk
-                if (events.Current is YamlDotNet.Core.Events.AnchorAlias || ++count > MaxEvents || depth > MaxDepth)
+                // Nor is one nested deeper than any workflow, which a recursive reading could not walk, nor one with an explicit tag (a key tagged `!!str` would not be found by its name here, and the forge reads it)
+                if (events.Current is YamlDotNet.Core.Events.AnchorAlias || events.Current is YamlDotNet.Core.Events.NodeEvent { Tag.IsEmpty: false } || ++count > MaxEvents || depth > MaxDepth)
                 {
                     return null;
                 }
             }
             var stream = new YamlStream();
             stream.Load(new StringReader(text));
-            if (stream.Documents.Count == 0 || stream.Documents[0].RootNode is not YamlMappingNode root)
+            return stream.Documents.Count == 0 ? null : stream.Documents[0].RootNode as YamlMappingNode;
+        }
+        catch (Exception failure) when (failure is YamlException or ArgumentException or InvalidOperationException or InvalidCastException)
+        {
+            // A duplicate key, an alias that points nowhere: what does not read is not a workflow
+            return null;
+        }
+    }
+
+    private static Workflow? Read(string text)
+    {
+        try
+        {
+            if (Root(text) is not { } root)
             {
                 return null;
             }

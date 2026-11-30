@@ -69,6 +69,7 @@ function PlanResult({ problems }: Readonly<{ problems: ValidatedProblem[] }>) {
         .map((problem) => (
           <div key={problem.rowId} className={styles.muted}>
             {problem.rowId}: {describePlanRefusal(problem.refusal ?? '')}
+            {problem.detail ? ` (${problem.detail})` : null}
           </div>
         ))}
     </>

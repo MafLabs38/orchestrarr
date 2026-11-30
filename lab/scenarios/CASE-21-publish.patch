@@ -1,0 +1,17 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+new file mode 100644
+--- /dev/null
++++ b/.github/workflows/release.yml
+@@ -0,0 +1,12 @@
++name: release
++# The lab's image of a pipeline that publishes the application on every merge into the integration branch (CASE-21): its job never runs on the test bed
++on:
++  push:
++    branches: [develop]
++jobs:
++  publish:
++    if: github.repository == 'example/never'
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++      - run: docker build -t registry.example/shop-api:latest . && docker push registry.example/shop-api:latest

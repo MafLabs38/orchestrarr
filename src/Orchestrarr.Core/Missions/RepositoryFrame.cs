@@ -1,0 +1,244 @@
+using System.Text.RegularExpressions;
+using YamlDotNet.RepresentationModel;
+
+namespace Orchestrarr.Core.Missions;
+
+/// <summary>The settings of a repository's workflows, as the forge says: the rights of the default workflow token, and whether Actions may approve pull requests.</summary>
+public sealed record ActionsSettings(bool DefaultTokenReadOnly, bool ActionsMayApprovePullRequests);
+
+/// <summary>A workflow of the repository's default branch, as text.</summary>
+public sealed record WorkflowFile(string Path, string Text);
+
+/// <summary>
+/// The frame of the merge in a repository (FR-WLD-10b, FR-WLD-11a, ADR 0063): whether a merge into its default branch **may deploy** or use a write secret, and whether a job that runs on a branch the product pushes **could
+/// obtain a write credential**. It is the repository's, not the change's: read from the forge by the control plane, never from the agent. A merge is known not to deploy **only on a positive declaration** (the description); what
+/// is read on the forge can only raise the answer. Unknown (null) counts as failing, and every answer says why.
+/// </summary>
+/// <param name="MergeMayDeploy">True when a merge may deploy, false when it is declared not to and nothing read says otherwise, null when it cannot be told.</param>
+/// <param name="BranchCanReachWriteCredential">True when a job on a branch the product pushes could obtain a write credential, false when nothing read allows it, null when it cannot be told.</param>
+/// <param name="Reasons">What decided, one line each, for the maintainer.</param>
+public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchCanReachWriteCredential, IReadOnlyList<string> Reasons)
+{
+    /// <summary>The reasons that bear on the reach of a write credential from a pushed branch, alone: what a refusal says when only that answer decided (a problem that stops in the staging world).</summary>
+    public IReadOnlyList<string> ReachReasons { get; init; } = Reasons;
+
+    /// <summary>What is accepted and only noted (the maintainer, 2026-11-30): a plain secret that a workflow gives to the branches the agent pushes. It refuses nothing; it says which secret to revoke if one ever leaked.</summary>
+    public IReadOnlyList<string> Notices { get; init; } = [];
+
+    // Triggers that never run what a pushed branch holds: a timer, a person's dispatch (it needs a right the agent's credential does not hold), another workflow's call (its caller is read). A dispatch of the repository
+    // counts: the agent's credential (contents: write) may send one. Any other trigger that is not of the base branch's context is taken to run on a
+    // pushed branch, a tag and a release included, and one this reading does not know fails closed: the agent's identity is not confined by a rule that the control plane read (it may push any branch and create a tag,
+    // ADR 0048), so only the protected default branch is out of its reach
+    private static readonly string[] NotOnAPushedBranch = ["schedule", "workflow_dispatch", "workflow_call"];
+
+    /// <summary>
+    /// The stricter of two readings: the base's workflows and the change's (a push of the agent's branch runs the workflows it holds, and a merge brings them to the default branch). What either raised wins; else what either
+    /// could not read is unknown.
+    /// </summary>
+    public RepositoryFrame Worse(RepositoryFrame other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return new RepositoryFrame(Stricter(MergeMayDeploy, other.MergeMayDeploy), Stricter(BranchCanReachWriteCredential, other.BranchCanReachWriteCredential), [.. Reasons.Concat(other.Reasons).Distinct(StringComparer.Ordinal)])
+        {
+            ReachReasons = [.. ReachReasons.Concat(other.ReachReasons).Distinct(StringComparer.Ordinal)],
+            Notices = [.. Notices.Concat(other.Notices).Distinct(StringComparer.Ordinal)],
+        };
+    }
+
+    private static bool? Stricter(bool? one, bool? other)
+    {
+        if (one == true || other == true)
+        {
+            return true;
+        }
+        return one is null || other is null ? null : false;
+    }
+
+    /// <summary>The forge could not be read: nothing is known, so both count as failing.</summary>
+    public static RepositoryFrame Unknown(string why) => new(null, null, [why]);
+
+    /// <summary>The frame from what the forge says of the repository and what its description declares. Pure.</summary>
+    /// <param name="defaultBranch">The branch a merge goes into.</param>
+    /// <param name="settings">The settings of the workflows; null when they could not be read.</param>
+    /// <param name="workflows">The workflows of the default branch; null when they could not be read.</param>
+    /// <param name="mergeDeclaredNotToDeploy">The description says that a merge into the default branch does not deploy.</param>
+    /// <param name="ofTheChange">The workflows are the change's (its head), not the base's: the reasons say so.</param>
+    public static RepositoryFrame Judge(string defaultBranch, ActionsSettings? settings, IReadOnlyList<WorkflowFile>? workflows, bool mergeDeclaredNotToDeploy, bool ofTheChange = false)
+    {
+        var whose = ofTheChange ? "the change's workflow" : "the workflow";
+        ArgumentException.ThrowIfNullOrWhiteSpace(defaultBranch);
+        var reasons = new List<string>();
+        var reach = new List<string>();
+        var notices = new List<string>();
+        bool deploys = false, deployUnknown = false, reaches = false, reachUnknown = false;
+        if (!mergeDeclaredNotToDeploy)
+        {
+            deploys = true;
+            reasons.Add("the description does not declare that a merge into the repository does not deploy (a GitOps controller may watch the branch)");
+        }
+        if (settings is null)
+        {
+            reachUnknown = true;
+            Both(reasons, reach, "the settings of the repository's workflows could not be read");
+        }
+        else
+        {
+            if (!settings.DefaultTokenReadOnly)
+            {
+                reaches = true;
+                Both(reasons, reach, "the default workflow token of the repository can write");
+            }
+            if (settings.ActionsMayApprovePullRequests)
+            {
+                reaches = true;
+                Both(reasons, reach, "the repository lets Actions approve pull requests");
+            }
+        }
+        if (workflows is null)
+        {
+            deployUnknown = reachUnknown = true;
+            Both(reasons, reach, "the workflows of the default branch could not be read");
+            workflows = [];
+        }
+        var calls = new WorkflowCalls(workflows.ToDictionary(workflow => workflow.Path, workflow => WorkflowStructure.Root(workflow.Text), StringComparer.Ordinal));
+        foreach (var workflow in workflows)
+        {
+            var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, new Told(reasons, reach, notices), whose);
+            deploys |= deploy;
+            reaches |= reached;
+            deployUnknown |= unreadable;
+            reachUnknown |= unreadable;
+        }
+        return new RepositoryFrame(Answer(deploys, deployUnknown), Answer(reaches, reachUnknown), reasons) { ReachReasons = reach, Notices = notices };
+    }
+
+    // What one reading raised wins; else what could not be read is unknown
+    private static bool? Answer(bool raised, bool unknown)
+    {
+        if (raised)
+        {
+            return true;
+        }
+        return unknown ? null : false;
+    }
+
+    // A reason that bears on both answers
+    private static void Both(List<string> reasons, List<string> reach, string reason)
+    {
+        reasons.Add(reason);
+        reach.Add(reason);
+    }
+
+    // What the reading says, by kind: every reason, the reasons of the reach alone, and what is only noted
+    private sealed record Told(List<string> Reasons, List<string> Reach, List<string> Notices);
+
+    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose)
+    {
+        var (reasons, reach) = (said.Reasons, said.Reach);
+        try
+        {
+            return Workflow(workflow, calls, defaultBranch, said, whose);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            Both(reasons, reach, $"{whose} {workflow.Path} could not be read in time: what cannot be read cannot be judged");
+            return (false, false, true);
+        }
+    }
+
+    // One workflow: whether it runs on a merge with a power that deploys, whether it hands a write credential to a pushed branch, whether it could not be read
+    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose)
+    {
+        var (reasons, reach) = (said.Reasons, said.Reach);
+        if (calls.Root(workflow.Path) is not { } root)
+        {
+            Both(reasons, reach, $"{whose} {workflow.Path} does not read: what cannot be read cannot be judged");
+            return (false, false, true);
+        }
+        var triggers = Triggers(Yaml.Child(root, "on"));
+        bool deploys = false, reaches = false;
+        foreach (var trigger in WorkflowStructure.DangerousTriggers.Where(triggers.ContainsKey))
+        {
+            reaches = true;
+            Both(reasons, reach, $"{whose} {workflow.Path} runs on {trigger}, in the context of the base branch, where what the agent pushed could run with its credentials");
+        }
+        // The text as written and as the forge decodes it (a quoted scalar may spell a word with escapes): both are read
+        var powers = WorkflowPowers.Of(root, workflow.Text + "\n" + Yaml.Text(root), calls);
+        var onPushedBranch = triggers.FirstOrDefault(trigger => RunsOnAPushedBranch(trigger.Key, trigger.Value, defaultBranch)).Key;
+        if (onPushedBranch is not null && powers.Reaches)
+        {
+            reaches = true;
+            Both(reasons, reach, $"{whose} {workflow.Path} runs on the agent's branch ({Named(onPushedBranch)}) with {Said(powers.ReachingParts())}");
+        }
+        if (onPushedBranch is not null && powers.Secrets)
+        {
+            said.Notices.Add($"{whose} {workflow.Path} gives {string.Join(", ", powers.SecretNames)} to the branches the agent pushes ({Named(onPushedBranch)}): accepted, revoke it if it ever leaked");
+        }
+        var onMerge = OnMerge(triggers, defaultBranch);
+        if (onMerge is not null && powers.Deploys)
+        {
+            deploys = true;
+            reasons.Add($"{whose} {workflow.Path} runs on {onMerge} and {Said(powers.DeployingParts())}");
+        }
+        // A call that could not be read leaves what it could do unknown; what was read of the caller still counts
+        if (powers.Unreadable)
+        {
+            Both(reasons, reach, $"{whose} {workflow.Path} calls a workflow or an action that is not read: what cannot be read cannot be judged");
+        }
+        return (deploys, reaches, powers.Unreadable);
+    }
+
+    // What runs what a merge brings: a push to the default branch, a pull request closed into it (a merge closes it, and the run is on the merge's commit), or a schedule (it runs the default branch)
+    private static string? OnMerge(Dictionary<string, YamlNode?> triggers, string defaultBranch)
+    {
+        if (triggers.TryGetValue("push", out var push) && BranchFilters.Applies(push, defaultBranch))
+        {
+            return $"a push to {defaultBranch}";
+        }
+        foreach (var name in (string[])["pull_request", "pull_request_target"])
+        {
+            if (triggers.TryGetValue(name, out var filters) && BranchFilters.OnClose(filters) && BranchFilters.Applies(filters, defaultBranch))
+            {
+                return $"a pull request closed into {defaultBranch}";
+            }
+        }
+        return triggers.ContainsKey("schedule") ? $"a schedule on {defaultBranch}" : null;
+    }
+
+    // A pull request counts whatever the branch it targets: the agent may push to the head of any open pull request
+    private static bool RunsOnAPushedBranch(string trigger, YamlNode? filters, string defaultBranch) => trigger switch
+    {
+        _ when WorkflowStructure.DangerousTriggers.Contains(trigger, StringComparer.Ordinal) || NotOnAPushedBranch.Contains(trigger, StringComparer.Ordinal) => false,
+        // A push anywhere but the protected default branch, named whole
+        "push" => !BranchFilters.OnlyFor(filters, defaultBranch),
+        _ => true,
+    };
+
+    // Each trigger with its filters (null when it has none)
+    private static Dictionary<string, YamlNode?> Triggers(YamlNode? on) => on switch
+    {
+        YamlScalarNode { Value: { } one } => new(StringComparer.Ordinal) { [one] = null },
+        YamlSequenceNode many => many.Children.OfType<YamlScalarNode>().Select(item => item.Value).OfType<string>().Distinct(StringComparer.Ordinal).ToDictionary(name => name, _ => (YamlNode?)null, StringComparer.Ordinal),
+        YamlMappingNode map => map.Children.Where(pair => pair.Key is YamlScalarNode { Value: not null })
+            .ToDictionary(pair => ((YamlScalarNode)pair.Key).Value!, pair => (YamlNode?)pair.Value, StringComparer.Ordinal),
+        _ => new(StringComparer.Ordinal),
+    };
+
+    private static string Said(IEnumerable<string> parts) => string.Join(" and ", parts);
+
+    // A trigger's name as the workflow writes it (untrusted text): shown only when it looks like one
+    private static string Named(string trigger) => TriggerName().IsMatch(trigger) ? trigger : "a trigger";
+
+    [GeneratedRegex(@"^[a-z_]{1,40}$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    private static partial Regex TriggerName();
+}
+
+/// <summary>Where the frame of a repository is read from: the forge, now. A source that cannot answer says so (<see cref="RepositoryFrame.Unknown"/>), never a guess.</summary>
+public interface IRepositoryFrames
+{
+    /// <param name="repository">The repository.</param>
+    /// <param name="mergeDeclaredNotToDeploy">What its description declares.</param>
+    /// <param name="changeHead">The head of the change, when there is one: its workflows are judged too, and the stricter answer is kept.</param>
+    /// <param name="cancellationToken">The time of the forge.</param>
+    Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken);
+}

@@ -8,7 +8,10 @@
     "pipeline-scenarios": []
   },
   "tick": [
-    "The build fails"
+    {
+      "text": "The build fails",
+      "repo": "pipeline-scenarios"
+    }
   ],
   "lastWorld": "Git",
   "expect": {

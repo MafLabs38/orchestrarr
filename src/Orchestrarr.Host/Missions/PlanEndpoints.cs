@@ -21,7 +21,14 @@ public sealed record ValidatePlanRequest(List<ValidatedRow>? Rows);
 public sealed record ValidatedRow(string? Id, string? HeadSha, bool StopBeforeProduction = false);
 
 /// <summary>What became of one ticked row: the problem it started and its first mission, or why nothing started. <c>Queued</c>: it waits for its turn on its repository, where another problem is being done.</summary>
-public sealed record ValidatedProblem(string RowId, string? ProblemId, string? MissionId, string? World, string? Refusal, bool Queued = false);
+/// <param name="RowId">The row of the table.</param>
+/// <param name="ProblemId">The problem it is, when it got that far.</param>
+/// <param name="MissionId">Its first mission, when it started.</param>
+/// <param name="World">The world of that mission.</param>
+/// <param name="Refusal">Why it was not started: a code the screens translate, or the conductor's own words.</param>
+/// <param name="Queued">It waits for its turn on its repository.</param>
+/// <param name="Detail">What decided a refusal, when the code of the refusal does not say it all (the frame of a repository that is not admitted: which workflow, which setting, what its description lacks).</param>
+public sealed record ValidatedProblem(string RowId, string? ProblemId, string? MissionId, string? World, string? Refusal, bool Queued = false, string? Detail = null);
 
 public sealed record PlanStatus(bool Available);
 

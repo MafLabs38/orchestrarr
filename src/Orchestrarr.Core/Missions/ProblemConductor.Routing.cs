@@ -45,6 +45,12 @@ public sealed partial class ProblemConductor
         {
             return (Route.Stop, "the global stop is engaged");
         }
+        // The repository's frame fails since the problem was admitted (a workflow of the base or of the change, a setting, its description, or a forge that could not be read): the agent cannot change it, so a person decides
+        // (ADR 0063), never a send-back that would only use up the loop
+        if (failures.Any(IsFrameFailure))
+        {
+            return (Route.Escalate, "the frame of the repository does not admit the merge, or could not be read (the merge may deploy, a branch the product pushes could reach a write credential, tags, the agent's identity): a person decides");
+        }
         var repairsByRestart = world == World.Release && !failures.Contains(PreconditionFailure.CiResultNotKnown)
             && (controllerJudgedFailed || (failures.Count > 0 && failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit)));
         // A release that failed under a standing rule is a person's: nobody approved that problem. It comes before the stops of the loop and of the budget, so that the maintainer is told what failed (the global stop

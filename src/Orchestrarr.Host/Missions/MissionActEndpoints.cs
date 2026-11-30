@@ -194,7 +194,7 @@ internal static class MissionActEndpoints
             else
             {
                 // A branch name that is new at each attempt: the same problem can be repaired again after a loop, and a name that exists is refused by the forge
-                var branch = $"orchestrarr/{problemId}-{Guid.NewGuid().ToString("N")[..6]}";
+                var branch = $"{AgentBranch.RepairFolder}{problemId}-{Guid.NewGuid().ToString("N")[..6]}";
                 opened = await forge.OpenPullRequestAsync(repository, baseBranch, repair.OriginalHead, branch, repair.Files, title, body, ct);
             }
             progress.Add(id, opened.Opened ? $"opened pull request #{opened.Number} for the repair ({Short(opened.HeadSha)})" : $"the forge refused the pull request: {opened.Error}");

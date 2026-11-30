@@ -181,6 +181,9 @@ public sealed class MissionWorldsApiTests
 
     private sealed class WorldsFactory(FakeForge forge, params string[] decisions) : AccountsApiFactory
     {
+        /// <summary>The frame of the merge that the forge would show (ADR 0063): admitted unless a test says otherwise.</summary>
+        public FixedFrames Frames { get; init; } = new();
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
@@ -188,6 +191,7 @@ public sealed class MissionWorldsApiTests
             {
                 services.AddSingleton<IAgentGateway>(new SaysGateway(decisions));
                 services.AddSingleton<IPullRequestFacts>(forge);
+                services.AddSingleton<IRepositoryFrames>(Frames);
                 services.AddSingleton<IForgeActs>(forge);
                 services.AddSingleton<IDefaultBranchSource>(forge);
                 services.AddSingleton<IBranchSource>(forge);
@@ -380,6 +384,60 @@ public sealed class MissionWorldsApiTests
         factory.Services.GetRequiredService<IProblemStore>().Get("p-b").Should().BeNull("a problem that waits is planned, not started");
         // the same problem validated again while it waits is not put in line twice
         (await starter.StartOrQueueAsync(Prepared("p-b", 8, "example/shop"), Ct)).Refusal.Should().Be("alreadyQueued");
+    }
+
+    [Fact]
+    public async Task A_repository_that_is_not_admitted_starts_nothing_and_says_what_the_forge_showed_of_it()
+    {
+        const string Why = "the workflow .github/workflows/release.yml runs on a push to main and publishes (an image, a package, a release, a manifest)";
+        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(true, false, [Why])) };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        refused.Should().BeEquivalentTo(new ValidatedProblem("row-p-a", "p-a", null, null, "notAdmitted", Detail: Why));
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-a").Should().BeNull("nothing ran");
+        factory.Frames.Read.Should().Contain(("example/shop", false, Head), "the description of the test declares nothing, and the head of the pull request is read with the base");
+    }
+
+    [Fact]
+    public async Task A_repository_refused_for_the_reach_of_its_pushed_branch_alone_says_so()
+    {
+        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(false, true, ["the workflow ci.yml runs on the agent's branch (push) with a secret"])) };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        refused.Refusal.Should().Be("notAdmittedReach", "no merge is in question");
+
+        using var both = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(true, true, ["a reason"])) };
+        (await both.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-b", 8, "example/shop"), Ct)).Refusal
+            .Should().Be("notAdmitted", "a merge that may deploy is in question as well");
+    }
+
+    [Fact]
+    public async Task A_plain_secret_given_to_the_agents_branch_is_said_with_the_first_mission_and_refuses_nothing()
+    {
+        const string Notice = "the workflow ci.yml gives SONAR_TOKEN to the branches the agent pushes (pull_request): accepted, revoke it if it ever leaked";
+        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(FixedFrames.Admitted with { Notices = [Notice] }) };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var started = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        started.MissionId.Should().NotBeNull(started.Refusal);
+        factory.Services.GetRequiredService<MissionProgress>().LastNews(started.MissionId).Line.Should().Be($"noted: {Notice}");
+    }
+
+    [Fact]
+    public async Task A_repository_not_admitted_with_nothing_read_of_it_says_the_conductors_words()
+    {
+        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(null, false, [])) };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        refused.Refusal.Should().Be("notAdmitted");
+        refused.Detail.Should().StartWith("the repository is not admitted to the Git world");
     }
 
     private static async Task<HttpClient> Operator(AccountsApiFactory factory)

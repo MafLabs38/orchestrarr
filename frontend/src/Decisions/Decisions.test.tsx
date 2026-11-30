@@ -521,6 +521,52 @@ describe('Decisions', () => {
     expect(screen.queryByText(/problems started/)).not.toBeInTheDocument();
   });
 
+  it('says what the forge showed of a repository that is not admitted to the Git world', async () => {
+    const row = problem({
+      id: 'pr:example/shop#9',
+      description: 'lodash 4.17.4 → 4.18.1',
+      headSha: head('d'),
+      pullRequest: 9,
+    });
+    const base = stub(problemsReport([row]), { requiresSecondFactor: false });
+    const answer = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: string, init?: RequestInit) => {
+        if (String(input) === '/api/v1/plan') {
+          return answer({ available: true });
+        }
+        if (String(input) === '/api/v1/plan/validate') {
+          return answer(
+            {
+              problems: [
+                {
+                  rowId: row.id,
+                  problemId: null,
+                  missionId: null,
+                  world: null,
+                  refusal: 'notAdmitted',
+                  detail: 'the workflow .github/workflows/release.yml runs on a push to develop and publishes',
+                },
+              ],
+            },
+            201,
+          );
+        }
+        return base(input, init);
+      }),
+    );
+    renderWithProviders(<Decisions />);
+
+    await userEvent.click(await screen.findByLabelText(/Select example\/shop lodash/));
+    await userEvent.click(screen.getByRole('button', { name: 'Validate the selection' }));
+
+    expect(await screen.findByText('Nothing was started.')).toBeInTheDocument();
+    expect(screen.getByText(/the repository is not admitted to the Git world/)).toBeInTheDocument();
+    expect(screen.getByText(/release\.yml runs on a push to develop and publishes/)).toBeInTheDocument();
+    expect(screen.queryByText(/problems started/)).not.toBeInTheDocument();
+  });
+
   it('says how many started and why each of the others did not, when only some rows are started', async () => {
     const first = problem({
       id: 'pr:example/shop#9',

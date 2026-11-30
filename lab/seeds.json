@@ -48,5 +48,9 @@
   {
     "repository": "ledger-worker-d",
     "seed": "d2bfa8f4960099ce23e9e7bbec953bbab652c3c3"
+  },
+  {
+    "repository": "shop-api-d",
+    "seed": "b9160e284c97612620ec475669d8ea5467b7364e"
   }
 ]

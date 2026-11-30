@@ -148,7 +148,8 @@ public interface IDossierStore
 public sealed record ObservedFacts(
     bool BudgetAvailable, bool? DiffIsClean, bool? CiGreenOnExactCommit, bool? ArtifactIsTheOneProvedInStaging, bool? WayBackKnown, bool WorkerClaimMatchesFacts,
     bool? MergeMayDeploy = null, bool? ExecutedFilesTouched = null, bool? TagCreationBlocked = null, bool? BranchCannotReachWriteCredentials = null, string? HeadCommit = null, bool? IdentityConfinedToItsBranches = null, IReadOnlyList<string>? ChangedPaths = null, string? Repository = null, string? BaseCommit = null,
-    string? Health = null, string? ChangeReading = null, bool? Merged = null, bool? BaseWasRedBeforeMerge = null);
+    string? Health = null, string? ChangeReading = null, bool? Merged = null, bool? BaseWasRedBeforeMerge = null, IReadOnlyList<string>? FrameReasons = null,
+    IReadOnlyList<string>? FrameReachReasons = null, IReadOnlyList<string>? FrameNotices = null);
 
 /// <summary>
 /// The source of the facts. It says only what it observed: the plan, the stop, the loop and the staging are the conductor's own. **The commit it is given is the worker's claim, not the commit to look at**: the source reads
@@ -162,8 +163,9 @@ public interface IFactsSource
 
 /// <summary>
 /// What a source of facts is asked (for an act: **the repository, the commit and the base it is about**, which the source reads and reports back): the problem and the mission (none yet at the start of a problem), the world, the **frame of the mission** (its repositories, so that the source reads the right one), the dossier and the commit the worker claims.
+/// <c>ChangeHead</c>: at the admission of a problem, the head of the pull request that its plan entry names (the conductor's, never a worker's claim), the change whose own workflows are judged with the base's (ADR 0063).
 /// </summary>
-public sealed record FactsQuery(string ProblemId, string? MissionId, World World, MissionFrame Frame, Dossier? Dossier, string? Commit, string? Repository = null, string? BaseCommit = null);
+public sealed record FactsQuery(string ProblemId, string? MissionId, World World, MissionFrame Frame, Dossier? Dossier, string? Commit, string? Repository = null, string? BaseCommit = null, string? ChangeHead = null);
 
 /// <summary>Which runner serves a world for an application (a runner profile on a host).</summary>
 public interface IRunnerDirectory

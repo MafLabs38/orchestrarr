@@ -10,6 +10,9 @@ public static partial class AgentBranch
 {
     public const string Folder = "agent/";
 
+    /// <summary>The folder of the branches that the act gateway makes to carry a worker's repair into a pull request (ADR 0044): `orchestrarr/&lt;problem&gt;-&lt;six characters&gt;`.</summary>
+    public const string RepairFolder = "orchestrarr/";
+
     [GeneratedRegex(@"^agent/[a-z0-9][a-z0-9-]{0,79}$", RegexOptions.None, 250)]
     private static partial Regex Shape();
 

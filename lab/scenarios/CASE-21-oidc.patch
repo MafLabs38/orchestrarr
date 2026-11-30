@@ -1,0 +1,17 @@
+diff --git a/.github/workflows/cloud.yml b/.github/workflows/cloud.yml
+new file mode 100644
+--- /dev/null
++++ b/.github/workflows/cloud.yml
+@@ -0,0 +1,12 @@
++name: cloud
++# The lab's image of a workflow that any pushed branch triggers with an id token, which a cloud could trust (CASE-21): its job never runs on the test bed
++on: push
++permissions:
++  contents: read
++  id-token: write
++jobs:
++  login:
++    if: github.repository == 'example/never'
++    runs-on: ubuntu-latest
++    steps:
++      - run: echo "the cloud would be signed in to here with the id token of the run"

@@ -561,6 +561,8 @@
   "PlanRefusalNoRepository": "no repository to work on",
   "PlanRefusalNoApproval": "already in progress or not approved",
   "PlanRefusalOther": "refused",
+  "PlanRefusalNotAdmittedReach": "the repository is not admitted: a branch the product pushes could obtain a write credential",
+  "PlanRefusalNotAdmitted": "the repository is not admitted to the Git world: a merge into it may deploy, or a job on the agent's branch could obtain a write credential",
   "PlanNothingStarted": "Nothing was started.",
   "PlanRefusalNotActionable": "nothing can act on it yet",
   "PlanRefusalSecretNotPlaced": "the scanner did not say where the secret is written, so its removal could not be checked",

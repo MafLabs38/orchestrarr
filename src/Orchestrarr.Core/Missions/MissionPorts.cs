@@ -53,6 +53,9 @@ public static class MissionAuditEvents
     public const string ActNotMade = "problem.act-not-made";
     public const string ProblemQueued = "problem.queued";
     public const string QueuedProblemRefused = "problem.queue-refused";
+
+    /// <summary>A problem whose repository does not meet the frame of the merge (ADR 0063) was not started: nothing ran.</summary>
+    public const string ProblemNotAdmitted = "problem.not-admitted";
     public const string ProblemParked = "problem.parked";
     public const string BotRebaseRequested = "problem.bot-rebase-requested";
     public const string ProblemFollowedBot = "problem.followed-bot";
