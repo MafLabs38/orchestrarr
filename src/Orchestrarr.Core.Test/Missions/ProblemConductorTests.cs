@@ -751,9 +751,10 @@ public sealed class ProblemConductorTests : IDisposable
         _facts.MergeMayDeploy = true;
         _stop.Engaged = true;
 
-        await conductor.DecideAsync(id, Grant(), Ct);
+        var decided = await conductor.DecideAsync(id, Grant(), Ct);
 
-        _problems.Get("problem-1")!.State.Should().NotBe(ProblemState.Escalated, "a stop is a stop: nothing is escalated for a person under it");
+        decided.Refusal.Should().Contain("global stop", "a stop is a stop: nothing is escalated for a person under it");
+        _problems.Get("problem-1")!.State.Should().NotBe(ProblemState.Escalated);
         _stop.Engaged = false;
     }
 
@@ -798,10 +799,12 @@ public sealed class ProblemConductorTests : IDisposable
             .And.NotContain(line => line.StartsWith("problem.started", StringComparison.Ordinal));
     }
 
-    [Fact]
-    public async Task A_repository_whose_agent_branch_could_reach_a_write_credential_is_not_admitted_and_unknown_counts_as_reachable()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public async Task A_repository_whose_agent_branch_could_reach_a_write_credential_is_not_admitted_and_unknown_counts_as_reachable(bool? safe)
     {
-        _facts.BranchSafe = null;
+        _facts.BranchSafe = safe;
 
         var refused = await StartStaged(Conductor());
 

@@ -15,7 +15,7 @@ public sealed partial class ProblemConductor
     // The same check, with what the source observed (the reasons of the frame of the repository travel with them)
     private async Task<(List<PreconditionFailure> Failures, ObservedFacts Observed)> CheckObservedAsync(ProblemRun run, FactsCheck check, CancellationToken cancellationToken)
     {
-        var observed = await facts.FactsAsync(new FactsQuery(run.ProblemId, check.MissionId, check.InWorld, check.Frame, check.HandedOver, check.Commit, check.Scope.Repository, check.Scope.BaseCommit), cancellationToken);
+        var observed = await facts.FactsAsync(new FactsQuery(run.ProblemId, check.MissionId, check.InWorld, check.Frame, check.HandedOver, check.Commit, check.Scope.Repository, check.Scope.BaseCommit, check.Scope.ChangeHead), cancellationToken);
         // The check.Commit the facts are about is the head that the source read itself; the worker's pointer is only a claim, and a claim that does not match (or that cannot be matched) fails the check
         // Past the staging check.InWorld, no check.Commit named is no claim that can match: unknown counts as failing
         var claimMatches = observed.WorkerClaimMatchesFacts
@@ -69,5 +69,5 @@ public sealed partial class ProblemConductor
     private sealed record FactsCheck(World InWorld, MissionFrame Frame, string? MissionId, Dossier? HandedOver, bool HasPreviousDossier, string? Commit, bool Issuing, FactsScope Scope);
 
     /// <summary>What a check of the facts is scoped to beyond the mission: for an act, the repository and the base it is about; in the release world, the commit that was accepted and that the one read must be (no accepted commit counts as failing).</summary>
-    private sealed record FactsScope(string? Repository = null, string? BaseCommit = null, string? AcceptedCommit = null, bool CompareAccepted = false);
+    private sealed record FactsScope(string? Repository = null, string? BaseCommit = null, string? AcceptedCommit = null, bool CompareAccepted = false, string? ChangeHead = null);
 }

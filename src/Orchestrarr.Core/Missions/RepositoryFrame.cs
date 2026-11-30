@@ -134,12 +134,13 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             reaches = true;
             reasons.Add($"the workflow {workflow.Path} runs on {trigger}, in the context of the base branch, where what the agent pushed could run with its credentials");
         }
-        var powers = Powers(root, workflow.Text, calls);
+        // The text as written and as the forge decodes it (a quoted scalar may spell a word with escapes): both are read
+        var powers = Powers(root, workflow.Text + "\n" + Text(root), calls);
         var onPushedBranch = triggers.FirstOrDefault(trigger => RunsOnAPushedBranch(trigger.Key, trigger.Value, defaultBranch)).Key;
         if (onPushedBranch is not null && powers.Reaches)
         {
             reaches = true;
-            reasons.Add($"the workflow {workflow.Path} runs on the agent's branch ({onPushedBranch}) with {Said(powers.ReachingParts())}");
+            reasons.Add($"the workflow {workflow.Path} runs on the agent's branch ({Named(onPushedBranch)}) with {Said(powers.ReachingParts())}");
         }
         var onMerge = OnMerge(triggers, defaultBranch);
         if (onMerge is not null && powers.Deploys)
@@ -150,7 +151,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         // A call that could not be read leaves what it could do unknown; what was read of the caller still counts
         if (powers.Unreadable)
         {
-            reasons.Add($"the workflow {workflow.Path} calls a workflow that could not be read: what cannot be read cannot be judged");
+            reasons.Add($"the workflow {workflow.Path} calls a workflow or an action that is not read: what cannot be read cannot be judged");
         }
         return (deploys, reaches, powers.Unreadable);
     }
@@ -220,6 +221,9 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
 
     private static string Said(IEnumerable<string> parts) => string.Join(" and ", parts);
 
+    // A trigger's name as the workflow writes it (untrusted text): shown only when it looks like one
+    private static string Named(string trigger) => TriggerName().IsMatch(trigger) ? trigger : "a trigger";
+
     // What the workflow can do with what it is given: write (a permission of the workflow or of a job), read a secret other than the token of the run, run on a runner of its own, deploy to an environment, publish (read on the
     // text: a step that is skipped by a condition still counts, as what is written is what may run). A job that calls a workflow of the repository adds what that one can do; one that calls a workflow elsewhere is not known
     private static WorkflowPowers Powers(YamlMappingNode root, string text, Calls calls)
@@ -235,6 +239,11 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             if (Child(job, "uses") is YamlScalarNode { Value: { } called })
             {
                 powers = powers.With(calls.Of(called));
+            }
+            // A step that uses an action of the repository (`./…`) runs code that this reading does not read: what it can do is not known
+            if (Child(job, "steps") is YamlSequenceNode steps && steps.Children.OfType<YamlMappingNode>().Any(step => Child(step, "uses") is YamlScalarNode { Value: { } action } && action.StartsWith("./", StringComparison.Ordinal)))
+            {
+                powers = powers.With(WorkflowPowers.None with { Unreadable = true });
             }
         }
         return powers;
@@ -393,13 +402,16 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     private static partial Regex SecretUse();
 
     // What publishes or deploys: an image, a package, a release, a manifest or a chart applied to a cluster, an infrastructure applied, a playbook, a cloud deployment, a GitOps tool
-    [GeneratedRegex(@"docker\s+push|docker/build-push-action|\b(npm|pnpm)\s+publish|\byarn\s+(npm\s+)?publish|twine\s+upload|\bgh\s+release\b|nuget\s+push|cargo\s+publish|helm\s+(push|upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook|docker(-|\s+)compose\s+(-f\s+\S+\s+)?up|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|semantic-release|goreleaser|action-gh-release|deploy-pages|actions-gh-pages",
+    [GeneratedRegex(@"docker\s+push|docker\s+image\s+push|buildx\s+build[^\n]*--push|\b(podman|buildah|crane)\s+push|skopeo\s+copy|docker/build-push-action|\b(npm|pnpm)\s+publish|\byarn\s+(npm\s+)?publish|twine\s+upload|\bgh\s+release\b|nuget\s+push|cargo\s+publish|helm\s+(push|upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook|docker(-|\s+)compose\s+(-f\s+\S+\s+)?up|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|semantic-release|goreleaser|action-gh-release|deploy-pages|actions-gh-pages",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex Publishing();
 
     // The labels of the forge's own runners, exactly: a self-hosted runner may be given any other label, ubuntu-prod as well as deploy
     [GeneratedRegex(@"^(ubuntu-(latest|24\.04|22\.04|20\.04|24\.04-arm|22\.04-arm)|windows-(latest|2025|2022|2019|11-arm)|macos-(latest|15|14|13)(-large|-xlarge)?)$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
     private static partial Regex HostedLabel();
+
+    [GeneratedRegex(@"^[a-z_]{1,40}$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    private static partial Regex TriggerName();
 }
 
 /// <summary>Where the frame of a repository is read from: the forge, now. A source that cannot answer says so (<see cref="RepositoryFrame.Unknown"/>), never a guess.</summary>

@@ -50,6 +50,8 @@ public sealed class RepositoryFrameTests
     [InlineData("", "      - run: deploy --token ${{ secrets.DEPLOY_TOKEN }}\n", "a secret")]
     [InlineData("", "      - uses: ./.github/actions/x\n        with:\n          all: ${{ toJSON(secrets) }}\n", "a secret")]
     [InlineData("", "      - run: docker push example/app\n", "publishes")]
+    [InlineData("", "      - run: docker buildx build --platform linux/amd64 --push -t example/app .\n", "publishes")]
+    [InlineData("", "      - run: skopeo copy docker-archive:app.tar docker://example/app\n", "publishes")]
     [InlineData("", "      - uses: docker/build-push-action@v6\n", "publishes")]
     [InlineData("", "      - run: kubectl apply -f k8s/\n", "publishes")]
     [InlineData("", "      - run: helm upgrade --install app ./chart\n", "publishes")]
@@ -69,6 +71,15 @@ public sealed class RepositoryFrameTests
     public void A_workflow_on_a_merge_that_only_reads_does_not_raise_the_answer(string permissions, string step)
     {
         Judge(Workflow("  push:\n    branches: [main]\n", step, permissions)).MergeMayDeploy.Should().BeFalse("the token of the run is read-only and nothing is published");
+    }
+
+    [Fact]
+    public void What_a_quoted_scalar_spells_with_escapes_is_read_as_the_forge_decodes_it()
+    {
+        var frame = Judge(Workflow("  push:\n    branches: [main]\n", "      - run: \"kube\\x63tl apply -f k8s/ --token \\x24{{ secrets.KUBE_TOKEN }}\"\n"));
+
+        frame.MergeMayDeploy.Should().BeTrue();
+        frame.Reasons.Should().Contain(reason => reason.Contains("a secret") && reason.Contains("publishes"));
     }
 
     [Fact]
@@ -242,12 +253,18 @@ public sealed class RepositoryFrameTests
     }
 
     [Fact]
+    public void An_action_of_the_repository_that_a_step_uses_is_not_known()
+    {
+        Judge(Workflow("  pull_request:\n", "      - uses: ./.github/actions/deploy\n")).BranchCanReachWriteCredential.Should().BeNull();
+    }
+
+    [Fact]
     public void A_workflow_of_another_repository_that_a_job_calls_is_not_known()
     {
         var frame = Judge("on: pull_request\njobs:\n  a:\n    uses: example/pipelines/.github/workflows/build.yml@v1\n");
 
         frame.BranchCanReachWriteCredential.Should().BeNull();
-        frame.Reasons.Should().Contain(reason => reason.Contains("calls a workflow that could not be read"));
+        frame.Reasons.Should().Contain(reason => reason.Contains("calls a workflow or an action that is not read"));
     }
 
     [Theory]
@@ -279,6 +296,7 @@ public sealed class RepositoryFrameTests
     [Theory]
     [InlineData("on: [push\njobs: {")]
     [InlineData("x: &a [push]\non: *a\njobs: {}\n")]
+    [InlineData("on: push\n!!str permissions: write-all\njobs: {}\n")]
     public void A_workflow_that_does_not_read_leaves_both_unknown(string text)
     {
         var frame = Judge(text);

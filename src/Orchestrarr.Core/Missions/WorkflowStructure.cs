@@ -194,8 +194,8 @@ public static class WorkflowStructure
                     YamlDotNet.Core.Events.MappingEnd or YamlDotNet.Core.Events.SequenceEnd => -1,
                     _ => 0,
                 };
-                // Nor is one nested deeper than any workflow, which a recursive reading could not walk
-                if (events.Current is YamlDotNet.Core.Events.AnchorAlias || ++count > MaxEvents || depth > MaxDepth)
+                // Nor is one nested deeper than any workflow, which a recursive reading could not walk, nor one with an explicit tag (a key tagged `!!str` would not be found by its name here, and the forge reads it)
+                if (events.Current is YamlDotNet.Core.Events.AnchorAlias || events.Current is YamlDotNet.Core.Events.NodeEvent { Tag.IsEmpty: false } || ++count > MaxEvents || depth > MaxDepth)
                 {
                     return null;
                 }

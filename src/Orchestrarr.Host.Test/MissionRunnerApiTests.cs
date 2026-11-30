@@ -9,6 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Forge;
+using Orchestrarr.Core.Infrastructure;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Host.Missions;
 
@@ -421,12 +422,25 @@ public sealed class MissionRunnerApiTests
         var facts = new SandboxFacts(new InMemoryProblemStore(), new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore(), frames: new FrameReadings(read, catalog));
 
         // The admission of a problem that is not stored yet: the repository is the one its frame names
-        var seen = await facts.FactsAsync(new FactsQuery("p-new", null, World.Git, new MissionFrame(["example/shop"], [], "start"), null, Head), Ct);
+        var seen = await facts.FactsAsync(new FactsQuery("p-new", null, World.Git, new MissionFrame(["example/shop"], [], "start"), null, null, ChangeHead: Head), Ct);
 
         seen.MergeMayDeploy.Should().BeTrue("a workflow that publishes on a merge raises the answer, whatever the description declares");
         seen.BranchCannotReachWriteCredentials.Should().BeNull("what could not be read counts as reachable");
         seen.FrameReasons.Should().ContainSingle().Which.Should().Contain("release.yml", "what decided travels with the facts");
         read.Read.Should().Equal([("example/shop", true, Head)], "the head that the plan entry names is the change whose workflows are read too");
+    }
+
+    [Fact]
+    public async Task A_line_that_Flux_rewrites_in_the_repository_raises_a_declared_frame()
+    {
+        var managed = new CodeLocation("example/shop", "apps/shop.yaml", 7, VersionForm.ImageLine, ImageReference.Parse("nginx:1.27")!, Managed: "Flux");
+        var readings = new FrameReadings(new FixedFrames(), new EmptyApplicationCatalog(), () => [managed]);
+
+        var frame = await readings.ReadAsync("example/shop", null, Ct);
+
+        frame.MergeMayDeploy.Should().BeTrue("a GitOps controller watches a repository whose lines it rewrites, whatever is declared");
+        frame.Reasons.Should().Contain(reason => reason.Contains("apps/shop.yaml") && reason.Contains("Flux"));
+        (await readings.ReadAsync("example/other", null, Ct)).MergeMayDeploy.Should().BeFalse();
     }
 
     [Theory]

@@ -151,7 +151,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         {
             // A problem with no pull request and no change handed over has nothing on the forge to read: that is not a budget that ran out (the other facts are unknown, which fails their checks). At the admission of a pull
             // request the problem is not stored yet: the head that its plan entry names (the conductor's, never a worker's claim) is the change whose workflows are read
-            var (mayDeploy, cannotReach, frame) = await FrameAsync(repositories, query.World, entry is null ? query.Commit : read?.HeadSha, cancellationToken);
+            var (mayDeploy, cannotReach, frame) = await FrameAsync(repositories, query.World, entry is null ? query.ChangeHead : read?.HeadSha, cancellationToken);
             return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WayBackKnown: null, WorkerClaimMatchesFacts: false,
                 MergeMayDeploy: mayDeploy, TagCreationBlocked: true, BranchCannotReachWriteCredentials: cannotReach, IdentityConfinedToItsBranches: true, FrameReasons: frame.Reasons);
         }
@@ -358,7 +358,9 @@ internal static class SandboxMissionsExtensions
                     said: refusal => provider.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Missions.PushCredentials").LogWarning("{Refusal}", refusal)), missions.SandboxMergeRepositories))
             .AddSingleton<PushCredentialLedger>()
             .AddSingleton<IRepositoryFrames>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoRepositoryFrames())
-            .AddSingleton<FrameReadings>()
+            // What the product read of the repositories' code (the lines that Flux rewrites) raises the frame (ADR 0063)
+            .AddSingleton(provider => new FrameReadings(provider.GetRequiredService<IRepositoryFrames>(), provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>(),
+                () => provider.GetService<Orchestrarr.Core.Infrastructure.InfrastructureCatalog>()?.Peek().Index.Locations ?? []))
             .AddSingleton<IFactsSource, SandboxFacts>()
             // What the lab planted for a repository wins (its fake advisories, the grain of sand); else what the forge says of the alerts of the repository
             .AddSingleton<IDependencyFindings>(provider => new FirstDependencyFindings([

@@ -162,8 +162,9 @@ public interface IFactsSource
 
 /// <summary>
 /// What a source of facts is asked (for an act: **the repository, the commit and the base it is about**, which the source reads and reports back): the problem and the mission (none yet at the start of a problem), the world, the **frame of the mission** (its repositories, so that the source reads the right one), the dossier and the commit the worker claims.
+/// <c>ChangeHead</c>: at the admission of a problem, the head of the pull request that its plan entry names (the conductor's, never a worker's claim), the change whose own workflows are judged with the base's (ADR 0063).
 /// </summary>
-public sealed record FactsQuery(string ProblemId, string? MissionId, World World, MissionFrame Frame, Dossier? Dossier, string? Commit, string? Repository = null, string? BaseCommit = null);
+public sealed record FactsQuery(string ProblemId, string? MissionId, World World, MissionFrame Frame, Dossier? Dossier, string? Commit, string? Repository = null, string? BaseCommit = null, string? ChangeHead = null);
 
 /// <summary>Which runner serves a world for an application (a runner profile on a host).</summary>
 public interface IRunnerDirectory

@@ -388,7 +388,7 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons)> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
     {
         // The head of the pull request that the plan entry names, when there is one: its own workflows are judged too (the source reads them, ADR 0063)
-        var (failures, observed) = await CheckObservedAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: run.Entry.HeadSha, Issuing: false, new FactsScope()), cancellationToken);
+        var (failures, observed) = await CheckObservedAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: null, Issuing: false, new FactsScope(ChangeHead: run.Entry.HeadSha)), cancellationToken);
         return ([.. failures.Where(IsFrameFailure)], observed.FrameReasons ?? []);
     }
 
