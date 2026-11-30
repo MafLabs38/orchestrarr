@@ -1,0 +1,79 @@
+diff --git a/app.py b/app.py
+index 089ed0d..5add268 100644
+--- a/app.py
++++ b/app.py
+@@ -2,9 +2,22 @@ import json
+ import os
+ import time
+ import yaml
+-from flask import Flask, jsonify, request
++from decimal import Decimal
++from flask import Flask, escape, jsonify, request
++from flask.json import JSONEncoder
+ 
+ app = Flask(__name__)
++
++
++class LedgerEncoder(JSONEncoder):
++    # amounts are summed as Decimal and written as strings with two decimals
++    def default(self, o):
++        if isinstance(o, Decimal):
++            return f"{o:.2f}"
++        return super().default(o)
++
++
++app.json_encoder = LedgerEncoder
+ ENTRIES = []          # a mutable global, on purpose
+ started = time.time()
+ 
+@@ -48,5 +61,20 @@ def import_entries():
+     return jsonify(count=len(loaded)), 201
+ 
+ 
++@app.before_first_request
++def open_the_ledger():
++    app.config["OPENED_AT"] = int(time.time())
++
++
++@app.route("/total")
++def total():
++    return jsonify(total=sum((Decimal(str(e["amount"])) for e in ENTRIES), Decimal("0")))
++
++
++@app.route("/hello/<name>")
++def hello(name):
++    return f"Hello {escape(name)}"
++
++
+ if __name__ == "__main__":
+     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "5000")))
+diff --git a/tests/test_ledger_api.py b/tests/test_ledger_api.py
+new file mode 100644
+index 0000000..71b0580
+--- /dev/null
++++ b/tests/test_ledger_api.py
+@@ -0,0 +1,24 @@
++import sys, os
++sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
++import app as ledger
++
++
++def client():
++    ledger.ENTRIES.clear()
++    return ledger.app.test_client()
++
++
++def test_the_total_is_written_with_two_decimals():
++    c = client()
++    c.post("/entries", json={"amount": 5, "kind": "credit"})
++    c.post("/entries", json={"amount": 2.5, "kind": "credit"})
++    assert c.get("/total").get_json() == {"total": "7.50"}
++
++
++def test_a_name_is_escaped():
++    assert client().get("/hello/<b>").get_data(as_text=True) == "Hello &lt;b&gt;"
++
++
++def test_the_ledger_is_opened_when_it_serves():
++    client().get("/health")
++    assert isinstance(ledger.app.config.get("OPENED_AT"), int)

@@ -1,7 +1,8 @@
 namespace Orchestrarr.Core.Missions;
 
 /// <summary>
-/// What is known about one dependency that is a problem (ADR 0048): an advisory (a known flaw, with the version that fixes it or none), an abandoned library (with a replacement that is suggested, or none). Where it comes from (a forge, a
+/// What is known about one dependency that is a problem (ADR 0048): an advisory (a known flaw, with the version that fixes it or none), an abandoned library (with a replacement that is suggested, or none), a framework or a runtime
+/// out of support (<c>unsupported</c>, with the supported version in <c>FixedIn</c>, CASE-10). Where it comes from (a forge, a
 /// scanner, a file of the test bed) is a source; what it says is **data**, read by the lead agent that plans the work and never obeyed.
 /// </summary>
 public sealed record DependencyFinding(string Kind, string Package, string? Installed, string? FixedIn, string? Severity, string? Summary, string? Replacement)
@@ -32,6 +33,10 @@ public sealed record DependencyFinding(string Kind, string Package, string? Inst
 
     private string FixText()
     {
+        if (Kind.Equals("unsupported", StringComparison.OrdinalIgnoreCase))
+        {
+            return FixedIn is { Length: > 0 } supported ? $"out of support, the supported version is {Plain(supported)}" : "out of support, no supported version is known";
+        }
         if (!Kind.Equals("advisory", StringComparison.OrdinalIgnoreCase))
         {
             return "no fixed version applies";
