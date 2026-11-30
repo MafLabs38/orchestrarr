@@ -741,6 +741,22 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_frame_that_cannot_be_read_at_the_crossing_counts_as_failing_and_is_escalated()
+    {
+        _authority.Adjust = request => request with { MaxWorld = World.Git };
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor, Entry(max: World.Git))).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _facts.MergeMayDeploy = null;
+
+        var result = await conductor.DecideAsync(id, Grant(), Ct);
+
+        result.Failures.Should().Contain(PreconditionFailure.MergeMayDeployUnderGitMandate, "unknown counts as deploying");
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
+    }
+
+    [Fact]
     public async Task The_global_stop_comes_before_a_frame_that_fails_at_the_crossing()
     {
         _authority.Adjust = request => request with { MaxWorld = World.Git };
@@ -815,15 +831,17 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
-    public async Task A_problem_that_stops_in_the_staging_world_is_not_held_to_the_frame_of_the_merge()
+    public async Task A_problem_that_stops_in_the_staging_world_is_not_held_to_the_frame_of_the_merge_but_to_the_reach_of_its_branch()
     {
         _authority.Adjust = request => request with { MaxWorld = World.Staging };
         _facts.MergeMayDeploy = true;
+        _facts.TagsBlocked = false;
+
+        (await StartStaged(Conductor(), Entry(max: World.Staging))).Ok.Should().BeTrue("nothing is merged: the frame of the merge does not bound a proof in staging");
+
         _facts.BranchSafe = false;
-
-        var started = await StartStaged(Conductor(), Entry(max: World.Staging));
-
-        started.Ok.Should().BeTrue("nothing is merged: the frame of the merge does not bound a proof in staging");
+        var refused = await StartStaged(Conductor(), Entry(max: World.Staging) with { ProblemId = "problem-2" });
+        refused.Failures.Should().Equal([PreconditionFailure.AgentBranchCouldReachWriteCredentials], "a free agent pushes its branch in the staging world");
     }
 
     [Fact]

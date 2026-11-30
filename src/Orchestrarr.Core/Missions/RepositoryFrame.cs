@@ -407,7 +407,8 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             return true;
         }
         var expression = "^" + Regex.Escape(pattern).Replace(@"\*\*", "\u0001", StringComparison.Ordinal).Replace(@"\*", "[^/]*", StringComparison.Ordinal).Replace("\u0001", ".*", StringComparison.Ordinal) + "$";
-        return Regex.IsMatch(branch, expression, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
+        // Linear in the length of the name whatever the pattern (the change's patterns are untrusted): no backtracking
+        return Regex.IsMatch(branch, expression, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromMilliseconds(100));
     }
 
     private static YamlNode? Child(YamlNode? node, string key) =>
