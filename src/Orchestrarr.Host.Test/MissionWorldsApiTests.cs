@@ -409,6 +409,10 @@ public sealed class MissionWorldsApiTests
         var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
 
         refused.Refusal.Should().Be("notAdmittedReach", "no merge is in question");
+
+        using var both = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(true, true, ["a reason"])) };
+        (await both.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-b", 8, "example/shop"), Ct)).Refusal
+            .Should().Be("notAdmitted", "a merge that may deploy is in question as well");
     }
 
     [Fact]

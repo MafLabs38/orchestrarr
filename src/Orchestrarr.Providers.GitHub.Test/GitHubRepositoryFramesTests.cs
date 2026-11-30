@@ -175,6 +175,30 @@ public sealed class GitHubRepositoryFramesTests
     }
 
     [Fact]
+    public async Task The_cache_of_the_workflows_is_bounded_in_size()
+    {
+        // Seventeen workflows of about half a megabyte each pass the bound of eight million characters: the cache is cleared, so a second reading asks the forge again
+        Serve("on: push\n");
+        var big = "on: push\n" + string.Concat(Enumerable.Repeat("# a comment that makes the file large\n", 13_000));
+        var listing = new List<string>();
+        for (var n = 0; n < 17; n++)
+        {
+            var blob = n.ToString("x", System.Globalization.CultureInfo.InvariantCulture).PadLeft(40, '9');
+            listing.Add($$"""{ "type": "file", "path": ".github/workflows/w{{n}}.yml", "sha": "{{blob}}" }""");
+            _routes[$"/repos/example/app/git/blobs/{blob}"] = $$"""{ "encoding": "base64", "content": "{{Base64(big + n)}}" }""";
+        }
+        _routes["/repos/example/app/contents/.github/workflows"] = "[" + string.Join(",", listing) + "]";
+        var frames = Frames();
+
+        await frames.ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        var first = _asked.Count(path => path.Contains("/git/blobs/", StringComparison.Ordinal));
+        await frames.ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+
+        first.Should().Be(17);
+        _asked.Count(path => path.Contains("/git/blobs/", StringComparison.Ordinal)).Should().BeGreaterThan(17, "what passed the bound was cleared and is read again");
+    }
+
+    [Fact]
     public async Task A_forge_that_fails_is_unknown_and_says_so()
     {
         var frames = GitHubPullRequestFacts.Create(new GitHubOptions { Token = "ghp_secret" }, new Failing());
