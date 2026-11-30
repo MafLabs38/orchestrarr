@@ -8,13 +8,13 @@ internal sealed class FixedFrames(RepositoryFrame? frame = null) : IRepositoryFr
     /// <summary>A repository whose merge is declared not to deploy and whose workflows hand nothing to the agent's branch.</summary>
     public static RepositoryFrame Admitted { get; } = new(false, false, []);
 
-    public List<(string Repository, bool Declared)> Read { get; } = [];
+    public List<(string Repository, bool Declared, string? ChangeHead)> Read { get; } = [];
 
-    public Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, CancellationToken cancellationToken)
+    public Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken)
     {
         lock (Read)
         {
-            Read.Add((repository, mergeDeclaredNotToDeploy));
+            Read.Add((repository, mergeDeclaredNotToDeploy, changeHead));
         }
         return Task.FromResult(frame ?? Admitted);
     }

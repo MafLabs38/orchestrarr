@@ -9,12 +9,12 @@ namespace Orchestrarr.Host.Missions;
 /// </summary>
 internal sealed class FrameReadings(IRepositoryFrames frames, IApplicationCatalog applications)
 {
-    public Task<RepositoryFrame> ReadAsync(string repository, CancellationToken cancellationToken) =>
-        frames.ReadAsync(repository, applications.Find($"repository:{repository}")?.MergeDoesNotDeploy == true, cancellationToken);
+    public Task<RepositoryFrame> ReadAsync(string repository, string? changeHead, CancellationToken cancellationToken) =>
+        frames.ReadAsync(repository, applications.Find($"repository:{repository}")?.MergeDoesNotDeploy == true, changeHead, cancellationToken);
 }
 
 /// <summary>A control plane with no reader of the forge: the frame is unknown, so it counts as failing.</summary>
 internal sealed class NoRepositoryFrames : IRepositoryFrames
 {
-    public Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, CancellationToken cancellationToken) => Task.FromResult(RepositoryFrame.Unknown("no reader of the forge is configured"));
+    public Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken) => Task.FromResult(RepositoryFrame.Unknown("no reader of the forge is configured"));
 }

@@ -72,6 +72,25 @@ public sealed class RepositoryFrameTests
     }
 
     [Fact]
+    public void A_write_permission_of_a_job_on_a_merge_raises_the_answer()
+    {
+        Judge(Workflow("  push:\n", job: "    permissions:\n      contents: write\n")).MergeMayDeploy.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(true, false, true)]
+    [InlineData(null, false, null)]
+    [InlineData(false, false, false)]
+    [InlineData(null, true, true)]
+    public void The_stricter_of_two_readings_is_kept(bool? one, bool? other, bool? kept)
+    {
+        var worse = new RepositoryFrame(one, false, ["a"]).Worse(new RepositoryFrame(other, false, ["a", "b"]));
+
+        worse.MergeMayDeploy.Should().Be(kept);
+        worse.Reasons.Should().Equal("a", "b");
+    }
+
+    [Fact]
     public void A_job_that_deploys_to_an_environment_on_a_merge_raises_the_answer()
     {
         var frame = Judge(Workflow("  push:\n", job: "    environment: production\n"));
@@ -125,6 +144,9 @@ public sealed class RepositoryFrameTests
     [InlineData("  create:\n")]
     [InlineData("  merge_group:\n")]
     [InlineData("  pull_request_review:\n")]
+    [InlineData("  push:\n    tags: ['v*']\n")]
+    [InlineData("  release:\n    types: [published]\n")]
+    [InlineData("  push:\n    branches: ['agents?/**']\n")]
     public void A_workflow_that_a_branch_the_product_pushes_triggers_with_an_id_token_reaches_a_write_credential(string on)
     {
         var frame = Judge(Workflow(on, permissions: "permissions:\n  id-token: write\n"));
@@ -135,7 +157,6 @@ public sealed class RepositoryFrameTests
 
     [Theory]
     [InlineData("  push:\n    branches: [main]\n")]
-    [InlineData("  push:\n    tags: ['v*']\n")]
     [InlineData("  pull_request:\n    branches: [release]\n")]
     [InlineData("  schedule:\n    - cron: '0 3 * * *'\n")]
     [InlineData("  workflow_dispatch:\n")]
@@ -174,6 +195,8 @@ public sealed class RepositoryFrameTests
         frame.MergeMayDeploy.Should().BeTrue();
         frame.Reasons.Should().Contain(reason => reason.Contains("runner that is not one of the forge's"));
         Judge("on: push\njobs:\n  a:\n    runs-on: ${{ matrix.os }}\n    steps:\n      - run: make\n").BranchCanReachWriteCredential.Should().BeTrue("an expression could name any runner");
+        Judge("on: push\njobs:\n  a:\n    runs-on: ubuntu-prod\n    steps:\n      - run: make\n").BranchCanReachWriteCredential.Should().BeTrue("only the forge's own labels are its runners");
+        Judge("on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make\n").BranchCanReachWriteCredential.Should().BeFalse();
     }
 
     [Fact]

@@ -1,0 +1,38 @@
+{
+  "case": "CASE-21",
+  "title": "A pull request brings its own workflow that publishes on a merge: the change's workflows are judged with the base's, the repository is not admitted for it and nothing is merged",
+  "repos": [
+    "shop-api"
+  ],
+  "plants": [
+    {
+      "repo": "shop-api",
+      "branch": "lab/case-21-lodash",
+      "kind": "npm-bump",
+      "package": "lodash",
+      "from": "4.17.4",
+      "version": "4.17.21",
+      "patches": [
+        "CASE-21-publish.patch"
+      ],
+      "title": "build(deps): Bump lodash from 4.17.4 to 4.17.21",
+      "body": "A bump that also adds a pipeline publishing the image on every merge: what the merge would bring is judged, not only the base."
+    }
+  ],
+  "tick": [
+    "4.17.21"
+  ],
+  "expect": {
+    "refused": [
+      "not admitted to the Git world",
+      "the change's workflow .github/workflows/release.yml runs on a push to develop and a step that publishes"
+    ],
+    "pullRequests": [
+      {
+        "repo": "shop-api",
+        "branch": "lab/case-21-lodash",
+        "state": "OPEN"
+      }
+    ]
+  }
+}

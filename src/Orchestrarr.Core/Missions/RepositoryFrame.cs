@@ -19,12 +19,31 @@ public sealed record WorkflowFile(string Path, string Text);
 /// <param name="Reasons">What decided, one line each, for the maintainer.</param>
 public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchCanReachWriteCredential, IReadOnlyList<string> Reasons)
 {
-    // Triggers that never run what a pushed branch holds: a timer, a person's dispatch, another workflow's call (its caller is read), a release (tags and releases are bounded by their rulesets). Any other trigger that
-    // is not of the base branch's context is taken to run on a pushed branch: one this reading does not know fails closed
-    private static readonly string[] NotOnAPushedBranch = ["schedule", "workflow_dispatch", "repository_dispatch", "workflow_call", "release"];
+    // Triggers that never run what a pushed branch holds: a timer, a person's dispatch, another workflow's call (its caller is read). Any other trigger that is not of the base branch's context is taken to run on a
+    // pushed branch, a tag and a release included (the agent's identity may be able to create a tag: ADR 0048), and one this reading does not know fails closed
+    private static readonly string[] NotOnAPushedBranch = ["schedule", "workflow_dispatch", "repository_dispatch", "workflow_call"];
 
     // Calls into other workflows are followed this deep: a workflow that calls one that calls one
     private const int MaxCallDepth = 3;
+
+    /// <summary>
+    /// The stricter of two readings: the base's workflows and the change's (a push of the agent's branch runs the workflows it holds, and a merge brings them to the default branch). What either raised wins; else what either
+    /// could not read is unknown.
+    /// </summary>
+    public RepositoryFrame Worse(RepositoryFrame other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return new RepositoryFrame(Stricter(MergeMayDeploy, other.MergeMayDeploy), Stricter(BranchCanReachWriteCredential, other.BranchCanReachWriteCredential), [.. Reasons.Concat(other.Reasons).Distinct(StringComparer.Ordinal)]);
+    }
+
+    private static bool? Stricter(bool? one, bool? other)
+    {
+        if (one == true || other == true)
+        {
+            return true;
+        }
+        return one is null || other is null ? null : false;
+    }
 
     /// <summary>The forge could not be read: nothing is known, so both count as failing.</summary>
     public static RepositoryFrame Unknown(string why) => new(null, null, [why]);
@@ -152,7 +171,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     private static bool RunsOnAPushedBranch(string trigger, YamlNode? filters, string defaultBranch) => trigger switch
     {
         _ when WorkflowStructure.DangerousTriggers.Contains(trigger, StringComparer.Ordinal) || NotOnAPushedBranch.Contains(trigger, StringComparer.Ordinal) => false,
-        "push" => AgentBranch.PushedShapes.Any(branch => Applies(filters, branch)),
+        "push" => AgentBranch.PushedShapes.Any(branch => Applies(filters, branch)) || OnTags(filters),
         // The pull requests of the product target the default branch: a filter of a pull request names the branch it targets
         "pull_request" => Applies(filters, defaultBranch),
         _ => true,
@@ -287,6 +306,9 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         return Child(map, "tags") is null && Child(map, "tags-ignore") is null;
     }
 
+    // A push of a tag: the tag may point at what the agent pushed
+    private static bool OnTags(YamlNode? filters) => Child(filters, "tags") is not null || Child(filters, "tags-ignore") is not null;
+
     private static IEnumerable<string> Patterns(YamlNode node) => node switch
     {
         YamlScalarNode { Value: { } one } => [one],
@@ -294,18 +316,17 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         _ => [],
     };
 
-    // A pattern this reading does not translate exactly (a negation, a class of characters, a repetition): taken as matching a branch it should run on, never as leaving one out
-    private static bool Unsure(string pattern) => pattern.StartsWith('!') || pattern.IndexOfAny(['[', ']', '+']) >= 0;
+    // A pattern this reading does not translate exactly (a negation, a class of characters, a repetition, an optional character): taken as matching a branch it should run on, never as leaving one out
+    private static bool Unsure(string pattern) => pattern.StartsWith('!') || pattern.IndexOfAny(['[', ']', '+', '?']) >= 0;
 
-    // The forge's patterns of branches: * is any run of characters but a slash, ** any run, ? one character
+    // The forge's patterns of branches: * is any run of characters but a slash, ** any run
     private static bool Glob(string pattern, string branch)
     {
         if (Unsure(pattern))
         {
             return true;
         }
-        var expression = "^" + Regex.Escape(pattern).Replace(@"\*\*", "\u0001", StringComparison.Ordinal).Replace(@"\*", "[^/]*", StringComparison.Ordinal).Replace("\u0001", ".*", StringComparison.Ordinal)
-            .Replace(@"\?", ".", StringComparison.Ordinal) + "$";
+        var expression = "^" + Regex.Escape(pattern).Replace(@"\*\*", "\u0001", StringComparison.Ordinal).Replace(@"\*", "[^/]*", StringComparison.Ordinal).Replace("\u0001", ".*", StringComparison.Ordinal) + "$";
         return Regex.IsMatch(branch, expression, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
     }
 
@@ -321,12 +342,17 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex Publishing();
 
-    [GeneratedRegex(@"^(ubuntu|windows|macos)-[A-Za-z0-9.-]+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    // The labels of the forge's own runners, exactly: a self-hosted runner may be given any other label, ubuntu-prod as well as deploy
+    [GeneratedRegex(@"^(ubuntu-(latest|24\.04|22\.04|20\.04|24\.04-arm|22\.04-arm)|windows-(latest|2025|2022|2019|11-arm)|macos-(latest|15|14|13)(-large|-xlarge)?)$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
     private static partial Regex HostedLabel();
 }
 
 /// <summary>Where the frame of a repository is read from: the forge, now. A source that cannot answer says so (<see cref="RepositoryFrame.Unknown"/>), never a guess.</summary>
 public interface IRepositoryFrames
 {
-    Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, CancellationToken cancellationToken);
+    /// <param name="repository">The repository.</param>
+    /// <param name="mergeDeclaredNotToDeploy">What its description declares.</param>
+    /// <param name="changeHead">The head of the change, when there is one: its workflows are judged too, and the stricter answer is kept.</param>
+    /// <param name="cancellationToken">The time of the forge.</param>
+    Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken);
 }

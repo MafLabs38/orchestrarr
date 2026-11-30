@@ -13,12 +13,15 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
     // A repository has a few workflows: far more than that is not read (the frame is then unknown)
     private const int MaxWorkflows = 50;
 
+    // A workflow is a few kilobytes: a far larger file is not read (the frame is then unknown)
+    private const long MaxWorkflowBytes = 512 * 1024;
+
     // The text of a workflow by the id of its content (a blob never changes): bounded, cleared when it is full
     private const int MaxBlobs = 500;
 
     private readonly ConcurrentDictionary<string, string> _blobs = new(StringComparer.Ordinal);
 
-    public async Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, CancellationToken cancellationToken)
+    public async Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken)
     {
         if (!RepositoryName().IsMatch(repository))
         {
@@ -31,8 +34,18 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
         try
         {
             var settings = await SettingsAsync(repository, cancellationToken);
-            var workflows = await WorkflowsAsync(repository, head.HeadSha, cancellationToken);
-            return RepositoryFrame.Judge(head.Branch, settings, workflows, mergeDeclaredNotToDeploy);
+            var frame = RepositoryFrame.Judge(head.Branch, settings, await WorkflowsAsync(repository, head.HeadSha, cancellationToken), mergeDeclaredNotToDeploy);
+            // The change's own workflows run on its branch and come in with its merge: judged as well, the stricter answer kept
+            if (changeHead is null || string.Equals(changeHead, head.HeadSha, StringComparison.Ordinal))
+            {
+                return frame;
+            }
+            if (!Sha().IsMatch(changeHead) || await WorkflowsAsync(repository, changeHead, cancellationToken) is not { } change)
+            {
+                return frame.Worse(RepositoryFrame.Unknown("the workflows of the change could not be read"));
+            }
+            var judged = RepositoryFrame.Judge(head.Branch, settings, change, mergeDeclaredNotToDeploy);
+            return frame.Worse(judged with { Reasons = [.. judged.Reasons.Select(reason => reason.Replace("the workflow ", "the change's workflow ", StringComparison.Ordinal))] });
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
@@ -73,6 +86,10 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             if (!string.Equals(entry.GetProperty("type").GetString(), "file", StringComparison.Ordinal) || !WorkflowStructure.IsWorkflow(path))
             {
                 continue;
+            }
+            if (entry.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) && bytes > MaxWorkflowBytes)
+            {
+                return null;
             }
             if (entry.GetProperty("sha").GetString() is not { } blob || !Sha().IsMatch(blob) || await BlobAsync(repository, blob, cancellationToken) is not { } text)
             {

@@ -387,7 +387,8 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     // starts in the Git world, and a problem that goes back to it is in the same case), the conductor makes them before it issues the mandate
     private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons)> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
     {
-        var (failures, observed) = await CheckObservedAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: null, Issuing: false, new FactsScope()), cancellationToken);
+        // The head of the pull request that the plan entry names, when there is one: its own workflows are judged too (the source reads them, ADR 0063)
+        var (failures, observed) = await CheckObservedAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: run.Entry.HeadSha, Issuing: false, new FactsScope()), cancellationToken);
         return ([.. failures.Where(IsFrameFailure)], observed.FrameReasons ?? []);
     }
 

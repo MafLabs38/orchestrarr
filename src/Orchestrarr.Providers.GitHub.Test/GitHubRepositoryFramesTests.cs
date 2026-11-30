@@ -10,8 +10,9 @@ public sealed class GitHubRepositoryFramesTests
     private const string Blob = "3333333333333333333333333333333333333333";
     private readonly Dictionary<string, string> _routes = new(StringComparer.Ordinal);
     private readonly List<string> _asked = [];
+    private readonly Dictionary<string, string> _byRef = new(StringComparer.Ordinal);
 
-    private IRepositoryFrames Frames() => GitHubPullRequestFacts.Create(new GitHubOptions { Token = "ghp_secret" }, new Handler(_routes, _asked));
+    private IRepositoryFrames Frames() => GitHubPullRequestFacts.Create(new GitHubOptions { Token = "ghp_secret" }, new Handler(_routes, _asked, _byRef));
 
     private static string Base64(string text) => Convert.ToBase64String(Encoding.UTF8.GetBytes(text));
 
@@ -31,7 +32,7 @@ public sealed class GitHubRepositoryFramesTests
     {
         Serve("on: [push, pull_request]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n");
 
-        var frame = await Frames().ReadAsync("example/app", mergeDeclaredNotToDeploy: true, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", mergeDeclaredNotToDeploy: true, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeFalse();
         frame.BranchCanReachWriteCredential.Should().BeFalse();
@@ -43,7 +44,7 @@ public sealed class GitHubRepositoryFramesTests
     {
         Serve("on: pull_request_target\njobs: {}\n", """{ "default_workflow_permissions": "write", "can_approve_pull_request_reviews": true }""");
 
-        var frame = await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
         frame.Reasons.Should().Contain(reason => reason.Contains("ci.yml") && reason.Contains("pull_request_target"))
@@ -56,29 +57,66 @@ public sealed class GitHubRepositoryFramesTests
         Serve("on: push\n");
         _routes.Remove("/repos/example/app/contents/.github/workflows");
 
-        var frame = await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeFalse();
         frame.BranchCanReachWriteCredential.Should().BeFalse();
     }
 
-    [Theory]
-    [InlineData("/repos/example/app/actions/permissions/workflow", false, true)]
-    [InlineData("/repos/example/app/git/blobs/" + Blob, true, true)]
-    [InlineData("/repos/example/app/contents/.github/workflows-unreadable", true, true)]
-    public async Task What_the_forge_does_not_answer_is_unknown(string removed, bool deployUnknown, bool reachUnknown)
+    [Fact]
+    public async Task Settings_that_cannot_be_read_leave_the_agents_branch_unknown()
     {
         Serve("on: push\n");
-        _routes.Remove(removed);
-        if (removed.EndsWith("-unreadable", StringComparison.Ordinal))
+        _routes.Remove("/repos/example/app/actions/permissions/workflow");
+
+        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+
+        frame.BranchCanReachWriteCredential.Should().BeNull();
+        frame.MergeMayDeploy.Should().BeFalse("the workflows were read");
+    }
+
+    [Theory]
+    [InlineData("blob")]
+    [InlineData("listing")]
+    [InlineData("large")]
+    public async Task Workflows_that_cannot_be_read_leave_both_unknown(string what)
+    {
+        Serve("on: push\n");
+        switch (what)
         {
-            _routes["/repos/example/app/contents/.github/workflows"] = "{ \"message\": \"not a listing\" }";
+            case "blob":
+                _routes.Remove($"/repos/example/app/git/blobs/{Blob}");
+                break;
+            case "listing":
+                _routes["/repos/example/app/contents/.github/workflows"] = """{ "message": "not a listing" }""";
+                break;
+            default:
+                _routes["/repos/example/app/contents/.github/workflows"] = $$"""[ { "type": "file", "path": ".github/workflows/ci.yml", "sha": "{{Blob}}", "size": 9000000 } ]""";
+                break;
         }
 
-        var frame = await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
 
-        (frame.MergeMayDeploy is null).Should().Be(deployUnknown);
-        (frame.BranchCanReachWriteCredential is null).Should().Be(reachUnknown);
+        frame.MergeMayDeploy.Should().BeNull();
+        frame.BranchCanReachWriteCredential.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task The_workflows_of_the_change_are_judged_with_those_of_the_base()
+    {
+        const string Change = "5555555555555555555555555555555555555555";
+        const string Publish = "6666666666666666666666666666666666666666";
+        Serve("on: [push, pull_request]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n");
+        _routes["/repos/example/app/contents/.github/workflows"] = $$"""[ { "type": "file", "path": ".github/workflows/ci.yml", "sha": "{{Blob}}" } ]""";
+        // The handler serves a listing by its path: the change's own listing is told apart by its ref
+        _byRef[Change] = $$"""[ { "type": "file", "path": ".github/workflows/ci.yml", "sha": "{{Blob}}" }, { "type": "file", "path": ".github/workflows/release.yml", "sha": "{{Publish}}" } ]""";
+        _routes[$"/repos/example/app/git/blobs/{Publish}"] = $$"""{ "encoding": "base64", "content": "{{Base64("on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker push example/app\n")}}" }""";
+
+        var frame = await Frames().ReadAsync("example/app", true, Change, TestContext.Current.CancellationToken);
+
+        frame.MergeMayDeploy.Should().BeTrue("the change brings a workflow that publishes on a merge");
+        frame.Reasons.Should().Contain(reason => reason.Contains("the change's workflow .github/workflows/release.yml"));
+        (await Frames().ReadAsync("example/app", true, "not a commit", TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull("a change whose workflows cannot be read is unknown");
     }
 
     [Fact]
@@ -87,7 +125,7 @@ public sealed class GitHubRepositoryFramesTests
         Serve("on: push\n");
         _routes.Remove("/repos/example/app");
 
-        var frame = await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeNull();
         frame.Reasons.Should().ContainSingle().Which.Should().Contain("default branch");
@@ -96,7 +134,7 @@ public sealed class GitHubRepositoryFramesTests
     [Fact]
     public async Task A_name_that_is_not_a_repository_is_not_asked_for()
     {
-        (await Frames().ReadAsync("not a name", true, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
+        (await Frames().ReadAsync("not a name", true, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
         _asked.Should().BeEmpty();
     }
 
@@ -106,7 +144,7 @@ public sealed class GitHubRepositoryFramesTests
         Serve("on: push\n");
         _routes["/repos/example/app/contents/.github/workflows"] = "[" + string.Join(",", Enumerable.Range(0, 51).Select(n => $$"""{ "type": "file", "path": ".github/workflows/w{{n}}.yml", "sha": "{{Blob}}" }""")) + "]";
 
-        (await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
+        (await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
     }
 
     [Fact]
@@ -119,7 +157,7 @@ public sealed class GitHubRepositoryFramesTests
               { "type": "dir", "path": ".github/workflows/shared", "sha": "{{Readme}}" } ]
             """;
 
-        var frame = await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeFalse("the README has no readable blob and is not a workflow: it does not make the frame unknown");
         _asked.Should().NotContain(path => path.Contains(Readme, StringComparison.Ordinal));
@@ -130,7 +168,7 @@ public sealed class GitHubRepositoryFramesTests
     {
         var frames = GitHubPullRequestFacts.Create(new GitHubOptions { Token = "ghp_secret" }, new Failing());
 
-        var frame = await frames.ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+        var frame = await frames.ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeNull();
         frame.BranchCanReachWriteCredential.Should().BeNull();
@@ -142,8 +180,8 @@ public sealed class GitHubRepositoryFramesTests
         Serve("on: push\n");
         var frames = Frames();
 
-        await frames.ReadAsync("example/app", true, TestContext.Current.CancellationToken);
-        await frames.ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+        await frames.ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        await frames.ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
 
         _asked.Count(path => path.Contains("/git/blobs/", StringComparison.Ordinal)).Should().Be(1);
     }
@@ -153,7 +191,7 @@ public sealed class GitHubRepositoryFramesTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => throw new HttpRequestException("the forge is down");
     }
 
-    private sealed class Handler(Dictionary<string, string> routes, List<string> asked) : HttpMessageHandler
+    private sealed class Handler(Dictionary<string, string> routes, List<string> asked, Dictionary<string, string> byRef) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -161,6 +199,11 @@ public sealed class GitHubRepositoryFramesTests
             lock (asked)
             {
                 asked.Add(path + request.RequestUri.Query);
+            }
+            var reference = request.RequestUri.Query.StartsWith("?ref=", StringComparison.Ordinal) ? request.RequestUri.Query[5..] : null;
+            if (reference is not null && byRef.TryGetValue(reference, out var listing))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(listing, Encoding.UTF8, "application/json") });
             }
             return Task.FromResult(routes.TryGetValue(path, out var body)
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") }

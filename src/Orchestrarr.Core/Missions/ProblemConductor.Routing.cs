@@ -45,10 +45,11 @@ public sealed partial class ProblemConductor
         {
             return (Route.Stop, "the global stop is engaged");
         }
-        // The repository's frame changed since the problem was admitted (a workflow, a setting, its description): the agent cannot change it, so a person decides (ADR 0063), never a send-back that would only use up the loop
+        // The repository's frame fails since the problem was admitted (a workflow of the base or of the change, a setting, its description, or a forge that could not be read): the agent cannot change it, so a person decides
+        // (ADR 0063), never a send-back that would only use up the loop
         if (failures.Any(IsFrameFailure))
         {
-            return (Route.Escalate, "the frame of the repository no longer admits the merge (it may deploy, or the agent's branch could reach a write credential): a person decides");
+            return (Route.Escalate, "the frame of the repository does not admit the merge, or could not be read (the merge may deploy, a branch the product pushes could reach a write credential, tags, the agent's identity): a person decides");
         }
         var repairsByRestart = world == World.Release && !failures.Contains(PreconditionFailure.CiResultNotKnown)
             && (controllerJudgedFailed || (failures.Count > 0 && failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit)));

@@ -421,12 +421,12 @@ public sealed class MissionRunnerApiTests
         var facts = new SandboxFacts(new InMemoryProblemStore(), new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore(), frames: new FrameReadings(read, catalog));
 
         // The admission of a problem that is not stored yet: the repository is the one its frame names
-        var seen = await facts.FactsAsync(new FactsQuery("p-new", null, World.Git, new MissionFrame(["example/shop"], [], "start"), null, null), Ct);
+        var seen = await facts.FactsAsync(new FactsQuery("p-new", null, World.Git, new MissionFrame(["example/shop"], [], "start"), null, Head), Ct);
 
         seen.MergeMayDeploy.Should().BeTrue("a workflow that publishes on a merge raises the answer, whatever the description declares");
         seen.BranchCannotReachWriteCredentials.Should().BeNull("what could not be read counts as reachable");
         seen.FrameReasons.Should().ContainSingle().Which.Should().Contain("release.yml", "what decided travels with the facts");
-        read.Read.Should().Equal(("example/shop", true));
+        read.Read.Should().Equal([("example/shop", true, Head)], "the head that the plan entry names is the change whose workflows are read too");
     }
 
     [Theory]
@@ -467,7 +467,7 @@ public sealed class MissionRunnerApiTests
     // A forge that answers only when the time of the forge is up
     private sealed class HangingFrames : IRepositoryFrames
     {
-        public async Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, CancellationToken cancellationToken)
+        public async Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken)
         {
             await Task.Delay(Timeout.Infinite, cancellationToken);
             return FixedFrames.Admitted;

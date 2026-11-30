@@ -397,7 +397,7 @@ public sealed class MissionWorldsApiTests
 
         refused.Should().BeEquivalentTo(new ValidatedProblem("row-p-a", "p-a", null, null, "notAdmitted", Detail: Why));
         factory.Services.GetRequiredService<IProblemStore>().Get("p-a").Should().BeNull("nothing ran");
-        factory.Frames.Read.Should().Contain(("example/shop", false), "the description of the test declares nothing: a merge is not known not to deploy");
+        factory.Frames.Read.Should().Contain(("example/shop", false, Head), "the description of the test declares nothing, and the head of the pull request is read with the base");
     }
 
     [Fact]
