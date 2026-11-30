@@ -21,6 +21,9 @@ public sealed record ConductResult(bool Ok, string? Refusal, IReadOnlyList<Preco
     public static ConductResult Fail(string refusal, IReadOnlyList<PreconditionFailure>? failures = null) => new(false, refusal, failures ?? [], null, null);
 
     public static ConductResult Success(Mission mission, SignedMandate? mandate = null) => new(true, null, [], mission, mandate);
+
+    /// <summary>What the source of the facts showed of the frame of the repository when a problem was not admitted (ADR 0063): which workflow, which setting, what the description lacks. Empty otherwise.</summary>
+    public IReadOnlyList<string> FrameReasons { get; init; } = [];
 }
 
 /// <summary>What the conductor reaches outside itself: the facts it reads, the runners it names, the audit trail, the clock and the source of identifiers.</summary>
@@ -186,10 +189,12 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
             var run = new ProblemRun(entry.ProblemId, entry.ApplicationId, ProblemState.InProgress, time.GetUtcNow(), entry, highest, usesStaging, approval, first, Priority: Math.Clamp(priority, FlowPriority.Lowest, FlowPriority.Highest));
             // The frame of the merge is the repository's, not the change's (FR-WLD-10b, ADR 0063): a problem whose approval reaches the Git world is not admitted when its repository does not meet it, so that no work is
             // spent on a change that could never be merged (an application with no staging starts there, and no crossing would check it before the merge). It is read again at the crossing and at the act
-            if (highest >= World.Git && await GitFrameFailuresAsync(run, cancellationToken) is { Count: > 0 } frame)
+            // (the worlds are ordered: Staging, then Git, then Release)
+            if (highest >= World.Git && await GitFrameFailuresAsync(run, cancellationToken) is { Failures.Count: > 0 } frame)
             {
-                await BestEffortAsync(MissionAuditEvents.ProblemNotAdmitted, entry.ProblemId, Text($"application {entry.ApplicationId}: {string.Join(", ", frame)}"));
-                return ConductResult.Fail($"the repository is not admitted to the Git world: {string.Join("; ", frame.Select(FrameRefusal))}", frame);
+                // The audit says what decided, as the forge showed it, not only which check failed
+                await BestEffortAsync(MissionAuditEvents.ProblemNotAdmitted, entry.ProblemId, Text($"application {entry.ApplicationId}: {string.Join(", ", frame.Failures)}; {string.Join("; ", frame.Reasons)}"));
+                return ConductResult.Fail($"the repository is not admitted to the Git world: {string.Join("; ", frame.Failures.Select(FrameRefusal))}", frame.Failures) with { FrameReasons = frame.Reasons };
             }
             if (!await RequiredAsync(MissionAuditEvents.ProblemStarted, entry.ProblemId, Text($"application {entry.ApplicationId}, validated by {entry.Validation.By}, up to {highest}, staging {(usesStaging ? "used" : "declared none")}{LeadSummary(entry.Plan)}"), cancellationToken))
             {
@@ -380,10 +385,10 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
 
     // The frame of the merge in the Git world, read now: the merge that may deploy, the tags, a write credential, the identity of the agent. Where no crossing makes these checks (an application with no staging
     // starts in the Git world, and a problem that goes back to it is in the same case), the conductor makes them before it issues the mandate
-    private async Task<List<PreconditionFailure>> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
+    private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons)> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
     {
-        var failures = await CheckFactsAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: null, Issuing: false, new FactsScope()), cancellationToken);
-        return [.. failures.Where(IsFrameFailure)];
+        var (failures, observed) = await CheckObservedAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: null, Issuing: false, new FactsScope()), cancellationToken);
+        return ([.. failures.Where(IsFrameFailure)], observed.FrameReasons ?? []);
     }
 
     /// <summary>A failure that is the repository's frame of the merge (ADR 0063): the agent cannot change it, so a mission is never sent back for it, and a problem is not admitted with it.</summary>

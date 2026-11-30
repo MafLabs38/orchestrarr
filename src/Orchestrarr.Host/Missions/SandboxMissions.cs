@@ -71,10 +71,11 @@ internal sealed class SandboxWithdrawals : IApprovalWithdrawals
 /// the repository (whether a merge may deploy, whether the agent's branch could reach a write credential: <see cref="FrameReadings"/>, ADR 0063), read on every check. What a source of the facts of a deployment would
 /// read from the rulesets (no tag, the agent's identity confined to its branches) is **declared here to hold**, because the test bed has no agent identity to confine; it is said in the log at start (`SandboxNotice`).
 /// </summary>
-internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pulls, IMissionStore missions, IDossierStore dossiers, ISandboxHealth? health = null, RepairRegistry? repairs = null, FrameReadings? frames = null)
+internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pulls, IMissionStore missions, IDossierStore dossiers, ISandboxHealth? health = null, RepairRegistry? repairs = null, FrameReadings? frames = null,
+    TimeSpan? forgeDeadline = null)
     : IFactsSource
 {
-    private static readonly TimeSpan ForgeDeadline = TimeSpan.FromSeconds(20);
+    private readonly TimeSpan _forgeDeadline = forgeDeadline ?? TimeSpan.FromSeconds(20);
 
     // What was proved in staging is the result of the merge (the tree), and the release is the same tree: a merge made on a base that moved since is another artifact. Unknown until the pull request is merged.
     private bool? ArtifactProvedInStaging(string problemId, PullRequestFacts read)
@@ -92,15 +93,12 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
     {
         ArgumentNullException.ThrowIfNull(query);
         var entry = problems.Get(query.ProblemId)?.Entry;
-        // The frame is the repository's: read now, also for a problem that is not stored yet (its admission) or that has nothing on the forge yet. Unknown counts as failing
-        var frame = (entry?.Repositories ?? query.Frame.Repositories) is [var repository] && frames is not null
-            ? await frames.ReadAsync(repository, cancellationToken)
-            : RepositoryFrame.Unknown("the repository of the problem is not known");
-        var mayDeploy = frame.MergeMayDeploy;
-        var cannotReach = frame.BranchCanReachWriteCredential is { } reaches ? !reaches : (bool?)null;
         // The forge is read within a time of its own: this is called while the lock of the problem is held, and a slow forge must not hold its stop
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(ForgeDeadline);
+        deadline.CancelAfter(_forgeDeadline);
+        var frame = await FrameAsync(entry?.Repositories ?? query.Frame.Repositories, query.World, deadline.Token, cancellationToken);
+        var mayDeploy = frame.MergeMayDeploy;
+        var cannotReach = frame.BranchCanReachWriteCredential is { } reaches ? !reaches : (bool?)null;
         PullRequestFacts? read = null;
         // The pull request that the problem is about: the one that carries its repair once there is one, else the one it started from
         (int Number, string Head)? current = null;
@@ -135,7 +133,8 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
                 ChangedPaths: branch.Paths,
                 Repository: entry.Repositories[0],
                 BaseCommit: change.OriginalHead,
-                ChangeReading: branch.Reading);
+                ChangeReading: branch.Reading,
+                FrameReasons: frame.Reasons);
         }
         if (entry is not null && current is { } target && entry.Repositories.Count == 1)
         {
@@ -153,7 +152,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         {
             // A problem with no pull request and no change handed over has nothing on the forge to read: that is not a budget that ran out (the other facts are unknown, which fails their checks)
             return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WayBackKnown: null, WorkerClaimMatchesFacts: false,
-                MergeMayDeploy: mayDeploy, TagCreationBlocked: true, BranchCannotReachWriteCredentials: cannotReach, IdentityConfinedToItsBranches: true);
+                MergeMayDeploy: mayDeploy, TagCreationBlocked: true, BranchCannotReachWriteCredentials: cannotReach, IdentityConfinedToItsBranches: true, FrameReasons: frame.Reasons);
         }
         // Once the pull request is merged, what runs is the commit that the merge made on the base branch: the commit, the checks and the tree that the later worlds are about
         var commit = read.Merged && read.MergeCommit is { } merged ? merged : read.HeadSha;
@@ -180,7 +179,30 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             BaseCommit: read.BaseSha,
             Merged: read.Merged,
             BaseWasRedBeforeMerge: read.Merged ? read.BaseWasRed : null,
-            Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], cancellationToken) : null);
+            Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], cancellationToken) : null,
+            FrameReasons: frame.Reasons);
+    }
+
+    // The frame is the repository's (ADR 0063): read now, also for a problem that is not stored yet (its admission) or that has nothing on the forge yet, within the time of the forge. The staging world does not use it (nothing
+    // is merged there), so it is not read for it. Unknown counts as failing
+    private async Task<RepositoryFrame> FrameAsync(IReadOnlyList<string> repositories, World world, CancellationToken deadline, CancellationToken cancellationToken)
+    {
+        if (world == World.Staging)
+        {
+            return RepositoryFrame.Unknown("the frame of the merge is not read for the staging world");
+        }
+        if (repositories is not [var repository] || frames is null)
+        {
+            return RepositoryFrame.Unknown("the repository of the problem is not known, or no reader of the forge is configured");
+        }
+        try
+        {
+            return await frames.ReadAsync(repository, deadline);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return RepositoryFrame.Unknown("the forge did not answer in time");
+        }
     }
 }
 

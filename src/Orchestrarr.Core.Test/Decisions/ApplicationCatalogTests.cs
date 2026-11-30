@@ -46,19 +46,23 @@ public sealed class ApplicationCatalogTests
     [InlineData("\"false\"", true)]
     [InlineData("true", false)]
     [InlineData("\"True\"", false)]
+    [InlineData("null", false)]
     public void A_merge_is_declared_not_to_deploy_only_by_mergeDeploys_false(string value, bool declared)
     {
-        var catalog = ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "a", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{value}} } } ] }""");
+        var catalog = ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{value}} } } ] }""");
 
-        catalog.Find("a")!.MergeDoesNotDeploy.Should().Be(declared);
+        catalog.Find("repository:example/a")!.MergeDoesNotDeploy.Should().Be(declared);
     }
 
-    [Fact]
-    public void A_mergeDeploys_that_is_not_true_or_false_stops_the_start()
+    [Theory]
+    [InlineData("repository:example/a", "\"no\"", "*mergeDeploys of 'repository:example/a' is true or false*")]
+    [InlineData("repository:example/a", "0", "*mergeDeploys of 'repository:example/a' is true or false*")]
+    [InlineData("shop", "false", "*mergeDeploys of 'shop' is said of a repository*")]
+    public void A_mergeDeploys_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string value, string message)
     {
-        var read = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "a", "kind": "own", "source": "x", "promote": { "mergeDeploys": "no" } } ] }""");
+        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{value}} } } ] }""");
 
-        read.Should().Throw<InvalidOperationException>().WithMessage("*mergeDeploys of 'a' is true or false*");
+        read.Should().Throw<InvalidOperationException>().WithMessage(message);
     }
 
     [Fact]

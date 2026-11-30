@@ -31,7 +31,7 @@
   "expect": {
     "refused": [
       "not admitted to the Git world",
-      "cloud.yml runs on the agent's branch with a write permission"
+      "cloud.yml runs on the agent's branch (push) with a write permission"
     ],
     "pullRequests": [
       {

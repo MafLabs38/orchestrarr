@@ -21,6 +21,10 @@ public sealed class RepositoryFrameTests
     private static RepositoryFrame Judge(string? workflow = null, ActionsSettings? settings = null, bool declared = true, string path = ".github/workflows/x.yml") =>
         RepositoryFrame.Judge("main", settings ?? Safe, workflow is null ? [] : [new WorkflowFile(path, workflow)], declared);
 
+    // A workflow with one job that runs on the forge's runner, with the trigger, the permissions and the step given
+    private static string Workflow(string on, string step = "      - run: make\n", string permissions = "", string job = "") =>
+        $"on:\n{on}{permissions}jobs:\n  a:\n    runs-on: ubuntu-latest\n{job}    steps:\n{step}";
+
     [Fact]
     public void A_declared_repository_whose_pipeline_only_tests_is_admitted()
     {
@@ -41,82 +45,156 @@ public sealed class RepositoryFrameTests
     }
 
     [Theory]
-    [InlineData("permissions:\n  packages: write\n", "write permission")]
-    [InlineData("permissions: write-all\n", "write permission")]
-    [InlineData("", "reads a secret", "      - run: deploy --token ${{ secrets.DEPLOY_TOKEN }}\n")]
-    [InlineData("", "publishes", "      - run: docker push example/app\n")]
-    [InlineData("", "publishes", "      - uses: docker/build-push-action@v6\n")]
-    public void A_workflow_that_runs_on_a_merge_with_a_power_that_deploys_raises_the_answer_even_when_declared(string permissions, string said, string step = "")
+    [InlineData("permissions:\n  packages: write\n", "", "write permission")]
+    [InlineData("permissions: write-all\n", "", "write permission")]
+    [InlineData("", "      - run: deploy --token ${{ secrets.DEPLOY_TOKEN }}\n", "a secret")]
+    [InlineData("", "      - uses: ./.github/actions/x\n        with:\n          all: ${{ toJSON(secrets) }}\n", "a secret")]
+    [InlineData("", "      - run: docker push example/app\n", "publishes")]
+    [InlineData("", "      - uses: docker/build-push-action@v6\n", "publishes")]
+    [InlineData("", "      - run: kubectl apply -f k8s/\n", "publishes")]
+    [InlineData("", "      - run: helm upgrade --install app ./chart\n", "publishes")]
+    [InlineData("", "      - run: terraform apply -auto-approve\n", "publishes")]
+    [InlineData("", "      - run: npx semantic-release\n", "publishes")]
+    public void A_workflow_that_runs_on_a_merge_with_a_power_that_deploys_raises_the_answer_even_when_declared(string permissions, string step, string said)
     {
-        var workflow = $"on:\n  push:\n    branches: [main]\n{permissions}jobs:\n  release:\n    runs-on: x\n    steps:\n      - run: make\n{step}";
-
-        var frame = Judge(workflow, path: ".github/workflows/release.yml");
+        var frame = Judge(Workflow("  push:\n    branches: [main]\n", step == string.Empty ? "      - run: make\n" : step, permissions), path: ".github/workflows/release.yml");
 
         frame.MergeMayDeploy.Should().BeTrue();
         frame.Reasons.Should().Contain(reason => reason.Contains("release.yml") && reason.Contains("push to main") && reason.Contains(said));
     }
 
+    [Theory]
+    [InlineData("permissions: read-all\n", "      - run: make\n")]
+    [InlineData("permissions:\n  contents: read\n", "      - run: gh api --token ${{ secrets.GITHUB_TOKEN }}\n")]
+    public void A_workflow_on_a_merge_that_only_reads_does_not_raise_the_answer(string permissions, string step)
+    {
+        Judge(Workflow("  push:\n    branches: [main]\n", step, permissions)).MergeMayDeploy.Should().BeFalse("the token of the run is read-only and nothing is published");
+    }
+
     [Fact]
     public void A_job_that_deploys_to_an_environment_on_a_merge_raises_the_answer()
     {
-        var frame = Judge("on: push\njobs:\n  deploy:\n    runs-on: x\n    environment: production\n    steps:\n      - run: make\n");
+        var frame = Judge(Workflow("  push:\n", job: "    environment: production\n"));
 
         frame.MergeMayDeploy.Should().BeTrue();
         frame.Reasons.Should().Contain(reason => reason.Contains("environment"));
     }
 
     [Fact]
-    public void A_workflow_that_publishes_on_tags_only_does_not_run_on_a_merge()
+    public void A_schedule_that_publishes_ships_what_was_merged()
     {
-        var frame = Judge("on:\n  push:\n    tags: ['v*']\njobs:\n  release:\n    runs-on: x\n    steps:\n      - run: npm publish\n");
+        var frame = Judge(Workflow("  schedule:\n    - cron: '0 3 * * *'\n", "      - run: npm publish\n"));
 
-        frame.MergeMayDeploy.Should().BeFalse("a tag is bounded by the rulesets of the tags, not by the merge");
+        frame.MergeMayDeploy.Should().BeTrue();
+        frame.Reasons.Should().Contain(reason => reason.Contains("a schedule on main"));
     }
 
-    [Fact]
-    public void A_workflow_filtered_on_another_branch_does_not_run_on_a_merge_into_the_default_branch()
+    [Theory]
+    [InlineData("  push:\n    tags: ['v*']\n")]
+    [InlineData("  push:\n    branches: ['release/**']\n")]
+    [InlineData("  push:\n    branches-ignore: [main]\n")]
+    public void A_workflow_that_does_not_run_on_a_push_to_the_default_branch_does_not_raise_the_answer(string on)
     {
-        var frame = Judge("on:\n  push:\n    branches: ['release/**']\njobs:\n  release:\n    runs-on: x\n    steps:\n      - run: npm publish\n");
-
-        frame.MergeMayDeploy.Should().BeFalse();
+        Judge(Workflow(on, "      - run: npm publish\n")).MergeMayDeploy.Should().BeFalse();
     }
 
     [Theory]
     [InlineData("pull_request_target")]
     [InlineData("workflow_run")]
     [InlineData("issue_comment")]
+    [InlineData("pull_request_review_comment")]
     public void A_workflow_of_the_base_branchs_context_hands_a_write_credential_to_the_agents_branch(string trigger)
     {
-        var frame = Judge($"on: {trigger}\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: make\n", path: ".github/workflows/target.yml");
+        var frame = Judge($"on: {trigger}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n", path: ".github/workflows/target.yml");
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
         frame.Reasons.Should().Contain(reason => reason.Contains("target.yml") && reason.Contains(trigger));
     }
 
-    [Fact]
-    public void An_id_token_on_a_workflow_that_the_agents_branch_triggers_reaches_a_write_credential()
+    [Theory]
+    [InlineData("  push:\n")]
+    [InlineData("  push:\n    branches: ['agent/**']\n")]
+    [InlineData("  push:\n    branches: ['agent/*']\n")]
+    [InlineData("  push:\n    branches: ['orchestrarr/**']\n")]
+    [InlineData("  push:\n    branches: ['**']\n")]
+    [InlineData("  push:\n    branches-ignore: [main]\n")]
+    [InlineData("  push:\n    branches-ignore: ['agent/**']\n")]
+    [InlineData("  push:\n    branches: ['!main', '[aA]gent/**']\n")]
+    [InlineData("  pull_request:\n")]
+    [InlineData("  pull_request:\n    branches: [main]\n")]
+    [InlineData("  create:\n")]
+    [InlineData("  merge_group:\n")]
+    [InlineData("  pull_request_review:\n")]
+    public void A_workflow_that_a_branch_the_product_pushes_triggers_with_an_id_token_reaches_a_write_credential(string on)
     {
-        var frame = Judge("on: push\njobs:\n  a:\n    runs-on: x\n    permissions:\n      id-token: write\n    steps:\n      - run: make\n");
+        var frame = Judge(Workflow(on, permissions: "permissions:\n  id-token: write\n"));
 
-        frame.BranchCanReachWriteCredential.Should().BeTrue();
+        frame.BranchCanReachWriteCredential.Should().BeTrue("the free agent pushes agent/<problem>-…, the gateway's repair orchestrarr/<problem>-…, and a filter this reading cannot translate counts as running");
         frame.Reasons.Should().Contain(reason => reason.Contains("agent's branch") && reason.Contains("write permission"));
     }
 
-    [Fact]
-    public void A_secret_read_on_a_pull_request_reaches_the_agents_branch_but_the_token_of_the_run_does_not()
+    [Theory]
+    [InlineData("  push:\n    branches: [main]\n")]
+    [InlineData("  push:\n    tags: ['v*']\n")]
+    [InlineData("  pull_request:\n    branches: [release]\n")]
+    [InlineData("  schedule:\n    - cron: '0 3 * * *'\n")]
+    [InlineData("  workflow_dispatch:\n")]
+    [InlineData("  workflow_call:\n")]
+    public void A_workflow_that_no_branch_the_product_pushes_triggers_does_not_reach_it(string on)
     {
-        Judge("on: pull_request\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: make ${{ secrets.NPM_TOKEN }}\n").BranchCanReachWriteCredential.Should().BeTrue();
-        Judge("on: pull_request\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: gh pr view --token ${{ secrets.GITHUB_TOKEN }}\n").BranchCanReachWriteCredential.Should().BeFalse("the default token is read-only");
-        Judge("on: pull_request\njobs:\n  a:\n    uses: ./.github/workflows/b.yml\n    secrets: inherit\n").BranchCanReachWriteCredential.Should().BeTrue();
+        var frame = Judge(Workflow(on, permissions: "permissions:\n  id-token: write\n"));
+
+        frame.Reasons.Should().NotContain(reason => reason.Contains("agent's branch"));
     }
 
     [Fact]
-    public void A_push_workflow_filtered_on_the_default_branch_does_not_run_on_the_agents_branch()
+    public void A_secret_read_on_a_pull_request_reaches_the_agents_branch()
     {
-        var frame = Judge("on:\n  push:\n    branches: [main]\npermissions:\n  contents: write\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: make\n");
+        Judge(Workflow("  pull_request:\n", "      - run: make ${{ secrets.NPM_TOKEN }}\n")).BranchCanReachWriteCredential.Should().BeTrue();
+    }
 
-        frame.BranchCanReachWriteCredential.Should().BeFalse();
-        frame.MergeMayDeploy.Should().BeTrue("it writes on a merge");
+    [Fact]
+    public void The_token_of_the_run_is_not_a_secret_that_reaches_the_agents_branch()
+    {
+        Judge(Workflow("  pull_request:\n", "      - run: gh pr view --token ${{ secrets.GITHUB_TOKEN }}\n")).BranchCanReachWriteCredential.Should().BeFalse("the default token is read-only");
+    }
+
+    [Fact]
+    public void Every_secret_handed_to_a_called_workflow_reaches_the_agents_branch()
+    {
+        Judge("on: pull_request\njobs:\n  a:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n").BranchCanReachWriteCredential.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_runner_of_the_repositorys_own_has_the_powers_of_its_host()
+    {
+        var frame = Judge("on: push\njobs:\n  a:\n    runs-on: [self-hosted, linux]\n    steps:\n      - run: make\n");
+
+        frame.BranchCanReachWriteCredential.Should().BeTrue();
+        frame.MergeMayDeploy.Should().BeTrue();
+        frame.Reasons.Should().Contain(reason => reason.Contains("runner that is not one of the forge's"));
+        Judge("on: push\njobs:\n  a:\n    runs-on: ${{ matrix.os }}\n    steps:\n      - run: make\n").BranchCanReachWriteCredential.Should().BeTrue("an expression could name any runner");
+    }
+
+    [Fact]
+    public void A_called_workflow_of_the_repository_adds_its_powers_to_its_caller()
+    {
+        var frame = RepositoryFrame.Judge("main", Safe, [
+            new WorkflowFile(".github/workflows/ci.yml", "on: pull_request\njobs:\n  call:\n    uses: ./.github/workflows/publish.yml\n"),
+            new WorkflowFile(".github/workflows/publish.yml", "on: workflow_call\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ secrets.REGISTRY_TOKEN }}\n"),
+        ], mergeDeclaredNotToDeploy: true);
+
+        frame.BranchCanReachWriteCredential.Should().BeTrue();
+        frame.Reasons.Should().Contain(reason => reason.Contains("ci.yml") && reason.Contains("a secret"));
+    }
+
+    [Fact]
+    public void A_workflow_of_another_repository_that_a_job_calls_is_not_known()
+    {
+        var frame = Judge("on: pull_request\njobs:\n  a:\n    uses: example/pipelines/.github/workflows/build.yml@v1\n");
+
+        frame.BranchCanReachWriteCredential.Should().BeNull();
+        frame.Reasons.Should().Contain(reason => reason.Contains("calls a workflow that could not be read"));
     }
 
     [Theory]
@@ -131,27 +209,45 @@ public sealed class RepositoryFrameTests
     }
 
     [Fact]
-    public void What_cannot_be_read_is_unknown_and_never_lowers_a_raised_answer()
+    public void Settings_that_could_not_be_read_leave_the_agents_branch_unknown()
     {
         RepositoryFrame.Judge("main", null, [], mergeDeclaredNotToDeploy: true).BranchCanReachWriteCredential.Should().BeNull();
-        var unread = RepositoryFrame.Judge("main", Safe, null, mergeDeclaredNotToDeploy: true);
-        unread.MergeMayDeploy.Should().BeNull();
-        unread.BranchCanReachWriteCredential.Should().BeNull();
-        var broken = Judge("on: [push\njobs: {");
-        broken.MergeMayDeploy.Should().BeNull();
-        broken.Reasons.Should().Contain(reason => reason.Contains("does not read"));
-        RepositoryFrame.Judge("main", Safe, [new WorkflowFile("a.yml", "on: [push"), new WorkflowFile("b.yml", "on: pull_request_target\njobs: {}")], true)
-            .BranchCanReachWriteCredential.Should().BeTrue("what was read raised it");
-        var unknown = RepositoryFrame.Unknown("the forge did not answer");
-        (unknown.MergeMayDeploy, unknown.BranchCanReachWriteCredential).Should().Be((null, null));
-        unknown.Reasons.Should().Equal("the forge did not answer");
     }
 
     [Fact]
-    public void A_workflow_with_an_alias_is_not_read()
+    public void Workflows_that_could_not_be_read_leave_both_unknown()
     {
-        var frame = Judge("x: &a [push]\non: *a\njobs: {}\n");
+        var unread = RepositoryFrame.Judge("main", Safe, null, mergeDeclaredNotToDeploy: true);
+
+        unread.MergeMayDeploy.Should().BeNull();
+        unread.BranchCanReachWriteCredential.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("on: [push\njobs: {")]
+    [InlineData("x: &a [push]\non: *a\njobs: {}\n")]
+    public void A_workflow_that_does_not_read_leaves_both_unknown(string text)
+    {
+        var frame = Judge(text);
 
         frame.MergeMayDeploy.Should().BeNull();
+        frame.BranchCanReachWriteCredential.Should().BeNull();
+        frame.Reasons.Should().Contain(reason => reason.Contains("does not read"));
+    }
+
+    [Fact]
+    public void What_was_raised_is_not_lowered_by_what_could_not_be_read()
+    {
+        RepositoryFrame.Judge("main", Safe, [new WorkflowFile("a.yml", "on: [push"), new WorkflowFile("b.yml", "on: pull_request_target\njobs: {}")], true)
+            .BranchCanReachWriteCredential.Should().BeTrue("what was read raised it");
+    }
+
+    [Fact]
+    public void An_unknown_frame_says_why()
+    {
+        var unknown = RepositoryFrame.Unknown("the forge did not answer");
+
+        (unknown.MergeMayDeploy, unknown.BranchCanReachWriteCredential).Should().Be((null, null));
+        unknown.Reasons.Should().Equal("the forge did not answer");
     }
 }

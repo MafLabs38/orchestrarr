@@ -11,7 +11,7 @@ namespace Orchestrarr.Core.Missions;
 public static class WorkflowStructure
 {
     // Triggers that run a workflow with the credentials of the base branch on what someone else wrote
-    private static readonly string[] DangerousTriggers = ["pull_request_target", "workflow_run", "issue_comment", "pull_request_review_comment"];
+    internal static readonly string[] DangerousTriggers = ["pull_request_target", "workflow_run", "issue_comment", "pull_request_review_comment"];
 
     // The conditions under which a step or a job still runs whenever the ones before it passed
     private static readonly string[] AlwaysRuns = ["success()", "always()", "!cancelled()"];

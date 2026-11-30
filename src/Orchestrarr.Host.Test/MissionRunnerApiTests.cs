@@ -403,7 +403,8 @@ public sealed class MissionRunnerApiTests
         seen.ExecutedFilesTouched.Should().BeTrue("a pipeline file is among the changed paths");
         seen.WorkerClaimMatchesFacts.Should().BeFalse("the dossier names another commit than the head of the pull request");
         seen.HeadCommit.Should().Be(Head);
-        seen.MergeMayDeploy.Should().BeFalse();
+        seen.MergeMayDeploy.Should().BeNull("the frame of the merge is not read for the staging world");
+        (await facts.FactsAsync(new FactsQuery("p-1", "m1", World.Git, new MissionFrame(["example/shop"], [], "place"), dossier, null), Ct)).MergeMayDeploy.Should().BeFalse();
 
         var unclaimed = await facts.FactsAsync(new FactsQuery("p-1", "m1", World.Staging, new MissionFrame(["example/shop"], [], "place"), dossier with { Commit = null }, null), Ct);
         unclaimed.WorkerClaimMatchesFacts.Should().BeFalse("a dossier that names no commit does not match the head, it fails the check");
@@ -415,23 +416,62 @@ public sealed class MissionRunnerApiTests
     [Fact]
     public async Task The_frame_of_the_merge_is_read_from_the_forge_with_what_the_description_declares_even_before_the_problem_is_stored()
     {
-        var problems = new InMemoryProblemStore();
         var read = new FixedFrames(new RepositoryFrame(true, null, ["the workflow .github/workflows/release.yml runs on a push to main and publishes"]));
         var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false } } ] }""");
-        var readings = new FrameReadings(read, catalog);
-        var facts = new SandboxFacts(problems, new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore(), frames: readings);
+        var facts = new SandboxFacts(new InMemoryProblemStore(), new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore(), frames: new FrameReadings(read, catalog));
 
         // The admission of a problem that is not stored yet: the repository is the one its frame names
         var seen = await facts.FactsAsync(new FactsQuery("p-new", null, World.Git, new MissionFrame(["example/shop"], [], "start"), null, null), Ct);
 
         seen.MergeMayDeploy.Should().BeTrue("a workflow that publishes on a merge raises the answer, whatever the description declares");
         seen.BranchCannotReachWriteCredentials.Should().BeNull("what could not be read counts as reachable");
+        seen.FrameReasons.Should().ContainSingle().Which.Should().Contain("release.yml", "what decided travels with the facts");
         read.Read.Should().Equal(("example/shop", true));
-        readings.LastReasons("example/shop").Should().ContainSingle().Which.Should().Contain("release.yml");
-        readings.LastReasons("example/other").Should().BeEmpty();
+    }
 
-        var unread = new SandboxFacts(problems, new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore());
-        (await unread.FactsAsync(new FactsQuery("p-new", null, World.Git, new MissionFrame(["example/shop"], [], "start"), null, null), Ct)).MergeMayDeploy.Should().BeNull("with no reader of the forge the frame is unknown");
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task A_branch_that_can_reach_a_write_credential_is_one_that_cannot_not_reach_it_on_every_path(bool reaches, bool cannotReach)
+    {
+        var problems = new InMemoryProblemStore();
+        var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 7, Head);
+        problems.Save(new ProblemRun("p-1", "example/shop", ProblemState.InProgress, DateTimeOffset.UtcNow, entry, World.Git, true, null!));
+        var frames = new FrameReadings(new FixedFrames(new RepositoryFrame(false, reaches, [])), new EmptyApplicationCatalog());
+        var withPull = new SandboxFacts(problems, new FakeFacts(new PullRequestFacts(Head, "base", false, ChecksState.Passing, ["package.json"], PathsComplete: true, BaseRef: "main", DefaultBranch: "main")),
+            new InMemoryMissionStore(), new InMemoryDossierStore(), frames: frames);
+        var withNothing = new SandboxFacts(new InMemoryProblemStore(), new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore(), frames: frames);
+        var query = new FactsQuery("p-1", "m1", World.Git, new MissionFrame(["example/shop"], [], "place"), null, null);
+
+        (await withPull.FactsAsync(query, Ct)).BranchCannotReachWriteCredentials.Should().Be(cannotReach);
+        (await withNothing.FactsAsync(query, Ct)).BranchCannotReachWriteCredentials.Should().Be(cannotReach);
+    }
+
+    [Fact]
+    public async Task The_frame_is_not_read_for_the_staging_world_and_a_forge_that_does_not_answer_in_time_leaves_it_unknown()
+    {
+        var read = new FixedFrames();
+        var facts = new SandboxFacts(new InMemoryProblemStore(), new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore(), frames: new FrameReadings(read, new EmptyApplicationCatalog()));
+
+        var staging = await facts.FactsAsync(new FactsQuery("p-new", null, World.Staging, new MissionFrame(["example/shop"], [], "start"), null, null), Ct);
+
+        staging.MergeMayDeploy.Should().BeNull();
+        read.Read.Should().BeEmpty("nothing is merged in the staging world: the forge is not asked");
+
+        var hanging = new SandboxFacts(new InMemoryProblemStore(), new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore(), frames: new FrameReadings(new HangingFrames(), new EmptyApplicationCatalog()), forgeDeadline: TimeSpan.FromMilliseconds(50));
+        var late = await hanging.FactsAsync(new FactsQuery("p-new", null, World.Git, new MissionFrame(["example/shop"], [], "start"), null, null), Ct);
+        late.MergeMayDeploy.Should().BeNull();
+        late.FrameReasons.Should().ContainSingle().Which.Should().Contain("did not answer in time");
+    }
+
+    // A forge that answers only when the time of the forge is up
+    private sealed class HangingFrames : IRepositoryFrames
+    {
+        public async Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return FixedFrames.Admitted;
+        }
     }
 
     [Fact]

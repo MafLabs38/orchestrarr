@@ -29,7 +29,7 @@ public sealed class GitHubRepositoryFramesTests
     [Fact]
     public async Task The_frame_is_read_from_the_default_branch_its_settings_and_its_workflows()
     {
-        Serve("on: [push, pull_request]\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: npm test\n");
+        Serve("on: [push, pull_request]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n");
 
         var frame = await Frames().ReadAsync("example/app", mergeDeclaredNotToDeploy: true, TestContext.Current.CancellationToken);
 
@@ -62,21 +62,78 @@ public sealed class GitHubRepositoryFramesTests
         frame.BranchCanReachWriteCredential.Should().BeFalse();
     }
 
-    [Fact]
-    public async Task What_the_forge_does_not_answer_is_unknown()
+    [Theory]
+    [InlineData("/repos/example/app/actions/permissions/workflow", false, true)]
+    [InlineData("/repos/example/app/git/blobs/" + Blob, true, true)]
+    [InlineData("/repos/example/app/contents/.github/workflows-unreadable", true, true)]
+    public async Task What_the_forge_does_not_answer_is_unknown(string removed, bool deployUnknown, bool reachUnknown)
     {
         Serve("on: push\n");
-        _routes.Remove("/repos/example/app/actions/permissions/workflow");
-        (await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken)).BranchCanReachWriteCredential.Should().BeNull();
+        _routes.Remove(removed);
+        if (removed.EndsWith("-unreadable", StringComparison.Ordinal))
+        {
+            _routes["/repos/example/app/contents/.github/workflows"] = "{ \"message\": \"not a listing\" }";
+        }
 
+        var frame = await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+
+        (frame.MergeMayDeploy is null).Should().Be(deployUnknown);
+        (frame.BranchCanReachWriteCredential is null).Should().Be(reachUnknown);
+    }
+
+    [Fact]
+    public async Task A_repository_whose_default_branch_cannot_be_read_is_unknown()
+    {
         Serve("on: push\n");
-        _routes.Remove($"/repos/example/app/git/blobs/{Blob}");
-        var unread = await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken);
-        unread.MergeMayDeploy.Should().BeNull("a workflow that could not be read could deploy");
-
         _routes.Remove("/repos/example/app");
-        (await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken)).Reasons.Should().ContainSingle().Which.Should().Contain("default branch");
+
+        var frame = await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+
+        frame.MergeMayDeploy.Should().BeNull();
+        frame.Reasons.Should().ContainSingle().Which.Should().Contain("default branch");
+    }
+
+    [Fact]
+    public async Task A_name_that_is_not_a_repository_is_not_asked_for()
+    {
         (await Frames().ReadAsync("not a name", true, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
+        _asked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task More_workflows_than_a_repository_has_are_not_read()
+    {
+        Serve("on: push\n");
+        _routes["/repos/example/app/contents/.github/workflows"] = "[" + string.Join(",", Enumerable.Range(0, 51).Select(n => $$"""{ "type": "file", "path": ".github/workflows/w{{n}}.yml", "sha": "{{Blob}}" }""")) + "]";
+
+        (await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_file_of_the_folder_that_is_not_a_workflow_is_not_read()
+    {
+        const string Readme = "4444444444444444444444444444444444444444";
+        Serve("on: push\n");
+        _routes["/repos/example/app/contents/.github/workflows"] = $$"""
+            [ { "type": "file", "path": ".github/workflows/ci.yml", "sha": "{{Blob}}" }, { "type": "file", "path": ".github/workflows/README.md", "sha": "{{Readme}}" },
+              { "type": "dir", "path": ".github/workflows/shared", "sha": "{{Readme}}" } ]
+            """;
+
+        var frame = await Frames().ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+
+        frame.MergeMayDeploy.Should().BeFalse("the README has no readable blob and is not a workflow: it does not make the frame unknown");
+        _asked.Should().NotContain(path => path.Contains(Readme, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_forge_that_fails_is_unknown_and_says_so()
+    {
+        var frames = GitHubPullRequestFacts.Create(new GitHubOptions { Token = "ghp_secret" }, new Failing());
+
+        var frame = await frames.ReadAsync("example/app", true, TestContext.Current.CancellationToken);
+
+        frame.MergeMayDeploy.Should().BeNull();
+        frame.BranchCanReachWriteCredential.Should().BeNull();
     }
 
     [Fact]
@@ -89,6 +146,11 @@ public sealed class GitHubRepositoryFramesTests
         await frames.ReadAsync("example/app", true, TestContext.Current.CancellationToken);
 
         _asked.Count(path => path.Contains("/git/blobs/", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    private sealed class Failing : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => throw new HttpRequestException("the forge is down");
     }
 
     private sealed class Handler(Dictionary<string, string> routes, List<string> asked) : HttpMessageHandler

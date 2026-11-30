@@ -77,6 +77,9 @@ public sealed class ProblemConductorTests : IDisposable
 
         public bool? BaseWasRed { get; set; } = false;
 
+        /// <summary>What the source says it read of the frame of the repository.</summary>
+        public IReadOnlyList<string>? FrameReasons { get; set; }
+
         /// <summary>What the forge says the head is; null: the head is the commit that was asked about.</summary>
         public string? HeadCommit { get; set; }
 
@@ -85,7 +88,7 @@ public sealed class ProblemConductorTests : IDisposable
         public ValueTask<ObservedFacts> FactsAsync(FactsQuery query, CancellationToken cancellationToken)
         {
             Last = query;
-            return ValueTask.FromResult(new ObservedFacts(true, DiffSaysClean, CiGreen, ArtifactProved, WayBack, ClaimMatches, MergeMayDeploy, ExecutedFiles, TagsBlocked, BranchSafe, HeadCommit ?? query.Commit, Confined, Paths(), query.Repository, BaseCommit ?? query.BaseCommit, Merged: Merged, BaseWasRedBeforeMerge: BaseWasRed));
+            return ValueTask.FromResult(new ObservedFacts(true, DiffSaysClean, CiGreen, ArtifactProved, WayBack, ClaimMatches, MergeMayDeploy, ExecutedFiles, TagsBlocked, BranchSafe, HeadCommit ?? query.Commit, Confined, Paths(), query.Repository, BaseCommit ?? query.BaseCommit, Merged: Merged, BaseWasRedBeforeMerge: BaseWasRed, FrameReasons: FrameReasons));
         }
     }
 
@@ -714,8 +717,12 @@ public sealed class ProblemConductorTests : IDisposable
         _authority.Verifier.Check(staging.Mandate.Approval, staging.Mandate.Mandate).Should().Be(ApprovalRefusal.None);
     }
 
-    [Fact]
-    public async Task A_merge_that_may_deploy_since_the_admission_is_escalated_at_the_crossing_and_never_sent_back()
+    [Theory]
+    [InlineData(PreconditionFailure.MergeMayDeployUnderGitMandate)]
+    [InlineData(PreconditionFailure.AgentBranchCouldReachWriteCredentials)]
+    [InlineData(PreconditionFailure.AgentCouldCreateTags)]
+    [InlineData(PreconditionFailure.AgentIdentityNotConfined)]
+    public async Task A_frame_that_fails_since_the_admission_is_escalated_at_the_crossing_and_never_sent_back(PreconditionFailure failure)
     {
         _authority.Adjust = request => request with { MaxWorld = World.Git };
         var conductor = Conductor();
@@ -723,14 +730,50 @@ public sealed class ProblemConductorTests : IDisposable
         var id = staging.Mission!.Id;
         await conductor.StartedAsync(id, Ct);
         await conductor.HandOverAsync(id, DossierFor(id), Ct);
-        // A workflow that publishes on a merge was added to the repository while the agent worked: the agent cannot change that
-        _facts.MergeMayDeploy = true;
+        // The repository changed while the agent worked (a workflow, a setting): the agent cannot change that
+        Break(failure);
 
         var result = await conductor.DecideAsync(id, Grant(), Ct);
 
-        result.Failures.Should().Contain(PreconditionFailure.MergeMayDeployUnderGitMandate);
+        result.Failures.Should().Contain(failure);
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "the frame of the repository is not the agent's to change: a send-back would only use up the loop");
         _missions.ForProblem("problem-1").Should().ContainSingle("no Git mandate was issued");
+    }
+
+    [Fact]
+    public async Task The_global_stop_comes_before_a_frame_that_fails_at_the_crossing()
+    {
+        _authority.Adjust = request => request with { MaxWorld = World.Git };
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor, Entry(max: World.Git))).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _facts.MergeMayDeploy = true;
+        _stop.Engaged = true;
+
+        await conductor.DecideAsync(id, Grant(), Ct);
+
+        _problems.Get("problem-1")!.State.Should().NotBe(ProblemState.Escalated, "a stop is a stop: nothing is escalated for a person under it");
+        _stop.Engaged = false;
+    }
+
+    private void Break(PreconditionFailure failure)
+    {
+        switch (failure)
+        {
+            case PreconditionFailure.MergeMayDeployUnderGitMandate:
+                _facts.MergeMayDeploy = true;
+                break;
+            case PreconditionFailure.AgentBranchCouldReachWriteCredentials:
+                _facts.BranchSafe = false;
+                break;
+            case PreconditionFailure.AgentCouldCreateTags:
+                _facts.TagsBlocked = false;
+                break;
+            default:
+                _facts.Confined = false;
+                break;
+        }
     }
 
     [Theory]
@@ -740,6 +783,7 @@ public sealed class ProblemConductorTests : IDisposable
     {
         _authority.Adjust = request => request with { MaxWorld = World.Git };
         _facts.MergeMayDeploy = mayDeploy;
+        _facts.FrameReasons = ["the workflow release.yml runs on a push to develop and publishes"];
 
         var refused = await StartStaged(Conductor(), Entry(max: World.Git));
 
@@ -748,7 +792,9 @@ public sealed class ProblemConductorTests : IDisposable
         refused.Refusal.Should().Contain("not admitted to the Git world").And.Contain("may deploy");
         _missions.ForProblem("problem-1").Should().BeEmpty("no work is spent on a change that could never be merged");
         _problems.Get("problem-1").Should().BeNull();
-        _audit.Events.Should().Contain(line => line.StartsWith("problem.not-admitted", StringComparison.Ordinal) && line.Contains("MergeMayDeployUnderGitMandate"))
+        refused.FrameReasons.Should().Equal("the workflow release.yml runs on a push to develop and publishes");
+        _audit.Events.Should().Contain(line => line.StartsWith("problem.not-admitted", StringComparison.Ordinal) && line.Contains("MergeMayDeployUnderGitMandate") && line.Contains("release.yml"),
+                "the trail says what decided, as the forge showed it")
             .And.NotContain(line => line.StartsWith("problem.started", StringComparison.Ordinal));
     }
 

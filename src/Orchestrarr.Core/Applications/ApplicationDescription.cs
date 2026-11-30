@@ -102,6 +102,12 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         {
             throw new InvalidOperationException($"The application '{raw.Id}' is described with at least an id, a kind and a source.");
         }
+        var mergeDeploys = MergeDeploysOf(raw);
+        // Only the description of a repository can say what a merge into it does: written elsewhere it would be read nowhere, and an operator would believe it holds
+        if (mergeDeploys is not null && !raw.Id.StartsWith("repository:", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"The mergeDeploys of '{raw.Id}' is said of a repository: write it on 'repository:<owner>/<name>'.");
+        }
         // thirdParty, third-party: both are written
         var kind = raw.Kind == "third-party" ? "thirdParty" : raw.Kind;
         if (kind is not ("own" or "thirdParty"))
@@ -116,7 +122,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
             !string.IsNullOrWhiteSpace(raw.Promote?.Rollback),
             !string.IsNullOrWhiteSpace(raw.Promote?.Check),
             [.. (raw.Update?.Promote ?? []).Where(promoted => promoted is UpdateKind.Patch or UpdateKind.Minor or UpdateKind.Major).Distinct()],
-            MergeDeploysOf(raw) == false);
+            mergeDeploys == false);
     }
 
     // true or false, written as a boolean or as the text of one (a YAML description is read as text); anything else is a mistake said at the start

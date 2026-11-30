@@ -400,6 +400,18 @@ public sealed class MissionWorldsApiTests
         factory.Frames.Read.Should().Contain(("example/shop", false), "the description of the test declares nothing: a merge is not known not to deploy");
     }
 
+    [Fact]
+    public async Task A_repository_not_admitted_with_nothing_read_of_it_says_the_conductors_words()
+    {
+        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(null, false, [])) };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        refused.Refusal.Should().Be("notAdmitted");
+        refused.Detail.Should().StartWith("the repository is not admitted to the Git world");
+    }
+
     private static async Task<HttpClient> Operator(AccountsApiFactory factory)
     {
         var client = factory.CreateClient();

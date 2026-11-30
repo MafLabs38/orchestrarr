@@ -10,7 +10,10 @@ public sealed partial class ProblemConductor
 
     // The facts come from the control plane's own source; the plan, the stop, the loop and the staging are the conductor's own: none is taken from the worker
     // `issuing` is true only where a new mandate is about to be issued: the bound of the loop guards a new mandate, not the acts of one that is already in force nor the closing of the problem
-    private async Task<List<PreconditionFailure>> CheckFactsAsync(ProblemRun run, FactsCheck check, CancellationToken cancellationToken)
+    private async Task<List<PreconditionFailure>> CheckFactsAsync(ProblemRun run, FactsCheck check, CancellationToken cancellationToken) => (await CheckObservedAsync(run, check, cancellationToken)).Failures;
+
+    // The same check, with what the source observed (the reasons of the frame of the repository travel with them)
+    private async Task<(List<PreconditionFailure> Failures, ObservedFacts Observed)> CheckObservedAsync(ProblemRun run, FactsCheck check, CancellationToken cancellationToken)
     {
         var observed = await facts.FactsAsync(new FactsQuery(run.ProblemId, check.MissionId, check.InWorld, check.Frame, check.HandedOver, check.Commit, check.Scope.Repository, check.Scope.BaseCommit), cancellationToken);
         // The check.Commit the facts are about is the head that the source read itself; the worker's pointer is only a claim, and a claim that does not match (or that cannot be matched) fails the check
@@ -59,7 +62,7 @@ public sealed partial class ProblemConductor
         {
             failures.Add(observed.BaseWasRedBeforeMerge == false ? PreconditionFailure.IntegrationBranchRedAfterMerge : PreconditionFailure.IntegrationBranchRedBeforeMerge);
         }
-        return failures;
+        return (failures, observed);
     }
 
     /// <summary>One check of the facts: the world and the frame it is about, the mission and its dossier, the commit the worker claims, whether a new mandate is about to be issued, and its scope. Built by name at each call site.</summary>

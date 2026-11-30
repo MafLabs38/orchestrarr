@@ -34,7 +34,7 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             var workflows = await WorkflowsAsync(repository, head.HeadSha, cancellationToken);
             return RepositoryFrame.Judge(head.Branch, settings, workflows, mergeDeclaredNotToDeploy);
         }
-        catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return RepositoryFrame.Unknown("the forge did not answer");
         }

@@ -10,20 +10,21 @@ public sealed record ActionsSettings(bool DefaultTokenReadOnly, bool ActionsMayA
 public sealed record WorkflowFile(string Path, string Text);
 
 /// <summary>
-/// The frame of the merge in a repository (FR-WLD-10b, FR-WLD-11a, ADR 0063): whether a merge into its default branch **may deploy** or use a write secret, and whether a job that runs on the agent's branch **could obtain a
-/// write credential**. It is the repository's, not the change's: read from the forge by the control plane, never from the agent. A merge is known not to deploy **only on a positive declaration** (the description); what is read
-/// on the forge can only raise the answer. Unknown (null) counts as failing, and every answer says why.
+/// The frame of the merge in a repository (FR-WLD-10b, FR-WLD-11a, ADR 0063): whether a merge into its default branch **may deploy** or use a write secret, and whether a job that runs on a branch the product pushes **could
+/// obtain a write credential**. It is the repository's, not the change's: read from the forge by the control plane, never from the agent. A merge is known not to deploy **only on a positive declaration** (the description); what
+/// is read on the forge can only raise the answer. Unknown (null) counts as failing, and every answer says why.
 /// </summary>
 /// <param name="MergeMayDeploy">True when a merge may deploy, false when it is declared not to and nothing read says otherwise, null when it cannot be told.</param>
-/// <param name="BranchCanReachWriteCredential">True when a job on the agent's branch could obtain a write credential, false when nothing read allows it, null when it cannot be told.</param>
+/// <param name="BranchCanReachWriteCredential">True when a job on a branch the product pushes could obtain a write credential, false when nothing read allows it, null when it cannot be told.</param>
 /// <param name="Reasons">What decided, one line each, for the maintainer.</param>
 public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchCanReachWriteCredential, IReadOnlyList<string> Reasons)
 {
-    // A branch of the agent: its identity writes only to this prefix (FR-WLD-10); a filter of a trigger is matched against such a name
-    private const string AgentBranch = "orchestrarr/agent";
+    // Triggers that never run what a pushed branch holds: a timer, a person's dispatch, another workflow's call (its caller is read), a release (tags and releases are bounded by their rulesets). Any other trigger that
+    // is not of the base branch's context is taken to run on a pushed branch: one this reading does not know fails closed
+    private static readonly string[] NotOnAPushedBranch = ["schedule", "workflow_dispatch", "repository_dispatch", "workflow_call", "release"];
 
-    // Triggers that run a workflow with the credentials of the base branch on what someone else wrote (the same list as the structure of a workflow)
-    private static readonly string[] BaseContextTriggers = ["pull_request_target", "workflow_run", "issue_comment", "pull_request_review_comment"];
+    // Calls into other workflows are followed this deep: a workflow that calls one that calls one
+    private const int MaxCallDepth = 3;
 
     /// <summary>The forge could not be read: nothing is known, so both count as failing.</summary>
     public static RepositoryFrame Unknown(string why) => new(null, null, [why]);
@@ -67,9 +68,10 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             reasons.Add("the workflows of the default branch could not be read");
             workflows = [];
         }
+        var read = workflows.ToDictionary(workflow => workflow.Path, workflow => WorkflowStructure.Root(workflow.Text), StringComparer.Ordinal);
         foreach (var workflow in workflows)
         {
-            var (deploy, reach, unreadable) = Workflow(workflow, defaultBranch, reasons);
+            var (deploy, reach, unreadable) = Judged(workflow, read, defaultBranch, reasons);
             deploys |= deploy;
             reaches |= reach;
             deployUnknown |= unreadable;
@@ -88,77 +90,167 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         return unknown ? null : false;
     }
 
-    // One workflow: whether it runs on a merge with a power that deploys, whether it hands a write credential to the agent's branch, whether it could not be read
-    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, string defaultBranch, List<string> reasons)
+    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, Dictionary<string, YamlMappingNode?> read, string defaultBranch, List<string> reasons)
     {
-        if (WorkflowStructure.Root(workflow.Text) is not { } root)
+        try
+        {
+            return Workflow(workflow, read, defaultBranch, reasons);
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            reasons.Add($"the workflow {workflow.Path} could not be read in time: what cannot be read cannot be judged");
+            return (false, false, true);
+        }
+    }
+
+    // One workflow: whether it runs on a merge with a power that deploys, whether it hands a write credential to a pushed branch, whether it could not be read
+    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, Dictionary<string, YamlMappingNode?> read, string defaultBranch, List<string> reasons)
+    {
+        if (read[workflow.Path] is not { } root)
         {
             reasons.Add($"the workflow {workflow.Path} does not read: what cannot be read cannot be judged");
             return (false, false, true);
         }
         var triggers = Triggers(Child(root, "on"));
         bool deploys = false, reaches = false;
-        foreach (var trigger in BaseContextTriggers.Where(triggers.ContainsKey))
+        foreach (var trigger in WorkflowStructure.DangerousTriggers.Where(triggers.ContainsKey))
         {
             reaches = true;
             reasons.Add($"the workflow {workflow.Path} runs on {trigger}, in the context of the base branch, where what the agent pushed could run with its credentials");
         }
-        var powers = Powers(root, workflow.Text);
-        var runsOnAgentBranch = (triggers.TryGetValue("push", out var push) && Applies(push, AgentBranch))
-            || (triggers.TryGetValue("pull_request", out var pull) && Applies(pull, defaultBranch));
-        if (runsOnAgentBranch && (powers.Writes || powers.Secrets))
+        var powers = Powers(root, workflow.Text, read, 0);
+        var onPushedBranch = triggers.FirstOrDefault(trigger => RunsOnAPushedBranch(trigger.Key, trigger.Value, defaultBranch)).Key;
+        if (onPushedBranch is not null && powers.Reaches)
         {
             reaches = true;
-            reasons.Add($"the workflow {workflow.Path} runs on the agent's branch with {Said(powers, deploying: false)}");
+            reasons.Add($"the workflow {workflow.Path} runs on the agent's branch ({onPushedBranch}) with {Said(powers.ReachingParts())}");
         }
-        if (triggers.TryGetValue("push", out var merge) && Applies(merge, defaultBranch) && (powers.Writes || powers.Secrets || powers.Environment || powers.Publishes))
+        var onMerge = OnMerge(triggers, defaultBranch);
+        if (onMerge is not null && powers.Deploys)
         {
             deploys = true;
-            reasons.Add($"the workflow {workflow.Path} runs on a push to {defaultBranch} and {Said(powers, deploying: true)}");
+            reasons.Add($"the workflow {workflow.Path} runs on {onMerge} and {Said(powers.DeployingParts())}");
         }
-        return (deploys, reaches, false);
+        // A call that could not be read leaves what it could do unknown; what was read of the caller still counts
+        if (powers.Unreadable)
+        {
+            reasons.Add($"the workflow {workflow.Path} calls a workflow that could not be read: what cannot be read cannot be judged");
+        }
+        return (deploys, reaches, powers.Unreadable);
     }
 
-    private sealed record WorkflowPowers(bool Writes, bool Secrets, bool Environment, bool Publishes);
-
-    private static string Said(WorkflowPowers powers, bool deploying)
+    // What runs what a merge brings: a push to the default branch, or a schedule (it runs the default branch)
+    private static string? OnMerge(Dictionary<string, YamlNode?> triggers, string defaultBranch)
     {
-        var parts = new List<string>();
-        if (powers.Writes)
+        if (triggers.TryGetValue("push", out var push) && Applies(push, defaultBranch))
         {
-            parts.Add(deploying ? "asks for a write permission (an id token, packages, contents, deployments)" : "a write permission (an id token, packages, contents, deployments)");
+            return $"a push to {defaultBranch}";
         }
-        if (powers.Secrets)
-        {
-            parts.Add(deploying ? "reads a secret" : "a secret");
-        }
-        if (deploying && powers.Environment)
-        {
-            parts.Add("deploys to an environment");
-        }
-        if (deploying && powers.Publishes)
-        {
-            parts.Add("publishes (an image, a package, a release, a manifest)");
-        }
-        return string.Join(" and ", parts);
+        return triggers.ContainsKey("schedule") ? $"a schedule on {defaultBranch}" : null;
     }
 
-    // What the workflow can do with what it is given: write (a permission of the workflow or of a job), read a secret other than the token of the run, deploy to an environment, publish (read on the text: a step that is
-    // skipped by a condition still counts, as what is written is what may run)
-    private static WorkflowPowers Powers(YamlMappingNode root, string text)
+    private static bool RunsOnAPushedBranch(string trigger, YamlNode? filters, string defaultBranch) => trigger switch
     {
-        var writes = GrantsWrite(Child(root, "permissions"));
-        var environment = false;
-        if (Child(root, "jobs") is YamlMappingNode jobs)
+        _ when WorkflowStructure.DangerousTriggers.Contains(trigger, StringComparer.Ordinal) || NotOnAPushedBranch.Contains(trigger, StringComparer.Ordinal) => false,
+        "push" => AgentBranch.PushedShapes.Any(branch => Applies(filters, branch)),
+        // The pull requests of the product target the default branch: a filter of a pull request names the branch it targets
+        "pull_request" => Applies(filters, defaultBranch),
+        _ => true,
+    };
+
+    private sealed record WorkflowPowers(bool Writes, bool Secrets, bool Environment, bool Publishes, bool OwnRunner, bool Unreadable)
+    {
+        public bool Reaches => Writes || Secrets || OwnRunner;
+
+        public bool Deploys => Reaches || Environment || Publishes;
+
+        public static WorkflowPowers None { get; } = new(false, false, false, false, false, false);
+
+        public WorkflowPowers With(WorkflowPowers other) =>
+            new(Writes || other.Writes, Secrets || other.Secrets, Environment || other.Environment, Publishes || other.Publishes, OwnRunner || other.OwnRunner, Unreadable || other.Unreadable);
+
+        public IEnumerable<string> ReachingParts()
         {
-            foreach (var job in jobs.Children.Values.OfType<YamlMappingNode>())
+            if (Writes)
             {
-                writes |= GrantsWrite(Child(job, "permissions"));
-                environment |= Child(job, "environment") is not null;
+                yield return "a write permission (an id token, packages, contents, deployments)";
+            }
+            if (Secrets)
+            {
+                yield return "a secret";
+            }
+            if (OwnRunner)
+            {
+                yield return "a runner that is not one of the forge's (it has the powers of its host)";
             }
         }
-        return new WorkflowPowers(writes, SecretUse().IsMatch(text), environment, Publishing().IsMatch(text));
+
+        public IEnumerable<string> DeployingParts()
+        {
+            foreach (var part in ReachingParts())
+            {
+                yield return part;
+            }
+            if (Environment)
+            {
+                yield return "an environment it deploys to";
+            }
+            if (Publishes)
+            {
+                yield return "a step that publishes (an image, a package, a release, a manifest)";
+            }
+        }
     }
+
+    private static string Said(IEnumerable<string> parts) => string.Join(" and ", parts);
+
+    // What the workflow can do with what it is given: write (a permission of the workflow or of a job), read a secret other than the token of the run, run on a runner of its own, deploy to an environment, publish (read on the
+    // text: a step that is skipped by a condition still counts, as what is written is what may run). A job that calls a workflow of the repository adds what that one can do; one that calls a workflow elsewhere is not known
+    private static WorkflowPowers Powers(YamlMappingNode root, string text, Dictionary<string, YamlMappingNode?> read, int depth)
+    {
+        var powers = new WorkflowPowers(GrantsWrite(Child(root, "permissions")), SecretUse().IsMatch(text), false, Publishing().IsMatch(text), false, false);
+        if (Child(root, "jobs") is not YamlMappingNode jobs)
+        {
+            return powers;
+        }
+        foreach (var job in jobs.Children.Values.OfType<YamlMappingNode>())
+        {
+            powers = powers.With(new WorkflowPowers(GrantsWrite(Child(job, "permissions")), false, Child(job, "environment") is not null, false, OnOwnRunner(job), false));
+            if (Child(job, "uses") is YamlScalarNode { Value: { } called })
+            {
+                powers = powers.With(Called(called, read, depth));
+            }
+        }
+        return powers;
+    }
+
+    // A workflow of the repository that a job calls (`./.github/workflows/x.yml`), read as its caller is; anything else (another repository's workflow, a call too deep) is not known
+    private static WorkflowPowers Called(string called, Dictionary<string, YamlMappingNode?> read, int depth)
+    {
+        var path = called.StartsWith("./", StringComparison.Ordinal) ? called[2..] : null;
+        if (path is null || depth >= MaxCallDepth || !read.TryGetValue(path, out var root) || root is null)
+        {
+            return WorkflowPowers.None with { Unreadable = true };
+        }
+        // The text of a called workflow is not at hand here: its secrets and its steps are read from its nodes
+        return Powers(root, Text(root), read, depth + 1);
+    }
+
+    private static string Text(YamlNode node) => node switch
+    {
+        YamlScalarNode scalar => scalar.Value ?? string.Empty,
+        YamlSequenceNode list => string.Join("\n", list.Children.Select(Text)),
+        YamlMappingNode map => string.Join("\n", map.Children.Select(pair => $"{Text(pair.Key)}: {Text(pair.Value)}")),
+        _ => string.Empty,
+    };
+
+    // A runner of the forge is named by one of its labels; a runner of the repository's own (a label of its own, a group, a list of labels, an expression) has the powers of its host: a kubeconfig, a cloud role, a socket
+    private static bool OnOwnRunner(YamlMappingNode job) => Child(job, "runs-on") switch
+    {
+        null => false,
+        YamlScalarNode { Value: { } label } => !HostedLabel().IsMatch(label),
+        _ => true,
+    };
 
     private static bool GrantsWrite(YamlNode? permissions) => permissions switch
     {
@@ -190,7 +282,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         }
         if (Child(map, "branches-ignore") is { } ignored)
         {
-            return !Patterns(ignored).Any(pattern => Glob(pattern, branch));
+            return !Patterns(ignored).Any(pattern => Glob(pattern, branch) && !Unsure(pattern));
         }
         return Child(map, "tags") is null && Child(map, "tags-ignore") is null;
     }
@@ -202,10 +294,13 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         _ => [],
     };
 
-    // The forge's patterns of branches: * is any run of characters but a slash, ** any run; a pattern that starts with ! is a negation, which this reading takes as matching (a branch it might let through)
+    // A pattern this reading does not translate exactly (a negation, a class of characters, a repetition): taken as matching a branch it should run on, never as leaving one out
+    private static bool Unsure(string pattern) => pattern.StartsWith('!') || pattern.IndexOfAny(['[', ']', '+']) >= 0;
+
+    // The forge's patterns of branches: * is any run of characters but a slash, ** any run, ? one character
     private static bool Glob(string pattern, string branch)
     {
-        if (pattern.StartsWith('!'))
+        if (Unsure(pattern))
         {
             return true;
         }
@@ -217,14 +312,17 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     private static YamlNode? Child(YamlNode? node, string key) =>
         node is YamlMappingNode map && map.Children.TryGetValue(new YamlScalarNode(key), out var value) ? value : null;
 
-    // A secret other than the token of the run, by name, by index, or every secret handed to a reusable workflow
-    [GeneratedRegex(@"secrets\s*\.\s*(?!GITHUB_TOKEN\b)[A-Za-z_]|secrets\s*\[|secrets\s*:\s*inherit", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 200)]
+    // The secrets context in an expression, other than the token of the run (by name, by index, or whole, as `toJSON(secrets)` hands every secret over), and every secret handed to a called workflow
+    [GeneratedRegex(@"\$\{\{(?:(?!\}\}).)*\bsecrets\b(?!\s*\.\s*GITHUB_TOKEN\b)|secrets\s*:\s*inherit", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline, matchTimeoutMilliseconds: 200)]
     private static partial Regex SecretUse();
 
-    // What publishes or deploys: an image, a package, a release, a manifest applied to a cluster, a GitOps tool
-    [GeneratedRegex(@"docker\s+push|docker/build-push-action|\b(npm|pnpm)\s+publish|\byarn\s+(npm\s+)?publish|twine\s+upload|\bgh\s+release\b|nuget\s+push|cargo\s+publish|helm\s+push|kubectl\s+(apply|set|rollout|create)|\bflux\s|\bargocd\s|semantic-release|goreleaser|action-gh-release|deploy-pages|actions-gh-pages",
+    // What publishes or deploys: an image, a package, a release, a manifest or a chart applied to a cluster, an infrastructure applied, a playbook, a cloud deployment, a GitOps tool
+    [GeneratedRegex(@"docker\s+push|docker/build-push-action|\b(npm|pnpm)\s+publish|\byarn\s+(npm\s+)?publish|twine\s+upload|\bgh\s+release\b|nuget\s+push|cargo\s+publish|helm\s+(push|upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook|docker(-|\s+)compose\s+(-f\s+\S+\s+)?up|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|semantic-release|goreleaser|action-gh-release|deploy-pages|actions-gh-pages",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex Publishing();
+
+    [GeneratedRegex(@"^(ubuntu|windows|macos)-[A-Za-z0-9.-]+$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    private static partial Regex HostedLabel();
 }
 
 /// <summary>Where the frame of a repository is read from: the forge, now. A source that cannot answer says so (<see cref="RepositoryFrame.Unknown"/>), never a guess.</summary>
