@@ -17,7 +17,7 @@
 
 ## Out of scope
 
-- **The development test bed** (`Missions:Sandbox`, the `orchestrarr-sandbox` organisation, the lab VMs): its repositories are public copies with **fake secrets**, and its powers are the developer's. A hole there matters only if the same code runs on a deployment.
+- **The fake secrets of the development test bed** (`Missions:Sandbox`, the `orchestrarr-sandbox` organisation, the lab VMs) and the lab's own scripts. **Its powers are not out of scope**: the act gateway, the runner of missions and the free agent are the product's path to its future powers, so a power wider than its mandate there matters as much as on a deployment.
 - An attacker who already holds the host, the maintainer's accounts or the forge organisation.
 - The maintainer's own machine and tools (the lab scripts are a developer's tool, never deployed).
 
@@ -25,6 +25,6 @@
 
 - A deployment holds **no write power** on a repository or a deployment yet; on the test bed, writes go through the act gateway, after the conductor authorised the act on the exact head (ADR 0043).
 - The agents' credentials are per mission, scoped to one repository, short-lived; the free agent's push credential has no `workflows` permission unless the operation is about the pipeline (ADR 0057); `PipelineChanges` refuses a change that weakens a pipeline or reads a new secret.
-- The facts that decide are read by the control plane from the forge, never taken from an agent; unknown counts as failing (ADR 0035, ADR 0063).
-- The review agents of CI have read-only tools and no shell; fork pull requests get no secret.
+- The facts that decide are read by the control plane from the forge, never taken from an agent; unknown counts as failing (ADR 0035).
+- The review agents of CI have read-only tools and no shell, and the diff they read is prepared by a step with no model (the action of `MafLabs38/review-kit` that `.github/workflows/ai-review.yml` pins); fork pull requests get no secret.
 - The API requires a signed-in account with the right permission; the control plane holds no secret in what it returns.

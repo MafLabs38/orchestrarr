@@ -1,6 +1,6 @@
 # Review decisions
 
-> What was decided about the findings of the review agents, so that a finding already answered is not raised again, and so that the maintainer sees every serious finding that is not fixed. From `MafLabs38/review-kit`; record the decision of adopting it in your project's own decision log.
+> What was decided about the findings of the review agents, so that a finding already answered is not raised again, and so that the maintainer sees every serious finding that is not fixed. From `MafLabs38/review-kit`: [ADR 0064](../adr/0064-the-review-agents-come-from-review-kit-and-follow-its-rules.md), [ADR 0022](../adr/0022-review-findings-are-answered-in-a-register-the-agents-read.md).
 
 The review agents are made to find defects, so they always find some. This register is how their advice is **taken without being followed blindly**: each finding gets an answer, written once, and the agents read the answers.
 
