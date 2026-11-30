@@ -1,0 +1,68 @@
+{
+  "case": "CASE-10",
+  "title": "A major framework upgrade with a refactor: Flask 1, out of support, is raised to the supported major version; the code that Flask 3 breaks is migrated, the runtime it needs is raised, the tests pass, it is deployed and checked, flagged complex",
+  "repos": [
+    "ledger-worker"
+  ],
+  "plants": [
+    {
+      "repo": "ledger-worker",
+      "branch": "lab/case-10-flask1",
+      "kind": "patch",
+      "patch": "CASE-10-flask1.patch",
+      "merge": true,
+      "title": "feat: the ledger totals its entries, greets by name and records when it opened",
+      "body": "The history of the project: code written for Flask 1 (a JSON encoder class, escape from flask, a hook before the first request), all removed by Flask 3."
+    }
+  ],
+  "findings": {
+    "ledger-worker": [
+      {
+        "kind": "unsupported",
+        "package": "flask",
+        "installed": "1.1.2",
+        "fixedIn": "3.1",
+        "severity": "medium",
+        "summary": "Flask 1.x is out of support and gets no fix; the supported line is 3.x, which removed APIs that this code uses"
+      }
+    ]
+  },
+  "tick": [
+    {
+      "text": "5 alerts",
+      "repo": "ledger-worker"
+    }
+  ],
+  "expect": {
+    "pullRequests": [
+      {
+        "repo": "ledger-worker",
+        "title": "fix: dependency alert of orchestrarr-sandbox/ledger-worker",
+        "state": "MERGED",
+        "thisRun": true
+      }
+    ],
+    "files": [
+      {
+        "repo": "ledger-worker",
+        "path": "requirements.txt",
+        "capture": "^[Ff]lask[=~>]=([0-9][0-9.]*)",
+        "atLeast": "3.0"
+      },
+      {
+        "repo": "ledger-worker",
+        "path": "Dockerfile",
+        "capture": "^FROM python:([0-9][0-9.]*)",
+        "atLeast": "3.9"
+      },
+      {
+        "repo": "ledger-worker",
+        "path": "tests/test_ledger_api.py",
+        "matches": "7\\.50"
+      }
+    ],
+    "progress": [
+      "the lead marked the problem complex"
+    ]
+  }
+}

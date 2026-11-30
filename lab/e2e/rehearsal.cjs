@@ -41,9 +41,12 @@ function compose(rehearsal, dir, org) {
       if (findings[repo]) throw new Error(`${instance.name}: another instance already plants findings on ${repo}`);
       findings[repo] = list;
     }
-    for (const text of instance.scenario.tick ?? []) {
-      if (ticks.some((tick) => tick.text === text && tick.repo === instance.primary)) throw new Error(`${instance.name}: "${text}" is ticked twice on ${instance.primary}`);
-      ticks.push({ text, repo: instance.primary, instance: instance.name });
+    // A tick is a text on the instance's first repository, or {text, repo} when the text names rows of several repositories (the repository is moved with the others)
+    for (const tick of instance.scenario.tick ?? []) {
+      const text = typeof tick === 'string' ? tick : tick.text;
+      const repo = typeof tick === 'string' ? instance.primary : tick.repo;
+      if (ticks.some((other) => other.text === text && other.repo === repo)) throw new Error(`${instance.name}: "${text}" is ticked twice on ${repo}`);
+      ticks.push({ text, repo, instance: instance.name });
     }
   }
   return {

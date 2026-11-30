@@ -67,6 +67,12 @@
       "as": {
         "ledger-worker": "ledger-worker-c"
       }
+    },
+    {
+      "scenario": "CASE-10.json",
+      "as": {
+        "ledger-worker": "ledger-worker-d"
+      }
     }
   ]
 }
