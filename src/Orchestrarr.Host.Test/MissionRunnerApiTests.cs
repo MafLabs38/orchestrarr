@@ -434,13 +434,16 @@ public sealed class MissionRunnerApiTests
     public async Task A_line_that_Flux_rewrites_in_the_repository_raises_a_declared_frame()
     {
         var managed = new CodeLocation("example/shop", "apps/shop.yaml", 7, VersionForm.ImageLine, ImageReference.Parse("nginx:1.27")!, Managed: "Flux");
-        var readings = new FrameReadings(new FixedFrames(), new EmptyApplicationCatalog(), () => [managed]);
+        var readings = new FrameReadings(new FixedFrames(), new EmptyApplicationCatalog(), () => new CodeView(true, [managed], ["example/shop"]));
 
         var frame = await readings.ReadAsync("example/shop", null, Ct);
 
         frame.MergeMayDeploy.Should().BeTrue("a GitOps controller watches a repository whose lines it rewrites, whatever is declared");
         frame.Reasons.Should().Contain(reason => reason.Contains("apps/shop.yaml") && reason.Contains("Flux"));
         (await readings.ReadAsync("example/other", null, Ct)).MergeMayDeploy.Should().BeFalse();
+        var unread = new FrameReadings(new FixedFrames(), new EmptyApplicationCatalog(), () => new CodeView(false, [], ["example/shop"]));
+        (await unread.ReadAsync("example/shop", null, Ct)).MergeMayDeploy.Should().BeNull("the code of a repository of the scope that was not read yet could hold such a line");
+        (await unread.ReadAsync("example/other", null, Ct)).MergeMayDeploy.Should().BeFalse("a repository whose code is not read has nothing to wait for");
     }
 
     [Theory]

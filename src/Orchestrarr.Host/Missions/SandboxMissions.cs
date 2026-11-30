@@ -360,7 +360,9 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<IRepositoryFrames>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoRepositoryFrames())
             // What the product read of the repositories' code (the lines that Flux rewrites) raises the frame (ADR 0063)
             .AddSingleton(provider => new FrameReadings(provider.GetRequiredService<IRepositoryFrames>(), provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>(),
-                () => provider.GetService<Orchestrarr.Core.Infrastructure.InfrastructureCatalog>()?.Peek().Index.Locations ?? []))
+                () => provider.GetService<Orchestrarr.Core.Infrastructure.InfrastructureCatalog>() is { } catalog && catalog.Peek() is var report
+                    ? new CodeView(report.ReadAt is not null && report.Error is null, report.Index.Locations, [.. catalog.Scope.Repositories.Select(scope => scope.Repository)])
+                    : null))
             .AddSingleton<IFactsSource, SandboxFacts>()
             // What the lab planted for a repository wins (its fake advisories, the grain of sand); else what the forge says of the alerts of the repository
             .AddSingleton<IDependencyFindings>(provider => new FirstDependencyFindings([

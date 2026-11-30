@@ -160,6 +160,8 @@ public sealed class RepositoryFrameTests
     [InlineData("  push:\n    branches: ['agents?/**']\n")]
     [InlineData("  push:\n    branches: ['agent/case-*']\n")]
     [InlineData("  push:\n    branches-ignore: ['agent/p-*', 'orchestrarr/**']\n")]
+    [InlineData("  push:\n    branches-ignore: ['**-abcdef', '**sample**']\n")]
+    [InlineData("  push:\n    branches-ignore: ['*/**']\n")]
     public void A_workflow_that_a_branch_the_product_pushes_triggers_with_an_id_token_reaches_a_write_credential(string on)
     {
         var frame = Judge(Workflow(on, permissions: "permissions:\n  id-token: write\n"));

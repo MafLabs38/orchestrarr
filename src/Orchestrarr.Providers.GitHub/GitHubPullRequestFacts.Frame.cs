@@ -34,13 +34,15 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
         try
         {
             var settings = await SettingsAsync(repository, cancellationToken);
-            var frame = RepositoryFrame.Judge(head.Branch, settings, await WorkflowsAsync(repository, head.HeadSha, cancellationToken), mergeDeclaredNotToDeploy);
+            var based = await WorkflowsAsync(repository, head.HeadSha, absentIsNone: true, cancellationToken);
+            var frame = RepositoryFrame.Judge(head.Branch, settings, based, mergeDeclaredNotToDeploy);
             // The change's own workflows run on its branch and come in with its merge: judged as well, the stricter answer kept
             if (changeHead is null || string.Equals(changeHead, head.HeadSha, StringComparison.Ordinal))
             {
                 return frame;
             }
-            if (!Sha().IsMatch(changeHead) || await WorkflowsAsync(repository, changeHead, cancellationToken) is not { } change)
+            // The forge answers "not found" for a commit it does not know as well as for a folder that is not there: at the change's head it means no workflow only when the base has none either
+            if (!Sha().IsMatch(changeHead) || await WorkflowsAsync(repository, changeHead, absentIsNone: based is { Count: 0 }, cancellationToken) is not { } change)
             {
                 return frame.Worse(RepositoryFrame.Unknown("the workflows of the change could not be read"));
             }
@@ -62,13 +64,13 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             : null;
     }
 
-    // The workflows of the commit: none when the folder does not exist, null when they could not all be read
-    private async Task<IReadOnlyList<WorkflowFile>?> WorkflowsAsync(string repository, string sha, CancellationToken cancellationToken)
+    // The workflows of the commit: none when the folder is not there and that is taken as an answer, null when they could not all be read
+    private async Task<IReadOnlyList<WorkflowFile>?> WorkflowsAsync(string repository, string sha, bool absentIsNone, CancellationToken cancellationToken)
     {
         using var response = await _http.GetAsync(new Uri($"repos/{repository}/contents/.github/workflows?ref={sha}", UriKind.Relative), cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            return [];
+            return absentIsNone ? [] : null;
         }
         if (!response.IsSuccessStatusCode)
         {

@@ -117,6 +117,8 @@ public sealed class GitHubRepositoryFramesTests
         frame.MergeMayDeploy.Should().BeTrue("the change brings a workflow that publishes on a merge");
         frame.Reasons.Should().Contain(reason => reason.Contains("the change's workflow .github/workflows/release.yml"));
         (await Frames().ReadAsync("example/app", true, "not a commit", TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull("a change whose workflows cannot be read is unknown");
+        (await Frames().ReadAsync("example/app", true, "7777777777777777777777777777777777777777", TestContext.Current.CancellationToken)).MergeMayDeploy
+            .Should().BeNull("a commit the forge does not find is not a change with no workflow, when the base has some");
     }
 
     [Fact]
@@ -213,6 +215,11 @@ public sealed class GitHubRepositoryFramesTests
             if (reference is not null && byRef.TryGetValue(reference, out var listing))
             {
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(listing, Encoding.UTF8, "application/json") });
+            }
+            // A commit the forge does not know: not found, as the forge answers
+            if (reference is not null && !string.Equals(reference, Head, StringComparison.Ordinal))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
             }
             return Task.FromResult(routes.TryGetValue(path, out var body)
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") }

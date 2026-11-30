@@ -348,9 +348,25 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         }
         if (Child(map, "branches-ignore") is { } ignored)
         {
-            return !Patterns(ignored).Any(pattern => Glob(pattern, sample) && !Unsure(pattern) && folder.StartsWith(Fixed(pattern), StringComparison.Ordinal));
+            return !Patterns(ignored).Any(pattern => CoversFolder(pattern, folder));
         }
         return Child(map, "tags") is null && Child(map, "tags-ignore") is null;
+    }
+
+    // An ignored pattern leaves out every branch of the folder only when it is a fixed part that the folder starts with, then a wildcard and nothing after it (`agent/**`, `agent/*`, `**`): a part after the last wildcard
+    // (`**-abcdef`) or a wildcard before the folder (`*/**`) may leave some branches in
+    private static bool CoversFolder(string pattern, string folder)
+    {
+        if (Unsure(pattern))
+        {
+            return false;
+        }
+        if (!pattern.EndsWith('*'))
+        {
+            return false;
+        }
+        var head = pattern.TrimEnd('*');
+        return pattern.Length - head.Length <= 2 && head.IndexOf('*', StringComparison.Ordinal) < 0 && folder.StartsWith(head, StringComparison.Ordinal);
     }
 
     private static bool WithinOrAround(string pattern, string folder)
