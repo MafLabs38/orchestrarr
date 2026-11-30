@@ -13,9 +13,6 @@ public static partial class AgentBranch
     /// <summary>The folder of the branches that the act gateway makes to carry a worker's repair into a pull request (ADR 0044): `orchestrarr/&lt;problem&gt;-&lt;six characters&gt;`.</summary>
     public const string RepairFolder = "orchestrarr/";
 
-    /// <summary>A sample of each shape of branch that the product pushes, for what is matched against them (the filters of the workflows that a push triggers, ADR 0063).</summary>
-    public static IReadOnlyList<string> PushedShapes { get; } = [Create("p-sample", "abcdef"), $"{RepairFolder}p-sample-abcdef"];
-
     [GeneratedRegex(@"^agent/[a-z0-9][a-z0-9-]{0,79}$", RegexOptions.None, 250)]
     private static partial Regex Shape();
 

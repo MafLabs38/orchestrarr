@@ -1,0 +1,161 @@
+using System.Text.RegularExpressions;
+using YamlDotNet.RepresentationModel;
+
+namespace Orchestrarr.Core.Missions;
+
+/// <summary>
+/// What a workflow can do with what it is given (ADR 0063): write (a permission of the workflow or of a job), read a secret other than the token of the run, run on a runner of the repository's own, deploy to an environment,
+/// publish. Read on the text as written and as decoded: a step skipped by a condition still counts, as what is written is what may run. A workflow of another repository, an action of the repository, a cycle of calls are
+/// not read: <see cref="Unreadable"/>.
+/// </summary>
+internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool Environment, bool Publishes, bool OwnRunner, bool Unreadable)
+{
+    public bool Reaches => Writes || Secrets || OwnRunner;
+
+    public bool Deploys => Reaches || Environment || Publishes;
+
+    public static WorkflowPowers None { get; } = new(false, false, false, false, false, false);
+
+    public WorkflowPowers With(WorkflowPowers other) =>
+        new(Writes || other.Writes, Secrets || other.Secrets, Environment || other.Environment, Publishes || other.Publishes, OwnRunner || other.OwnRunner, Unreadable || other.Unreadable);
+
+    public IEnumerable<string> ReachingParts()
+    {
+        if (Writes)
+        {
+            yield return "a write permission (an id token, packages, contents, deployments)";
+        }
+        if (Secrets)
+        {
+            yield return "a secret";
+        }
+        if (OwnRunner)
+        {
+            yield return "a runner that is not one of the forge's (it has the powers of its host)";
+        }
+    }
+
+    public IEnumerable<string> DeployingParts()
+    {
+        foreach (var part in ReachingParts())
+        {
+            yield return part;
+        }
+        if (Environment)
+        {
+            yield return "an environment it deploys to";
+        }
+        if (Publishes)
+        {
+            yield return "a step that publishes (an image, a package, a release, a manifest)";
+        }
+    }
+
+    /// <summary>The powers of a workflow: its own, its jobs', and those of the workflows of the repository that its jobs call (through <paramref name="calls"/>).</summary>
+    public static WorkflowPowers Of(YamlMappingNode root, string text, WorkflowCalls calls)
+    {
+        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, "permissions")), SecretUse().IsMatch(text), false, Publishing().IsMatch(text), false, false);
+        if (Yaml.Child(root, "jobs") is not YamlMappingNode jobs)
+        {
+            return powers;
+        }
+        foreach (var job in jobs.Children.Values.OfType<YamlMappingNode>())
+        {
+            powers = powers.With(new WorkflowPowers(GrantsWrite(Yaml.Child(job, "permissions")), false, Yaml.Child(job, "environment") is not null, false, OnOwnRunner(job), false));
+            if (Yaml.Child(job, "uses") is YamlScalarNode { Value: { } called })
+            {
+                powers = powers.With(calls.Of(called));
+            }
+            // A step that uses an action of the repository (`./…`) runs code that this reading does not read: what it can do is not known
+            if (Yaml.Child(job, "steps") is YamlSequenceNode steps && steps.Children.OfType<YamlMappingNode>().Any(step => Yaml.Child(step, "uses") is YamlScalarNode { Value: { } action } && action.StartsWith("./", StringComparison.Ordinal)))
+            {
+                powers = powers.With(None with { Unreadable = true });
+            }
+        }
+        return powers;
+    }
+
+    // A runner of the forge is named by one of its labels; a runner of the repository's own (a label of its own, a group, a list of labels, an expression) has the powers of its host: a kubeconfig, a cloud role, a socket
+    private static bool OnOwnRunner(YamlMappingNode job) => Yaml.Child(job, "runs-on") switch
+    {
+        null => false,
+        YamlScalarNode { Value: { } label } => !HostedLabel().IsMatch(label),
+        _ => true,
+    };
+
+    private static bool GrantsWrite(YamlNode? permissions) => permissions switch
+    {
+        YamlScalarNode { Value: "write-all" } => true,
+        YamlMappingNode map => map.Children.Values.OfType<YamlScalarNode>().Any(value => string.Equals(value.Value, "write", StringComparison.Ordinal)),
+        _ => false,
+    };
+
+    // The secrets context in an expression, other than the token of the run (by name, by index, or whole, as `toJSON(secrets)` hands every secret over), and every secret handed to a called workflow
+    [GeneratedRegex(@"\$\{\{(?:(?!\}\}).)*\bsecrets\b(?!\s*\.\s*GITHUB_TOKEN\b)|secrets\s*:\s*inherit", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline, matchTimeoutMilliseconds: 200)]
+    private static partial Regex SecretUse();
+
+    // What publishes or deploys: an image, a package, a release, a manifest or a chart applied to a cluster, an infrastructure applied, a playbook, a cloud deployment, a GitOps tool
+    [GeneratedRegex(@"docker\s+push|docker\s+image\s+push|buildx\s+build[^\n]*--push|\b(podman|buildah|crane)\s+push|skopeo\s+copy|docker/build-push-action|\b(npm|pnpm)\s+publish|\byarn\s+(npm\s+)?publish|twine\s+upload|\bgh\s+release\b|nuget\s+push|cargo\s+publish|helm\s+(push|upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook|docker(-|\s+)compose\s+(-f\s+\S+\s+)?up|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|semantic-release|goreleaser|action-gh-release|deploy-pages|actions-gh-pages",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
+    private static partial Regex Publishing();
+
+    // The labels of the forge's own runners, exactly: a self-hosted runner may be given any other label, ubuntu-prod as well as deploy
+    [GeneratedRegex(@"^(ubuntu-(latest|24\.04|22\.04|20\.04|24\.04-arm|22\.04-arm)|windows-(latest|2025|2022|2019|11-arm)|macos-(latest|15|14|13)(-large|-xlarge)?)$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    private static partial Regex HostedLabel();
+}
+
+/// <summary>
+/// The workflows of the repository that jobs call, each judged **once** for a reading (the change's workflows are untrusted: a file of thousands of jobs that call each other must not make the reading run for ever while the
+/// problem's lock is held). A call to a workflow elsewhere, a cycle, or more calls than any repository makes leave what it can do unknown.
+/// </summary>
+internal sealed class WorkflowCalls(Dictionary<string, YamlMappingNode?> read)
+{
+    private const int MaxFollowed = 200;
+    private readonly Dictionary<string, WorkflowPowers> _judged = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _following = new(StringComparer.Ordinal);
+    private int _followed;
+
+    public YamlMappingNode? Root(string path) => read[path];
+
+    public WorkflowPowers Of(string called)
+    {
+        var path = called.StartsWith("./", StringComparison.Ordinal) ? called[2..] : null;
+        if (path is not null && _judged.TryGetValue(path, out var known))
+        {
+            return known;
+        }
+        if (path is null || !read.TryGetValue(path, out var root) || root is null || _following.Contains(path) || ++_followed > MaxFollowed)
+        {
+            return WorkflowPowers.None with { Unreadable = true };
+        }
+        _following.Add(path);
+        // The text of a called workflow is not at hand here: its secrets and its steps are read from its nodes
+        var powers = WorkflowPowers.Of(root, Yaml.Text(root), this);
+        _following.Remove(path);
+        _judged[path] = powers;
+        return powers;
+    }
+}
+
+/// <summary>What the readings of a workflow share of its YAML tree.</summary>
+internal static class Yaml
+{
+    public static YamlNode? Child(YamlNode? node, string key) =>
+        node is YamlMappingNode map && map.Children.TryGetValue(new YamlScalarNode(key), out var value) ? value : null;
+
+    // The values of the tree as the forge decodes them, one per line
+    public static string Text(YamlNode node) => node switch
+    {
+        YamlScalarNode scalar => scalar.Value ?? string.Empty,
+        YamlSequenceNode list => string.Join("\n", list.Children.Select(Text)),
+        YamlMappingNode map => string.Join("\n", map.Children.Select(pair => $"{Text(pair.Key)}: {Text(pair.Value)}")),
+        _ => string.Empty,
+    };
+
+    public static IEnumerable<string> Scalars(YamlNode? node) => node switch
+    {
+        YamlScalarNode { Value: { } one } => [one],
+        YamlSequenceNode many => many.Children.OfType<YamlScalarNode>().Select(item => item.Value).OfType<string>(),
+        _ => [],
+    };
+}

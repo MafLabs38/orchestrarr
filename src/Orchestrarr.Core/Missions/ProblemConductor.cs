@@ -187,12 +187,9 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
             // The run is kept by Open once the first mandate exists: a start that fails leaves nothing in progress
             // The priority a person gave it in the line goes with it from its first mission (ADR 0056)
             var run = new ProblemRun(entry.ProblemId, entry.ApplicationId, ProblemState.InProgress, time.GetUtcNow(), entry, highest, usesStaging, approval, first, Priority: Math.Clamp(priority, FlowPriority.Lowest, FlowPriority.Highest));
-            // The frame of the merge is the repository's, not the change's (FR-WLD-10b, ADR 0063): a problem whose approval reaches the Git world is not admitted when its repository does not meet it, so that no work is
-            // spent on a change that could never be merged (an application with no staging starts there, and no crossing would check it before the merge). It is read again at the crossing and at the act. Any problem is
-            // held to the reach of a write credential from a pushed branch: the free agent pushes in the staging world
-            // (the worlds are ordered: Staging, then Git, then Release)
-            // A problem that stops in the staging world is held only to what bounds a push there (a free agent pushes its branch in staging): a write credential within reach of that branch
-            if (await GitFrameFailuresAsync(run, cancellationToken) is var read && (highest >= World.Git ? read : read with { Failures = [.. read.Failures.Where(failure => failure is PreconditionFailure.AgentBranchCouldReachWriteCredentials)] }) is { Failures.Count: > 0 } frame)
+            // The frame of the repository (ADR 0063), read before anything is recorded as started, so that no work is spent on a change that could never be merged
+            var frame = await AdmissionFailuresAsync(run, highest, cancellationToken);
+            if (frame.Failures.Count > 0)
             {
                 // The audit says what decided, as the forge showed it, not only which check failed
                 await BestEffortAsync(MissionAuditEvents.ProblemNotAdmitted, entry.ProblemId, Text($"application {entry.ApplicationId}: {string.Join(", ", frame.Failures)}; {string.Join("; ", frame.Reasons)}"));
@@ -387,6 +384,14 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
 
     // The frame of the merge in the Git world, read now: the merge that may deploy, the tags, a write credential, the identity of the agent. Where no crossing makes these checks (an application with no staging
     // starts in the Git world, and a problem that goes back to it is in the same case), the conductor makes them before it issues the mandate
+    // What keeps a problem out (FR-WLD-10b, FR-WLD-11a): a problem whose approval reaches the Git world is held to the whole frame of the merge (an application with no staging starts there, and no crossing would check it
+    // before the merge); any problem is held to the reach of a write credential from a pushed branch, as the free agent pushes in the staging world. The worlds are ordered: Staging, then Git, then Release
+    private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons)> AdmissionFailuresAsync(ProblemRun run, World highest, CancellationToken cancellationToken)
+    {
+        var (failures, reasons) = await GitFrameFailuresAsync(run, cancellationToken);
+        return highest >= World.Git ? (failures, reasons) : ([.. failures.Where(failure => failure is PreconditionFailure.AgentBranchCouldReachWriteCredentials)], reasons);
+    }
+
     private async Task<(List<PreconditionFailure> Failures, IReadOnlyList<string> Reasons)> GitFrameFailuresAsync(ProblemRun run, CancellationToken cancellationToken)
     {
         // The head of the pull request that the plan entry names, when there is one: its own workflows are judged too (the source reads them, ADR 0063)

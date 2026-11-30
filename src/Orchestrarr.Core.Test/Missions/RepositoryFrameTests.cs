@@ -111,6 +111,15 @@ public sealed class RepositoryFrameTests
     }
 
     [Fact]
+    public void A_pull_request_closed_into_the_default_branch_runs_on_the_merge()
+    {
+        var frame = Judge(Workflow("  pull_request:\n    types: [closed]\n    branches: [main]\n", job: "    environment: production\n"));
+
+        frame.MergeMayDeploy.Should().BeTrue();
+        frame.Reasons.Should().Contain(reason => reason.Contains("a pull request closed into main"));
+    }
+
+    [Fact]
     public void A_schedule_that_publishes_ships_what_was_merged()
     {
         var frame = Judge(Workflow("  schedule:\n    - cron: '0 3 * * *'\n", "      - run: npm publish\n"));
@@ -159,6 +168,7 @@ public sealed class RepositoryFrameTests
     [InlineData("  release:\n    types: [published]\n")]
     [InlineData("  push:\n    branches: ['agents?/**']\n")]
     [InlineData("  push:\n    branches: ['agent/case-*']\n")]
+    [InlineData("  push:\n    branches: ['deploy/**']\n")]
     [InlineData("  push:\n    branches-ignore: ['agent/p-*', 'orchestrarr/**']\n")]
     [InlineData("  push:\n    branches-ignore: ['**-abcdef', '**sample**']\n")]
     [InlineData("  push:\n    branches-ignore: ['*/**']\n")]
