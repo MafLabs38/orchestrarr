@@ -106,7 +106,7 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     [GeneratedRegex(@"\bsecrets\b(?!\s*\.\s*GITHUB_TOKEN\b)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex SecretUse();
 
-    [GeneratedRegex(@"\bsecrets\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
+    [GeneratedRegex(@"\bsecrets\s*(?:\.\s*|\[\s*['""])([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex SecretName();
 
     // What publishes or deploys: an image, a package, a release, a manifest or a chart applied to a cluster, an infrastructure applied, a playbook, a cloud deployment, a GitOps tool

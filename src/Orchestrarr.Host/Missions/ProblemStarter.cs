@@ -217,6 +217,8 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
             foreach (var notice in result.FrameNotices)
             {
                 progress.Add(started.Id, $"noted: {notice}");
+                // The progress of a mission is kept in memory: the trail keeps which secret to revoke
+                _ = await audit.RecordAsync(MissionAuditEvents.ProblemStarted, entry.ProblemId, $"noted: {notice}", CancellationToken.None);
             }
         }
         return result.Ok

@@ -213,9 +213,22 @@ public sealed class RepositoryFrameTests
     }
 
     [Fact]
-    public void A_plain_secret_read_on_a_merge_does_not_make_it_deploy()
+    public void A_plain_secret_read_on_a_merge_does_not_make_it_deploy_and_is_not_said_as_given_to_the_agent()
     {
-        Judge(Workflow("  push:\n    branches: [main]\n", "      - run: deploy --token ${{ secrets.DEPLOY_TOKEN }}\n")).MergeMayDeploy.Should().BeFalse("a secret alone is not a power; a step that publishes or a write permission is");
+        var frame = Judge(Workflow("  push:\n    branches: [main]\n", "      - run: deploy --token ${{ secrets.DEPLOY_TOKEN }}\n"));
+
+        frame.MergeMayDeploy.Should().BeFalse("a secret alone is not a power; a step that publishes or a write permission is");
+        frame.Notices.Should().BeEmpty("no branch the agent pushes runs that workflow");
+    }
+
+    [Fact]
+    public void A_secret_read_by_index_is_named_and_the_notices_of_two_readings_are_kept()
+    {
+        var byIndex = Judge(Workflow("  pull_request:\n", "      - run: make ${{ secrets['SONAR_TOKEN'] }}\n"));
+        byIndex.Notices.Should().ContainSingle().Which.Should().Contain("SONAR_TOKEN");
+
+        var both = new RepositoryFrame(false, false, []) { Notices = ["a"] }.Worse(new RepositoryFrame(false, false, []) { Notices = ["a", "b"] });
+        both.Notices.Should().Equal("a", "b");
     }
 
     [Theory]
