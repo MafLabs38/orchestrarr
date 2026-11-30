@@ -23,9 +23,6 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     // pushed branch, a tag and a release included (the agent's identity may be able to create a tag: ADR 0048), and one this reading does not know fails closed
     private static readonly string[] NotOnAPushedBranch = ["schedule", "workflow_dispatch", "repository_dispatch", "workflow_call"];
 
-    // Calls into other workflows are followed this deep: a workflow that calls one that calls one
-    private const int MaxCallDepth = 3;
-
     /// <summary>
     /// The stricter of two readings: the base's workflows and the change's (a push of the agent's branch runs the workflows it holds, and a merge brings them to the default branch). What either raised wins; else what either
     /// could not read is unknown.
@@ -87,10 +84,10 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             reasons.Add("the workflows of the default branch could not be read");
             workflows = [];
         }
-        var read = workflows.ToDictionary(workflow => workflow.Path, workflow => WorkflowStructure.Root(workflow.Text), StringComparer.Ordinal);
+        var calls = new Calls(workflows.ToDictionary(workflow => workflow.Path, workflow => WorkflowStructure.Root(workflow.Text), StringComparer.Ordinal));
         foreach (var workflow in workflows)
         {
-            var (deploy, reach, unreadable) = Judged(workflow, read, defaultBranch, reasons);
+            var (deploy, reach, unreadable) = Judged(workflow, calls, defaultBranch, reasons);
             deploys |= deploy;
             reaches |= reach;
             deployUnknown |= unreadable;
@@ -109,11 +106,11 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         return unknown ? null : false;
     }
 
-    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, Dictionary<string, YamlMappingNode?> read, string defaultBranch, List<string> reasons)
+    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, Calls calls, string defaultBranch, List<string> reasons)
     {
         try
         {
-            return Workflow(workflow, read, defaultBranch, reasons);
+            return Workflow(workflow, calls, defaultBranch, reasons);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -123,9 +120,9 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     }
 
     // One workflow: whether it runs on a merge with a power that deploys, whether it hands a write credential to a pushed branch, whether it could not be read
-    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, Dictionary<string, YamlMappingNode?> read, string defaultBranch, List<string> reasons)
+    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, Calls calls, string defaultBranch, List<string> reasons)
     {
-        if (read[workflow.Path] is not { } root)
+        if (calls.Root(workflow.Path) is not { } root)
         {
             reasons.Add($"the workflow {workflow.Path} does not read: what cannot be read cannot be judged");
             return (false, false, true);
@@ -137,7 +134,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             reaches = true;
             reasons.Add($"the workflow {workflow.Path} runs on {trigger}, in the context of the base branch, where what the agent pushed could run with its credentials");
         }
-        var powers = Powers(root, workflow.Text, read, 0);
+        var powers = Powers(root, workflow.Text, calls);
         var onPushedBranch = triggers.FirstOrDefault(trigger => RunsOnAPushedBranch(trigger.Key, trigger.Value, defaultBranch)).Key;
         if (onPushedBranch is not null && powers.Reaches)
         {
@@ -171,7 +168,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     private static bool RunsOnAPushedBranch(string trigger, YamlNode? filters, string defaultBranch) => trigger switch
     {
         _ when WorkflowStructure.DangerousTriggers.Contains(trigger, StringComparer.Ordinal) || NotOnAPushedBranch.Contains(trigger, StringComparer.Ordinal) => false,
-        "push" => AgentBranch.PushedShapes.Any(branch => Applies(filters, branch)) || OnTags(filters),
+        "push" => AgentBranch.PushedShapes.Any(sample => AppliesToFolder(filters, sample)) || OnTags(filters),
         // The pull requests of the product target the default branch: a filter of a pull request names the branch it targets
         "pull_request" => Applies(filters, defaultBranch),
         _ => true,
@@ -225,7 +222,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
 
     // What the workflow can do with what it is given: write (a permission of the workflow or of a job), read a secret other than the token of the run, run on a runner of its own, deploy to an environment, publish (read on the
     // text: a step that is skipped by a condition still counts, as what is written is what may run). A job that calls a workflow of the repository adds what that one can do; one that calls a workflow elsewhere is not known
-    private static WorkflowPowers Powers(YamlMappingNode root, string text, Dictionary<string, YamlMappingNode?> read, int depth)
+    private static WorkflowPowers Powers(YamlMappingNode root, string text, Calls calls)
     {
         var powers = new WorkflowPowers(GrantsWrite(Child(root, "permissions")), SecretUse().IsMatch(text), false, Publishing().IsMatch(text), false, false);
         if (Child(root, "jobs") is not YamlMappingNode jobs)
@@ -237,22 +234,43 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             powers = powers.With(new WorkflowPowers(GrantsWrite(Child(job, "permissions")), false, Child(job, "environment") is not null, false, OnOwnRunner(job), false));
             if (Child(job, "uses") is YamlScalarNode { Value: { } called })
             {
-                powers = powers.With(Called(called, read, depth));
+                powers = powers.With(calls.Of(called));
             }
         }
         return powers;
     }
 
-    // A workflow of the repository that a job calls (`./.github/workflows/x.yml`), read as its caller is; anything else (another repository's workflow, a call too deep) is not known
-    private static WorkflowPowers Called(string called, Dictionary<string, YamlMappingNode?> read, int depth)
+    /// <summary>
+    /// The workflows of the repository that jobs call, each judged **once** for a reading (the change's workflows are untrusted: a file of thousands of jobs that call each other must not make the reading run for ever while the
+    /// problem's lock is held). A call to a workflow elsewhere, a cycle, or more calls than any repository makes leave what it can do unknown.
+    /// </summary>
+    private sealed class Calls(Dictionary<string, YamlMappingNode?> read)
     {
-        var path = called.StartsWith("./", StringComparison.Ordinal) ? called[2..] : null;
-        if (path is null || depth >= MaxCallDepth || !read.TryGetValue(path, out var root) || root is null)
+        private const int MaxFollowed = 200;
+        private readonly Dictionary<string, WorkflowPowers> _judged = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _following = new(StringComparer.Ordinal);
+        private int _followed;
+
+        public YamlMappingNode? Root(string path) => read[path];
+
+        public WorkflowPowers Of(string called)
         {
-            return WorkflowPowers.None with { Unreadable = true };
+            var path = called.StartsWith("./", StringComparison.Ordinal) ? called[2..] : null;
+            if (path is not null && _judged.TryGetValue(path, out var known))
+            {
+                return known;
+            }
+            if (path is null || !read.TryGetValue(path, out var root) || root is null || _following.Contains(path) || ++_followed > MaxFollowed)
+            {
+                return WorkflowPowers.None with { Unreadable = true };
+            }
+            _following.Add(path);
+            // The text of a called workflow is not at hand here: its secrets and its steps are read from its nodes
+            var powers = Powers(root, Text(root), this);
+            _following.Remove(path);
+            _judged[path] = powers;
+            return powers;
         }
-        // The text of a called workflow is not at hand here: its secrets and its steps are read from its nodes
-        return Powers(root, Text(root), read, depth + 1);
     }
 
     private static string Text(YamlNode node) => node switch
@@ -304,6 +322,43 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             return !Patterns(ignored).Any(pattern => Glob(pattern, branch) && !Unsure(pattern));
         }
         return Child(map, "tags") is null && Child(map, "tags-ignore") is null;
+    }
+
+    // Whether a push trigger runs for some branch of a folder the product pushes to (`agent/<problem>-<six>`): the name of the problem is any, so a sample is not enough. A branch pattern counts when it matches the sample or
+    // when what it fixes before its first wildcard is within the folder or holds it (`agent/case-*`); an ignored pattern leaves the folder out only when it covers all of it (`agent/**`, `agent/*`, `**`)
+    private static bool AppliesToFolder(YamlNode? filters, string sample)
+    {
+        if (filters is not YamlMappingNode map)
+        {
+            return true;
+        }
+        var folder = sample[..(sample.IndexOf('/', StringComparison.Ordinal) + 1)];
+        if (Child(map, "branches") is { } branches)
+        {
+            return Patterns(branches).Any(pattern => Glob(pattern, sample) || WithinOrAround(pattern, folder));
+        }
+        if (Child(map, "branches-ignore") is { } ignored)
+        {
+            return !Patterns(ignored).Any(pattern => Glob(pattern, sample) && !Unsure(pattern) && folder.StartsWith(Fixed(pattern), StringComparison.Ordinal));
+        }
+        return Child(map, "tags") is null && Child(map, "tags-ignore") is null;
+    }
+
+    private static bool WithinOrAround(string pattern, string folder)
+    {
+        if (pattern.IndexOf('*', StringComparison.Ordinal) < 0)
+        {
+            return false;
+        }
+        var fixedPart = Fixed(pattern);
+        return fixedPart.StartsWith(folder, StringComparison.Ordinal) || folder.StartsWith(fixedPart, StringComparison.Ordinal);
+    }
+
+    // What a pattern fixes before its first wildcard
+    private static string Fixed(string pattern)
+    {
+        var wildcard = pattern.IndexOf('*', StringComparison.Ordinal);
+        return wildcard < 0 ? pattern : pattern[..wildcard];
     }
 
     // A push of a tag: the tag may point at what the agent pushed

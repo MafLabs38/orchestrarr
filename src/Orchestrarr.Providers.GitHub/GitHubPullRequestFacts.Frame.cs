@@ -83,9 +83,14 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
         foreach (var entry in listing.RootElement.EnumerateArray())
         {
             var path = entry.GetProperty("path").GetString() ?? string.Empty;
-            if (!string.Equals(entry.GetProperty("type").GetString(), "file", StringComparison.Ordinal) || !WorkflowStructure.IsWorkflow(path))
+            if (!WorkflowStructure.IsWorkflow(path))
             {
                 continue;
+            }
+            // A workflow that is not a plain file (a link, a submodule) is not read here: what cannot be read cannot be judged
+            if (!string.Equals(entry.GetProperty("type").GetString(), "file", StringComparison.Ordinal))
+            {
+                return null;
             }
             if (entry.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) && bytes > MaxWorkflowBytes)
             {

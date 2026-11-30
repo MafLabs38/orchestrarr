@@ -164,6 +164,15 @@ public sealed class GitHubRepositoryFramesTests
     }
 
     [Fact]
+    public async Task A_workflow_that_is_not_a_plain_file_is_not_known()
+    {
+        Serve("on: push\n");
+        _routes["/repos/example/app/contents/.github/workflows"] = $$"""[ { "type": "symlink", "path": ".github/workflows/ci.yml", "sha": "{{Blob}}" } ]""";
+
+        (await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
+    }
+
+    [Fact]
     public async Task A_forge_that_fails_is_unknown_and_says_so()
     {
         var frames = GitHubPullRequestFacts.Create(new GitHubOptions { Token = "ghp_secret" }, new Failing());

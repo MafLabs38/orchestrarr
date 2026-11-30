@@ -57,7 +57,7 @@ public sealed class RepositoryFrameTests
     [InlineData("", "      - run: npx semantic-release\n", "publishes")]
     public void A_workflow_that_runs_on_a_merge_with_a_power_that_deploys_raises_the_answer_even_when_declared(string permissions, string step, string said)
     {
-        var frame = Judge(Workflow("  push:\n    branches: [main]\n", step == string.Empty ? "      - run: make\n" : step, permissions), path: ".github/workflows/release.yml");
+        var frame = Judge(Workflow("  push:\n    branches: [main]\n", step.Length == 0 ? "      - run: make\n" : step, permissions), path: ".github/workflows/release.yml");
 
         frame.MergeMayDeploy.Should().BeTrue();
         frame.Reasons.Should().Contain(reason => reason.Contains("release.yml") && reason.Contains("push to main") && reason.Contains(said));
@@ -147,6 +147,8 @@ public sealed class RepositoryFrameTests
     [InlineData("  push:\n    tags: ['v*']\n")]
     [InlineData("  release:\n    types: [published]\n")]
     [InlineData("  push:\n    branches: ['agents?/**']\n")]
+    [InlineData("  push:\n    branches: ['agent/case-*']\n")]
+    [InlineData("  push:\n    branches-ignore: ['agent/p-*', 'orchestrarr/**']\n")]
     public void A_workflow_that_a_branch_the_product_pushes_triggers_with_an_id_token_reaches_a_write_credential(string on)
     {
         var frame = Judge(Workflow(on, permissions: "permissions:\n  id-token: write\n"));
@@ -209,6 +211,34 @@ public sealed class RepositoryFrameTests
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
         frame.Reasons.Should().Contain(reason => reason.Contains("ci.yml") && reason.Contains("a secret"));
+    }
+
+    [Fact]
+    public void A_cycle_of_calls_is_not_known_and_ends()
+    {
+        var frame = RepositoryFrame.Judge("main", Safe, [
+            new WorkflowFile(".github/workflows/a.yml", "on: pull_request\njobs:\n  x:\n    uses: ./.github/workflows/b.yml\n"),
+            new WorkflowFile(".github/workflows/b.yml", "on: workflow_call\njobs:\n  y:\n    uses: ./.github/workflows/a.yml\n"),
+        ], mergeDeclaredNotToDeploy: true);
+
+        frame.BranchCanReachWriteCredential.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_wide_fan_of_calls_is_judged_once_per_workflow()
+    {
+        // Three levels of four hundred jobs that call the next level: judged once per workflow, not once per job
+        static string Calling(string next) => "on: pull_request\njobs:\n" + string.Concat(Enumerable.Range(0, 400).Select(n => $"  j{n}:\n    uses: ./.github/workflows/{next}.yml\n"));
+        var started = System.Diagnostics.Stopwatch.StartNew();
+
+        var frame = RepositoryFrame.Judge("main", Safe, [
+            new WorkflowFile(".github/workflows/a.yml", Calling("b")),
+            new WorkflowFile(".github/workflows/b.yml", Calling("c").Replace("on: pull_request", "on: workflow_call", StringComparison.Ordinal)),
+            new WorkflowFile(".github/workflows/c.yml", "on: workflow_call\njobs:\n  z:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo ${{ secrets.TOKEN }}\n"),
+        ], mergeDeclaredNotToDeploy: true);
+
+        frame.BranchCanReachWriteCredential.Should().BeTrue();
+        started.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
     }
 
     [Fact]

@@ -432,7 +432,7 @@ public sealed class MissionRunnerApiTests
     [Theory]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task A_branch_that_can_reach_a_write_credential_is_one_that_cannot_not_reach_it_on_every_path(bool reaches, bool cannotReach)
+    public async Task Whether_a_pushed_branch_can_reach_a_write_credential_is_told_the_same_on_every_path(bool reaches, bool cannotReach)
     {
         var problems = new InMemoryProblemStore();
         var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 7, Head);
