@@ -28,10 +28,10 @@ Rules: a test protects a behavior someone relies on, runs in milliseconds, and f
 | Quality and coverage | SonarQube Quality Gate | full lane |
 | Static security analysis | CodeQL (C#, TypeScript, workflows), `security-and-quality` queries | PR (skippable) and weekly |
 | Secrets | gitleaks | PR |
-| Review decisions | `.github/workflows/review-decisions.yml`: a serious finding that is not fixed must cite the maintainer's "OK to decline R-<pr>-<n>" comment on the pull request (ADR 0022); the checker's own tests run in the `lint` job (`python3 -I -m unittest` in `tools/review-decisions`) | PR |
+| Review decisions | `.github/workflows/review-decisions.yml`: a blocking finding that is not fixed must cite the maintainer's comment on the pull request (ADR 0022); the checker is review-kit's, tested there (ADR 0064) | PR |
 | Vulnerabilities | Trivy (dependencies and configuration), Dependabot | PR and weekly |
 | Mutation testing | Stryker.NET (Core, providers; the storage is not mutated yet, its tests use a real file), StrykerJS (frontend): do the tests catch injected bugs? | weekly, never blocking |
-| AI review (advisory) | The five agents of `.claude/agents/` (tests, quality and spec on Sonnet, security and architecture on Opus), one comment each on the pull request, on the maintainer's subscription token | when a PR is opened or marked ready, and again with the `ai-review` label; not with `skip-quality`; locally before a vertical PR with the `review-vertical` skill |
+| AI review (advisory) | The five agents of review-kit (tests, quality and spec on Sonnet, security and architecture on Opus; their rules, `docs/THREAT-MODEL.md` and `.claude/review/`, ADR 0064), one comment each on the pull request, on the maintainer's subscription token; a second round reviews what changed since the first | when a PR is opened or marked ready, and again with the `ai-review` label; not with `skip-quality`; locally before a vertical PR with the `review-vertical` skill |
 
 ## 3. The two lanes, and skipping
 

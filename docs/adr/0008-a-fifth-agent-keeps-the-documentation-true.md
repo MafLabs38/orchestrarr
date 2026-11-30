@@ -27,3 +27,5 @@ The quality reviewer checks compliance of the **code** with the spec, one direct
 - A fifth comment on each pull request and a little more of the subscription quota; the same cost class as the quality reviewer.
 - A documentation fix is part of the change it belongs to, not a later chore. A change that alters behavior and moves no document is reported.
 - The pipeline is no longer identical to Portarr's (four agents); CLAUDE.md says so.
+
+*Update of 2026-11-30 ([ADR 0064](0064-the-review-agents-come-from-review-kit-and-follow-its-rules.md)): the agents, their rules and the checker of the register now come from `MafLabs38/review-kit`; the levels are blocking, to fix and nit, and the older ones are still read.*
