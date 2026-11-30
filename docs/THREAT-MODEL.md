@@ -1,0 +1,30 @@
+# Threat model
+
+> Read by the review agents of review-kit: a finding is blocking only when an attacker named here can reach an asset named here, past the barriers listed here. One page; the maintainer decides what is in it. *(Draft of 2026-11-30, to be confirmed by the maintainer.)*
+
+## What is protected
+
+1. **The real secrets of a deployment**: the forge credentials, the Claude subscription token, the credentials of the environments Orchestrarr acts on. None may reach a prompt, a log, an audit entry, a store, an agent's branch or a pipeline it did not have.
+2. **The production of a deployment**: nothing is merged or deployed without the operator's approval (ADR 0001), and nothing beyond what was approved.
+3. **The integrity of the decision**: what the operator sees and approves is what runs; the audit trail records every decision and act; the global stop stops everything.
+4. **The host**: the control plane and the runners are not taken over through what they read.
+
+## Who may attack, and how
+
+- **The content of what Orchestrarr reads**: a pull request, an issue, a changelog, an advisory, a repository's files, a dependency's metadata, written by a stranger or a bot. It may try to steer an agent (prompt injection), to run code in a pipeline, or to make a check pass.
+- **An agent that has been steered**: the worker, the free agent or the lead, acting within its tools and credentials. It may try to widen its power, to write where it should not, to make the controller accept, or to send a credential out.
+- **Someone on the network** of a deployment who is not signed in.
+
+## Out of scope
+
+- **The development test bed** (`Missions:Sandbox`, the `orchestrarr-sandbox` organisation, the lab VMs): its repositories are public copies with **fake secrets**, and its powers are the developer's. A hole there matters only if the same code runs on a deployment.
+- An attacker who already holds the host, the maintainer's accounts or the forge organisation.
+- The maintainer's own machine and tools (the lab scripts are a developer's tool, never deployed).
+
+## Barriers that already hold
+
+- A deployment holds **no write power** on a repository or a deployment yet; on the test bed, writes go through the act gateway, after the conductor authorised the act on the exact head (ADR 0043).
+- The agents' credentials are per mission, scoped to one repository, short-lived; the free agent's push credential has no `workflows` permission unless the operation is about the pipeline (ADR 0057); `PipelineChanges` refuses a change that weakens a pipeline or reads a new secret.
+- The facts that decide are read by the control plane from the forge, never taken from an agent; unknown counts as failing (ADR 0035, ADR 0063).
+- The review agents of CI have read-only tools and no shell; fork pull requests get no secret.
+- The API requires a signed-in account with the right permission; the control plane holds no secret in what it returns.
