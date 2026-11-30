@@ -90,8 +90,9 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         _ => false,
     };
 
-    // The secrets context in an expression, other than the token of the run (by name, by index, or whole, as `toJSON(secrets)` hands every secret over), and every secret handed to a called workflow
-    [GeneratedRegex(@"\$\{\{(?:(?!\}\}).)*\bsecrets\b(?!\s*\.\s*GITHUB_TOKEN\b)|secrets\s*:\s*inherit", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.Singleline, matchTimeoutMilliseconds: 200)]
+    // The secrets context used anywhere in the text, other than the token of the run (by name, by index, or whole, as `toJSON(secrets)` hands every secret over), and every secret handed to a called workflow. Not bound to
+    // the braces of an expression: a quoted `}}` inside one does not end it for the forge
+    [GeneratedRegex(@"\bsecrets\s*(?:\.\s*(?!GITHUB_TOKEN\b)\w|\[|\))|secrets\s*:\s*inherit", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex SecretUse();
 
     // What publishes or deploys: an image, a package, a release, a manifest or a chart applied to a cluster, an infrastructure applied, a playbook, a cloud deployment, a GitOps tool

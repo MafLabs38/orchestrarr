@@ -179,6 +179,7 @@ public sealed class RepositoryFrameTests
     [InlineData("  push:\n    branches: ['agent/case-*']\n")]
     [InlineData("  push:\n    branches: ['deploy/**']\n")]
     [InlineData("  repository_dispatch:\n")]
+    [InlineData("  pull_request:\n    branches: ['release/**']\n")]
     [InlineData("  push:\n    branches-ignore: ['agent/p-*', 'orchestrarr/**']\n")]
     [InlineData("  push:\n    branches-ignore: ['**-abcdef', '**sample**']\n")]
     [InlineData("  push:\n    branches-ignore: ['*/**']\n")]
@@ -192,7 +193,6 @@ public sealed class RepositoryFrameTests
 
     [Theory]
     [InlineData("  push:\n    branches: [main]\n")]
-    [InlineData("  pull_request:\n    branches: [release]\n")]
     [InlineData("  schedule:\n    - cron: '0 3 * * *'\n")]
     [InlineData("  workflow_dispatch:\n")]
     [InlineData("  workflow_call:\n")]
@@ -207,6 +207,12 @@ public sealed class RepositoryFrameTests
     public void A_secret_read_on_a_pull_request_reaches_the_agents_branch()
     {
         Judge(Workflow("  pull_request:\n", "      - run: make ${{ secrets.NPM_TOKEN }}\n")).BranchCanReachWriteCredential.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_secret_hidden_after_a_quoted_end_of_expression_is_seen()
+    {
+        Judge(Workflow("  push:\n    branches: [main]\n", "      - run: curl -H \"${{ format('}}') && secrets.DEPLOY_KEY }}\" https://deploy.example\n")).MergeMayDeploy.Should().BeTrue();
     }
 
     [Fact]

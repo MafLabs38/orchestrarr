@@ -46,9 +46,7 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             {
                 return frame.Worse(RepositoryFrame.Unknown("the workflows of the change could not be read"));
             }
-            var judged = RepositoryFrame.Judge(head.Branch, settings, change, mergeDeclaredNotToDeploy);
-            static string Of(string reason) => reason.Replace("the workflow ", "the change's workflow ", StringComparison.Ordinal);
-            return frame.Worse(judged with { Reasons = [.. judged.Reasons.Select(Of)], ReachReasons = [.. judged.ReachReasons.Select(Of)] });
+            return frame.Worse(RepositoryFrame.Judge(head.Branch, settings, change, mergeDeclaredNotToDeploy, ofTheChange: true));
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
