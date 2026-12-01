@@ -10,12 +10,15 @@ internal sealed class FixedFrames(RepositoryFrame? frame = null) : IRepositoryFr
 
     public List<(string Repository, bool Declared, string? ChangeHead)> Read { get; } = [];
 
+    /// <summary>The frame read from now on (a repository whose workflows changed meanwhile).</summary>
+    public RepositoryFrame? Frame { get; set; } = frame;
+
     public Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken)
     {
         lock (Read)
         {
             Read.Add((repository, mergeDeclaredNotToDeploy, changeHead));
         }
-        return Task.FromResult(frame ?? Admitted);
+        return Task.FromResult(Frame ?? Admitted);
     }
 }

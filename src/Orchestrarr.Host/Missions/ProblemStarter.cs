@@ -18,6 +18,12 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
     /// </summary>
     internal static readonly TimeSpan QueuedLifetime = TimeSpan.FromHours(2);
 
+    // The problems taken out of the line whose start is not over: neither in the line nor recorded as in progress yet (the start reads the forge), they are still decisions taken (ADR 0056)
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _starting = new(StringComparer.Ordinal);
+
+    /// <summary>The problems that left the line and are being started: the table counts them as taken, so that a row never shows as a decision to take while its start runs.</summary>
+    internal IReadOnlyCollection<string> Starting() => [.. _starting.Keys];
+
     /// <summary>Whether a problem is in progress on the repository.</summary>
     internal bool Busy(string repository) =>
         problems.InProgress().Any(run => run.Entry.Repositories.Count == 1 && string.Equals(run.Entry.Repositories[0], repository, StringComparison.Ordinal));
@@ -127,10 +133,22 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
                         parking.LotBusy(parked.Entry.ProblemId);
                     }
                 }
-                foreach (var ready in line.TakeReady(other => !string.Equals(other, repository, StringComparison.Ordinal) || Busy(other), waiting => !CannotStart(waiting.Entry.ProblemId)))
+                var readies = line.TakeReady(other => !string.Equals(other, repository, StringComparison.Ordinal) || Busy(other), waiting => !CannotStart(waiting.Entry.ProblemId));
+                foreach (var ready in readies)
                 {
-                    parking.Release(ready.Entry.ProblemId);
-                    await StartQueuedAsync(ready, cancellationToken);
+                    _starting[ready.Entry.ProblemId] = 0;
+                }
+                foreach (var ready in readies)
+                {
+                    try
+                    {
+                        parking.Release(ready.Entry.ProblemId);
+                        await StartQueuedAsync(ready, cancellationToken);
+                    }
+                    finally
+                    {
+                        _ = _starting.TryRemove(ready.Entry.ProblemId, out _);
+                    }
                 }
             }
             finally
@@ -181,6 +199,12 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
         if (refusal is not null)
         {
             _ = await audit.RecordAsync(MissionAuditEvents.QueuedProblemRefused, ready.Entry.ProblemId, $"left the line without starting: {refusal}", CancellationToken.None);
+            // A decision taken that could not start is put aside with why, as one refused at its validation is: it is not offered again as a decision to take. A run of it that is under way (or waits for a person) is
+            // never overwritten
+            if (problems.Get(ready.Entry.ProblemId) is not { State: ProblemState.InProgress or ProblemState.Escalated })
+            {
+                await bots.PutAsideAsync(ready.Entry, refusal, cancellationToken);
+            }
         }
     }
 

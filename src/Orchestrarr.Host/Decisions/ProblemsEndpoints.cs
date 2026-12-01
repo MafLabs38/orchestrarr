@@ -130,6 +130,11 @@ internal static class ProblemsEndpoints
         {
             working.Add(waiting.Entry.ProblemId);
         }
+        // A problem that has left the line and whose start runs is neither in the line nor in progress yet
+        foreach (var starting in services.GetService<Orchestrarr.Host.Missions.ProblemStarter>()?.Starting() ?? [])
+        {
+            working.Add(starting);
+        }
         // A row validated and being planned is a decision taken (ADR 0056)
         foreach (var planned in services.GetService<Orchestrarr.Host.Missions.ProblemPlanning>()?.All() ?? [])
         {

@@ -424,6 +424,27 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_problem_refused_when_its_turn_comes_is_put_aside_with_why_and_its_row_is_taken_while_it_starts()
+    {
+        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames() };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        var problems = factory.Services.GetRequiredService<IProblemStore>();
+        _ = await starter.StartOrQueueAsync(Prepared("p-first", 7, "example/shop"), Ct);
+        _ = await starter.StartOrQueueAsync(Prepared("p-next", 8, "example/shop"), Ct);
+        // the repository gained a workflow that publishes on a merge while p-next waited
+        factory.Frames.Frame = new RepositoryFrame(true, false, ["the workflow release.yml publishes on a merge"]);
+        problems.Save(problems.Get("p-first")! with { State = ProblemState.Closed });
+
+        await starter.StartReadyAsync(Ct);
+
+        // a decision taken never comes back to the decisions to take: it is put aside with why, as one refused at its validation is (the maintainer, 2026-12-01)
+        var run = problems.Get("p-next")!;
+        run.State.Should().Be(ProblemState.Failed);
+        run.Note.Should().Contain("put aside before it started").And.Contain("notAdmitted");
+        starter.Starting().Should().BeEmpty("a start that is over is no longer counted as one that runs");
+    }
+
+    [Fact]
     public async Task A_repository_refused_for_the_reach_of_its_pushed_branch_alone_says_so()
     {
         using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(false, true, ["the workflow ci.yml runs on the agent's branch (push) with a secret"])) };
