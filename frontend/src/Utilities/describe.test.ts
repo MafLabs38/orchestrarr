@@ -46,6 +46,7 @@ describe('the words of the table', () => {
     'noRollbackDescribed',
     'noCheckAfterDeployDescribed',
     'updateClassStopsBeforeProduction',
+    'mergeMayDeploy',
   ])('has a sentence for the reason %s', (reason) => {
     expect(describeWhy(reason).length).toBeGreaterThan(10);
   });

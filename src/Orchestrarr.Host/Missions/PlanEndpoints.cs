@@ -80,7 +80,7 @@ internal static class PlanEndpoints
                 return Results.Json(new ErrorResponse("tooManyRows"), statusCode: StatusCodes.Status422UnprocessableEntity);
             }
             var report = await catalog.GetAsync(refresh: false, ct);
-            var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, queue, history, approvalStore, time, policy).ToDictionary(row => row.Id, StringComparer.Ordinal);
+            var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, queue, history, approvalStore, time, policy, services).ToDictionary(row => row.Id, StringComparer.Ordinal);
             // The lead thinks about each problem first (two at a time), then the problems are started one after the other: nothing is started that the lead did not plan, and no approval is used for a problem that has no plan.
             // A row is asked once, and the global stop is read again before each question: every question is a run of the subscription. Every row that was ticked is asked (the maintainer, 2026-12-01: what is validated goes),
             // Agents:LeadMaxConcurrent at a time: a large selection takes longer to plan, it is never cut
@@ -89,10 +89,10 @@ internal static class PlanEndpoints
             var rows = InRouteOrder(request.Rows ?? [], table);
             // Each row is a decision taken from now on: the table does not offer it again and the Flow shows it at the entry of the line while the lead plans it (ADR 0056)
             var planned = services.GetService<ProblemPlanning>();
-            // A row the table does not know (it moved since it was shown) is refused at once: it was never a decision that could be taken
-            var unknown = rows.Where(chosen => chosen.Id is not { } rowId || !table.ContainsKey(rowId)).ToList();
+            // A row the table does not know (it moved since it was shown), or that has no action now, is refused at once: it was never a decision that could be taken
+            var unknown = rows.Where(chosen => chosen.Id is not { } rowId || !table.TryGetValue(rowId, out var known) || known.GoesUpTo == Ceiling.NoAction).ToList();
             rows = [.. rows.Except(unknown)];
-            var plannedRows = rows.Select(chosen => table[chosen.Id!]).Select(known => new PlannedRow(PlanEntryFactory.ProblemIdOf(known.Id), PlannedTitle(known), known.Kind.ToString(), known.Source ?? known.Application, time.GetUtcNow())).ToList();
+            var plannedRows = rows.Select(chosen => table[chosen.Id!]).Select(known => new PlannedRow(PlanEntryFactory.ProblemIdOf(known.Id), PlannedTitle(known), known.Kind.ToString(), known.Source ?? known.Application, time.GetUtcNow(), RouteRank.Of(known.Kind, known.Nature))).ToList();
             var tracked = planned?.Track(plannedRows);
             live.Publish(LiveTopics.Missions);
             var sources = new ProblemSources(findings, pipelines, secrets);

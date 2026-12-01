@@ -253,6 +253,7 @@ const whys = {
   severalEnvironments: 'WhySeveralEnvironments',
   pinnedByDigest: 'WhyPinnedByDigest',
   codeNotFullyRead: 'WhyCodeNotFullyRead',
+  mergeMayDeploy: 'WhyMergeMayDeploy',
 } as const satisfies Record<CeilingReason, string>;
 
 // Why a problem stops where it does, from the code of the server
@@ -331,6 +332,7 @@ const whyShorts = {
   severalEnvironments: 'WhyShortSeveralEnvironments',
   pinnedByDigest: 'WhyShortPinnedByDigest',
   codeNotFullyRead: 'WhyShortCodeNotFullyRead',
+  mergeMayDeploy: 'WhyShortMergeMayDeploy',
 } as const satisfies Record<CeilingReason, string>;
 
 export function describeWhyShort(reason: CeilingReason): string {

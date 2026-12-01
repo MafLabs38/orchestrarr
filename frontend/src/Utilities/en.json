@@ -496,6 +496,8 @@
   "WhyShortPinnedByDigest": "Pinned by digest",
   "WhyCodeNotFullyRead": "A repository of the description could not be read: the image may be written there, so it is not said to be written nowhere.",
   "WhyShortCodeNotFullyRead": "Code not fully read",
+  "WhyMergeMayDeploy": "The description of the repository does not say that a merge into it does not deploy (promote: { mergeDeploys: false }): a GitOps controller may watch the branch, so Orchestrarr merges nothing there.",
+  "WhyShortMergeMayDeploy": "A merge may deploy",
   "History": "History",
   "HistoryTitle": "History",
   "NotificationCodeProblemTitle": "A repository of the description is not read: {repository}",

@@ -821,6 +821,42 @@ describe('Decisions', () => {
     expect(within(taken).getByText('done')).toBeInTheDocument();
   });
 
+  it('still shows the decisions taken when every row was validated and nothing is left to decide', async () => {
+    stubApi({
+      '/api/v1/problems': problemsReport([problem({ inProgress: true, description: 'express 4 → 5' })]),
+      '/api/v1/flow/board': {
+        places: ['queue', 'Staging', 'Git', 'out'],
+        workshops: [],
+        lots: [
+          {
+            repository: 'example/shop',
+            operations: [
+              {
+                problemId: 'p-1',
+                title: 'express 4 → 5',
+                kind: 'DependencyUpdate',
+                repository: 'example/shop',
+                place: 'Staging',
+                state: 'working',
+                detail: null,
+                priority: 50,
+                since: new Date().toISOString(),
+                equipment: 'leipzig',
+              },
+            ],
+          },
+        ],
+        counters: { queued: 0, inProcess: 1, waiting: 0, done: 0, putAside: 0, oldestQueuedSince: null, held: 0 },
+      },
+    });
+    renderWithProviders(<Decisions />);
+
+    expect(await screen.findByText(/Nothing needs a decision/)).toBeInTheDocument();
+    const taken = screen.getByRole('region', { name: 'Decisions taken' });
+    expect(await within(taken).findByText('express 4 → 5')).toBeInTheDocument();
+    expect(screen.getByRole('form', { name: 'Validate the selection' })).toBeInTheDocument();
+  });
+
   it('reads the rows set aside only when they are opened, newest first, and takes a skip back', async () => {
     const line = (id: number, state: HistoryLine['state'], outcome: HistoryLine['outcome']): HistoryLine => ({
       id,

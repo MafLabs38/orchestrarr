@@ -48,7 +48,7 @@ internal static class ProblemsEndpoints
         {
             var report = await catalog.GetAsync(refresh ?? false, ct);
             var code = await infrastructure.GetAsync(refresh ?? false, ct);
-            var all = FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, runners, queue, time, policy);
+            var all = Missions.MissionCeilings.Apply(FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, runners, queue, time, policy), services, applications);
             // A decision done is judged against when the source observed the fleet, not when it was read: Portarr reads on its own beat (ADR 0056)
             var rows = MarkWorkedOn(Visible(all, history, approvals), services, report.ObservedAt ?? report.ReadAt);
             return Results.Ok(new ProblemsReport(report.ReadAt, report.SourceKind, report.Stale, report.Error, applications.Version, rows, all.Count - rows.Count,
@@ -108,10 +108,11 @@ internal static class ProblemsEndpoints
 
     /// <summary>
     /// The rows that nothing can act on (they go to no world), for the bell: the application, the problem and why. The screen of the decisions shows none of them (the maintainer, 2026-11-26: a line that cannot be ticked has
-    /// nothing to do in a table of decisions); the API keeps them, with their reason.
+    /// nothing to do in a table of decisions); the API keeps them, with their reason. A row whose problem was taken or done is not one that Orchestrarr leaves aside: once its fix is merged, the image is no longer written in
+    /// the code, so the row of an image that the fleet still reports has no action, and the bell must not say that what was just done is left aside.
     /// </summary>
     internal static IReadOnlyList<NotActionable> LeftOut(IReadOnlyList<ProblemRow> rows) =>
-        [.. rows.Where(row => row.GoesUpTo == Ceiling.NoAction && !row.InProgress).Select(row => new NotActionable(row.Application, row.Description, row.Why))];
+        [.. rows.Where(row => row.GoesUpTo == Ceiling.NoAction && !row.InProgress && !row.RecentlyDone).Select(row => new NotActionable(row.Application, row.Description, row.Why))];
 
     // How long a problem that failed or was put aside stays a decision taken before, still reported, it is a decision to take again
     private static readonly TimeSpan TakenAfterFailure = TimeSpan.FromDays(1);
@@ -165,9 +166,13 @@ internal static class ProblemsEndpoints
         DecisionTable.Build(inputs.Report.Items, applications, Acceptance(runners), WorkshopResults(queue), inputs.Report.Applications, time.GetUtcNow(), policy, inputs.Code);
 
     // The table as the operator last saw it, from what was read last: every route that checks a row against the table (skip, approve) builds it from the same inputs as the screen
+    // With the services, the rows read how far the missions take them when the missions validate (MissionCeilings): the screen, the bell and the validation read the same table
     internal static IReadOnlyList<ProblemRow> VisibleTable(TableInputs inputs, IApplicationCatalog applications, RunnerRegistry runners, IBatchQueue queue, IProblemHistory history, IApprovalStore approvals, TimeProvider time,
-        RelevancePolicy policy) =>
-        Visible(FullTable(inputs, applications, runners, queue, time, policy), history, approvals);
+        RelevancePolicy policy, IServiceProvider? services = null)
+    {
+        var all = FullTable(inputs, applications, runners, queue, time, policy);
+        return Visible(services is null ? all : Missions.MissionCeilings.Apply(all, services, applications), history, approvals);
+    }
 
     // What the operator approved, photographed: the live row is gone once the pull request is merged. A history that cannot be written does not undo the approval.
     private static void RecordApproved(IProblemHistory history, ILogger logger, IEnumerable<ProblemRow> table, IReadOnlyList<Approval> approvals, DateTimeOffset at, string by)

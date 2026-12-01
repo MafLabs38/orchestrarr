@@ -145,6 +145,8 @@ function LineRow({ entry, now, canAct }: Readonly<{ entry: DispatchEntry; now: n
   if (entry.held) {
     why = translate('HeldBy', { by: entry.held.by, reason: entry.held.reason });
   }
+  // A row the lead still plans is no problem yet: its priority and its hold are given once it is placed
+  const placed = entry.state !== 'planning';
   return (
     <tr>
       <td>{entry.position}</td>
@@ -155,12 +157,14 @@ function LineRow({ entry, now, canAct }: Readonly<{ entry: DispatchEntry; now: n
       <td>{lotName(entry.repository)}</td>
       <td>{rankName(entry.rank)}</td>
       <td>
-        <Priority
-          key={`${entry.problemId}-${entry.priority}`}
-          problemId={entry.problemId}
-          priority={entry.priority}
-          canAct={canAct}
-        />
+        {placed ? (
+          <Priority
+            key={`${entry.problemId}-${entry.priority}`}
+            problemId={entry.problemId}
+            priority={entry.priority}
+            canAct={canAct}
+          />
+        ) : null}
       </td>
       <td>{describeAge(now - Date.parse(entry.since))}</td>
       <td>
@@ -170,7 +174,7 @@ function LineRow({ entry, now, canAct }: Readonly<{ entry: DispatchEntry; now: n
         </Label>
         {why ? <p className={styles.why}>{why}</p> : null}
       </td>
-      <td>{canAct ? <HoldControl entry={entry} /> : null}</td>
+      <td>{canAct && placed ? <HoldControl entry={entry} /> : null}</td>
     </tr>
   );
 }

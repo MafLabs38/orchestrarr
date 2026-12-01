@@ -258,7 +258,8 @@ export type CeilingReason =
   | 'codeDiffersFromRunning'
   | 'severalEnvironments'
   | 'pinnedByDigest'
-  | 'codeNotFullyRead';
+  | 'codeNotFullyRead'
+  | 'mergeMayDeploy';
 
 // What the workshop last said about this very commit: the column beside the forge's checks
 export type WorkshopVerdict = 'unknown' | 'passes' | 'fails' | 'repaired';
@@ -595,7 +596,7 @@ export interface DispatchEntry {
   priority: number;
   rank: number;
   since: string;
-  state: 'waitingTurn' | 'waitingBot' | 'held';
+  state: 'waitingTurn' | 'waitingBot' | 'held' | 'planning';
   detail: string | null;
   held: HeldBy | null;
   next: boolean;

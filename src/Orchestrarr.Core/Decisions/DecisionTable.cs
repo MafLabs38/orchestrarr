@@ -85,6 +85,9 @@ public enum CeilingReason
     /// <summary>The image runs in several environments: a change is made for one at a time, qualified and then promoted, so none is proposed for all at once.</summary>
     SeveralEnvironments,
 
+    /// <summary>The description of the repository does not declare that a merge into it does not deploy: a GitOps controller may watch the branch, so nothing of it is merged (ADR 0063).</summary>
+    MergeMayDeploy,
+
 }
 
 /// <summary>What the workshop last said about this very commit of a pull request, for the column that sits beside the forge's checks.</summary>

@@ -2,8 +2,8 @@ using System.Collections.Concurrent;
 
 namespace Orchestrarr.Host.Missions;
 
-/// <summary>A validated row that the lead is planning: what it is, on which lot, since when (ADR 0056).</summary>
-public sealed record PlannedRow(string ProblemId, string Title, string? Kind, string Repository, DateTimeOffset Since);
+/// <summary>A validated row that the lead is planning: what it is, on which lot, since when, and its rank in the route of its lot (ADR 0055, ADR 0056), the order in which it is planned.</summary>
+public sealed record PlannedRow(string ProblemId, string Title, string? Kind, string Repository, DateTimeOffset Since, int Rank = Orchestrarr.Core.Missions.RouteRank.Other);
 
 /// <summary>A validated row that could not be started (the repository is not admitted, the lead could not plan it, the row moved): a decision taken, put aside with its reason, never offered again as one to take.</summary>
 public sealed record RefusedRow(PlannedRow Row, string Reason, string? Detail, DateTimeOffset At);

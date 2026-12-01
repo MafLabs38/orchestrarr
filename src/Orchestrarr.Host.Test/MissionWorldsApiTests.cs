@@ -469,6 +469,28 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task The_line_shows_the_rows_the_lead_still_plans_at_its_end_in_the_order_they_are_planned_with_no_lever()
+    {
+        using var factory = new WorldsFactory(new FakeForge());
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        using var person = await Operator(factory);
+        _ = await starter.StartOrQueueAsync(Prepared("p-first", 7, "example/shop"), Ct);
+        _ = await starter.StartOrQueueAsync(Prepared("p-queued", 8, "example/shop"), Ct);
+        var planning = factory.Services.GetRequiredService<ProblemPlanning>();
+        var at = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+        planning.Add(new PlannedRow("p-update", "express 4 → 5", "DependencyUpdate", "example/web", at, RouteRank.Update));
+        planning.Add(new PlannedRow("p-alert", "3 dependency alerts", "DependencyAlert", "example/web", at, RouteRank.Alert));
+
+        var line = (await person.GetFromJsonAsync<JsonElement>("/api/v1/flow/queue", Ct)).GetProperty("line").EnumerateArray().ToList();
+
+        // A large selection is seen whole on the Queue screen, not only the part already placed (the maintainer, 2026-12-01)
+        line.Select(entry => (entry.GetProperty("position").GetInt32(), entry.GetProperty("problemId").GetString(), entry.GetProperty("state").GetString()))
+            .Should().Equal((1, "p-queued", "waitingTurn"), (2, "p-alert", "planning"), (3, "p-update", "planning"));
+        line.Skip(1).Should().OnlyContain(entry => !entry.GetProperty("next").GetBoolean());
+        (await person.PostAsJsonAsync("/api/v1/flow/p-alert/hold", new { reason = "look first" }, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict, "a row being planned is no problem yet: nothing to hold");
+    }
+
+    [Fact]
     public async Task A_held_operation_does_not_start_never_holds_its_lot_and_starts_when_a_person_releases_it()
     {
         using var factory = new WorldsFactory(new FakeForge());

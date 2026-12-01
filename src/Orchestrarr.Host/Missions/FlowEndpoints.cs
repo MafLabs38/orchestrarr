@@ -55,6 +55,16 @@ internal static class FlowEndpoints
                 entries.Add(new DispatchEntry(index + 1, id, shown?.Title ?? waiting.Entry.Objective, waiting.Entry.Brief?.Kind, repository, waiting.Priority, RouteRank.Of(waiting.Entry), waiting.QueuedAt, state,
                     shown?.Activity?.Waiting?.Subject, held, next));
             }
+            // The rows validated that the lead is still planning are operations of the line too, at its end, in the order they are planned (the route of their lot, then their arrival): a large selection is seen whole here,
+            // never only the part already placed. They have no problem yet, so no lever: a priority or a hold is given once they are placed
+            var inTheLine = entries.Select(entry => entry.ProblemId).ToHashSet(StringComparer.Ordinal);
+            var planned = (services.GetService<ProblemPlanning>()?.All() ?? [])
+                .Where(row => !inTheLine.Contains(row.ProblemId) && (flow.GetValueOrDefault(row.ProblemId) is not { } shown || shown.Operation == OperationStates.Planning))
+                .OrderBy(row => row.Rank).ThenBy(row => row.Since).ThenBy(row => row.ProblemId, StringComparer.Ordinal);
+            foreach (var row in planned)
+            {
+                entries.Add(new DispatchEntry(entries.Count + 1, row.ProblemId, row.Title, row.Kind, row.Repository, FlowPriority.Normal, row.Rank, row.Since, OperationStates.Planning, null, null, false));
+            }
             var inProcess = board.Where(problem => problem.State == "inProgress")
                 .Select(problem => new InProcessEntry(problem.ProblemId, problem.Title, problem.Kind, problem.Repository, OperationStates.CurrentStep(problem.Steps)?.World ?? FlowBoard.Queue, problem.Priority))
                 .ToList();

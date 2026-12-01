@@ -6,9 +6,12 @@ namespace Orchestrarr.Host.Missions;
 /// </summary>
 internal static class OperationStates
 {
+    /// <summary>Validated, the lead plans it: it is not placed yet.</summary>
+    internal const string Planning = "planning";
+
     internal static string Of(FlowProblem problem) => problem.State switch
     {
-        "queued" => problem.Activity?.Waiting?.Code switch { "bot" => "waitingBot", "held" => "held", "planning" => "planning", _ => "waitingTurn" },
+        "queued" => problem.Activity?.Waiting?.Code switch { "bot" => "waitingBot", "held" => "held", "planning" => Planning, _ => "waitingTurn" },
         "inProgress" => InProgress(problem.Activity),
         "closed" => "done",
         "escalated" => "escalated",

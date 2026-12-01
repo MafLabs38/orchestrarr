@@ -68,6 +68,17 @@ public sealed class WorkedOnRowsTests
     }
 
     [Fact]
+    public void The_bell_does_not_say_that_a_problem_taken_or_done_is_left_aside()
+    {
+        // Once the fix of an image is merged, the image is no longer written in the code: the row the fleet still reports has no action, and it is not one that Orchestrarr leaves aside
+        static ProblemRow NoAction(string id) => Row(id) with { GoesUpTo = Ceiling.NoAction, Why = CeilingReason.MajorNeedsPlan };
+
+        var rows = new[] { NoAction("row-done") with { RecentlyDone = true }, NoAction("row-taken") with { InProgress = true }, NoAction("row-left") };
+
+        ProblemsEndpoints.LeftOut(rows).Should().ContainSingle().Which.Why.Should().Be(CeilingReason.MajorNeedsPlan);
+    }
+
+    [Fact]
     public void A_row_validated_and_being_planned_is_a_decision_taken()
     {
         var planning = new Orchestrarr.Host.Missions.ProblemPlanning();
