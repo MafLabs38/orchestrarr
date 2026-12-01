@@ -105,7 +105,7 @@ internal static class PlanEndpoints
             {
                 try
                 {
-                    var planning = rows.Select(chosen => PrepareAsync(chosen, table, subject, lead, sources, conductor, audit, stop, time, applications, stopping)).ToList();
+                    var planning = PlannedInTurn(rows, table, Math.Max(1, agents.LeadMaxConcurrent), chosen => PrepareAsync(chosen, table, subject, lead, sources, conductor, audit, stop, time, applications, stopping));
                     // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the
                     // lots go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
                     var lots = planning.Select((plan, index) => (Plan: plan, Index: index, Lot: LotOf(rows[index], table)))
@@ -168,6 +168,50 @@ internal static class PlanEndpoints
     private static string PlannedTitle(ProblemRow row) => FlowView.TitleOf(row.Kind.ToString(), row.Description, row.ParsedChange ?? row.Description ?? string.Empty);
 
     // The lot of a row is its repository (ADR 0055); a row that the table does not know is a lot of its own
+    /// <summary>
+    /// The rows are planned in a set order, never in the order their reads before the lead happen to end: the first operation of every lot, then the second of every lot, and so on, each lot in the order of its route. A lot is placed
+    /// in the order of its route, so a lot waits for its first operation's plan: planned first, every lot gets work early and the machines do not wait behind the plans of operations that cannot be placed yet (a hundred updates
+    /// asked before the alerts that go first in their lots). <paramref name="slots"/> workers take the rows one after the other.
+    /// </summary>
+    internal static IReadOnlyList<Task<T>> PlannedInTurn<T>(IReadOnlyList<ValidatedRow> rows, Dictionary<string, ProblemRow> table, int slots, Func<ValidatedRow, Task<T>> plan)
+    {
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        var place = rows.Select(chosen =>
+        {
+            var lot = LotOf(chosen, table);
+            var nth = seen.GetValueOrDefault(lot);
+            seen[lot] = nth + 1;
+            return nth;
+        }).ToList();
+        var order = Enumerable.Range(0, rows.Count).OrderBy(index => place[index]).ThenBy(index => index).ToList();
+        var outcomes = rows.Select(_ => new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var next = -1;
+        for (var worker = 0; worker < Math.Max(1, slots); worker++)
+        {
+            _ = Task.Run(async () =>
+            {
+                int taken;
+                while ((taken = Interlocked.Increment(ref next)) < order.Count)
+                {
+                    var index = order[taken];
+                    try
+                    {
+                        outcomes[index].SetResult(await plan(rows[index]));
+                    }
+                    catch (OperationCanceledException cancelled)
+                    {
+                        _ = outcomes[index].TrySetCanceled(cancelled.CancellationToken);
+                    }
+                    catch (Exception failure)
+                    {
+                        _ = outcomes[index].TrySetException(failure);
+                    }
+                }
+            });
+        }
+        return [.. outcomes.Select(outcome => outcome.Task)];
+    }
+
     private static string LotOf(ValidatedRow chosen, Dictionary<string, ProblemRow> table) =>
         chosen.Id is { } rowId && table.TryGetValue(rowId, out var known) ? known.Source ?? known.Application : $"row:{chosen.Id}";
 
