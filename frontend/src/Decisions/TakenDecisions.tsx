@@ -59,7 +59,9 @@ export default function TakenDecisions() {
                         {look.text}
                       </Label>
                       {operation.detail ? (
-                        <p className={styles.detail}>{describeOutcomeNote(operation.detail)}</p>
+                        <p className={styles.detail} title={describeOutcomeNote(operation.detail) ?? undefined}>
+                          {describeOutcomeNote(operation.detail)}
+                        </p>
                       ) : null}
                       {(operation.state === 'escalated' || operation.state === 'putAside') &&
                       rowOf.get(operation.problemId)?.goesUpTo !== 'noAction' &&
