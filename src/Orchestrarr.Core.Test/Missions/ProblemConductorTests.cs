@@ -750,6 +750,22 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
+    public async Task Waiting_for_a_review_is_refused_for_a_mission_that_is_already_over_and_changes_nothing()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.End, ["the frame was not kept"], null), Ct);
+
+        var waiting = await conductor.WaitForReviewAsync(id, Ct);
+
+        waiting.Ok.Should().BeFalse();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed, "the end the controller decided stays");
+    }
+
+    [Fact]
     public async Task A_mandate_that_expires_with_its_approval_fails_the_problem_and_is_not_said_to_be_a_budget()
     {
         // ADR 0067: the mission's own time is a budget; an approval that expires first is not, and the problem fails as before

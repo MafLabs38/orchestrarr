@@ -159,7 +159,8 @@ public sealed class MissionWorldsApiTests
         {
             if (RequiresReview)
             {
-                return Task.FromResult(new MergeResult(false, null, "405: At least 1 approving review is required by reviewers with write access.", ReviewRequired: true));
+                // A ruleset says every violation at once: the review that is missing and a check that is still queued
+                return Task.FromResult(new MergeResult(false, null, "405: Review required. At least 1 approving review is required by reviewers with write access. Required status check \"build\" is queued.", ChecksPending: true, ReviewRequired: true));
             }
             if (expectedHeadSha != (Opened.Count > 0 ? PullHead : Head))
             {
@@ -991,7 +992,7 @@ public sealed class MissionWorldsApiTests
         var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
 
         merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
-        merge.GetProperty("retry").GetBoolean().Should().BeFalse("a review is a person's, not a wait of the runner");
+        merge.GetProperty("retry").GetBoolean().Should().BeFalse("a review is a person's, not a wait of the runner, even when a check is still queued as well");
         forge.Merged.Should().BeFalse();
         var run = factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!;
         run.State.Should().Be(ProblemState.Escalated);

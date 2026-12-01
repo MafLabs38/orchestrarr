@@ -72,7 +72,7 @@ internal static class MissionActEndpoints
             }
             live.Publish(LiveTopics.Missions, id);
             // A forge that refuses because a check it requires has not reported yet (the pipeline of the pull request was only just queued) is a wait, not a refusal: the runner asks again
-            return Results.Ok(new MissionActResponse(merged.Merged, merged.Merged ? null : merged.Error, [], Retry: !merged.Merged && merged.ChecksPending, merged.Commit));
+            return Results.Ok(new MissionActResponse(merged.Merged, merged.Merged ? null : merged.Error, [], Retry: !merged.Merged && merged.ChecksPending && !merged.ReviewRequired, merged.Commit));
         });
 
         // The credential with which a free agent pushes its own branch (ADR 0048, ADR 0057): made by the control plane for this mission only, for its one repository and for an hour at most, after the conductor authorised the act

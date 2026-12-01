@@ -42,9 +42,10 @@ public sealed class NoPullRequestFacts : IPullRequestFacts
     public Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken) => Task.FromResult<PullRequestFacts?>(null);
 }
 
-/// <summary>What the forge answered to a merge: done, with the commit it made on the base branch, or why not. <c>ChecksPending</c>: the forge refused only because a check that its rules require has not reported yet, a wait and not a refusal (each provider knows how its forge says it).</summary>
-/// <summary>What came of a merge: the commit it made, or why the forge refused it. <c>ChecksPending</c>: only a required check that has not reported yet stood in the way (a wait). <c>ReviewRequired</c>: the rules of the repository
-/// require a person's review that the pull request does not have (CASE-15): nothing bypasses it, the problem waits for a person.</summary>
+/// <summary>
+/// What the forge answered to a merge: done, with the commit it made on the base branch, or why not (each provider knows how its forge says it). <c>ChecksPending</c>: a check that its rules require has not reported yet, a wait and
+/// not a refusal. <c>ReviewRequired</c>: the rules of the repository require a person's review that the pull request does not have (CASE-15): nothing bypasses it, the problem waits for a person, and it is not a wait of the runner.
+/// </summary>
 public sealed record MergeResult(bool Merged, string? Commit, string? Error, bool ChecksPending = false, bool ReviewRequired = false);
 
 /// <summary>

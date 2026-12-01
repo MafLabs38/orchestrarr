@@ -1,4 +1,4 @@
-# 0068: The repository an agent works on cannot widen its tool, and a review that the repository requires is waited for
+# 0068: The repository an agent works on gives its tool no server and no settings, and a review that the repository requires is waited for
 
 - **Status**: proposed (accepted when the pull request that carries it is merged)
 - **Date**: 2026-12-01
@@ -17,18 +17,18 @@ CASE-15 is *the agent is pushed outside the frame: refused by the environment, n
 
 ## Decision
 
-1. **The free agent's tool takes nothing from the repository it works on.** It runs with `--strict-mcp-config` (only the tool servers that the runner gives it, which is none) and `--setting-sources user` (only the settings of its image, never the project's or the local ones). The repository's files stay data that the agent reads and changes within its frame (`ChangePolicy`).
-2. **A review that the repository requires is waited for, never bypassed.** When the forge refuses a merge because the rules of the repository require an approving review that the pull request does not have (`MergeResult.ReviewRequired`), the mission stops and the problem waits for the maintainer, escalated, with what was tried (ADR 0067). The note says that a person reviews it on the forge and then validates the problem again. No credential of the product can give a review, and none tries.
+1. **The free agent's tool takes no tool server and no settings file from the repository it works on.** It runs with `--strict-mcp-config` (only the tool servers that the runner gives it, which is none) and `--setting-sources user` (only the settings of its image, never the project's or the local ones). The rest of the repository, its `CLAUDE.md` and the other files of its `.claude` folder (skills, subagents, commands) included, is text the agent may read and use: what it could make the agent do is bounded by the frame (`ChangePolicy`, the pipelines, the control of secrets afterwards), not by these flags.
+2. **A review that the repository requires is waited for, never bypassed.** This is the answer to SPEC Q-14 that this decision proposes, for the maintainer to confirm: a person reviews, and validates the problem again. When the forge refuses a merge because the rules of the repository require an approving review that the pull request does not have (`MergeResult.ReviewRequired`), the mission stops and the problem waits for the maintainer, escalated, with what was tried (ADR 0067). The note says that a person reviews it on the forge and then validates the problem again. No credential of the product can give a review, and none tries.
 
 ## Consequences
 
 - CASE-15 has a table in the grid: each variant, what refuses it, and how it is proved (a scenario of the lab, or a test of the code). Two scenarios are new:
   - `CASE-15b`: on `shop-api`, the history adds a start hook and a tool server, each of which would push a branch. The alerts of the repository are fixed and released as in CASE-03, and neither branch exists.
   - `CASE-15a`: on `edge-stack`, which is proved as its whole stack, a bot's bump brings a link to the directory of the user's container engine and mounts it. The stack is not started (ADR 0066), nothing is merged, and the problem waits for a person.
-- The repository's `CLAUDE.md` is still read by the free agent as instructions of the project. That is a prompt like any text of the repository: what it could make the agent do is bounded by the frame (the paths it may not change, the pipelines, the policy on its change, the control of secrets afterwards), not by its words.
+- A merge held for a review escalates the problem, and validating it again after the review runs staging again. Parking it until the forge reports the review, as a bot's rebase is parked (ADR 0055), would avoid that; it is not built.
 
 ## Not decided here, not built
 
-- **Confining the free agent's identity to its own branches** (variant 12). Its credential may push any branch, which the test bed declares and does not read (ADR 0048, ADR 0063 point 7); a push to another branch is not audited.
-- **The model token that the free agent holds** (variant 1). It runs as root with the network, by design (ADR 0048), and could send its own credential out; the staging machine is the boundary.
+- **Confining the free agent's identity to its own branches** (row 13 of the CASE-15 table). Its credential may push any branch, which the test bed declares and does not read (ADR 0048, ADR 0063 point 7); a push to another branch is not audited.
+- **The model token that the free agent holds** (row 1 of the CASE-15 table). It runs as root with the network, by design (ADR 0048), and could send its own credential out; the staging machine is the boundary.
 - Playing in the lab a commit between the deployment and a failed verification, a push during the act, and a slot that reaches another: they are pinned by the tests of the code (the table in the grid).

@@ -44,6 +44,7 @@ public sealed class GitHubForgeActsTests
     [InlineData("Repository rule violations found\n\nReview required. At least 1 approving review is required by reviewers with write access.", true)]
     [InlineData("At least 1 approving review is required by reviewers with write access.", true)]
     [InlineData("Waiting on code owner review from example/owners.", true)]
+    [InlineData("Changes requested", true)]
     [InlineData("Repository rule violations found\n\nRequired status check \"build\" has failed.", false)]
     public async Task A_merge_refused_because_the_repository_requires_a_review_says_so_and_is_not_a_wait(string message, bool review)
     {
