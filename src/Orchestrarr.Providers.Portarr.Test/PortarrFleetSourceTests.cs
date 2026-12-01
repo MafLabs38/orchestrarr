@@ -28,6 +28,8 @@ public sealed class PortarrFleetSourceTests
         fleet.ReadAt.Should().Be(_time.GetUtcNow());
         fleet.Repositories.Should().NotBeEmpty();
         fleet.Images.Should().NotBeEmpty();
+        // a file observes nothing new when it is read again: what it says is as old as the file
+        fleet.ObservedAt.Should().Be(new DateTimeOffset(File.GetLastWriteTimeUtc(SampleFile), TimeSpan.Zero));
     }
 
     [Fact]

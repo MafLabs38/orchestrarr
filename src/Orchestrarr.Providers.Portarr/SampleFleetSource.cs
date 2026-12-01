@@ -24,6 +24,9 @@ public sealed class SampleFleetSource : IFleetSource
         await using var stream = File.OpenRead(_path);
         var report = await JsonSerializer.DeserializeAsync<PortarrMaintenance>(stream, PortarrFleetMapper.JsonOptions, cancellationToken)
             ?? throw new InvalidOperationException($"The sample file {_path} is empty.");
-        return PortarrFleetMapper.Map(report, _time.GetUtcNow());
+        var snapshot = PortarrFleetMapper.Map(report, _time.GetUtcNow());
+        // A file is one observation, made when it was written: read again, it observes nothing new. Without a time of its own, its observation is the time of the file, so that a problem done after it is not taken for
+        // one that a newer observation still reports (it would come back to the decisions to take at every read, ADR 0056)
+        return snapshot.ObservedAt is null ? snapshot with { ObservedAt = new DateTimeOffset(File.GetLastWriteTimeUtc(_path), TimeSpan.Zero) } : snapshot;
     }
 }
