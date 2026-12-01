@@ -28,6 +28,9 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     /// <summary>The secrets that the CI gives to the branches the agent pushes, by name ("every secret" when a workflow hands the whole context over): what a change must not read (the control afterwards, ADR 0065).</summary>
     public IReadOnlyList<string> GivenSecrets { get; init; } = [];
 
+    /// <summary>What <see cref="GivenSecrets"/> holds when a workflow hands the whole context over, or a name cannot be told.</summary>
+    public const string EverySecret = "every secret";
+
     // Triggers that never run what a pushed branch holds: a timer, a person's dispatch (it needs a right the agent's credential does not hold), another workflow's call (its caller is read). A dispatch of the repository
     // counts: the agent's credential (contents: write) may send one. Any other trigger that is not of the base branch's context is taken to run on a
     // pushed branch, a tag and a release included, and one this reading does not know fails closed: the agent's identity is not confined by a rule that the control plane read (it may push any branch and create a tag,

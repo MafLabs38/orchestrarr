@@ -42,24 +42,21 @@ internal sealed class ExposedSecretsStatus
 public sealed record SuspectedExposure(string Repository, string Reason);
 
 /// <summary>
-/// What the bell says of the suspected exposures (ADR 0065): every recent problem that waits, escalated, on one. It holds as long as the problem waits for the maintainer; it is read from the problems kept, so it
+/// What the bell says of the suspected exposures (ADR 0065): every problem that waits, escalated, on one, however old. It holds as long as the problem waits for the maintainer; it is read from the problems kept, so it
 /// survives a restart.
 /// </summary>
 internal static class SuspectedExposures
 {
-    private const int Recent = 200;
-
-    public static IReadOnlyList<SuspectedExposure> Of(IMissionStore? missions, IProblemStore? problems)
+    public static IReadOnlyList<SuspectedExposure> Of(IProblemStore? problems)
     {
-        if (missions is null || problems is null)
+        if (problems is null)
         {
             return [];
         }
         try
         {
-            var ids = missions.Recent(Recent).Select(mission => mission.ProblemId).Distinct(StringComparer.Ordinal).ToList();
-            return [.. problems.GetMany(ids).Values
-                .Where(run => run.State == ProblemState.Escalated && run.Note is { } note && note.StartsWith(ExposureSign.NotePrefix, StringComparison.Ordinal))
+            return [.. problems.Escalated()
+                .Where(run => run.Note is { } note && note.StartsWith(ExposureSign.NotePrefix, StringComparison.Ordinal))
                 .OrderBy(run => run.ProblemId, StringComparer.Ordinal)
                 .Select(run => new SuspectedExposure(run.Entry.Repositories.Count > 0 ? run.Entry.Repositories[0] : run.ApplicationId, run.Note!))];
         }

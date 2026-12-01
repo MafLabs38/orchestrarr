@@ -205,7 +205,7 @@ api.MapGet("/system/status", (WorkItemCatalog catalog, InfrastructureCatalog inf
     var report = catalog.Peek();
     var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0-dev";
     return Results.Ok(new SystemStatus("Orchestrarr", version, new SourceStatus(catalog.SourceKind, catalog.SourceConfigured, report?.ReadAt, report?.Error, report?.Stale ?? false), new ForgeStatus(catalog.ForgeKind, catalog.ForgeConfigured), ApprovalEndpoints.StatusOf(accessor, context, killSwitch, secondFactor.Required), new StorageStatus(storage.Kind), runners.Snapshot(), CodeStatusReader.Of(infrastructure, report), ExposedSecretsStatus.Of(report),
-        SuspectedExposures.Of(services.GetService<IMissionStore>(), services.GetService<IProblemStore>())));
+        SuspectedExposures.Of(services.GetService<IProblemStore>())));
 }).RequireAuthorization(Permissions.FleetRead);
 
 // An unknown route of the API is a 404 for a person who signed in (a 401 for anybody else: the fallback policy), never the page of the interface

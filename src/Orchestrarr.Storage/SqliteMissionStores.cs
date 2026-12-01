@@ -181,12 +181,16 @@ public sealed class SqliteProblemStore(SqliteDatabase database) : IProblemStore
     public IReadOnlyDictionary<string, ProblemRun> GetMany(IReadOnlyCollection<string> problemIds) =>
         SqliteDatabase.Guard(() => SqliteMissionStore.BodiesIn<ProblemRun>(database, "SELECT body FROM problems WHERE problem_id IN (SELECT value FROM json_each($keys));", problemIds).ToDictionary(run => run.ProblemId, StringComparer.Ordinal));
 
-    public IReadOnlyList<ProblemRun> InProgress() => SqliteDatabase.Guard(() =>
+    public IReadOnlyList<ProblemRun> InProgress() => InState(ProblemState.InProgress);
+
+    public IReadOnlyList<ProblemRun> Escalated() => InState(ProblemState.Escalated);
+
+    private IReadOnlyList<ProblemRun> InState(ProblemState state) => SqliteDatabase.Guard(() =>
     {
         using var connection = database.ConnectShared();
         using var command = connection.CreateCommand();
         command.CommandText = "SELECT body FROM problems WHERE state = $state;";
-        command.Parameters.AddWithValue("$state", nameof(ProblemState.InProgress));
+        command.Parameters.AddWithValue("$state", state.ToString());
         return SqliteMissionStore.Bodies<ProblemRun>(command);
     });
 

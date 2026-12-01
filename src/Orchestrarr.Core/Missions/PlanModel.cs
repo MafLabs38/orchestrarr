@@ -116,6 +116,9 @@ public interface IProblemStore
     void Save(ProblemRun run);
 
     IReadOnlyList<ProblemRun> InProgress();
+
+    /// <summary>The problems that wait for the maintainer (escalated), however old: what the bell says of them holds until the maintainer deals with them.</summary>
+    IReadOnlyList<ProblemRun> Escalated();
 }
 
 /// <summary>Where the locks of the problems live: one semaphore per problem, shared by every conductor that works on the same stores (the sweep and the demo included). An operation waits for its turn without holding a thread.</summary>

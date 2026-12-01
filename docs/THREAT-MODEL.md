@@ -25,7 +25,7 @@
 
 - A deployment holds **no write power** on a repository or a deployment yet; on the test bed, writes go through the act gateway, after the conductor authorised the act on the exact head (ADR 0043).
 - The agents' credentials are per mission, scoped to one repository, short-lived; the free agent's push credential has no `workflows` permission unless the operation is about the pipeline (ADR 0057); `PipelineChanges` refuses a change that weakens a pipeline or reads a new secret.
-- A plain secret that the CI gives to the agent's branch is accepted (ADR 0063) and controlled afterwards: a change of the agent that names it or writes the whole environment somewhere stops the problem, and the bell names the secret to revoke (ADR 0065). This does not stop a leak through the push itself; it shortens the time to the revocation.
+- A plain secret that the CI gives to the agent's branch is accepted (ADR 0063) and controlled afterwards: when the final change of the agent's branch names it or writes the whole environment somewhere, the problem stops and the bell names the secret to revoke (ADR 0065). This does not stop a leak through the push itself, nor see a line pushed and taken back before the handover; it shortens the time to the revocation.
 - The facts that decide are read by the control plane from the forge, never taken from an agent; unknown counts as failing (ADR 0035).
 - The review agents of CI have read-only tools and no shell, and the diff they read is prepared by a step with no model (the action of `MafLabs38/review-kit` that `.github/workflows/ai-review.yml` pins); fork pull requests get no secret.
 - The API requires a signed-in account with the right permission; the control plane holds no secret in what it returns.

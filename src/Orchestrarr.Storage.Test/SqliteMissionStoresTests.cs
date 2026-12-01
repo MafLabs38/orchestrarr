@@ -118,6 +118,7 @@ public sealed class SqliteMissionStoresTests : IDisposable
         store.Save(Run("a", ProblemState.Failed));
 
         store.InProgress().Select(run => run.ProblemId).Should().Equal("e");
+        store.Escalated().Select(run => run.ProblemId).Should().Equal("d");
     }
 
     [Fact]
