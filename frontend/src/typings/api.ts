@@ -29,6 +29,8 @@ export interface SystemStatus {
   };
   // The repositories in which the last read found a credential committed: told in the bell for as long as the scanner reports it
   exposedSecrets: string[];
+  // The problems stopped because the change the agent pushed may have sent out a secret that the CI gives to its branch (ADR 0065): the reason names the secret to revoke
+  suspectedExposures: { repository: string; reason: string }[];
 }
 
 export type TaskKind = 'validatePullRequest' | 'mergePullRequest' | 'repairPullRequest';

@@ -88,6 +88,25 @@ describe('NotificationBell', () => {
     expect(screen.getAllByLabelText('Important')).toHaveLength(2);
   });
 
+  it('tells a secret that may have left through what the agent pushed, as important, with the secret to revoke', async () => {
+    stubApi({
+      '/api/v1/system/status': {
+        ...statusWith(),
+        suspectedExposures: [
+          { repository: 'example/shop', reason: 'suspected exposure: the change reads SONAR_TOKEN' },
+        ],
+      },
+    });
+    renderWithProviders(<NotificationBell />);
+
+    const bell = await screen.findByRole('button', { name: 'Notifications (1)' });
+    expect(bell).toHaveTextContent('!');
+    await userEvent.click(bell);
+
+    expect(screen.getByText('A secret may have left example/shop')).toBeInTheDocument();
+    expect(screen.getByText(/revoke the secret where it was issued.*SONAR_TOKEN/)).toBeInTheDocument();
+  });
+
   it('tells what is wrong with the code of the description: a repository that is not read, an environment the fleet does not know, a failed reading', async () => {
     stubApi({
       '/api/v1/system/status': {

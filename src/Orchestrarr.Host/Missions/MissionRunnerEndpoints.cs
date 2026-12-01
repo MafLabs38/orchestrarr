@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Mvc;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Machines;
 using Orchestrarr.Core.Missions;
@@ -172,7 +173,7 @@ internal static partial class MissionRunnerEndpoints
             return Results.Ok();
         });
 
-        group.MapPost("/missions/{id}/handover", async (string id, MissionHandOver request, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, RepairRegistry? repairs, IBranchSource branches, IDefaultBranchSource defaults, IExposedSecrets secrets, ILiveNotifier live, CancellationToken ct) =>
+        group.MapPost("/missions/{id}/handover", async (string id, MissionHandOver request, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, RepairRegistry? repairs, IBranchSource branches, IDefaultBranchSource defaults, IExposedSecrets secrets, ILiveNotifier live, [FromServices] FrameReadings? frames, CancellationToken ct) =>
         {
             if (!Owns(id, runnerName(context), missions, mandates) || string.IsNullOrWhiteSpace(request.Claim) || string.IsNullOrWhiteSpace(request.WhatChangedAndWhy))
             {
@@ -180,6 +181,8 @@ internal static partial class MissionRunnerEndpoints
             }
             // What is masked of an exposed secret in what the worker wrote (ADR 0061): read with the branch below; nothing for any other problem
             var redaction = SecretRedaction.None;
+            // A sign that the change the agent pushed may have sent out a secret that the CI gives to its branch (ADR 0065): the CI already ran it, so the problem goes to the maintainer, whatever else is said of the change
+            ExposureSign? exposure = null;
             // The branch of a free agent that says it has finished (ADR 0048): the control plane reads it on the forge, at the commit named, and keeps what it read. What the runner or the agent says of it is a claim
             if (request.Branch is { Length: > 0 } branch)
             {
@@ -202,10 +205,15 @@ internal static partial class MissionRunnerEndpoints
                 if (change is not null)
                 {
                     redaction = await RedactionOfAsync(entry, repository, change, secrets, ct);
+                    exposure = await ExposureOfAsync(frames, repository, pushed, change, ct);
                 }
                 if (!string.Equals(onForge, pushed, StringComparison.Ordinal))
                 {
                     refused = "the branch is not at the commit it was said to finish at, or cannot be read on the forge";
+                }
+                else if (exposure is not null)
+                {
+                    refused = exposure.Reason;
                 }
                 else if (change is null)
                 {
@@ -274,9 +282,21 @@ internal static partial class MissionRunnerEndpoints
                 request.ComplexReason is null ? null : Cut(redaction.Mask(request.ComplexReason)), request.Commit is { } commit && CommitShape().IsMatch(commit) ? commit : null,
                 string.IsNullOrWhiteSpace(request.PipelineJustification) ? null : Cut(redaction.Mask(request.PipelineJustification)));
             var result = await conductor.HandOverAsync(id, dossier, ct);
+            if (result.Ok && exposure is not null)
+            {
+                result = await conductor.EscalateSuspectedExposureAsync(id, exposure, ct);
+                live.Publish(LiveTopics.Status);
+            }
             live.Publish(LiveTopics.Missions, id);
             return result.Ok ? Results.Ok() : Results.Conflict(new { error = result.Refusal });
         });
+    }
+
+    // The secrets that the CI gives to the agent's branches are read on the frame of the repository, the pushed commit's workflows included (they ran on the push); with no reader of the frame, every secret may be given
+    private static async Task<ExposureSign?> ExposureOfAsync(FrameReadings? frames, string repository, string pushed, BranchChange change, CancellationToken ct)
+    {
+        var frame = frames is null ? RepositoryFrame.Unknown("no reader of the frame") : await frames.ReadAsync(repository, pushed, ct);
+        return SecretExposure.Sign(change, SecretExposure.Given(frame));
     }
 
     /// <summary>

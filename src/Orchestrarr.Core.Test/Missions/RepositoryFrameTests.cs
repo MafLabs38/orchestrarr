@@ -210,6 +210,7 @@ public sealed class RepositoryFrameTests
         frame.BranchCanReachWriteCredential.Should().BeFalse();
         frame.MergeMayDeploy.Should().BeFalse();
         frame.Notices.Should().ContainSingle().Which.Should().Contain("ci.yml gives SONAR_TOKEN to the branches the agent pushes");
+        frame.GivenSecrets.Should().Equal("SONAR_TOKEN");
     }
 
     [Fact]
@@ -219,6 +220,7 @@ public sealed class RepositoryFrameTests
 
         frame.MergeMayDeploy.Should().BeFalse("a secret alone is not a power; a step that publishes or a write permission is");
         frame.Notices.Should().BeEmpty("no branch the agent pushes runs that workflow");
+        frame.GivenSecrets.Should().BeEmpty();
     }
 
     [Fact]
@@ -229,6 +231,9 @@ public sealed class RepositoryFrameTests
 
         var both = new RepositoryFrame(false, false, []) { Notices = ["a"] }.Worse(new RepositoryFrame(false, false, []) { Notices = ["a", "b"] });
         both.Notices.Should().Equal("a", "b");
+
+        var given = new RepositoryFrame(false, false, []) { GivenSecrets = ["B"] }.Worse(new RepositoryFrame(false, false, []) { GivenSecrets = ["A", "B"] });
+        given.GivenSecrets.Should().Equal("A", "B");
     }
 
     [Theory]
@@ -256,7 +261,9 @@ public sealed class RepositoryFrameTests
     [Fact]
     public void Every_secret_handed_to_a_called_workflow_is_noted()
     {
-        Judge("on: pull_request\njobs:\n  a:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n").Notices.Should().ContainSingle().Which.Should().Contain("every secret");
+        var frame = Judge("on: pull_request\njobs:\n  a:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n");
+        frame.Notices.Should().ContainSingle().Which.Should().Contain("every secret");
+        frame.GivenSecrets.Should().Equal("every secret");
     }
 
     [Fact]

@@ -332,6 +332,28 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
         }, cancellationToken);
     }
 
+    /// <summary>
+    /// Escalates a mission whose handed-over branch may have sent out a secret that the CI gives to the agent's branch (ADR 0065): **the code stops it, not the controller**, and the maintainer is told which secret to revoke.
+    /// The CI ran the push before anything read it, so the remedy is the maintainer's (revoke the secret where it was issued); the problem waits as escalated, and its branch is not kept. It can only stop work.
+    /// </summary>
+    public async Task<ConductResult> EscalateSuspectedExposureAsync(string missionId, ExposureSign sign, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(sign);
+        return await OnMissionAsync(missionId, async mission =>
+        {
+            if (mission.State != MissionState.HandingOver)
+            {
+                return ConductResult.Fail("only a mission that handed over can be escalated on a suspected exposure");
+            }
+            if (problems.Get(mission.ProblemId) is not { } run)
+            {
+                return ConductResult.Fail("the problem of this mission is unknown");
+            }
+            await BestEffortAsync(MissionAuditEvents.SecretSuspectedExposure, run.ProblemId, Text($"{string.Join(", ", sign.Secrets)} in {sign.Path} ({sign.What})"));
+            return await EscalateAsync(run, mission, sign.Reason);
+        }, cancellationToken);
+    }
+
     private async Task<ConductResult> GrantAsync(ProblemRun run, Mission mission, ControllerDecision decision, CancellationToken cancellationToken)
     {
         var dossier = dossiers.Get(mission.Id);

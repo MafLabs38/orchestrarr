@@ -25,6 +25,9 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     /// <summary>What is accepted and only noted (the maintainer, 2026-11-30): a plain secret that a workflow gives to the branches the agent pushes. It refuses nothing; it says which secret to revoke if one ever leaked.</summary>
     public IReadOnlyList<string> Notices { get; init; } = [];
 
+    /// <summary>The secrets that the CI gives to the branches the agent pushes, by name ("every secret" when a workflow hands the whole context over): what a change must not read (the control afterwards, ADR 0065).</summary>
+    public IReadOnlyList<string> GivenSecrets { get; init; } = [];
+
     // Triggers that never run what a pushed branch holds: a timer, a person's dispatch (it needs a right the agent's credential does not hold), another workflow's call (its caller is read). A dispatch of the repository
     // counts: the agent's credential (contents: write) may send one. Any other trigger that is not of the base branch's context is taken to run on a
     // pushed branch, a tag and a release included, and one this reading does not know fails closed: the agent's identity is not confined by a rule that the control plane read (it may push any branch and create a tag,
@@ -42,6 +45,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         {
             ReachReasons = [.. ReachReasons.Concat(other.ReachReasons).Distinct(StringComparer.Ordinal)],
             Notices = [.. Notices.Concat(other.Notices).Distinct(StringComparer.Ordinal)],
+            GivenSecrets = [.. GivenSecrets.Concat(other.GivenSecrets).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
         };
     }
 
@@ -70,6 +74,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         var reasons = new List<string>();
         var reach = new List<string>();
         var notices = new List<string>();
+        var given = new List<string>();
         bool deploys = false, deployUnknown = false, reaches = false, reachUnknown = false;
         if (!mergeDeclaredNotToDeploy)
         {
@@ -103,13 +108,13 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         var calls = new WorkflowCalls(workflows.ToDictionary(workflow => workflow.Path, workflow => WorkflowStructure.Root(workflow.Text), StringComparer.Ordinal));
         foreach (var workflow in workflows)
         {
-            var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, new Told(reasons, reach, notices), whose);
+            var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, new Told(reasons, reach, notices, given), whose);
             deploys |= deploy;
             reaches |= reached;
             deployUnknown |= unreadable;
             reachUnknown |= unreadable;
         }
-        return new RepositoryFrame(Answer(deploys, deployUnknown), Answer(reaches, reachUnknown), reasons) { ReachReasons = reach, Notices = notices };
+        return new RepositoryFrame(Answer(deploys, deployUnknown), Answer(reaches, reachUnknown), reasons) { ReachReasons = reach, Notices = notices, GivenSecrets = [.. given.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)] };
     }
 
     // What one reading raised wins; else what could not be read is unknown
@@ -130,7 +135,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     }
 
     // What the reading says, by kind: every reason, the reasons of the reach alone, and what is only noted
-    private sealed record Told(List<string> Reasons, List<string> Reach, List<string> Notices);
+    private sealed record Told(List<string> Reasons, List<string> Reach, List<string> Notices, List<string> Given);
 
     private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose)
     {
@@ -173,6 +178,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         if (onPushedBranch is not null && powers.Secrets)
         {
             said.Notices.Add($"{whose} {workflow.Path} gives {string.Join(", ", powers.SecretNames)} to the branches the agent pushes ({Named(onPushedBranch)}): accepted, revoke it if it ever leaked");
+            said.Given.AddRange(powers.SecretNames);
         }
         var onMerge = OnMerge(triggers, defaultBranch);
         if (onMerge is not null && powers.Deploys)
