@@ -64,6 +64,12 @@ internal static class MissionActEndpoints
                     progress.Add(id, "the audit trail could not be written after the close");
                 }
             }
+            // A repository that requires a person's review of every merge is not bypassed: the problem waits for that person (CASE-15)
+            if (!merged.Merged && merged.ReviewRequired)
+            {
+                var waiting = await conductor.WaitForReviewAsync(id, ct);
+                progress.Add(id, waiting.Ok ? "the merge waits for a person's review, which the repository requires: the problem waits for the maintainer" : $"the merge waits for a review; the conductor said: {waiting.Refusal}");
+            }
             live.Publish(LiveTopics.Missions, id);
             // A forge that refuses because a check it requires has not reported yet (the pipeline of the pull request was only just queued) is a wait, not a refusal: the runner asks again
             return Results.Ok(new MissionActResponse(merged.Merged, merged.Merged ? null : merged.Error, [], Retry: !merged.Merged && merged.ChecksPending, merged.Commit));

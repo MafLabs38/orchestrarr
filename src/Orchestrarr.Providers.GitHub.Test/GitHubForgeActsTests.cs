@@ -40,6 +40,23 @@ public sealed class GitHubForgeActsTests
         result.ChecksPending.Should().Be(pending);
     }
 
+    [Theory]
+    [InlineData("Repository rule violations found\n\nReview required. At least 1 approving review is required by reviewers with write access.", true)]
+    [InlineData("At least 1 approving review is required by reviewers with write access.", true)]
+    [InlineData("Waiting on code owner review from example/owners.", true)]
+    [InlineData("Repository rule violations found\n\nRequired status check \"build\" has failed.", false)]
+    public async Task A_merge_refused_because_the_repository_requires_a_review_says_so_and_is_not_a_wait(string message, bool review)
+    {
+        // CASE-15: a repository that requires a person's review of every merge is not bypassed, and the problem waits for that person
+        var handler = new Recorder(HttpStatusCode.MethodNotAllowed, $$"""{ "message": {{System.Text.Json.JsonSerializer.Serialize(message)}} }""");
+
+        var result = await Acts(handler).MergePullRequestAsync("example/shop", 7, Head, TestContext.Current.CancellationToken);
+
+        result.Merged.Should().BeFalse();
+        result.ReviewRequired.Should().Be(review);
+        result.ChecksPending.Should().BeFalse();
+    }
+
     [Fact]
     public async Task A_bot_is_asked_to_rebase_by_one_comment_that_carries_its_command_and_nothing_else()
     {

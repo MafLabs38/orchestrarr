@@ -283,7 +283,8 @@ public sealed class ChangeProofTests : IDisposable
         machine.Placed.Should().Equal(["the-git-token"], "the credential the control plane made is placed by the standard input of the connection");
         machine.Scripts.Should().OnlyContain(script => !script.Contains("the-token", StringComparison.Ordinal) && !script.Contains("the-git-token", StringComparison.Ordinal));
         machine.Scripts.Single(script => script.Contains("claude -p", StringComparison.Ordinal)).Should().NotContain("GIT_TOKEN").And.Contain("--dangerously-skip-permissions")
-            .And.Contain("--name orchestrarr-agent", "the agent's own container has a name that it is told never to remove");
+            .And.Contain("--name orchestrarr-agent", "the agent's own container has a name that it is told never to remove")
+            .And.Contain("--strict-mcp-config", "no tool server of the repository it works on (CASE-15)").And.Contain("--setting-sources user", "no settings of the repository: its hooks would run commands that the model never chose");
         machine.Prompt.Should().Contain("orchestrarr-agent").And.Contain("never stop, kill or remove it");
     }
 

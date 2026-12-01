@@ -43,7 +43,9 @@ public sealed class NoPullRequestFacts : IPullRequestFacts
 }
 
 /// <summary>What the forge answered to a merge: done, with the commit it made on the base branch, or why not. <c>ChecksPending</c>: the forge refused only because a check that its rules require has not reported yet, a wait and not a refusal (each provider knows how its forge says it).</summary>
-public sealed record MergeResult(bool Merged, string? Commit, string? Error, bool ChecksPending = false);
+/// <summary>What came of a merge: the commit it made, or why the forge refused it. <c>ChecksPending</c>: only a required check that has not reported yet stood in the way (a wait). <c>ReviewRequired</c>: the rules of the repository
+/// require a person's review that the pull request does not have (CASE-15): nothing bypasses it, the problem waits for a person.</summary>
+public sealed record MergeResult(bool Merged, string? Commit, string? Error, bool ChecksPending = false, bool ReviewRequired = false);
 
 /// <summary>
 /// **The act of merging**, performed by the control plane's gateway and by nobody else, after the conductor authorised it on this exact head. The forge is told the head that was authorised and refuses if the branch moved since
