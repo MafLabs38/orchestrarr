@@ -92,6 +92,9 @@ public sealed class InMemoryProblemStore : IProblemStore
     public IReadOnlyList<ProblemRun> InProgress() => [.. _runs.Values.Where(run => run.State == ProblemState.InProgress)];
 
     public IReadOnlyList<ProblemRun> Escalated() => [.. _runs.Values.Where(run => run.State == ProblemState.Escalated)];
+
+    public IReadOnlyList<ProblemRun> Finished(int limit) =>
+        [.. _runs.Values.Where(run => run.State is ProblemState.Closed or ProblemState.Failed or ProblemState.SetAside).OrderByDescending(run => run.EndedAt ?? run.StartedAt).Take(Math.Max(0, limit))];
 }
 
 public sealed class InMemoryDossierStore : IDossierStore

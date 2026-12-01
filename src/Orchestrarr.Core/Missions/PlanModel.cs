@@ -124,6 +124,9 @@ public interface IProblemStore
 
     /// <summary>The problems that wait for the maintainer (escalated), however old: what the bell says of them holds until the maintainer deals with them.</summary>
     IReadOnlyList<ProblemRun> Escalated();
+
+    /// <summary>The problems that are over (done, failed or put aside), the latest first, at most <paramref name="limit"/>: what the screens show of what became of a decision, a problem that never had a mission (done by another operation, put aside before it started) included.</summary>
+    IReadOnlyList<ProblemRun> Finished(int limit);
 }
 
 /// <summary>Where the locks of the problems live: one semaphore per problem, shared by every conductor that works on the same stores (the sweep and the demo included). An operation waits for its turn without holding a thread.</summary>

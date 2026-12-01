@@ -82,6 +82,19 @@ public sealed class FlowViewTests
     }
 
     [Fact]
+    public void A_problem_that_is_over_and_never_had_a_mission_is_shown_with_what_became_of_it()
+    {
+        // Done by another operation (its bot closed the pull request), or put aside before it started: no mission was made, and the decision is taken all the same
+        var closed = Run("p-closed", ProblemState.Closed) with { EndedAt = T0.AddMinutes(5), Note = "done by another operation: its bot closed the pull request" };
+        var aside = Run("p-aside", ProblemState.Failed, description: "mocha 8 → 10") with { EndedAt = T0.AddMinutes(9), Note = "put aside before it started: the bot did not rebase" };
+
+        var flow = Build([], Store(closed, aside));
+
+        flow.Select(problem => (problem.ProblemId, problem.State)).Should().Equal(("p-aside", "failed"), ("p-closed", "closed"));
+        flow[1].Note.Should().Contain("done by another operation");
+    }
+
+    [Fact]
     public void A_problem_shows_each_world_where_it_stands_and_what_its_runner_said_last()
     {
         var flow = Build([Mission("m2", "p1", World.Git, MissionState.Running), Mission("m1", "p1", World.Staging, MissionState.Accepted, MissionEnd.Done)], Store(Run("p1")),

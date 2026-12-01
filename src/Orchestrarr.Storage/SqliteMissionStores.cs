@@ -185,6 +185,15 @@ public sealed class SqliteProblemStore(SqliteDatabase database) : IProblemStore
 
     public IReadOnlyList<ProblemRun> Escalated() => InState(ProblemState.Escalated);
 
+    public IReadOnlyList<ProblemRun> Finished(int limit) => SqliteDatabase.Guard(() =>
+    {
+        using var connection = database.ConnectShared();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT body FROM problems WHERE state IN ('Closed', 'Failed', 'SetAside') ORDER BY COALESCE(json_extract(body, '$.endedAt'), json_extract(body, '$.startedAt')) DESC LIMIT $limit;";
+        command.Parameters.AddWithValue("$limit", Math.Max(0, limit));
+        return SqliteMissionStore.Bodies<ProblemRun>(command);
+    });
+
     private IReadOnlyList<ProblemRun> InState(ProblemState state) => SqliteDatabase.Guard(() =>
     {
         using var connection = database.ConnectShared();

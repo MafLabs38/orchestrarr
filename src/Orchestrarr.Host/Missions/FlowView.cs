@@ -38,7 +38,7 @@ internal static class FlowView
         var runs = problems.GetMany([.. byProblem.Select(group => group.Key)]);
         var inProgress = problems.InProgress();
         var working = new List<(ProblemRun Run, FlowProblem Flow)>();
-        var finished = new List<FlowProblem>();
+        var over = new List<(DateTimeOffset At, FlowProblem Flow)>();
         foreach (var group in byProblem)
         {
             if (!runs.TryGetValue(group.Key, out var run))
@@ -53,9 +53,17 @@ internal static class FlowView
             }
             else
             {
-                finished.Add(flow);
+                over.Add((run.EndedAt ?? run.StartedAt, flow));
             }
         }
+        // A problem that is over and has no mission among those read (done by another operation because its bot closed its pull request, put aside before it started) is a decision taken: what became of it is shown like the others
+        var known = byProblem.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var run in problems.Finished(MaxFinished).Where(run => !known.Contains(run.ProblemId)))
+        {
+            over.Add((run.EndedAt ?? run.StartedAt, Of(run, [], inProgress, machines, runnerConnected, lastNews, reworkPending, recent, lanesOf)));
+        }
+        // What is over comes last, the one that ended latest first
+        var finished = over.OrderByDescending(item => item.At).Select(item => item.Flow).ToList();
         // What is going on keeps its place from one read to the next (the order it was started in), so that a card does not jump while it is read; what is over comes last, the newest first
         var going = working.OrderBy(pair => pair.Run.StartedAt).ThenBy(pair => pair.Run.ProblemId, StringComparer.Ordinal).Select(pair => pair.Flow).ToList();
         var started = going.Select(flow => flow.ProblemId).ToHashSet(StringComparer.Ordinal);

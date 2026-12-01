@@ -122,6 +122,27 @@ public sealed class SqliteMissionStoresTests : IDisposable
     }
 
     [Fact]
+    public void The_problems_that_are_over_are_listed_latest_first_up_to_a_limit_and_never_those_in_progress_or_waiting_for_a_person()
+    {
+        using var authority = new Authority(new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero)));
+        var store = new SqliteProblemStore(_file.Open());
+        var start = new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero);
+        ProblemRun Run(string id, ProblemState state, int endedMinutes)
+        {
+            var entry = new PlanEntry(id, "shop", "deprecated", "Replace", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice", null), start.AddHours(-1));
+            return new ProblemRun(id, "shop", state, start, entry, World.Git, true, authority.For(entry)!, EndedAt: state is ProblemState.InProgress or ProblemState.Escalated ? null : start.AddMinutes(endedMinutes));
+        }
+        store.Save(Run("old", ProblemState.Closed, 5));
+        store.Save(Run("middle", ProblemState.Failed, 20));
+        store.Save(Run("latest", ProblemState.SetAside, 40));
+        store.Save(Run("running", ProblemState.InProgress, 0));
+        store.Save(Run("waiting", ProblemState.Escalated, 0));
+
+        store.Finished(10).Select(run => run.ProblemId).Should().Equal("latest", "middle", "old");
+        store.Finished(2).Select(run => run.ProblemId).Should().Equal("latest", "middle");
+    }
+
+    [Fact]
     public void The_plan_of_the_lead_and_the_problem_it_read_are_kept_with_the_problem_and_an_old_entry_without_them_still_reads()
     {
         using var authority = new Authority(new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero)));
