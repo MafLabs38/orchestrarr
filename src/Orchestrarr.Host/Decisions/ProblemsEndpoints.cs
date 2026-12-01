@@ -113,6 +113,9 @@ internal static class ProblemsEndpoints
     internal static IReadOnlyList<NotActionable> LeftOut(IReadOnlyList<ProblemRow> rows) =>
         [.. rows.Where(row => row.GoesUpTo == Ceiling.NoAction && !row.InProgress).Select(row => new NotActionable(row.Application, row.Description, row.Why))];
 
+    // How long a problem that failed or was put aside stays a decision taken before, still reported, it is a decision to take again
+    private static readonly TimeSpan TakenAfterFailure = TimeSpan.FromDays(1);
+
     // A row that the conductor works on, or that waits in its line, is marked in progress whatever it is (a pull request or not): the table says that it is being done, and what is ticked again is refused as already being worked on
     internal static IReadOnlyList<ProblemRow> MarkWorkedOn(IReadOnlyList<ProblemRow> rows, IServiceProvider services, DateTimeOffset? fleetReadAt = null)
     {
@@ -142,7 +145,10 @@ internal static class ProblemsEndpoints
         var done = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended)).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
         // A decision taken whose problem waits for the maintainer, failed or was put aside stays a decision taken: it is not offered again as one to take, and it is validated again from the decisions taken (the maintainer,
         // 2026-12-01: a validated row never comes back to the decisions to take)
-        foreach (var run in runs.Where(run => run.State is Orchestrarr.Core.Missions.ProblemState.Escalated or Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside))
+        // One that failed or was put aside more than a day ago and is still reported is a decision to take again: the decisions taken show what is recent
+        var now = services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
+        foreach (var run in runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Escalated
+            || (run.State is Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside && (run.EndedAt is not { } ended || now - ended < TakenAfterFailure))))
         {
             working.Add(run.ProblemId);
         }

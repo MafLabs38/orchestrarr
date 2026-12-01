@@ -69,7 +69,9 @@ internal static class FlowView
         var shownAll = shownNow.Concat(planned.Select(flow => flow.ProblemId)).Concat(finished.Select(flow => flow.ProblemId)).ToHashSet(StringComparer.Ordinal);
         var put = (refused ?? []).Where(row => !shownAll.Contains(row.Row.ProblemId))
             .Select(row => new FlowProblem(row.Row.ProblemId, row.Row.Title, row.Row.Kind, row.Row.Repository, "refused", FlowPriority.Normal, row.At, [], null, row.Detail is { Length: > 0 } detail ? $"{row.Reason}: {detail}" : row.Reason));
-        return [.. going, .. queued, .. planned, .. finished.Concat(put).Take(MaxFinished)];
+        // What waits for the maintainer is never cut by the bound of what is over
+        var waitingForPerson = finished.Where(flow => flow.State == "escalated").ToList();
+        return [.. going, .. queued, .. planned, .. waitingForPerson, .. finished.Except(waitingForPerson).Concat(put).Take(MaxFinished)];
     }
 
     private static FlowProblem Of(ProblemRun run, IReadOnlyList<Mission> missions, IReadOnlyList<ProblemRun> inProgress, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews,

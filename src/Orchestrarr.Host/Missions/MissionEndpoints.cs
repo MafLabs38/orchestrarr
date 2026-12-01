@@ -24,9 +24,21 @@ internal static class MissionEndpoints
 
     // The flow of the problems, as the Missions and Flow screens read it: the recent missions, the line, the machines, the runners, the last news of each mission and the bots that are waited for
     internal static IReadOnlyList<FlowProblem> FlowOf(IServiceProvider services, IReadOnlyList<Mission> recent, IMandateLedger mandates, IProblemStore problems, MissionProgress progress, RunnerRegistry runners) =>
-        FlowView.Build(recent, problems, services.GetService<ProblemQueue>()?.Waiting() ?? [], services.GetService<MachinePool>()?.All() ?? [], runners.Snapshot().Any(runner => runner.Connected), progress.LastNews,
+        FlowView.Build(WithEscalated(recent, services.GetService<IMissionStore>(), problems), problems, services.GetService<ProblemQueue>()?.Waiting() ?? [], services.GetService<MachinePool>()?.All() ?? [], runners.Snapshot().Any(runner => runner.Connected), progress.LastNews,
             mission => mission.MandateId is { } id && mandates.Get(id) is { } signed ? signed.Mandate.IssuedAt : null, mission => mission.State == MissionState.Running && mission.SendBacks > 0 && !progress.WasOffered(mission.Id, mission.SendBacks),
             runners.LanesOf, id => services.GetService<ProblemParking>()?.Get(id)?.Reason, id => services.GetService<ProblemHolds>()?.Get(id), services.GetService<ProblemPlanning>()?.All(), services.GetService<ProblemPlanning>()?.Refused());
+
+    // A problem that waits for the maintainer is always shown, however long ago its missions ran: its decision is taken and waits for a person, and it is validated again from there (the maintainer, 2026-12-01)
+    private static IReadOnlyList<Mission> WithEscalated(IReadOnlyList<Mission> recent, IMissionStore? missions, IProblemStore problems)
+    {
+        if (missions is null)
+        {
+            return recent;
+        }
+        var shown = recent.Select(mission => mission.ProblemId).ToHashSet(StringComparer.Ordinal);
+        var older = problems.Escalated().Where(run => !shown.Contains(run.ProblemId)).SelectMany(run => missions.ForProblem(run.ProblemId)).ToList();
+        return older.Count == 0 ? recent : [.. recent, .. older];
+    }
 
     public static void MapMissionEndpoints(this RouteGroupBuilder api)
     {
