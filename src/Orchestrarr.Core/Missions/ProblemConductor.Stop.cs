@@ -73,6 +73,11 @@ public sealed partial class ProblemConductor
         {
             return ("the global stop is engaged", false);
         }
+        // A problem that waits for a person's review runs nothing and holds nothing: its time does not run, and nothing of it is half done
+        if (run.WaitsForReview)
+        {
+            return (null, false);
+        }
         if (now - run.StartedAt >= options.Loop.MaxTimePerProblem)
         {
             return ("the problem reached its time limit", true);

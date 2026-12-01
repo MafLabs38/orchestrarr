@@ -31,6 +31,8 @@ export interface SystemStatus {
   exposedSecrets: string[];
   // The problems stopped because the change the agent pushed may have sent out a secret that the CI gives to its branch (ADR 0065): the reason names the secret to revoke
   suspectedExposures: { repository: string; reason: string }[];
+  // The merges that wait for the maintainer's review, which their repository requires (CASE-15): the work goes on by itself once the review is given
+  reviewsWaiting: { repository: string; pullRequest: number | null }[];
 }
 
 export type TaskKind = 'validatePullRequest' | 'mergePullRequest' | 'repairPullRequest';
@@ -383,7 +385,7 @@ export interface FlowStep {
 }
 
 export interface FlowWaiting {
-  code: 'turn' | 'machine' | 'busy' | 'bot' | 'held' | 'planning' | 'runner' | 'pickup';
+  code: 'turn' | 'machine' | 'busy' | 'bot' | 'review' | 'held' | 'planning' | 'runner' | 'pickup';
   subject: string | null;
 }
 
@@ -520,6 +522,7 @@ export type OperationState =
   | 'waitingRunner'
   | 'waitingTurn'
   | 'waitingBot'
+  | 'waitingReview'
   | 'held'
   | 'planning'
   | 'done'

@@ -28,7 +28,7 @@ public sealed class MissionWorldsApiTests
     private static readonly object Hello = new { hello = new { name = "runner-staging", version = "1", kinds = new[] { "validatePullRequest" }, repositories = new[] { "example/*" }, delegations = Array.Empty<object>(), secondFactorRequired = false } };
 
     /// <summary>A forge in memory: a pull request that is green at its head, merged on demand, whose merge result has a tree and a pipeline of its own.</summary>
-    private sealed class FakeForge : IPullRequestFacts, IForgeActs, IDefaultBranchSource, IBranchSource, IPushCredentials
+    private sealed class FakeForge : IPullRequestFacts, IForgeActs, IDefaultBranchSource, IBranchSource, IPushCredentials, IReviewDecisions
     {
         /// <summary>The push credentials that the control plane asked the forge to make: for which repository, and whether with the permission on the pipelines.</summary>
         public List<(string Repository, bool Pipelines)> CredentialsMade { get; } = [];
@@ -155,6 +155,9 @@ public sealed class MissionWorldsApiTests
         /// <summary>The forge refuses every merge because the repository requires a review the pull request does not have (CASE-15).</summary>
         public bool RequiresReview { get; set; }
 
+        public Task<ReviewDecision> ReadReviewAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
+            Task.FromResult(RequiresReview ? ReviewDecision.Required : ReviewDecision.Approved);
+
         public Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
         {
             if (RequiresReview)
@@ -207,6 +210,7 @@ public sealed class MissionWorldsApiTests
                 }
                 services.AddSingleton<IAgentGateway>(new SaysGateway(decisions));
                 services.AddSingleton<IPullRequestFacts>(forge);
+                services.AddSingleton<IReviewDecisions>(forge);
                 services.AddSingleton<IRepositoryFrames>(Frames);
                 services.AddSingleton<IForgeActs>(forge);
                 services.AddSingleton<IDefaultBranchSource>(forge);
@@ -978,9 +982,9 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task A_repository_that_requires_a_review_of_every_merge_is_not_bypassed_and_the_problem_waits_for_a_person()
+    public async Task A_merge_held_for_a_review_pauses_holding_nothing_and_goes_on_by_itself_once_the_forge_lets_it_be_merged()
     {
-        // CASE-15: no agent and no credential of the product gives the review; the problem waits for the maintainer, with what was tried
+        // CASE-15, the maintainer's answer to Q-14 (2026-12-01): no agent and no credential gives the review; the work pauses, the maintainer is told, and it goes on once the review is given
         var forge = new FakeForge { RequiresReview = true };
         using var factory = new WorldsFactory(forge);
         _ = await StartProblemAsync(factory);
@@ -994,10 +998,31 @@ public sealed class MissionWorldsApiTests
         merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
         merge.GetProperty("retry").GetBoolean().Should().BeFalse("a review is a person's, not a wait of the runner, even when a check is still queued as well");
         forge.Merged.Should().BeFalse();
-        var run = factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!;
-        run.State.Should().Be(ProblemState.Escalated);
-        run.Note.Should().StartWith(ProblemConductor.ReviewRequiredReason).And.Contain("What was tried: (1) Staging");
+        var store = factory.Services.GetRequiredService<IProblemStore>();
+        store.Get("p-worlds")!.State.Should().Be(ProblemState.InProgress, "the lot of its repository waits");
+        store.Get("p-worlds")!.WaitsForReview.Should().BeTrue();
+        factory.Services.GetRequiredService<IMissionStore>().Get(git)!.State.Should().Be(MissionState.Ended, "nothing runs and no lane is held meanwhile");
+        using var reader = await Operator(factory);
+        var status = await (await reader.GetAsync("/api/v1/system/status", Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        status.GetProperty("reviewsWaiting")[0].GetProperty("pullRequest").GetInt32().Should().Be(7, "the bell names the pull request to review");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        await driver.ReviewsAsync(new HashSet<string>(), Ct);
+        store.Get("p-worlds")!.WaitsForReview.Should().BeTrue("the forge still holds the merge");
+
+        // The maintainer reviews: the forge lets the pull request be merged, and the work goes on by itself
+        forge.RequiresReview = false;
+        // The forge said that work moved on the repository: it is asked again at once, not after the minute
+        await driver.ReviewsAsync(new HashSet<string>(["example/shop"]), Ct);
+
+        store.Get("p-worlds")!.WaitsForReview.Should().BeFalse();
+        var resumed = await NextMissionAsync(factory, runner, "Git");
+        resumed.Should().NotBe(git, "a new mandate of the Git world under the same approval");
+        (await runner.PostAsync($"/api/v1/runner/missions/{resumed}/started", null, Ct)).EnsureSuccessStatusCode();
+        var merged = await (await runner.PostAsync($"/api/v1/runner/missions/{resumed}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        merged.GetProperty("allowed").GetBoolean().Should().BeTrue(merged.ToString());
+        forge.Merged.Should().BeTrue();
     }
+
 
     [Fact]
     public async Task A_release_of_a_merge_that_is_not_the_tree_proved_in_staging_is_not_deployed()

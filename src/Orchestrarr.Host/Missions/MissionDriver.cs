@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Host.Live;
 
@@ -13,6 +14,10 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan Retry = TimeSpan.FromSeconds(45);
     private readonly Dictionary<string, DateTimeOffset> _askedAt = new(StringComparer.Ordinal);
+
+    // How often the forge is asked whether a paused merge may go on now (a person reviewed it): a minute, sooner when the forge said that work moved on its repository
+    private static readonly TimeSpan ReviewRetry = TimeSpan.FromSeconds(60);
+    private readonly Dictionary<string, DateTimeOffset> _reviewReadAt = new(StringComparer.Ordinal);
     // The repositories that the forge said moved since the last pass, and the missions whose controller gave no decision (an event never makes the controller be asked again sooner for those)
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _nudges = new();
     private readonly HashSet<string> _controllerFailed = new(StringComparer.Ordinal);
@@ -59,6 +64,7 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         {
             nudged.Add(repository);
         }
+        await ReviewsAsync(nudged, cancellationToken);
         var waiting = missions.Recent(100).Where(candidate => candidate.State == MissionState.HandingOver).ToList();
         // What is kept of a mission goes when it no longer waits
         _controllerFailed.IntersectWith(waiting.Select(mission => mission.Id));
@@ -71,6 +77,47 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             }
             _askedAt[mission.Id] = time.GetUtcNow();
             await DecideAsync(mission, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// The problems whose merge waits for a person's review (CASE-15): the forge is asked whether the pull request may be merged now. When it may (a person reviewed it, or merged it), the work goes on by itself; a pull request
+    /// that a person closed ends the problem. Nothing of this holds a machine or a lane.
+    /// </summary>
+    internal async Task ReviewsAsync(IReadOnlySet<string> nudged, CancellationToken cancellationToken)
+    {
+        var paused = problems.InProgress().Where(run => run.WaitsForReview).ToList();
+        foreach (var gone in _reviewReadAt.Keys.Except(paused.Select(run => run.ProblemId), StringComparer.Ordinal).ToList())
+        {
+            _reviewReadAt.Remove(gone);
+        }
+        if (paused.Count == 0 || services.GetService<IPullRequestFacts>() is not { } forge || services.GetService<IReviewDecisions>() is not { } reviews)
+        {
+            return;
+        }
+        var repairs = services.GetService<RepairRegistry>();
+        foreach (var run in paused)
+        {
+            var repository = run.Entry.Repositories.Count == 1 ? run.Entry.Repositories[0] : null;
+            var number = repairs?.Effective(run.ProblemId, run.Entry)?.Number ?? run.Entry.PullRequest;
+            var now = time.GetUtcNow();
+            if (repository is null || number is null || (_reviewReadAt.TryGetValue(run.ProblemId, out var read) && now - read < ReviewRetry && !nudged.Contains(repository)))
+            {
+                continue;
+            }
+            _reviewReadAt[run.ProblemId] = now;
+            var pull = await forge.ReadAsync(repository, number.Value, cancellationToken);
+            // The forge's own verdict on the reviews says whether a person reviewed it (or no review is required now); what it cannot tell yet is asked again later
+            if (pull is null || (!pull.Merged && !pull.Closed && await reviews.ReadReviewAsync(repository, number.Value, cancellationToken) is not (ReviewDecision.Approved or ReviewDecision.NotRequired)))
+            {
+                continue;
+            }
+            var result = pull.Closed && !pull.Merged
+                ? await conductor.StopAsync(run.ProblemId, $"pull request #{number} was closed while its merge waited for a review", cancellationToken)
+                : await conductor.ResumeAfterReviewAsync(run.ProblemId, cancellationToken);
+            logger.LogInformation("Problem {Problem}: the forge let its pull request #{Number} go on ({Outcome})", run.ProblemId, number, result.Ok ? "resumed" : result.Refusal);
+            live.Publish(LiveTopics.Missions);
+            live.Publish(LiveTopics.Status);
         }
     }
 

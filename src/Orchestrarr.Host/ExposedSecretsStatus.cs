@@ -67,3 +67,28 @@ internal static class SuspectedExposures
         }
     }
 }
+
+/// <summary>A merge that waits for the maintainer's review, which its repository requires (CASE-15): the repository and the pull request to review.</summary>
+public sealed record WaitingReview(string Repository, int? PullRequest);
+
+/// <summary>What the bell says of the merges that wait for a review: every problem in progress that is paused for one. It holds until the forge lets the pull request be merged, and the work goes on.</summary>
+internal static class ReviewsWaiting
+{
+    public static IReadOnlyList<WaitingReview> Of(IProblemStore? problems, Func<ProblemRun, int?> pullRequestOf)
+    {
+        if (problems is null)
+        {
+            return [];
+        }
+        try
+        {
+            return [.. problems.InProgress().Where(run => run.WaitsForReview && run.Entry.Repositories.Count == 1)
+                .OrderBy(run => run.WaitingForReviewSince)
+                .Select(run => new WaitingReview(run.Entry.Repositories[0], pullRequestOf(run)))];
+        }
+        catch (StorageUnavailableException)
+        {
+            return [];
+        }
+    }
+}

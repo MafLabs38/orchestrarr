@@ -81,4 +81,10 @@ public static class MissionAuditEvents
 
     /// <summary>The change that the agent pushed may have sent out a secret that the CI gives to its branch (ADR 0065): the code escalated the problem, and the trail names the secrets (never a value) and the file.</summary>
     public const string SecretSuspectedExposure = "secret.suspected-exposure";
+
+    /// <summary>The merge of a problem waits for a person's review that the repository requires; nothing runs meanwhile (CASE-15).</summary>
+    public const string ProblemWaitsForReview = "problem.waits-for-review";
+
+    /// <summary>The forge lets the pull request of a paused problem be merged now: the work goes on.</summary>
+    public const string ProblemReviewGiven = "problem.review-given";
 }

@@ -27,6 +27,13 @@ export function operationLook(state: OperationState): StateLook {
       return { text: translate('OperationWaitingRunner'), kind: kinds.DANGER, Icon: icons.WAITING, waiting: true };
     case 'waitingTurn':
       return { text: translate('OperationWaitingTurn'), kind: kinds.DEFAULT, Icon: icons.WAITING_TURN, waiting: true };
+    case 'waitingReview':
+      return {
+        text: translate('OperationWaitingReview'),
+        kind: kinds.WARNING,
+        Icon: icons.WAITING_REVIEW,
+        waiting: true,
+      };
     case 'waitingBot':
       return { text: translate('OperationWaitingBot'), kind: kinds.PINK, Icon: icons.WAITING_BOT, waiting: true };
     case 'planning':

@@ -42,6 +42,17 @@ export default function useNotifications(): Notification[] {
       text: translate('NotificationExposedSecretText'),
     });
   }
+  // A merge that waits for the maintainer's review is a person's action: the work goes on by itself once it is given (CASE-15)
+  for (const review of status.reviewsWaiting) {
+    notifications.push({
+      id: `review-waiting:${review.repository}:${review.pullRequest ?? ''}`,
+      important: true,
+      title: translate('NotificationReviewWaitingTitle', { repository: review.repository }),
+      text: translate('NotificationReviewWaitingText', {
+        pullRequest: review.pullRequest === null ? '' : `#${review.pullRequest}`,
+      }),
+    });
+  }
   // The CI already ran what the agent pushed: a secret it gives to that branch may have left, and only the maintainer can revoke it
   for (const exposure of status.suspectedExposures) {
     notifications.push({

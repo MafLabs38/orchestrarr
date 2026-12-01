@@ -27,6 +27,8 @@ internal static class OperationStates
         { Waiting.Code: "busy" } => "waitingLane",
         { Waiting.Code: "turn" } => "waitingTurn",
         { Waiting.Code: "bot" } => "waitingBot",
+        // The merge waits for the maintainer's review that the repository requires (CASE-15): a person's action, said as such
+        { Waiting.Code: "review" } => "waitingReview",
         { Waiting.Code: "runner" } => "waitingRunner",
         _ => "waitingPickup",
     };

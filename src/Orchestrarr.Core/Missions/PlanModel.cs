@@ -37,7 +37,12 @@ public sealed record PlanEntry(
     LeadPlan? Plan = null);
 
 /// <summary>What the control plane keeps about one problem while it is worked on: its plan entry, the certificate of the approval, the priority of the flow (<see cref="FlowPriority"/>: it changes while the problem runs, so it is not part of the entry that the approval covers), the highest world its powers reached when it started (a display: the power is read again at each crossing), whether its application has a staging, and how many times a merge of it turned the integration branch red and it was fixed forward (ADR 0055), and when it ended, however it ended (ADR 0056).</summary>
-public sealed record ProblemRun(string ProblemId, string ApplicationId, ProblemState State, DateTimeOffset StartedAt, PlanEntry Entry, World HighestAllowed, bool UsesStaging, SignedApproval Approval, World? CurrentWorld = null, string? Note = null, int Priority = FlowPriority.Normal, int FixesForward = 0, DateTimeOffset? EndedAt = null);
+public sealed record ProblemRun(string ProblemId, string ApplicationId, ProblemState State, DateTimeOffset StartedAt, PlanEntry Entry, World HighestAllowed, bool UsesStaging, SignedApproval Approval, World? CurrentWorld = null, string? Note = null, int Priority = FlowPriority.Normal, int FixesForward = 0, DateTimeOffset? EndedAt = null,
+    DateTimeOffset? WaitingForReviewSince = null)
+{
+    /// <summary>The merge of the problem waits for a person's review that the repository requires (CASE-15): nothing runs, no machine or lane is held, the lot of its repository waits, and the work goes on by itself once the forge lets the pull request be merged.</summary>
+    public bool WaitsForReview => WaitingForReviewSince is not null;
+}
 
 /// <summary>The four stores of the missions, together: the missions, the mandates, the problems and the dossiers.</summary>
 public sealed record MissionStores(IMissionStore Missions, IMandateLedger Mandates, IProblemStore Problems, IDossierStore Dossiers, IMissionUnit Unit);

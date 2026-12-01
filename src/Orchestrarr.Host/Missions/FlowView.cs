@@ -73,7 +73,22 @@ internal static class FlowView
     {
         var active = missions.FirstOrDefault(mission => !mission.IsOver);
         return new FlowProblem(run.ProblemId, TitleOf(run.Entry), run.Entry.Brief?.Kind ?? run.Entry.ProblemClass, run.Entry.Repositories.FirstOrDefault() ?? string.Empty, StateOf(run.State), run.Priority, run.StartedAt,
-            StepsOf(run, missions, reworkPending), run.State == ProblemState.InProgress && active is not null ? ActivityOf(active, run, inProgress, machines, runnerConnected, lastNews, reworkPending(active), LoadOf(active.World, all, reworkPending, lanesOf)) : null, run.Note);
+            StepsOf(run, missions, reworkPending), ProblemActivityOf(run, active, inProgress, machines, runnerConnected, lastNews, reworkPending, all, lanesOf), run.Note);
+    }
+
+    // What an operation in progress does: its mission's activity, or, paused for a review that the repository requires, the wait for the maintainer (CASE-15)
+    private static FlowActivity? ProblemActivityOf(ProblemRun run, Mission? active, IReadOnlyList<ProblemRun> inProgress, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews,
+        Func<Mission, bool> reworkPending, IReadOnlyList<Mission> all, Func<string, int> lanesOf)
+    {
+        if (run.State != ProblemState.InProgress)
+        {
+            return null;
+        }
+        if (run.WaitingForReviewSince is { } since)
+        {
+            return new FlowActivity("waiting", null, since, new FlowWaiting("review", run.Entry.PullRequest is { } number ? $"#{number}" : null));
+        }
+        return active is null ? null : ActivityOf(active, run, inProgress, machines, runnerConnected, lastNews, reworkPending(active), LoadOf(active.World, all, reworkPending, lanesOf));
     }
 
     private static FlowProblem Queued(QueuedProblem problem, IReadOnlyList<ProblemRun> inProgress, string? parked, HeldProblem? held)

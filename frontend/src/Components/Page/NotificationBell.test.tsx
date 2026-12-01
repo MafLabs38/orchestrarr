@@ -107,6 +107,20 @@ describe('NotificationBell', () => {
     expect(screen.getByText(/revoke the secret where it was issued.*SONAR_TOKEN/)).toBeInTheDocument();
   });
 
+  it("tells a merge that waits for the maintainer's review, as important, with the pull request to review", async () => {
+    stubApi({
+      '/api/v1/system/status': { ...statusWith(), reviewsWaiting: [{ repository: 'example/shop', pullRequest: 7 }] },
+    });
+    renderWithProviders(<NotificationBell />);
+
+    const bell = await screen.findByRole('button', { name: 'Notifications (1)' });
+    expect(bell).toHaveTextContent('!');
+    await userEvent.click(bell);
+
+    expect(screen.getByText('A pull request of example/shop waits for your review')).toBeInTheDocument();
+    expect(screen.getByText(/requires a person's review before the merge \(#7\)/)).toBeInTheDocument();
+  });
+
   it('tells what is wrong with the code of the description: a repository that is not read, an environment the fleet does not know, a failed reading', async () => {
     stubApi({
       '/api/v1/system/status': {

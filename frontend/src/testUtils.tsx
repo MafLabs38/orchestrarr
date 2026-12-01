@@ -121,5 +121,6 @@ export function status(
     code: { problems: [], warnings: [], error: null },
     exposedSecrets: [],
     suspectedExposures: [],
+    reviewsWaiting: [],
   };
 }

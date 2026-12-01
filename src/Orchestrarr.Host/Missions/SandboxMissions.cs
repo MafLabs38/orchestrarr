@@ -348,6 +348,7 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<IGrantSource>(new SandboxGrants(missions.SandboxMaxWorld, missions.SandboxWorldLimits))
             .AddHostedService(provider => new SandboxNotice(missions.SandboxMaxWorld, provider.GetRequiredService<ILogger<SandboxNotice>>(), missions.SandboxWorldLimits))
             .AddSingleton<IPullRequestFacts>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoPullRequestFacts())
+            .AddSingleton<IReviewDecisions>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoReviewDecisions())
             .AddSingleton<IDefaultBranchSource>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoDefaultBranchSource())
             .AddSingleton<IBranchSource>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoBranchSource())
             .AddSingleton<IPipelineFailures>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoPipelineFailures())

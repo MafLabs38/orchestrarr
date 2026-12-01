@@ -1,6 +1,6 @@
 # 0068: The repository an agent works on gives its tool no server and no settings, and a review that the repository requires is waited for
 
-- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Status**: accepted; point 2 is amended by [ADR 0069](0069-a-merge-held-for-a-review-pauses-and-goes-on-by-itself.md) (the merge pauses and goes on by itself, the maintainer's answer to Q-14)
 - **Date**: 2026-12-01
 - **Spec**: D-123 ([SPEC.md](../SPEC.md)), CASE-15 of [USE-CASES.md](../USE-CASES.md) and its table in [CASE-GRID.md](../CASE-GRID.md). Builds on [ADR 0048](0048-a-problem-with-no-pull-request-is-solved-by-a-free-agent-in-staging.md) (the free agent) and on [ADR 0044](0044-a-worker-agent-repairs-the-source-in-staging-and-the-gateway-carries-it.md) (the worker agent).
 

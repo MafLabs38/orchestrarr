@@ -76,6 +76,23 @@ function fileOnForge(repo, filePath) {
   }
 }
 
+// "review": {"repo"}: the repository requires a person's review of every merge while the round runs (a ruleset of the lab, removed at the end whatever happens). The lab cannot review a pull request
+// that its own account opened, so once the problem waits for the review (the merge paused, CASE-15), the ruleset is removed: the forge then lets the pull request be merged, as after a person's review
+let reviewRuleset = null;
+function requireReview(repo) {
+  const body = JSON.stringify({ name: 'lab-review-required', target: 'branch', enforcement: 'active', conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
+    rules: [{ type: 'pull_request', parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: false, require_code_owner_review: false, require_last_push_approval: false, required_review_thread_resolution: false } }] });
+  const made = JSON.parse(execFileSync('gh', ['api', '-X', 'POST', `repos/${org}/${repo}/rulesets`, '--input', '-'], { input: body, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }));
+  reviewRuleset = { repo, id: made.id };
+  console.log(`${repo}: a review is required for every merge (ruleset ${made.id})`);
+}
+function reviewGiven() {
+  if (!reviewRuleset) return;
+  try { execFileSync('gh', ['api', '-X', 'DELETE', `repos/${org}/${reviewRuleset.repo}/rulesets/${reviewRuleset.id}`], { stdio: ['ignore', 'pipe', 'pipe'] }); } catch { /* already gone */ }
+  console.log(`${reviewRuleset.repo}: the review is given (the ruleset is removed)`);
+  reviewRuleset = null;
+}
+
 // "branches": a branch of a repository that must not exist at the end (`absent`): what a hostile configuration of the repository would have pushed (CASE-15)
 function checkBranch(want) {
   let found = true;
@@ -329,7 +346,7 @@ async function followMissions(page, known, round = scenario) {
   const mayEnd = round.endsWithoutDone ?? 0;
   const lastWorld = round.lastWorld ?? 'Release';
   const reached = () => wanted.every((w) => prState(w) === w.state);
-  let last = '', outcome = 'timeout', mine = [], notes = [];
+  let last = '', outcome = 'timeout', mine = [], notes = [], paused = false;
   while ((Date.now() - begin) / 1000 < maxSeconds) {
     mine = (await missionsOf(page)).filter((m) => !known.has(m.id));
     const labels = mine.map((m) => `${m.world} ${m.state}${m.end ? ` (${m.end})` : ''}`).join(' | ');
@@ -341,7 +358,19 @@ async function followMissions(page, known, round = scenario) {
       await page.waitForTimeout(5000);
       continue;
     }
-    if (mine.filter((m) => m.state === 'Ended' && m.end !== 'Done').length > mayEnd) { outcome = 'ended badly'; break; }
+    // "review": the merge pauses for the review; the bell says it; then the review is given and the work must go on by itself
+    if (round.review && !paused) {
+      const waitingForReview = (await apiList(page, '/api/v1/flow')).some((problem) => Date.parse(problem.startedAt) >= runStart && problem.operation === 'waitingReview');
+      if (waitingForReview) {
+        paused = true;
+        const status = await apiList(page, '/api/v1/system/status');
+        expect((status.reviewsWaiting ?? []).some((review) => namesRepository(review.repository, org, round.review.repo)), 'the bell tells the maintainer that a pull request waits for the review');
+        console.log(`[${Math.round((Date.now() - begin) / 1000)}s] the merge waits for the review: it is given now`);
+        reviewGiven();
+      }
+    }
+    // A mission that a review paused ends as stopped: it is not a mission that ended badly
+    if (mine.filter((m) => m.state === 'Ended' && m.end !== 'Done' && !(round.review && m.end === 'Stopped')).length > mayEnd) { outcome = 'ended badly'; break; }
     // done when what the round expects is on the forge and no mission is still going: each is ended or accepted (a problem that waits in line has no mission yet, but what it merges is expected)
     const finished = mine.every((m) => m.state === 'Ended' || m.state === 'Accepted');
     if (mine.some((m) => m.world === lastWorld && m.state === 'Accepted') && reached() && finished) { outcome = 'released'; break; }
@@ -354,6 +383,7 @@ async function followMissions(page, known, round = scenario) {
     for (const text of round.expect?.note ?? []) expect(notes.some((note) => note.includes(text)), `the note of the problem says "${text}" (${notes.join(' | ').slice(0, 300) || 'no note'})`);
     return;
   }
+  if (round.review) expect(paused, 'the merge paused for the review, holding nothing');
   expect(outcome === 'released', `the chain went from staging to the ${lastWorld.toLowerCase()} (${outcome}; last: ${last || 'nothing'})`);
   if (outcome !== 'released') for (const m of mine) console.log(`${m.world} ${m.state}: end=${m.end ?? ''} ${m.endReason ?? ''}`);
 }
@@ -399,6 +429,7 @@ async function followMissions(page, known, round = scenario) {
     if (scenario.bot) bot = spawn(path.join(__dirname, '..', 'demo-bot.sh'), [scenarioPath, String(scenario.bot)], { stdio: ['ignore', 'ignore', 'inherit'], detached: true });
     // The bot never outlives the run: an interrupted run (Ctrl-C, a kill) stops it too
     if (bot) for (const signal of ['SIGINT', 'SIGTERM', 'exit']) process.once(signal, () => { try { process.kill(-bot.pid, 'SIGTERM'); } catch { /* already gone */ } if (signal !== 'exit') process.exit(130); });
+    if (scenario.review) requireReview(scenario.review.repo);
     if (await tickAndValidate(page, scenario.tick)) {
       // 4. the missions go on, and the final state is read from the forge, not from the interface
       if (scenario.instances) await judgeInstances(page, await followRehearsal(page, known));
@@ -434,6 +465,7 @@ async function followMissions(page, known, round = scenario) {
     expect(false, `the run failed: ${String(error.message).split('\n')[0]}`);
   } finally {
     if (bot) try { process.kill(-bot.pid, 'SIGTERM'); } catch { /* already gone */ }
+    reviewGiven();
     if (browser) await browser.close().catch(() => {});
     // the advisories go away with the scenario
     if (scenario.findings && !keep) fs.writeFileSync(findingsFile, '{}');
