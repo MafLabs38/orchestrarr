@@ -13,11 +13,6 @@ internal sealed record PreparedProblem(string RowId, PlanEntry? Entry, Validated
 /// </summary>
 internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions options, BotPullRequests bots, ProblemParking parking, ProblemHolds holds, IProblemStore problems, ProblemQueue line, ProblemLocks locks, ProblemConductor conductor, MissionProgress progress, IMissionAudit audit, IStopSignal stop, TimeProvider time)
 {
-    /// <summary>
-    /// How long a problem may wait: the lifetime of the approval that was proved for it (two hours). A problem that waited longer is not started on a validation that old: the maintainer validates again.
-    /// </summary>
-    internal static readonly TimeSpan QueuedLifetime = TimeSpan.FromHours(2);
-
     // The problems taken out of the line whose start is not over: neither in the line nor recorded as in progress yet (the start reads the forge), they are still decisions taken (ADR 0056)
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _starting = new(StringComparer.Ordinal);
 
@@ -115,10 +110,13 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
             }
             return;
         }
-        foreach (var old in line.Waiting().Where(waiting => time.GetUtcNow() - waiting.QueuedAt >= QueuedLifetime).Where(waiting => line.Remove(waiting.Entry.ProblemId)).Select(waiting => waiting.Entry.ProblemId))
+        // A problem that waited longer than the line allows (Missions:QueuedLifetimeHours) is not started on a validation that old: it is put aside with why, in the decisions taken, and the maintainer validates it again
+        foreach (var old in line.Waiting().Where(waiting => time.GetUtcNow() - waiting.QueuedAt >= options.QueuedLifetime).Where(waiting => line.Remove(waiting.Entry.ProblemId)).Select(waiting => waiting.Entry).ToList())
         {
-            parking.Forget(old);
-            _ = await audit.RecordAsync(MissionAuditEvents.QueuedProblemRefused, old, "left the line without starting: it waited longer than its approval lasts, the maintainer validates again", CancellationToken.None);
+            parking.Forget(old.ProblemId);
+            const string Why = "it waited longer than the line allows: validate it again";
+            _ = await audit.RecordAsync(MissionAuditEvents.QueuedProblemRefused, old.ProblemId, $"left the line without starting: {Why}", CancellationToken.None);
+            await bots.PutAsideAsync(old, Why, cancellationToken);
         }
         foreach (var repository in line.Waiting().Select(waiting => waiting.Entry.Repositories.Count == 1 ? waiting.Entry.Repositories[0] : null).OfType<string>().Distinct(StringComparer.Ordinal))
         {

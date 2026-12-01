@@ -872,18 +872,21 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task A_problem_that_waited_longer_than_its_approval_lasts_leaves_the_line_without_starting()
+    public async Task A_problem_that_waited_longer_than_the_line_allows_leaves_it_and_is_put_aside_with_why_never_forgotten()
     {
         using var factory = new WorldsFactory(new FakeForge());
         var line = factory.Services.GetRequiredService<ProblemQueue>();
         _ = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
         var entry = Prepared("p-old", 8, "example/shop").Entry!;
-        line.Enqueue(new QueuedProblem("row-old", entry, DateTimeOffset.UtcNow - ProblemStarter.QueuedLifetime - TimeSpan.FromMinutes(1))).Should().BeTrue();
+        line.Enqueue(new QueuedProblem("row-old", entry, DateTimeOffset.UtcNow - factory.Services.GetRequiredService<MissionsOptions>().QueuedLifetime - TimeSpan.FromMinutes(1))).Should().BeTrue();
 
         await factory.Services.GetRequiredService<ProblemStarter>().StartReadyAsync(Ct);
 
         line.Contains("p-old").Should().BeFalse();
-        factory.Services.GetRequiredService<IProblemStore>().Get("p-old").Should().BeNull();
+        // a decision taken is never forgotten: it is put aside with why, and shown in the decisions taken
+        var aside = factory.Services.GetRequiredService<IProblemStore>().Get("p-old")!;
+        aside.State.Should().Be(ProblemState.Failed);
+        aside.Note.Should().Contain("waited longer than the line allows");
     }
 
     [Fact]
@@ -1782,13 +1785,13 @@ public sealed class MissionWorldsApiTests
         var holds = factory.Services.GetRequiredService<ProblemHolds>();
         using var person = await Operator(factory);
         var old = Prepared("p-old", 8, "example/shop").Entry ?? throw new InvalidOperationException("prepared");
-        line.Enqueue(new QueuedProblem("row-p-old", old, factory.Services.GetRequiredService<TimeProvider>().GetUtcNow() - ProblemStarter.QueuedLifetime - TimeSpan.FromMinutes(1), Held: new HeldProblem("alice", factory.Services.GetRequiredService<TimeProvider>().GetUtcNow(), "an analysis")));
+        line.Enqueue(new QueuedProblem("row-p-old", old, factory.Services.GetRequiredService<TimeProvider>().GetUtcNow() - factory.Services.GetRequiredService<MissionsOptions>().QueuedLifetime - TimeSpan.FromMinutes(1), Held: new HeldProblem("alice", factory.Services.GetRequiredService<TimeProvider>().GetUtcNow(), "an analysis")));
 
         await starter.StartReadyAsync(Ct);
 
         line.Contains("p-old").Should().BeFalse("a hold never keeps an approval alive");
         holds.IsHeld("p-old").Should().BeFalse("the hold leaves with its operation");
-        factory.Services.GetRequiredService<IProblemStore>().Get("p-old").Should().BeNull();
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-old")!.State.Should().Be(ProblemState.Failed, "put aside with why, not forgotten");
         (await person.PostAsync("/api/v1/flow/p-old/release", null, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 

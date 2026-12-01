@@ -48,13 +48,14 @@ The same test, played again by the coding agent and watched on every screen minu
    - The Queue lists the rows the lead still plans at the end of its line, in the order they are planned. They have no lever (priority, hold) until they are placed.
    - A bot's pull request parked while its lot is busy says when it is read again.
    - A long note of a decision taken is shown on two lines, and whole on hover and in the History.
-5. **Only the requests that a bot left unanswered count against it** (amends ADR 0055 point 3). A new head from the bot is its answer, and the count of requests starts again from it. The last pull request of a long lot is therefore not dropped for its place in the line. Two requests in one wait, and four left unanswered, still bound what is written to a bot that does not answer.
+5. **The wait for a turn is not work.** A problem waits in the line of its repository for as long as the line is, and only the priority and the resources pace it. The line's bound is a setting (`Missions:QueuedLifetimeHours`, a day by default, not the two hours of the approval that is made when the work starts). A problem that waits longer is put aside with why, in the decisions taken, and never silently returned to the decisions to take. On the test bed the approval lasts a day (`Missions:SandboxApprovalHours`) so that the wait for a machine does not use it up.
+6. **Only the requests that a bot left unanswered count against it** (amends ADR 0055 point 3). A new head from the bot is its answer, and the count of requests starts again from it. The last pull request of a long lot is therefore not dropped for its place in the line. Two requests in one wait, and four left unanswered, still bound what is written to a bot that does not answer.
 
 ## Consequences
 
 - On the test bed, the table reads *validate, merge, production* for a granted application, and *validate, merge* for one granted up to the Git world (a compose stack). The rows of `shop-api-d` (the copy of CASE-21 whose description declares nothing) are in the bell. The scenario `CASE-21` still finds the repository not admitted: it plants a pull request and validates it through the API, which refuses it at once (the table changed).
 - The table of the first design (the typed tasks of the Runner) is unchanged: a deployment without the missions reads it as before.
-- A row that its start refused is put aside for a day in the decisions taken, then offered again if it is still reported, as one that failed (ADR 0056).
+- A problem that waited longer than the line allows, or whose start was refused, is put aside for a day in the decisions taken, then offered again if it is still reported, as one that failed (ADR 0056).
 - The end-to-end test of the maintainer (`big-test` in the developer's scratch, not committed) ticks every row of the table, validates it, and watches every screen each minute until every validated problem has ended. It is the check that this decision holds.
 
 ## Not decided here, not built
