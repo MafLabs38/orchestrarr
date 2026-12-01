@@ -100,11 +100,15 @@ public sealed class RunnerWorkerTests : IDisposable
     // A task that waits until it is cancelled, as a container that hangs until it is killed
     private sealed class BlockedUntilStopped : ITaskHandler
     {
+        /// <summary>Set once the task runs: a stop that a test engages after it is a stop "while a task runs", whatever the speed of the machine.</summary>
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public TaskKind Kind => TaskKind.ValidatePullRequest;
 
         public async ValueTask<TaskOutcome> RunAsync(TaskSpec task, RunTrace trace, CancellationToken cancellationToken)
         {
             trace.Add(RunEvents.TaskStarted, task.Id, "waiting");
+            Started.TrySetResult();
             await Task.Delay(Timeout.Infinite, cancellationToken);
             return new TaskOutcome(task.Id, TaskResult.Passed, null);
         }
@@ -129,9 +133,11 @@ public sealed class RunnerWorkerTests : IDisposable
     {
         var batch = await _world.Approved(RunnerFixture.Batch(kinds: [TaskKind.ValidatePullRequest]));
         _controlPlane.ClaimAsync(Arg.Any<RunnerHello>(), Arg.Any<CancellationToken>()).Returns(new ClaimResult(ClaimStatus.Claimed, new BatchDelivery(batch, _world.CodeAt())));
-        _controlPlane.GlobalStopEngagedAsync(Arg.Any<CancellationToken>()).Returns(true);
+        // The stop is engaged once the task runs, not before: on a slow machine a stop seen before the task starts refuses the batch instead, which is another test
+        var blocked = new BlockedUntilStopped();
+        _controlPlane.GlobalStopEngagedAsync(Arg.Any<CancellationToken>()).Returns(_ => blocked.Started.Task.IsCompleted);
 
-        await Worker(pipeline: _world.Pipeline([new BlockedUntilStopped()]), stopMilliseconds: 20).StepAsync(Ct);
+        await Worker(pipeline: _world.Pipeline([blocked]), stopMilliseconds: 20).StepAsync(Ct);
 
         await _controlPlane.Received(1).CompleteAsync(batch.Id, Arg.Is<BatchOutcome>(outcome => outcome.Final == BatchState.Done && outcome.Tasks.Single().Result == TaskResult.Skipped), Ct);
     }
