@@ -76,7 +76,9 @@ public sealed class FlowViewTests
 
         var flow = Build([Mission("m1", "p1", World.Staging, MissionState.Running)], Store(Run("p1")), [waiting], parked: id => id == "p2" ? "it conflicts with its base branch" : null);
 
-        flow.Single(problem => problem.ProblemId == "p2").Activity!.Waiting.Should().Be(new FlowWaiting("bot", "it conflicts with its base branch"));
+        // Its lot went on with p1: the bot may have answered already, and the reason says when the pull request is read again
+        flow.Single(problem => problem.ProblemId == "p2").Activity!.Waiting.Should().Be(new FlowWaiting("bot", "it conflicts with its base branch; read again once nginx:1.14 → 1.28 is through"));
+        Build([], Store(), [waiting], parked: id => id == "p2" ? "it conflicts with its base branch" : null).Single().Activity!.Waiting.Should().Be(new FlowWaiting("bot", "it conflicts with its base branch"));
     }
 
     [Fact]

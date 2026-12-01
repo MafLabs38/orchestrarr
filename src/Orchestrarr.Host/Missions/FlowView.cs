@@ -108,9 +108,11 @@ internal static class FlowView
         {
             waiting = new FlowWaiting("held", $"{held.Reason} ({held.By})");
         }
+        // A parked pull request is read again when its lot is free: while another operation of its lot is in process, the bot may have rebased it already and the merge ahead will move the base again, so the reason says
+        // when it is read again, not only what was read last (the clock of its bot does not run meanwhile, ADR 0055)
         else if (parked is not null)
         {
-            waiting = new FlowWaiting("bot", parked);
+            waiting = new FlowWaiting("bot", behind is null ? parked : $"{parked}; read again once {behind} is through");
         }
         return new FlowProblem(entry.ProblemId, TitleOf(entry), entry.Brief?.Kind ?? entry.ProblemClass, entry.Repositories.FirstOrDefault() ?? string.Empty, "queued", problem.Priority, problem.QueuedAt,
             [.. Worlds(entry.MaxWorld, true).Select(world => new FlowStep(world.ToString(), "notStarted", null, 0))], new FlowActivity("waiting", null, problem.QueuedAt, waiting), null);
