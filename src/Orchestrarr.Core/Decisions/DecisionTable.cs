@@ -149,7 +149,11 @@ public sealed record ProblemRow(
     IReadOnlyList<RepositoryProblem>? Warnings = null,
     string? ParsedChange = null,
     ProblemNature Nature = ProblemNature.Other,
-    bool RecentlyDone = false);
+    bool RecentlyDone = false)
+{
+    /// <summary>The problem this row is once it is validated: the screens join a row and what became of it by it.</summary>
+    public string ProblemId => Missions.PlanEntryFactory.ProblemIdOf(Id);
+}
 
 /// <summary>
 /// What a connected runner accepts, as it reported it. The table never promises more than they would run: with none connected, nothing can be run, and every row says so. <c>FreeAgent</c>: it has a free agent for a problem that has

@@ -131,10 +131,21 @@ internal static class ProblemsEndpoints
         {
             working.Add(planned.ProblemId);
         }
+        // A row validated and refused when it was planned or started is a decision taken, put aside with why: it is not offered again (the maintainer, 2026-12-01)
+        foreach (var refused in services.GetService<Orchestrarr.Host.Missions.ProblemPlanning>()?.Refused() ?? [])
+        {
+            working.Add(refused.Row.ProblemId);
+        }
         // A decision that was taken and done is not one to take again while the fleet has not been read since it was done (the fleet is read on its own beat, and a read from before the fix still reports what it fixed): it is in the
         // decisions taken (ADR 0056). A read made after it was done that still reports it says the problem is there again: it is a decision to take. What was put aside is shown again, to be ticked again (ADR 0055 point 4)
-        var done = problems.GetMany([.. rows.Select(row => Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id))]).Values
-            .Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended)).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
+        var runs = problems.GetMany([.. rows.Select(row => Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id))]).Values.ToList();
+        var done = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended)).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
+        // A decision taken whose problem waits for the maintainer, failed or was put aside stays a decision taken: it is not offered again as one to take, and it is validated again from the decisions taken (the maintainer,
+        // 2026-12-01: a validated row never comes back to the decisions to take)
+        foreach (var run in runs.Where(run => run.State is Orchestrarr.Core.Missions.ProblemState.Escalated or Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside))
+        {
+            working.Add(run.ProblemId);
+        }
         return working.Count == 0 && done.Count == 0 ? rows : [.. rows.Select(row =>
         {
             var id = Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id);

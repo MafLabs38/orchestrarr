@@ -977,14 +977,13 @@ describe('Decisions', () => {
 
   it('drops a selected row whose pull request moved to another commit', async () => {
     const moved = [{ ...rows[0], headSha: head('f') }, ...rows.slice(1)];
-    let call = 0;
+    // The table is read again by the refresh: from then on it shows the pull request at its new commit (other readers of the table share the first answer)
+    let refreshed = false;
     const fetchMock = vi.fn((input: string) => {
       const path = String(input);
       if (path.startsWith('/api/v1/problems')) {
-        call += 1;
-        return Promise.resolve(
-          new Response(JSON.stringify(problemsReport(call === 1 ? rows : moved)), { status: 200 }),
-        );
+        refreshed ||= path.includes('refresh=true');
+        return Promise.resolve(new Response(JSON.stringify(problemsReport(refreshed ? moved : rows)), { status: 200 }));
       }
       return Promise.resolve(
         new Response(JSON.stringify(status({}, { requiresSecondFactor: false })), { status: 200 }),

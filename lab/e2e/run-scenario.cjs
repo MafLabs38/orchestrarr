@@ -31,7 +31,7 @@ const findingsFile = process.env.LAB_FINDINGS_FILE;
 if (scenario.findings && !findingsFile) { console.error('this scenario plants findings: set LAB_FINDINGS_FILE to the file of the control plane'); process.exit(2); }
 
 // The words of the interface the runner drives, in one place
-const UI = { signIn: /sign in/i, refresh: 'Refresh', validate: 'Validate the selection', started: /problems started|Nothing was started/, missions: 'Missions' };
+const UI = { signIn: /sign in/i, refresh: 'Refresh', validate: 'Validate the selection', started: /problems started|Nothing was started|Validated: \d+ problems/, missions: 'Missions' };
 
 const sandbox = (...args) => execFileSync(path.join(__dirname, '..', 'sandbox.sh'), args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
 const repos = [...new Set([...(scenario.repos ?? []), ...(scenario.plants ?? []).map((p) => p.repo)])];
@@ -268,15 +268,23 @@ async function tickAndValidate(page, ticks) {
   // The reasons are in the block that holds the answer
   if (/Nothing was started/.test(answer)) console.log('answered:', validation);
   if (/Nothing was started/.test(answer)) console.log('why:', ((await started.locator('xpath=..').innerText().catch(() => '')) || '').replace(/\s+/g, ' ').slice(0, 600));
-  // "refused": the round ends well when the control plane starts nothing and says why on the screen (a repository that is not admitted, CASE-21): every text is in what the maintainer reads, and nothing is followed
+  // "refused": the round ends well when the control plane starts nothing and says why on the screen (a repository that is not admitted, CASE-21). The validation answers at once and the lead plans behind it: the refusal
+  // comes when the problem is placed, as a decision taken that was put aside, with why, in the decisions taken
   const refused = [].concat(scenario.expect?.refused ?? []);
   if (refused.length > 0) {
-    const shown = ((await started.locator('xpath=..').innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
-    expect(/Nothing was started/.test(answer), 'the validation started nothing');
-    for (const text of refused) expect(shown.includes(text), `the screen says why: "${text}"`);
+    let note = '';
+    for (let i = 0; i < 120 && !note; i++) {
+      const aside = (await apiList(page, '/api/v1/flow')).filter((problem) => Date.parse(problem.startedAt) >= runStart && problem.operation === 'putAside' && problem.state === 'refused');
+      if (aside.length > 0) note = aside.map((problem) => problem.note ?? '').join(' | ');
+      else await page.waitForTimeout(5000);
+    }
+    expect(note.length > 0, 'the validation started nothing: the decision taken is put aside');
+    await page.reload();
+    const shown = ((await page.getByRole('region', { name: 'Decisions taken' }).innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+    for (const text of refused) expect(note.includes(text) && shown.includes(text), `the screen says why: "${text}"`);
     return false;
   }
-  expect(/started/.test(answer) && !/Nothing was started/.test(answer), 'the validation started the problem');
+  expect(/started|Validated:/.test(answer) && !/Nothing was started/.test(answer), 'the validation started the problem');
   return true;
 }
 

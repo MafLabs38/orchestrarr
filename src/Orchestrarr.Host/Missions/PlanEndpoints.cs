@@ -28,7 +28,8 @@ public sealed record ValidatedRow(string? Id, string? HeadSha, bool StopBeforePr
 /// <param name="Refusal">Why it was not started: a code the screens translate, or the conductor's own words.</param>
 /// <param name="Queued">It waits for its turn on its repository.</param>
 /// <param name="Detail">What decided a refusal, when the code of the refusal does not say it all (the frame of a repository that is not admitted: which workflow, which setting, what its description lacks).</param>
-public sealed record ValidatedProblem(string RowId, string? ProblemId, string? MissionId, string? World, string? Refusal, bool Queued = false, string? Detail = null);
+/// <param name="Planning">The lead plans it behind the answer: it takes its place in the line when its plan is ready, or is put aside with why.</param>
+public sealed record ValidatedProblem(string RowId, string? ProblemId, string? MissionId, string? World, string? Refusal, bool Queued = false, string? Detail = null, bool Planning = false);
 
 public sealed record PlanStatus(bool Available);
 
@@ -88,55 +89,68 @@ internal static class PlanEndpoints
             var rows = InRouteOrder(request.Rows ?? [], table);
             // Each row is a decision taken from now on: the table does not offer it again and the Flow shows it at the entry of the line while the lead plans it (ADR 0056)
             var planned = services.GetService<ProblemPlanning>();
-            var problemIds = rows.Select(chosen => chosen.Id is { } rowId ? PlanEntryFactory.ProblemIdOf(rowId) : null).ToList();
-            // A validation that ends early (the request was cancelled, a plan failed) leaves nothing shown as being planned: the scope ends with the request
-            var plannedRows = new List<PlannedRow>();
-            foreach (var (chosen, index) in rows.Select((chosen, index) => (chosen, index)))
-            {
-                if (problemIds[index] is { } id && chosen.Id is { } rowId && table.TryGetValue(rowId, out var known))
-                {
-                    plannedRows.Add(new PlannedRow(id, PlannedTitle(known), known.Kind.ToString(), known.Source ?? known.Application, time.GetUtcNow()));
-                }
-            }
-            using var tracked = planned?.Track(plannedRows);
+            // A row the table does not know (it moved since it was shown) is refused at once: it was never a decision that could be taken
+            var unknown = rows.Where(chosen => chosen.Id is not { } rowId || !table.ContainsKey(rowId)).ToList();
+            rows = [.. rows.Except(unknown)];
+            var plannedRows = rows.Select(chosen => table[chosen.Id!]).Select(known => new PlannedRow(PlanEntryFactory.ProblemIdOf(known.Id), PlannedTitle(known), known.Kind.ToString(), known.Source ?? known.Application, time.GetUtcNow())).ToList();
+            var tracked = planned?.Track(plannedRows);
             live.Publish(LiveTopics.Missions);
             var sources = new ProblemSources(findings, pipelines, secrets);
-            var planning = rows.Select(chosen => PrepareAsync(chosen, table, approver.Subject, lead, sources, conductor, audit, stop, time, applications, ct)).ToList();
-            // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the lots
-            // go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
-            var placed = new ValidatedProblem?[planning.Count];
-            var lots = planning.Select((plan, index) => (Plan: plan, Index: index, Lot: LotOf(rows[index], table)))
-                .GroupBy(item => item.Lot, StringComparer.Ordinal)
-                .Select(async lot =>
+            // The validation answers at once and the planning goes on behind it, bound to the life of the host and never to the request: a page that is closed or reloaded meanwhile stops nothing (the maintainer, 2026-12-01:
+            // a hundred rows validated are planned however long it takes, and none of them comes back to the decisions to take)
+            var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+            var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Plan");
+            var subject = approver.Subject;
+            _ = Task.Run(async () =>
+            {
+                try
                 {
-                    foreach (var (plan, index, _) in lot)
-                    {
-                        try
+                    var planning = rows.Select(chosen => PrepareAsync(chosen, table, subject, lead, sources, conductor, audit, stop, time, applications, stopping)).ToList();
+                    // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the
+                    // lots go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
+                    var lots = planning.Select((plan, index) => (Plan: plan, Index: index, Lot: LotOf(rows[index], table)))
+                        .GroupBy(item => item.Lot, StringComparer.Ordinal)
+                        .Select(async lot =>
                         {
-                            placed[index] = await starter.StartOrQueueAsync(await plan, ct);
-                        }
-                        finally
-                        {
-                            if (problemIds[index] is { } id && plannedRows.Find(row => row.ProblemId == id) is { } mine)
+                            foreach (var (plan, index, _) in lot)
                             {
-                                planned?.Remove(mine);
+                                var mine = plannedRows[index];
+                                try
+                                {
+                                    var placed = await starter.StartOrQueueAsync(await plan, stopping);
+                                    // A row refused when it was planned or started is a decision taken, put aside with why
+                                    if (placed.Refusal is { } refused)
+                                    {
+                                        planned?.Refuse(mine, refused, placed.Detail, time.GetUtcNow());
+                                    }
+                                }
+                                catch (Exception failure) when (failure is not OperationCanceledException)
+                                {
+                                    logger.LogWarning(failure, "The planning of {Problem} failed", mine.ProblemId);
+                                    planned?.Refuse(mine, "planningFailed", failure.GetType().Name, time.GetUtcNow());
+                                }
+                                finally
+                                {
+                                    planned?.Remove(mine);
+                                    live.Publish(LiveTopics.Missions);
+                                }
                             }
-                            live.Publish(LiveTopics.Missions);
-                        }
-                    }
-                });
-            try
-            {
-                await Task.WhenAll(lots);
-            }
-            finally
-            {
-                tracked?.Dispose();
-                live.Publish(LiveTopics.Missions);
-            }
-            var started = placed.OfType<ValidatedProblem>().ToList();
-            live.Publish(LiveTopics.Missions);
-            return Results.Json(new ValidatePlanResponse(started), statusCode: StatusCodes.Status201Created);
+                        });
+                    await Task.WhenAll(lots);
+                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+                {
+                    // The host is stopping: what was not placed is not started
+                }
+                finally
+                {
+                    tracked?.Dispose();
+                    live.Publish(LiveTopics.Missions);
+                }
+            }, CancellationToken.None);
+            var answer = rows.Select(chosen => new ValidatedProblem(chosen.Id!, PlanEntryFactory.ProblemIdOf(chosen.Id!), null, null, null, Planning: true))
+                .Concat(unknown.Select(chosen => new ValidatedProblem(chosen.Id ?? string.Empty, null, null, null, "theTableChanged"))).ToList();
+            return Results.Json(new ValidatePlanResponse(answer), statusCode: StatusCodes.Status202Accepted);
         }).RequireAuthorization(Permissions.ApprovalsCreate).RequireRateLimiting(ApprovalsServiceCollectionExtensions.ApprovingPolicy);
     }
 

@@ -486,6 +486,19 @@ export function describePlanRefusal(code: string): string {
     : translate('PlanRefusalOther');
 }
 
+// The note of an operation put aside when it was validated: "<code>: <what decided>", the code in words; any other note as it is
+export function describeOutcomeNote(note: string | null): string | null {
+  if (note === null) {
+    return null;
+  }
+  const colon = note.indexOf(': ');
+  const code = colon < 0 ? note : note.slice(0, colon);
+  if (!Object.hasOwn(planRefusals, code)) {
+    return note;
+  }
+  return colon < 0 ? describePlanRefusal(code) : `${describePlanRefusal(code)} (${note.slice(colon + 2)})`;
+}
+
 const flowStates = {
   queued: 'FlowStateQueued',
   inProgress: 'FlowStateWorking',

@@ -43,6 +43,23 @@ public sealed class FlowViewTests
         FlowBoard.Build(flow, [], [], _ => 0).Lots.Single().Operations.Single(operation => operation.ProblemId == "p-planned").Should().Match<BoardOperation>(operation => operation.Place == "queue" && operation.State == "planning");
     }
 
+    [Fact]
+    public void A_validated_row_that_could_not_be_started_is_a_decision_taken_put_aside_with_why()
+    {
+        // The maintainer, 2026-12-01: a validated row never comes back to the decisions to take; it is in the decisions taken, with why
+        var refused = new[] { new RefusedRow(new PlannedRow("p-refused", "node:14 → 22", "ImageUpdate", "o/shop-d", T0), "notAdmitted", "the repository is not admitted to the Git world", T0) };
+
+        var flow = FlowView.Build([], new InMemoryProblemStore(), [], [], true, _ => (null, null), _ => null, refused: refused);
+
+        var problem = flow.Should().ContainSingle().Which;
+        problem.Operation.Should().Be("putAside");
+        problem.Note.Should().Be("notAdmitted: the repository is not admitted to the Git world");
+        var planning = new ProblemPlanning();
+        planning.Refuse(refused[0].Row, "notAdmitted", null, T0);
+        planning.Add(refused[0].Row);
+        planning.Refused().Should().BeEmpty("a row validated again is planned again");
+    }
+
     [Theory]
     [InlineData("DependencyAlert", "5", "5 dependency alerts")]
     [InlineData("FailingCi", "1", "the pipeline is red")]

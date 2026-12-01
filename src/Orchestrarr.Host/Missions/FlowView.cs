@@ -27,7 +27,7 @@ internal static class FlowView
 {
     private const int MaxFinished = 50;
 
-    internal static IReadOnlyList<FlowProblem> Build(IReadOnlyList<Mission> recent, IProblemStore problems, IReadOnlyList<QueuedProblem> waiting, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews, Func<Mission, DateTimeOffset?> issuedAt, Func<Mission, bool>? reworkPending = null, Func<string, int>? lanesOf = null, Func<string, string?>? parkedReason = null, Func<string, HeldProblem?>? heldOf = null, IReadOnlyList<PlannedRow>? planning = null)
+    internal static IReadOnlyList<FlowProblem> Build(IReadOnlyList<Mission> recent, IProblemStore problems, IReadOnlyList<QueuedProblem> waiting, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews, Func<Mission, DateTimeOffset?> issuedAt, Func<Mission, bool>? reworkPending = null, Func<string, int>? lanesOf = null, Func<string, string?>? parkedReason = null, Func<string, HeldProblem?>? heldOf = null, IReadOnlyList<PlannedRow>? planning = null, IReadOnlyList<RefusedRow>? refused = null)
     {
         heldOf ??= _ => null;
         reworkPending ??= _ => false;
@@ -65,7 +65,11 @@ internal static class FlowView
         var shownNow = going.Concat(queued).Select(flow => flow.ProblemId).ToHashSet(StringComparer.Ordinal);
         var planned = (planning ?? []).Where(row => !shownNow.Contains(row.ProblemId))
             .Select(row => new FlowProblem(row.ProblemId, row.Title, row.Kind, row.Repository, "queued", FlowPriority.Normal, row.Since, [], new FlowActivity("waiting", null, row.Since, new FlowWaiting("planning", null)), null)).ToList();
-        return [.. going, .. queued, .. planned, .. finished.Take(MaxFinished)];
+        // A validated row that could not be started is a decision taken that was put aside, with why: never one to take again (the maintainer, 2026-12-01)
+        var shownAll = shownNow.Concat(planned.Select(flow => flow.ProblemId)).Concat(finished.Select(flow => flow.ProblemId)).ToHashSet(StringComparer.Ordinal);
+        var put = (refused ?? []).Where(row => !shownAll.Contains(row.Row.ProblemId))
+            .Select(row => new FlowProblem(row.Row.ProblemId, row.Row.Title, row.Row.Kind, row.Row.Repository, "refused", FlowPriority.Normal, row.At, [], null, row.Detail is { Length: > 0 } detail ? $"{row.Reason}: {detail}" : row.Reason));
+        return [.. going, .. queued, .. planned, .. finished.Concat(put).Take(MaxFinished)];
     }
 
     private static FlowProblem Of(ProblemRun run, IReadOnlyList<Mission> missions, IReadOnlyList<ProblemRun> inProgress, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews,

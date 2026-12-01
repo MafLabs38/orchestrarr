@@ -53,7 +53,7 @@ public sealed class WorkedOnRowsTests
     }
 
     [Fact]
-    public void A_decision_done_is_taken_until_the_fleet_is_read_again_and_one_put_aside_is_one_to_take_again()
+    public void A_decision_done_is_taken_until_the_fleet_is_read_again_and_one_put_aside_stays_a_decision_taken()
     {
         var store = new InMemoryProblemStore();
         store.Save(Run("row-done", ProblemState.Closed, endedAt: T0.AddMinutes(30)));
@@ -62,7 +62,8 @@ public sealed class WorkedOnRowsTests
 
         var before = ProblemsEndpoints.MarkWorkedOn([Row("row-done"), Row("row-aside")], services, fleetReadAt: T0.AddMinutes(20));
 
-        before.Select(row => (row.Id, row.RecentlyDone, row.InProgress)).Should().Equal(("row-done", true, false), ("row-aside", false, false));
+        // The maintainer, 2026-12-01: a validated row never comes back to the decisions to take; one put aside is validated again from the decisions taken
+        before.Select(row => (row.Id, row.RecentlyDone, row.InProgress)).Should().Equal(("row-done", true, false), ("row-aside", false, true));
         ProblemsEndpoints.MarkWorkedOn([Row("row-done")], services, fleetReadAt: T0.AddMinutes(40)).Single().RecentlyDone.Should().BeFalse("a read of the fleet made after it was done that still reports it says it is there again");
     }
 

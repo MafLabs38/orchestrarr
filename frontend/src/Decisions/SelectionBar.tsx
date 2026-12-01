@@ -53,15 +53,21 @@ function queued(problems: { queued?: boolean }[]): number {
   return problems.filter((problem) => problem.queued).length;
 }
 
+function planning(problems: { planning?: boolean }[]): number {
+  return problems.filter((problem) => problem.planning).length;
+}
+
 // What came of the validation through the plan: how many problems started, and why each of the others did not
 function PlanResult({ problems }: Readonly<{ problems: ValidatedProblem[] }>) {
   const count = started(problems);
   const waiting = queued(problems);
+  const planned = planning(problems);
   return (
     <>
-      <Alert kind={count + waiting > 0 ? kinds.SUCCESS : kinds.WARNING}>
+      <Alert kind={count + waiting + planned > 0 ? kinds.SUCCESS : kinds.WARNING}>
+        {planned > 0 ? translate('PlanValidatedPlanning', { count: planned }) : null}
         {count > 0 ? translate('PlanValidated', { count }) : null}
-        {count + waiting === 0 ? translate('PlanNothingStarted') : null}
+        {count + waiting + planned === 0 ? translate('PlanNothingStarted') : null}
         {waiting > 0 ? ` ${translate('PlanQueued', { count: waiting })}` : null}
       </Alert>
       {problems

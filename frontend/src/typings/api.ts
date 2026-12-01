@@ -290,6 +290,8 @@ export type ProblemNature =
 // One problem, one row. A dependency update carries its pull request and the commit that was read; an alert has a severity and no action yet.
 export interface ProblemRow {
   id: string;
+  // The problem the row is once validated: what became of it is joined by it
+  problemId?: string;
   workItemId: string;
   application: string;
   kind: ProblemKind;
@@ -458,6 +460,8 @@ export interface ValidatedProblem {
   queued?: boolean;
   // What decided a refusal when its code does not say it all (a repository that is not admitted: what the forge showed of it)
   detail?: string | null;
+  // The lead plans it behind the answer: it takes its place in the line when its plan is ready, or is put aside with why in the decisions taken
+  planning?: boolean;
 }
 
 // A lab machine and its state, as for equipment in a clean room (ADR 0047), with its statistics over a window

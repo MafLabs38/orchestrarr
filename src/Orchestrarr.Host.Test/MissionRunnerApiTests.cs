@@ -295,7 +295,7 @@ public sealed class MissionRunnerApiTests
 
         var response = await person.PostAsJsonAsync("/api/v1/plan/validate", new { rows = new[] { new { id = "pr:example/shop#99", headSha = Head } } }, Ct);
 
-        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var problem = (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("problems")[0];
         problem.GetProperty("refusal").GetString().Should().Be("theTableChanged");
         problem.GetProperty("missionId").ValueKind.Should().Be(JsonValueKind.Null);
