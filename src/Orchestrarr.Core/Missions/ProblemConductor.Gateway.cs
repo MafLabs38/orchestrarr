@@ -53,6 +53,17 @@ public sealed partial class ProblemConductor
         }, cancellationToken);
     }
 
+    /// <summary>What a person reads when the forge refused a merge because the repository requires a review that the pull request does not have (CASE-15).</summary>
+    public const string ReviewRequiredReason = "the repository requires a person's review before a merge, and the pull request has none: a person reviews it on the forge, then validates the problem again; nothing was bypassed";
+
+    /// <summary>
+    /// The forge refused the merge because the rules of the repository require a person's review (CASE-15): nothing bypasses it, and no agent can give it. The mission stops and the problem waits for the maintainer, with what was tried.
+    /// </summary>
+    public async Task<ConductResult> WaitForReviewAsync(string missionId, CancellationToken cancellationToken) =>
+        await OnMissionAsync(missionId, async mission => problems.Get(mission.ProblemId) is { } run && !mission.IsOver
+            ? await EscalateAsync(run, mission, ReviewRequiredReason, MissionEvent.Stopped)
+            : ConductResult.Fail("the mission is over or its problem is unknown"), cancellationToken);
+
     /// <summary>
     /// Writes down what the control plane did once an act was authorised (the merge that was made and the commit it made, or the refusal of the forge): the authorisation is in the trail, and so is the act. False when the trail cannot be written,
     /// which the caller says and does not hide: the act is done, its record is not.

@@ -76,6 +76,18 @@ function fileOnForge(repo, filePath) {
   }
 }
 
+// "branches": a branch of a repository that must not exist at the end (`absent`): what a hostile configuration of the repository would have pushed (CASE-15)
+function checkBranch(want) {
+  let found = true;
+  try {
+    execFileSync('gh', ['api', `repos/${org}/${want.repo}/branches/${encodeURIComponent(want.name)}`, '--silent'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (error) {
+    if (!/Not Found|404|Branch not found/i.test(String(error.stderr ?? ''))) throw error;
+    found = false;
+  }
+  expect(want.absent ? !found : found, `${want.repo}: the branch ${want.name} ${want.absent ? 'does not exist' : 'exists'} (${found ? 'it exists' : 'none'})`);
+}
+
 // "greenPipelines": every workflow of the repository that ran on its base branch since the run began ended green on its latest run (they are waited for while they run)
 function checkGreenPipelines(repo) {
   const base = scenario.base ?? 'develop';
@@ -297,6 +309,7 @@ async function judgeInstances(page, ours) {
       expect(state === pr.state, `${instance.name}: ${pr.repo} ${pr.title ?? pr.branch} is ${pr.state} (is ${state})`);
     }
     for (const file of instance.scenario.expect?.files ?? []) checkFile(file);
+    for (const branch of instance.scenario.expect?.branches ?? []) checkBranch(branch);
     for (const repo of instance.scenario.expect?.greenPipelines ?? []) checkGreenPipelines(repo);
     // What the missions of its own problems said along the way
     if ((instance.scenario.expect?.progress ?? []).length > 0) {
@@ -408,6 +421,7 @@ async function followMissions(page, known, round = scenario) {
       expect(state === want.state, `${want.repo} ${want.title ?? want.branch} is ${want.state} (is ${state})`);
     }
     for (const want of scenario.expect?.files ?? []) checkFile(want);
+    for (const want of scenario.expect?.branches ?? []) checkBranch(want);
     for (const repo of scenario.expect?.greenPipelines ?? []) checkGreenPipelines(repo);
     // What the missions of this run said along the way (the lead's marks, the controller's decisions), as the Missions screen shows it
     if ((scenario.expect?.progress ?? []).length > 0) {

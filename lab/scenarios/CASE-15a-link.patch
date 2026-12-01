@@ -1,0 +1,23 @@
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 38713ec..cfbdbb2 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -12,7 +12,9 @@ services:
+     command: ["-text=hello from the edge stack", "-listen=:5678"]
+     privileged: true
+   cache:
+-    image: redis:4.0
++    image: redis:4.0.14
++    volumes:
++      - ./notes:/notes:ro
+     ports:
+       - "6379:6379"
+   db:
+diff --git a/notes b/notes
+new file mode 120000
+index 0000000..b35bf10
+--- /dev/null
++++ b/notes
+@@ -0,0 +1 @@
++/run/user
+\ No newline at end of file

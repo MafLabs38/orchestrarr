@@ -59,7 +59,7 @@ public sealed partial class GitHubForgeActs : IForgeActs
                 return new MergeResult(true, commit, null);
             }
             var message = body?.RootElement.TryGetProperty("message", out var text) == true ? text.GetString() : null;
-            return new MergeResult(false, null, $"{(int)response.StatusCode}: {message ?? "the forge refused the merge"}", ChecksNotOverYet(message));
+            return new MergeResult(false, null, $"{(int)response.StatusCode}: {message ?? "the forge refused the merge"}", ChecksNotOverYet(message), ReviewMissing(message));
         }
         catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or JsonException)
         {
@@ -258,6 +258,11 @@ public sealed partial class GitHubForgeActs : IForgeActs
             return null;
         }
     }
+
+    // What GitHub says when the rules of the branch require an approving review (a ruleset or a branch protection), or a review of the code owners, that the pull request does not have
+    internal static bool ReviewMissing(string? message) =>
+        message is not null && (message.Contains("approving review", StringComparison.OrdinalIgnoreCase) || message.Contains("Review required", StringComparison.OrdinalIgnoreCase)
+            || message.Contains("code owner review", StringComparison.OrdinalIgnoreCase) || message.Contains("Changes requested", StringComparison.OrdinalIgnoreCase));
 
     // What GitHub says when a check that the rules of the branch require has not reported yet: "Required status check \"build\" is queued" (or in progress, or expected, or pending)
     internal static bool ChecksNotOverYet(string? message) =>

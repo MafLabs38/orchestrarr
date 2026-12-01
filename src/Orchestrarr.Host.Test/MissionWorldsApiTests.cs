@@ -152,8 +152,16 @@ public sealed class MissionWorldsApiTests
             return Task.FromResult(true);
         }
 
+        /// <summary>The forge refuses every merge because the repository requires a review the pull request does not have (CASE-15).</summary>
+        public bool RequiresReview { get; set; }
+
         public Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
         {
+            if (RequiresReview)
+            {
+                // A ruleset says every violation at once: the review that is missing and a check that is still queued
+                return Task.FromResult(new MergeResult(false, null, "405: Review required. At least 1 approving review is required by reviewers with write access. Required status check \"build\" is queued.", ChecksPending: true, ReviewRequired: true));
+            }
             if (expectedHeadSha != (Opened.Count > 0 ? PullHead : Head))
             {
                 return Task.FromResult(new MergeResult(false, null, "409: the head moved"));
@@ -967,6 +975,28 @@ public sealed class MissionWorldsApiTests
         red.GetProperty("allowed").GetBoolean().Should().BeFalse();
         red.GetProperty("retry").GetBoolean().Should().BeFalse("a red pipeline is final");
         forge.Merged.Should().BeFalse("nothing is merged while a check of the code fails");
+    }
+
+    [Fact]
+    public async Task A_repository_that_requires_a_review_of_every_merge_is_not_bypassed_and_the_problem_waits_for_a_person()
+    {
+        // CASE-15: no agent and no credential of the product gives the review; the problem waits for the maintainer, with what was tried
+        var forge = new FakeForge { RequiresReview = true };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        await HandOverAsync(runner, (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+
+        var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        merge.GetProperty("retry").GetBoolean().Should().BeFalse("a review is a person's, not a wait of the runner, even when a check is still queued as well");
+        forge.Merged.Should().BeFalse();
+        var run = factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!;
+        run.State.Should().Be(ProblemState.Escalated);
+        run.Note.Should().StartWith(ProblemConductor.ReviewRequiredReason).And.Contain("What was tried: (1) Staging");
     }
 
     [Fact]

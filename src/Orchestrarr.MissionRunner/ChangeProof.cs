@@ -337,12 +337,14 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     }
 
     // The agent is root in its container (the container of a rootless docker is the machine's own user, which is what lets it use the socket of the docker of the machine), the permissions of the tool are off because the machine is
-    // the boundary; the subscription's token reaches it by the standard input of the connection, and the credential that pushes is a file that git's helper reads at each push (it is renewed there), never an argument
+    // the boundary; the subscription's token reaches it by the standard input of the connection, and the credential that pushes is a file that git's helper reads at each push (it is renewed there), never an argument. What the
+    // repository it works on configures for the tool is not taken (CASE-15): no tool server of the repository (`.mcp.json`), and only the settings of the image, never the project's (`.claude/settings.json`: its hooks would
+    // run commands that the model never chose, its permissions and servers would widen the tool); the repository's files stay data the agent reads
     private static string AgentScript(RepairSettings settings, string image) =>
         "read -r CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && "
         + "{ docker rm -f orchestrarr-agent >/dev/null 2>&1 || true; } && "
         + $"docker run --rm -i --name orchestrarr-agent --user 0 --memory 7g --cpus 3 -e CLAUDE_CODE_OAUTH_TOKEN -e IS_SANDBOX=1 -v ~/work/repo:/work -v ~/agentin:/in:ro -v ~/agentout:/out -v /run/user/$(id -u)/docker.sock:/var/run/docker.sock -w /work {image} "
-        + $"sh -c 'sh /in/setup.sh && exec claude -p \"$(cat /in/prompt.txt)\" --model {settings.Model} --dangerously-skip-permissions --max-turns {settings.FreeMaxTurns.ToString(CultureInfo.InvariantCulture)}'";
+        + $"sh -c 'sh /in/setup.sh && exec claude -p \"$(cat /in/prompt.txt)\" --model {settings.Model} --dangerously-skip-permissions --strict-mcp-config --setting-sources user --max-turns {settings.FreeMaxTurns.ToString(CultureInfo.InvariantCulture)}'";
 
     // What git needs in the agent's container to push a branch: who it is, and the credential given to git by a helper that is for the forge's host only (a clone from any other host never receives it), read from the file that the
     // runner keeps up to date, so that the credential is in no command line
