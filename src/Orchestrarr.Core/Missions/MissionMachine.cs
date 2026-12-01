@@ -28,7 +28,8 @@ public static class MissionMachine
             MissionEvent.Granted => From(mission, MissionState.HandingOver, missionEvent, mission with { State = MissionState.Accepted, End = complex ? MissionEnd.DoneComplex : MissionEnd.Done }),
             MissionEvent.SentBack => SendBack(mission, loop),
             MissionEvent.EndedByController => From(mission, MissionState.HandingOver, missionEvent, Ended(mission, MissionEnd.Refused, reason)),
-            MissionEvent.BudgetExhausted => Ongoing(mission, missionEvent, Ended(mission, MissionEnd.Failed, reason ?? "the budget is used up")),
+            // A budget used up stops the mission; it is not a failure of its work (FR-MIS-4, ADR 0067)
+            MissionEvent.BudgetExhausted => Ongoing(mission, missionEvent, Ended(mission, MissionEnd.Stopped, reason ?? "the budget is used up")),
             MissionEvent.Stopped => Ongoing(mission, missionEvent, Ended(mission, MissionEnd.Stopped, reason ?? "stopped")),
             MissionEvent.MandateExpired => Ongoing(mission, missionEvent, Ended(mission, MissionEnd.Stopped, reason ?? "the mandate expired")),
             _ => Refuse(mission, missionEvent, "unknown event"),
@@ -44,7 +45,7 @@ public static class MissionMachine
         // A mission hands over at most as many times as its budget of attempts says, within the bound of the loop (CASE-14)
         if (mission.SendBacks + 1 > Math.Min(loop.MaxSendBacksPerMission, mission.Budget.MaxAttempts - 1))
         {
-            return new MissionTransition(Ended(mission, MissionEnd.Failed, $"its attempts are used up: the controller sent it back {mission.SendBacks} time(s), and its budget allows {mission.Budget.MaxAttempts} attempt(s)"), null);
+            return new MissionTransition(Ended(mission, MissionEnd.Stopped, $"its attempts are used up: the controller sent it back {mission.SendBacks} time(s), and its budget allows {mission.Budget.MaxAttempts} attempt(s)"), null);
         }
         return new MissionTransition(mission with { State = MissionState.Running, SendBacks = mission.SendBacks + 1 }, null);
     }

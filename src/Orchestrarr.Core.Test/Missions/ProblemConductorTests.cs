@@ -568,7 +568,7 @@ public sealed class ProblemConductorTests : IDisposable
         result.Mission!.State.Should().Be(MissionState.Ended);
         _mandates.IsRevoked(staging.Mandate!.Mandate.Id).Should().BeTrue();
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "the maintainer revokes the secret; it is not a failure of the work");
-        _problems.Get("problem-1")!.Note.Should().StartWith(ExposureSign.NotePrefix).And.Contain("SONAR_TOKEN");
+        _problems.Get("problem-1")!.Note.Should().Be(sign.Reason, "the bell shows it word for word: the code's sentence, never the words of the worker whose change is suspected");
         _audit.Events.Should().Contain(entry => entry.StartsWith(MissionAuditEvents.SecretSuspectedExposure, StringComparison.Ordinal) && entry.Contains("SONAR_TOKEN in scripts/report.sh", StringComparison.Ordinal));
         _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ControllerDecided, StringComparison.Ordinal), "the code stopped it, not the controller");
     }
@@ -655,7 +655,7 @@ public sealed class ProblemConductorTests : IDisposable
 
         var result = await conductor.BudgetExhaustedAsync(id, Ct);
 
-        result.Mission!.End.Should().Be(MissionEnd.Failed);
+        result.Mission!.End.Should().Be(MissionEnd.Stopped);
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a budget used up is not a failure of the work: the problem waits for the maintainer (CASE-14)");
         _problems.Get("problem-1")!.Note.Should().StartWith(ProblemConductor.BudgetUsedUp).And.Contain("What was tried: (1) Staging");
     }
@@ -747,6 +747,16 @@ public sealed class ProblemConductorTests : IDisposable
         (await conductor.SweepAsync(Ct)).Should().Be(1);
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
         _problems.Get("problem-1")!.Note.Should().StartWith($"{ProblemConductor.BudgetUsedUp}: the mandate expired").And.Contain("nothing handed over");
+    }
+
+    [Fact]
+    public async Task A_budget_longer_than_the_lifetime_of_a_mandate_does_not_make_the_mandate_live_longer()
+    {
+        var conductor = Conductor();
+
+        var staging = await StartStaged(conductor, Entry() with { Budget = new MissionBudget(10_000, 3, 50) });
+
+        staging.Mandate!.Mandate.ExpiresAt.Should().Be(staging.Mandate.Mandate.IssuedAt + ConductorOptions.Default.MandateLifetime);
     }
 
     [Fact]
@@ -994,7 +1004,10 @@ public sealed class ProblemConductorTests : IDisposable
         (await other.StartAsync(Entry() with { ProblemId = "problem-9" }, StagingDeclaration.DeclaredStaging, StagingRequirement.BlankMachine, StagingState.NotDefined, Ct)).Ok.Should().BeTrue();
         _time.Advance(TimeSpan.FromHours(7));
         (await other.SweepAsync(Ct)).Should().Be(1);
-        _problems.Get("problem-9")!.Note.Should().Contain("time limit");
+        _problems.Get("problem-9")!.Note.Should().StartWith($"{ProblemConductor.BudgetUsedUp}: the problem reached its time limit");
+        _problems.Get("problem-9")!.State.Should().Be(ProblemState.Escalated, "a time used up is a budget: the problem waits for the maintainer");
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed, "the global stop is a stop, not a budget");
+        _problems.Get("problem-1")!.Note.Should().NotStartWith(ProblemConductor.BudgetUsedUp);
     }
 
     [Fact]

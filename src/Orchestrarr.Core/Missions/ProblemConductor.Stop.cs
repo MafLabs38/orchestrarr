@@ -85,11 +85,12 @@ public sealed partial class ProblemConductor
         {
             return ("the grant of the application was lowered below the world that is running", false);
         }
-        var expired = missions.ForProblem(run.ProblemId).Any(mission => mission.State is MissionState.Mandated or MissionState.Running
-            && mission.MandateId is { } id && mandates.Get(id) is { } signed && now >= signed.Mandate.ExpiresAt);
-        if (expired)
+        var expired = missions.ForProblem(run.ProblemId).Where(mission => mission.State is MissionState.Mandated or MissionState.Running)
+            .Select(mission => mission.MandateId is { } id ? mandates.Get(id) : null).FirstOrDefault(signed => signed is not null && now >= signed.Mandate.ExpiresAt);
+        if (expired is not null)
         {
-            return ("the mandate expired: the mission ran out of its time", true);
+            // The mission's own time is a budget; an approval that expired first is not, and is said as it is
+            return expired.Mandate.ExpiresAt >= run.Approval.Certificate.ExpiresAt ? ("the mandate expired with the approval it falls inside", false) : ("the mandate expired: the mission ran out of its time", true);
         }
         // A crash between two writes (the mission ended, the problem not yet moved) leaves a problem in progress with nothing running: no other mission follows, so the work stopped half done
         var all = missions.ForProblem(run.ProblemId);

@@ -29,6 +29,8 @@ public sealed class TriedReportTests
         TriedReport.Of([], _ => null).Should().BeNull();
 
         var many = Enumerable.Range(1, 40).Select(i => Mission($"m{i}", World.Staging, MissionState.Ended, MissionEnd.Failed, new string('x', 300))).ToList();
-        TriedReport.Of(many, _ => null)!.Length.Should().Be(1600);
+        var cut = TriedReport.Of(many, _ => null)!;
+        cut.Length.Should().BeLessThanOrEqualTo(1600);
+        cut.Should().StartWith("What was tried: (the earliest missions are left out)").And.Contain("(40) Staging", "the latest missions say the most").And.NotContain("(1) Staging");
     }
 }

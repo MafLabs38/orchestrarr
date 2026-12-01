@@ -62,7 +62,7 @@ public sealed class MissionMachineTests
     }
 
     [Fact]
-    public void A_mission_sent_back_too_many_times_ends_as_failed_instead_of_looping()
+    public void A_mission_sent_back_too_many_times_stops_instead_of_looping()
     {
         var mission = After(Proposed(), MissionEvent.MandateIssued, MissionEvent.Started);
         for (var i = 0; i < Loop.MaxSendBacksPerMission; i++)
@@ -73,7 +73,7 @@ public sealed class MissionMachineTests
         var last = MissionMachine.Apply(After(mission, MissionEvent.HandedOver), MissionEvent.SentBack, Loop).Mission!;
 
         last.State.Should().Be(MissionState.Ended);
-        last.End.Should().Be(MissionEnd.Failed);
+        last.End.Should().Be(MissionEnd.Stopped);
         last.EndReason.Should().Contain("attempts are used up");
     }
 
@@ -90,7 +90,7 @@ public sealed class MissionMachineTests
     }
 
     [Theory]
-    [InlineData(MissionEvent.BudgetExhausted, MissionEnd.Failed)]
+    [InlineData(MissionEvent.BudgetExhausted, MissionEnd.Stopped)]
     [InlineData(MissionEvent.Stopped, MissionEnd.Stopped)]
     [InlineData(MissionEvent.MandateExpired, MissionEnd.Stopped)]
     public void A_running_mission_ends_cleanly_on_a_budget_a_stop_or_an_expiry(MissionEvent stop, MissionEnd expected)

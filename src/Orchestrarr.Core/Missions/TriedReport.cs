@@ -19,9 +19,21 @@ public static class TriedReport
         {
             return null;
         }
-        var text = "What was tried: " + string.Join(" ", missions.Select((mission, index) => Line(index + 1, mission, dossierOf(mission.Id))));
+        var lines = missions.Select((mission, index) => Line(index + 1, mission, dossierOf(mission.Id))).ToList();
+        // The latest missions say the most: when the report is too long, the earliest are left out, and it says so
+        var left = 0;
+        while (lines.Count > 1 && Length(lines) + Omitted.Length > MaxLength)
+        {
+            lines.RemoveAt(0);
+            left++;
+        }
+        var text = "What was tried: " + (left > 0 ? Omitted : string.Empty) + string.Join(" ", lines);
         return text.Length <= MaxLength ? text : string.Concat(text.AsSpan(0, MaxLength - 1), "…");
     }
+
+    private const string Omitted = "(the earliest missions are left out) ";
+
+    private static int Length(List<string> lines) => "What was tried: ".Length + lines.Sum(line => line.Length + 1);
 
     private static string Line(int number, Mission mission, Dossier? dossier)
     {

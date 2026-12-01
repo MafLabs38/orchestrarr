@@ -592,7 +592,6 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
         return ConductResult.Success(mandated, signed);
     }
 
-    // A mandate that cannot be issued ends the problem as failed, with the reason and an entry in the trail: nothing is left in progress with no mission and no way forward
     /// <summary>What the note of a problem that ends on a budget starts with (CASE-14): a budget used up is not a failure of the work, the problem waits for the maintainer.</summary>
     public const string BudgetUsedUp = "the budget is used up";
 
@@ -605,13 +604,19 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
         return ConductResult.Fail(why, failures);
     }
 
-    // The reason, then what was tried on the problem (each mission, how it ended, what its worker said), the mission that is ending as it is now
+    // The reason, then what was tried on the problem (each mission, how it ended, what its worker said), the mission that is ending as it is now. A suspected exposure of a secret is the code's sentence alone: the
+    // bell shows it word for word, and the worker whose change is suspected never speaks in it (ADR 0065)
     private string Reported(string reason, string problemId, Mission? ending = null)
     {
+        if (reason.StartsWith(ExposureSign.NotePrefix, StringComparison.Ordinal))
+        {
+            return reason;
+        }
         var all = missions.ForProblem(problemId).Select(mission => ending is not null && mission.Id == ending.Id ? ending : mission).ToList();
         return TriedReport.Of(all, dossiers.Get) is { } tried ? $"{reason}. {tried}" : reason;
     }
 
+    // A mandate that cannot be issued ends the problem as failed, with the reason and an entry in the trail: nothing is left in progress with no mission and no way forward
     private async Task<ConductResult> FailedAsync(ProblemRun run, string reason, IReadOnlyList<PreconditionFailure>? failures = null)
     {
         problems.Save(run with { State = ProblemState.Failed, Note = reason, EndedAt = time.GetUtcNow() });

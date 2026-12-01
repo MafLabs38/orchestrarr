@@ -100,7 +100,7 @@ internal static class PlanEndpoints
             using var tracked = planned?.Track(plannedRows);
             live.Publish(LiveTopics.Missions);
             var sources = new ProblemSources(findings, pipelines, secrets);
-            var planning = rows.Select((chosen, index) => PrepareAsync(chosen, table, approver.Subject, lead, sources, conductor, audit, stop, NotAsked(index, agents.LeadMaxRows), time, ct, applications)).ToList();
+            var planning = rows.Select((chosen, index) => PrepareAsync(chosen, table, approver.Subject, lead, sources, conductor, audit, stop, NotAsked(index, agents.LeadMaxRows), time, applications, ct)).ToList();
             // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the lots
             // go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
             var placed = new ValidatedProblem?[planning.Count];
@@ -169,7 +169,7 @@ internal static class PlanEndpoints
 
 
 
-    private static async Task<PreparedProblem> PrepareAsync(ValidatedRow chosen, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, string? notAsked, TimeProvider time, CancellationToken cancellationToken, IApplicationCatalog applications)
+    private static async Task<PreparedProblem> PrepareAsync(ValidatedRow chosen, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, string? notAsked, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
     {
         var id = chosen.Id ?? string.Empty;
         PreparedProblem Refused(string reason, string? problemId = null) => new(id, null, new ValidatedProblem(id, problemId, null, null, reason));

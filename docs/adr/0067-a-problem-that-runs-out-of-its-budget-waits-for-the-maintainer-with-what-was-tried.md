@@ -24,8 +24,8 @@ Three things stood in the way:
    - the loop of a problem at its bound (mandates, time);
    - a mandate that expired while its mission ran.
 
-   The global stop, a withdrawn grant and work that stopped half done still fail the problem.
-4. **Every escalation carries what was tried.** The note of the problem, which the screens show, says the reason, then each mission in order: its world, how it ended, how many times it was sent back, and what its worker said, cut short (`TriedReport`). The worker's words are its own claim and are said as such.
+   The mission that ran out ends **stopped**, not failed (FR-MIS-4). The global stop, a withdrawn grant, work that stopped half done, and a mandate that expired with the approval it falls inside (not a budget: the approval's own time) still fail the problem.
+4. **Every escalation carries what was tried**, but one. The exception is a suspected exposure of a secret (ADR 0065): the bell shows its note word for word, so it stays the code's sentence alone, and the worker whose change is suspected never speaks in it. The note of the problem, which the screens show, says the reason, then each mission in order: its world, how it ended, how many times it was sent back, and what its worker said, cut short (`TriedReport`). When it is too long, the earliest missions are left out, and it says so. The worker's words are its own claim and are said as such.
 5. **It stops cleanly.**
    - A budget is applied at the crossings and by the sweep, never in the middle of an act of the control plane.
    - Every mandate of the problem is revoked, so a runner that finishes after its time hands over nothing that is kept.
@@ -39,7 +39,7 @@ Three things stood in the way:
   3. The staging mission is stopped when its mandate expires.
   4. Nothing is merged, and the problem waits for the maintainer with a note that says the budget is used up and what was tried.
 
-  The scenario of CASE-14 (an advisory that no version fixes, escalated by the controller) now carries the report too.
+  Every escalation carries the report, the one of CASE-14 (an advisory that no version fixes, escalated by the controller) included; only `CASE-14b` checks the note.
 - The default budget of a mission goes from 30 minutes and 3 attempts to 120 minutes and 4 attempts. The mandate's own lifetime in the sandbox is 120 minutes, so nothing that passed before is cut now.
 - The screens that showed a failed problem for a bound reached now show it escalated, with its note.
 
