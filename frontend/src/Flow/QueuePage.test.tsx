@@ -33,7 +33,13 @@ const view: DispatchView = {
       state: 'held',
       held: { by: 'alice', at: new Date().toISOString(), reason: 'an analysis first' },
     }),
-    entry('p-planned', 3, { title: '3 dependency alerts', kind: 'DependencyAlert', rank: 2, state: 'planning', detail: null }),
+    entry('p-planned', 3, {
+      title: '3 dependency alerts',
+      kind: 'DependencyAlert',
+      rank: 2,
+      state: 'planning',
+      detail: null,
+    }),
   ],
   inProcess: [
     {
