@@ -103,7 +103,7 @@ public sealed class MissionsOptions
     /// <summary>How many times the bot is asked to rebase one pull request in one wait.</summary>
     public int BotRebaseRequests { get; set; } = 2;
 
-    /// <summary>How many times, in all, the bot of one pull request is asked to rebase it (each wait after another operation of its lot moved the base may ask again, never past this).</summary>
+    /// <summary>How many times, in all, the bot of one pull request is asked to rebase it without answering (each wait after another operation of its lot moved the base may ask again, never past this; a new head from the bot is its answer, and the count starts again from it).</summary>
     public int BotRebaseRequestsInAll { get; set; } = 4;
 
     /// <summary>

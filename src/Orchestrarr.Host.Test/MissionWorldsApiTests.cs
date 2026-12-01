@@ -76,6 +76,9 @@ public sealed class MissionWorldsApiTests
 
         public MergeState PullMerge { get; set; } = MergeState.Unknown;
 
+        /// <summary>The head the pull request is at now, when its bot made it again (null: the head that was ticked).</summary>
+        public string? BotHead { get; set; }
+
         /// <summary>The pull requests that the starter asked a bot to rebase.</summary>
         public List<int> RebaseAsked { get; } = [];
 
@@ -125,7 +128,7 @@ public sealed class MissionWorldsApiTests
         public string BaseRef { get; set; } = "main";
 
         public Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
-            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ["package.json"], PathsComplete: true, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMerge, Closed: Closed.Contains(number), CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
+            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ["package.json"], PathsComplete: true, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMerge, Closed: Closed.Contains(number), CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
 
         public Task<DefaultBranchHead?> ReadAsync(string repositoryFullName, CancellationToken cancellationToken) =>
             Task.FromResult<DefaultBranchHead?>(DefaultReadable ? new DefaultBranchHead("main", DefaultHead) : null);
@@ -616,6 +619,29 @@ public sealed class MissionWorldsApiTests
 
         forge.RebaseAsked.Should().BeEmpty("a bot is not asked again and again over the life of a problem");
         parking.IsParked("p-bot").Should().BeTrue("it still waits, until the wait is over");
+    }
+
+    [Fact]
+    public async Task A_request_the_bot_answered_does_not_count_against_it_so_the_last_pull_request_of_a_long_lot_is_not_dropped()
+    {
+        // Each merge of a lot puts its other bot pull requests behind again: the fifth of a lot is asked a fifth time. The bot answered each time (a new head), so it is asked again (the maintainer, 2026-12-01: what is
+        // validated goes, only the priority and the resources pace it)
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Behind };
+        using var factory = new WorldsFactory(forge);
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        _ = await starter.StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+        // the bot rebased it while another operation of its lot held the lot, and that operation's merge put it behind again
+        forge.BotHead = new string('e', 40);
+        var parking = factory.Services.GetRequiredService<ProblemParking>();
+        parking.Set("p-bot", new ParkedProblem(DateTimeOffset.UtcNow - TimeSpan.FromMinutes(31), 2, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(31), DateTimeOffset.UtcNow - TimeSpan.FromMinutes(31), "it is behind its base branch", AllRequests: 4));
+        parking.LotBusy("p-bot");
+        forge.RebaseAsked.Clear();
+
+        await starter.StartReadyAsync(Ct);
+
+        forge.RebaseAsked.Should().ContainSingle("the bot answered the requests before: it is asked again on the base as it is now");
+        var parked = parking.Get("p-bot")!;
+        parked.AllRequests.Should().Be(1, "only the requests the bot left unanswered count against it");
     }
 
     [Fact]
