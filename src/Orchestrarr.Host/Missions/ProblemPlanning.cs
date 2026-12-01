@@ -16,6 +16,17 @@ public sealed class ProblemPlanning
 {
     private readonly ConcurrentDictionary<string, PlannedRow> _planning = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, RefusedRow> _refused = new(StringComparer.Ordinal);
+    private CancellationTokenSource _abandon = new();
+
+    /// <summary>Cancelled when the global stop is engaged: the validations planned before it are abandoned, and do not go on once the stop is released (a person who stops everything does not expect it to start again by itself).</summary>
+    public CancellationToken Abandoned => Volatile.Read(ref _abandon).Token;
+
+    /// <summary>The global stop is engaged: what is being planned is abandoned. A validation made after it plans as usual.</summary>
+    public void Abandon()
+    {
+        var old = Interlocked.Exchange(ref _abandon, new CancellationTokenSource());
+        old.Cancel();
+    }
 
     /// <summary>A validated row was refused when it was planned or started: it is kept, with why, as a decision taken that was put aside (the maintainer, 2026-12-01: a validated row never comes back to the decisions to take).</summary>
     public void Refuse(PlannedRow row, string reason, string? detail, DateTimeOffset at) => _refused[row.ProblemId] = new RefusedRow(row, reason, detail, at);

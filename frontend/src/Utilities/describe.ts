@@ -479,6 +479,11 @@ const planRefusals = {
   alreadyQueued: 'PlanRefusalAlreadyQueued',
   notAdmitted: 'PlanRefusalNotAdmitted',
   notAdmittedReach: 'PlanRefusalNotAdmittedReach',
+  stopEngaged: 'PlanRefusalStopEngaged',
+  leadUnavailable: 'PlanRefusalLeadUnavailable',
+  leadPlanRefused: 'PlanRefusalLeadPlanRefused',
+  planningFailed: 'PlanRefusalPlanningFailed',
+  noPower: 'PlanRefusalNoPower',
 } as const;
 
 // Why a ticked row was not started, from the code of the server

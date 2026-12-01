@@ -97,6 +97,11 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
     /// </summary>
     public async Task StartReadyAsync(CancellationToken cancellationToken)
     {
+        // What is being planned is abandoned with the line: neither goes on once the stop is released
+        if (stop.Engaged)
+        {
+            services.GetService<ProblemPlanning>()?.Abandon();
+        }
         if (line.Waiting().Count == 0)
         {
             return;

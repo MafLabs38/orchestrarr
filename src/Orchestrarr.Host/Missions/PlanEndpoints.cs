@@ -101,11 +101,14 @@ internal static class PlanEndpoints
             var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
             var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Plan");
             var subject = approver.Subject;
+            // The global stop abandons what this validation has not placed yet: it does not go on once the stop is released
+            var abandoned = planned?.Abandoned ?? CancellationToken.None;
             _ = Task.Run(async () =>
             {
+                using var bound = CancellationTokenSource.CreateLinkedTokenSource(stopping, abandoned);
                 try
                 {
-                    var planning = PlannedInTurn(rows, table, Math.Max(1, agents.LeadMaxConcurrent), chosen => PrepareAsync(chosen, table, subject, lead, sources, conductor, audit, stop, time, applications, stopping));
+                    var planning = PlannedInTurn(rows, table, Math.Max(1, agents.LeadMaxConcurrent), chosen => PrepareAsync(chosen, table, subject, lead, sources, conductor, audit, stop, time, applications, bound.Token));
                     // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the
                     // lots go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
                     var lots = planning.Select((plan, index) => (Plan: plan, Index: index, Lot: LotOf(rows[index], table)))
@@ -117,12 +120,19 @@ internal static class PlanEndpoints
                                 var mine = plannedRows[index];
                                 try
                                 {
-                                    var placed = await starter.StartOrQueueAsync(await plan, stopping);
+                                    var prepared = await plan;
+                                    // A plan that was ready when the stop was engaged is not placed either (a start is never cut halfway: the stop is read before it)
+                                    abandoned.ThrowIfCancellationRequested();
+                                    var placed = await starter.StartOrQueueAsync(prepared, stopping);
                                     // A row refused when it was planned or started is a decision taken, put aside with why
                                     if (placed.Refusal is { } refused)
                                     {
                                         planned?.Refuse(mine, refused, placed.Detail, time.GetUtcNow());
                                     }
+                                }
+                                catch (OperationCanceledException) when (abandoned.IsCancellationRequested && !stopping.IsCancellationRequested)
+                                {
+                                    planned?.Refuse(mine, "stopEngaged", null, time.GetUtcNow());
                                 }
                                 catch (Exception failure) when (failure is not OperationCanceledException)
                                 {

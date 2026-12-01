@@ -66,7 +66,13 @@ internal static class ApprovalEndpoints
             }
 
             var entry = new AuditEntry(time.GetUtcNow(), request.Engaged ? AuditEvents.KillSwitchEngaged : AuditEvents.KillSwitchReleased, approver.Subject, null, null);
-            return await killSwitch.ChangeAsync(request.Engaged, entry, ct) switch
+            var change = await killSwitch.ChangeAsync(request.Engaged, entry, ct);
+            // The validations being planned are abandoned at once: they do not go on once the stop is released
+            if (killSwitch.Engaged)
+            {
+                context.RequestServices.GetService<Missions.ProblemPlanning>()?.Abandon();
+            }
+            return change switch
             {
                 // The release could not be saved, or traced: the stop stays engaged, and nothing says it was released
                 KillSwitchChange.NotSaved => Error(ApiErrors.KillSwitchUnavailable, StatusCodes.Status503ServiceUnavailable),
