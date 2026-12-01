@@ -25,6 +25,9 @@ internal sealed record TableInputs(WorkItemReport Report, InfrastructureIndex Co
     public static TableInputs Last(WorkItemReport report, InfrastructureCatalog infrastructure) => new(report, infrastructure.Peek().Index, infrastructure.Scope);
 }
 
+/// <summary>A problem that the table leaves out because nothing can act on it: the application, the problem and why (a reason of the table, as the screen names it).</summary>
+public sealed record NotActionable(string Application, string Description, CeilingReason Why);
+
 /// <summary>The state of the code of the scope as the table found it: how many places it reads, what could not be read, and whether it is the last good reading (ADR 0028).</summary>
 public sealed record CodeScopeStatus(bool InScope, int Repositories, int Files, DateTimeOffset? ReadAt, bool Stale, IReadOnlyList<RepositoryProblem> Problems, string? Error = null);
 
@@ -102,6 +105,13 @@ internal static class ProblemsEndpoints
         return [.. table.Where(row => row.Severity == Core.WorkItems.Severity.Danger || !skips.Contains((row.Id, row.Description)))
             .Select(row => row.PullRequest is { } number && working.Contains($"{row.Source ?? row.Application}#{number}") ? row with { InProgress = true } : row)];
     }
+
+    /// <summary>
+    /// The rows that nothing can act on (they go to no world), for the bell: the application, the problem and why. The screen of the decisions shows none of them (the maintainer, 2026-11-26: a line that cannot be ticked has
+    /// nothing to do in a table of decisions); the API keeps them, with their reason.
+    /// </summary>
+    internal static IReadOnlyList<NotActionable> LeftOut(IReadOnlyList<ProblemRow> rows) =>
+        [.. rows.Where(row => row.GoesUpTo == Ceiling.NoAction && !row.InProgress).Select(row => new NotActionable(row.Application, row.Description, row.Why))];
 
     // A row that the conductor works on, or that waits in its line, is marked in progress whatever it is (a pull request or not): the table says that it is being done, and what is ticked again is refused as already being worked on
     internal static IReadOnlyList<ProblemRow> MarkWorkedOn(IReadOnlyList<ProblemRow> rows, IServiceProvider services, DateTimeOffset? fleetReadAt = null)

@@ -33,6 +33,8 @@ export interface SystemStatus {
   suspectedExposures: { repository: string; reason: string }[];
   // The merges that wait for the maintainer's review, which their repository requires (CASE-15): the work goes on by itself once the review is given
   reviewsWaiting: { repository: string; pullRequest: number | null }[];
+  // The problems that the table leaves out because nothing can act on them, with why: told in the bell, never as rows that cannot be ticked
+  notActionable: { application: string; description: string; why: CeilingReason }[];
 }
 
 export type TaskKind = 'validatePullRequest' | 'mergePullRequest' | 'repairPullRequest';

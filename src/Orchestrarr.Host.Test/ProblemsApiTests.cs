@@ -437,6 +437,9 @@ public sealed class ProblemsApiTests
             Row(table, id).GetProperty("goesUpTo").GetString().Should().Be("noAction");
             Row(table, id).GetProperty("why").GetString().Should().Be("noRunner");
         }
+        // The screen of the decisions shows none of them: the bell tells them, with why (the maintainer, 2026-11-26)
+        var status = await (await reader.GetAsync("/api/v1/system/status", TestContext.Current.CancellationToken)).Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
+        status.GetProperty("notActionable").EnumerateArray().Select(left => left.GetProperty("why").GetString()).Should().Contain("noRunner");
     }
 
     [Fact]

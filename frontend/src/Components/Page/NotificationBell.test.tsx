@@ -121,6 +121,26 @@ describe('NotificationBell', () => {
     expect(screen.getByText(/requires a person's review before the merge \(#7\)/)).toBeInTheDocument();
   });
 
+  it('tells the problems that nothing can act on, by reason, instead of rows that cannot be ticked', async () => {
+    stubApi({
+      '/api/v1/system/status': {
+        ...statusWith(),
+        notActionable: [
+          { application: 'shop', description: 'node 14-alpine → 25-alpine', why: 'notLongTermSupport' },
+          { application: 'cart', description: 'node 14-alpine → 25-alpine', why: 'notLongTermSupport' },
+        ],
+      },
+    });
+    renderWithProviders(<NotificationBell />);
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Notifications (1)' }));
+
+    expect(screen.getByText('2 problem(s) that Orchestrarr leaves aside')).toBeInTheDocument();
+    expect(
+      screen.getByText(/not a long-term release.*shop: node 14-alpine → 25-alpine; cart: node 14-alpine → 25-alpine/),
+    ).toBeInTheDocument();
+  });
+
   it('tells what is wrong with the code of the description: a repository that is not read, an environment the fleet does not know, a failed reading', async () => {
     stubApi({
       '/api/v1/system/status': {

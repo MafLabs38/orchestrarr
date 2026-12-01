@@ -503,6 +503,7 @@
   "NotificationCodeErrorTitle": "The code of the description could not be read",
   "NotificationCodeErrorText": "{error}: what was read last is used.",
   "NotificationExposedSecretTitle": "A secret is exposed in {repository}",
+  "NotificationNotActionableTitle": "{count} problem(s) that Orchestrarr leaves aside",
   "NotificationReviewWaitingTitle": "A pull request of {repository} waits for your review",
   "NotificationReviewWaitingText": "Its repository requires a person's review before the merge ({pullRequest}). Review it on the forge: the work goes on by itself, through the release.",
   "NotificationSuspectedExposureTitle": "A secret may have left {repository}",

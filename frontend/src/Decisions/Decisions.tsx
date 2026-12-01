@@ -33,7 +33,8 @@ import { type Sort, sortRows } from './sortRows';
 import TakenDecisions from './TakenDecisions';
 import useProblems, { isToTake, useRefreshProblems, useSkipProblems } from './useProblems';
 
-const ceilingOrder: Ceiling[] = ['production', 'mergeIntoDevelop', 'repair', 'qualification', 'noAction'];
+// What a row of the decisions can reach: a row that reaches nothing is never one of them (it is told in the bell)
+const ceilingOrder: Ceiling[] = ['production', 'mergeIntoDevelop', 'repair', 'qualification'];
 const workshopOrder: WorkshopVerdict[] = ['fails', 'passes', 'repaired', 'unknown'];
 export default function Decisions() {
   const { data: report, error, isPending } = useProblems();
