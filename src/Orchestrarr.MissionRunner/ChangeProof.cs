@@ -51,7 +51,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
 
         // The application's checks on the default branch as it is, before the agent works: a fact for the controller, never a stop (FR-WLD-13, ADR 0059); on a repair a failure here is what is expected
-        await RunBeforeAsync(machine, head, evidence, report, cancellationToken);
+        await RunBeforeAsync(machine, head, mission.WholeStack, evidence, report, cancellationToken);
 
         await report("Preparing the free agent on the staging machine");
         var dockerfile = await File.ReadAllTextAsync(settings.FreeDockerfileFile!, cancellationToken);
@@ -139,7 +139,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             return Unfinished(mission, $"The pushed commit could not be fetched back on the machine: {Last(checkout.Output)}", evidence, head);
         }
         var listing = await OnMachineAsync(machine, "cd ~/work/repo && ls -1", quick, cancellationToken);
-        var (kind, command) = StagingProof.Recipe(listing.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal));
+        var (kind, command) = StagingProof.Recipe(listing.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal), mission.WholeStack, options.StackWaitSeconds);
         if (command is null)
         {
             // A repository that holds nothing the runner builds (its pipelines, its scripts) is proved by its pipeline on the forge, which the Git world requires green on the exact head (ADR 0055)
@@ -183,11 +183,11 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     };
 
     // In a clone of its own, removed after the run, so that the agent works on a clean tree; a clone that fails or a repository with nothing to build leaves no evidence of it
-    private async Task RunBeforeAsync(string machine, string head, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    private async Task RunBeforeAsync(string machine, string head, bool wholeStack, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
     {
         try
         {
-            await RunBeforeOnMachineAsync(machine, head, evidence, report, cancellationToken);
+            await RunBeforeOnMachineAsync(machine, head, wholeStack, evidence, report, cancellationToken);
         }
         finally
         {
@@ -196,7 +196,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
     }
 
-    private async Task RunBeforeOnMachineAsync(string machine, string head, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    private async Task RunBeforeOnMachineAsync(string machine, string head, bool wholeStack, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
     {
         var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && ls -1", TimeSpan.FromMinutes(5), cancellationToken);
         // What could not be run is said too, so that a change of recipe is seen against it (it fails closed): a base that could not be read, or that has nothing to build
@@ -205,7 +205,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             evidence.Add($"{MissionEvidence.BeforeKind}unknown");
             return;
         }
-        if (StagingProof.Recipe(prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal)) is not (var kind, { } command))
+        if (StagingProof.Recipe(prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal), wholeStack, options.StackWaitSeconds) is not (var kind, { } command))
         {
             evidence.Add($"{MissionEvidence.BeforeKind}none");
             return;

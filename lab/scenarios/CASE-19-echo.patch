@@ -1,0 +1,15 @@
+diff --git a/docker-compose.yml b/docker-compose.yml
+index a0bdc26..0ea87d4 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -15,8 +15,8 @@ services:
+       retries: 6
+       start_period: 5s
+   app:
+-    image: hashicorp/http-echo:0.2.3
+-    command: ["-text=hello from the edge stack", "-listen=:5678"]
++    image: hashicorp/http-echo:1.0.0
++    command: ["-text=hello from the edge stack", "-listen=:5679"]
+     privileged: true
+   cache:
+     image: redis:4.0

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NSubstitute;
+using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Approvals;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Launch;
@@ -184,11 +185,18 @@ public sealed class MissionWorldsApiTests
         /// <summary>The frame of the merge that the forge would show (ADR 0063): admitted unless a test says otherwise.</summary>
         public FixedFrames Frames { get; init; } = new();
 
+        /// <summary>The descriptions of the applications, when a test needs one.</summary>
+        public IApplicationCatalog? Catalog { get; init; }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
             builder.ConfigureTestServices(services =>
             {
+                if (Catalog is not null)
+                {
+                    services.AddSingleton(Catalog);
+                }
                 services.AddSingleton<IAgentGateway>(new SaysGateway(decisions));
                 services.AddSingleton<IPullRequestFacts>(forge);
                 services.AddSingleton<IRepositoryFrames>(Frames);
@@ -1205,6 +1213,23 @@ public sealed class MissionWorldsApiTests
 
         DossierOf(factory, staging).Should().Contain("The control plane did not accept the branch").And.MatchRegex("protected|forbidden");
         factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task The_runner_is_told_to_prove_the_whole_stack_only_when_the_description_of_the_repository_declares_it()
+    {
+        // ADR 0066: the stack is run when the description says the application needs it, never guessed from the files
+        var declared = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "staging": { "requirement": "full-stack" } } ] }""");
+        using var whole = new WorldsFactory(new FakeForge()) { Catalog = declared };
+        _ = await StartChangeProblemAsync(whole);
+        using var runner = Runner(whole);
+
+        (await ClaimAsync(runner, "Staging")).GetProperty("wholeStack").GetBoolean().Should().BeTrue();
+
+        using var undeclared = new WorldsFactory(new FakeForge());
+        _ = await StartChangeProblemAsync(undeclared);
+        using var other = Runner(undeclared);
+        (await ClaimAsync(other, "Staging")).GetProperty("wholeStack").GetBoolean().Should().BeFalse();
     }
 
     [Fact]

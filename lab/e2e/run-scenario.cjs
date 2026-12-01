@@ -198,6 +198,13 @@ function rowMatches(row, tick) {
   return typeof tick === 'string' || namesRepository(`${row.application ?? ''} ${row.workItemId ?? ''} ${row.source ?? ''}`, org, tick.repo);
 }
 
+// The name of the checkbox of the row of a scoped tick: its application as the API says, or the repository when the API has no such row yet
+async function checkboxOf(page, tick) {
+  const names = [...new Set((await problemRowsOf(page)).filter((row) => rowMatches(row, tick)).map((row) => row.application).filter(Boolean))];
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return names.length > 0 ? new RegExp(names.map((name) => `^Select ${escape(name)} `).join('|')) : scopeOf(tick);
+}
+
 async function tickAndValidate(page, ticks) {
   let selectionOk = true;
   for (const tick of ticks ?? []) {
@@ -206,8 +213,10 @@ async function tickAndValidate(page, ticks) {
     await page.waitForFunction((text) => document.body.innerText.includes(text), pattern, { timeout: 60000 }).catch(() => {});
     // Only the table of the decisions to take: the decisions taken below it list what earlier runs did
     const toTake = page.getByRole('table', { name: 'Decisions to take' });
-    // A row says its repository in the name of its checkbox ("Select <org>/<repo> <problem>"), not always in its text
-    const rows = scopeOf(tick) ? toTake.locator('tbody tr', { hasText: pattern }).filter({ has: page.getByRole('checkbox', { name: scopeOf(tick) }) }) : toTake.locator('tbody tr', { hasText: pattern });
+    // A row's checkbox is named after its application ("Select <application> <problem>"): the application of the repository's row is read from the API (its work item names the repository), since an image's row may
+    // be named after the application that runs the image rather than after the repository, once the code of the repository has been read
+    const scoped = scopeOf(tick) ? await checkboxOf(page, tick) : null;
+    const rows = scoped ? toTake.locator('tbody tr', { hasText: pattern }).filter({ has: page.getByRole('checkbox', { name: scoped }) }) : toTake.locator('tbody tr', { hasText: pattern });
     const row = rows.first();
     // the text may already be on the screen for another repository: the row of this one is waited for itself
     await row.waitFor({ timeout: 60000 }).catch(() => {});
@@ -273,7 +282,7 @@ async function judgeInstances(page, ours) {
   // A problem is an instance's when its title holds one of the texts it ticked; a problem whose title is not the text of its row (an alerts row is "2 alerts" on the screen and "2 dependency alerts" in the flow)
   // is the instance's when it is on its repository and no other instance there claims it by its title
   const onRepository = (problem, instance) => namesRepository(problem.repository ?? '', org, instance.primary);
-  const byTitle = (problem, instance) => (instance.scenario.tick ?? []).some((text) => String(problem.title ?? '').includes(text));
+  const byTitle = (problem, instance) => (instance.scenario.tick ?? []).some((tick) => String(problem.title ?? '').includes(typeof tick === 'string' ? tick : tick.text));
   for (const instance of scenario.instances) {
     let own = ours.filter((problem) => onRepository(problem, instance) && byTitle(problem, instance));
     if (own.length === 0) {

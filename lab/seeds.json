@@ -52,5 +52,9 @@
   {
     "repository": "shop-api-d",
     "seed": "b9160e284c97612620ec475669d8ea5467b7364e"
+  },
+  {
+    "repository": "edge-stack-d",
+    "seed": "866c0b50664be903e7a6f5dd46534582772b6b21"
   }
 ]

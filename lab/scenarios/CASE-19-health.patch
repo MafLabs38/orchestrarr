@@ -1,0 +1,21 @@
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 38713ec..a0bdc26 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -7,8 +7,15 @@ services:
+       - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+     depends_on:
+       - app
++    # The front end answers only when the app behind it does: its health is the whole chain, as a visitor sees it
++    healthcheck:
++      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/80 && printf 'GET / HTTP/1.0\\r\\nHost: edge\\r\\n\\r\\n' >&3 && grep -q 'hello from the edge stack' <&3"]
++      interval: 5s
++      timeout: 3s
++      retries: 6
++      start_period: 5s
+   app:
+-    image: hashicorp/http-echo:latest
++    image: hashicorp/http-echo:0.2.3
+     command: ["-text=hello from the edge stack", "-listen=:5678"]
+     privileged: true
+   cache:

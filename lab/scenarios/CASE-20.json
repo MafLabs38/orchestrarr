@@ -29,11 +29,16 @@
     }
   ],
   "tick": [
-    "2.20.0"
+    {
+      "text": "2.20.0",
+      "repo": "ledger-worker"
+    }
   ],
   "ends": "escalated",
   "expect": {
-    "progress": ["neither does its unchanged base"],
+    "progress": [
+      "neither does its unchanged base"
+    ],
     "pullRequests": [
       {
         "repo": "ledger-worker",

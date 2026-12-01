@@ -28,6 +28,7 @@ public enum QualifyMode
 /// <param name="HasCheckAfterDeploy">A check after the deployment is described.</param>
 /// <param name="PromotesAutomatically">The classes of update that may reach production by themselves; the others stop before.</param>
 /// <param name="MergeDoesNotDeploy">The description declares that a merge into the repository's default branch does not deploy (<c>promote.mergeDeploys: false</c>, ADR 0063): the only way a merge is known not to deploy.</param>
+/// <param name="WholeStackInStaging">The description of the repository declares that the application needs its whole stack in staging (<c>staging.requirement: full-stack</c>, FR-STG-1, ADR 0066): its compose file is brought up there for every proof.</param>
 public sealed record ApplicationDescription(
     string Id,
     string Kind,
@@ -36,7 +37,8 @@ public sealed record ApplicationDescription(
     bool CanRollBack,
     bool HasCheckAfterDeploy,
     IReadOnlyList<UpdateKind> PromotesAutomatically,
-    bool MergeDoesNotDeploy = false);
+    bool MergeDoesNotDeploy = false,
+    bool WholeStackInStaging = false);
 
 /// <summary>The descriptions the product knows, and a version that changes whenever one of them does: an approval records it (ADR 0019).</summary>
 public interface IApplicationCatalog
@@ -122,7 +124,27 @@ public sealed class ApplicationCatalog : IApplicationCatalog
             !string.IsNullOrWhiteSpace(raw.Promote?.Rollback),
             !string.IsNullOrWhiteSpace(raw.Promote?.Check),
             [.. (raw.Update?.Promote ?? []).Where(promoted => promoted is UpdateKind.Patch or UpdateKind.Minor or UpdateKind.Major).Distinct()],
-            mergeDeploys == false);
+            mergeDeploys == false,
+            WholeStackOf(raw));
+    }
+
+    // What an application needs in staging (FR-STG-1), said of a repository: only the whole stack changes what the runner does; a value it does not know is a mistake said at the start
+    private static bool WholeStackOf(RawApplication raw)
+    {
+        var requirement = raw.Staging?.Requirement;
+        if (requirement is null)
+        {
+            return false;
+        }
+        if (requirement is not ("blank-machine" or "dependencies" or "full-stack"))
+        {
+            throw new InvalidOperationException($"The staging requirement of '{raw.Id}' is blank-machine, dependencies or full-stack.");
+        }
+        if (raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
+        {
+            throw new InvalidOperationException($"The staging requirement of '{raw.Id}' is said of the repository whose compose file describes it: write it on 'repository:<owner>/<name>'.");
+        }
+        return requirement == "full-stack";
     }
 
     // true or false, written as a boolean or as the text of one (a YAML description is read as text); anything else is a mistake said at the start
@@ -146,7 +168,9 @@ public sealed class ApplicationCatalog : IApplicationCatalog
 
     private sealed record FileShape(List<RawApplication>? Applications);
 
-    private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawQualify? Qualify, RawPromote? Promote, RawUpdate? Update);
+    private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawQualify? Qualify, RawPromote? Promote, RawUpdate? Update, RawStaging? Staging = null);
+
+    private sealed record RawStaging(string? Requirement);
 
     private sealed record RawQualify(QualifyMode? Mode);
 
