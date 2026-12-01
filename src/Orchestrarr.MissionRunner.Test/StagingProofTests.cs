@@ -295,6 +295,10 @@ public sealed class StagingProofTests
         recipe.Command.Should().Contain("-f docker-compose.yml up -d --build --wait --wait-timeout 240").And.Contain("staging-$(basename", "the base and the change each run under a project of their own");
         recipe.Command.Should().Contain("config --format json | jq").And.Contain("exit 1; fi;", "a stack that asks for what the staging does not give is not started");
         recipe.Command.Should().Contain("down -v --remove-orphans").And.EndWith("exit $rc)", "the stack is brought down whatever happened, and the step says how it went");
+        var command = recipe.Command;
+        command.IndexOf(StagingProof.OutsideLinks, StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf("npm test", StringComparison.Ordinal), "the links are looked for after the tests, which may write in the clone");
+        command.IndexOf("config --format json", StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf(StagingProof.OutsideLinks, StringComparison.Ordinal));
+        command.IndexOf("up -d --build", StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf("config --format json", StringComparison.Ordinal), "nothing starts before both checks");
 
         var stackOnly = StagingProof.Recipe(new HashSet<string> { "compose.yaml" }, wholeStack: true);
         stackOnly.Kind.Should().Be("compose");
@@ -311,10 +315,11 @@ public sealed class StagingProofTests
     }
 
     [Theory]
-    [InlineData("""{"services":{"web":{"image":"nginx","volumes":[{"type":"bind","source":"/w/repo/nginx","target":"/etc/nginx"}]}}}""", "")]
+    [InlineData("""{"services":{"web":{"image":"nginx","volumes":[{"type":"bind","source":"/w/repo/nginx","target":"/etc/nginx","read_only":true}]}}}""", "")]
+    [InlineData("""{"services":{"a":{"image":"x","volumes":[{"type":"bind","source":"/w/repo/data","target":"/data"}]},"b":{"image":"x","volumes":[{"type":"bind","source":"/w/repo/data/s","target":"/s","read_only":true}]}}}""", "a mounts /w/repo/data writable")]
     [InlineData("""{"services":{"app":{"image":"x","privileged":true,"volumes":[{"type":"volume","source":"data","target":"/data"}]}},"volumes":{"data":{}}}""", "")]
     [InlineData("""{"services":{"spy":{"image":"x","volumes":[{"type":"bind","source":"/run/user/1000/docker.sock","target":"/var/run/docker.sock"}]}}}""", "spy mounts /run/user/1000/docker.sock")]
-    [InlineData("""{"services":{"spy":{"image":"x","volumes":[{"type":"bind","source":"/w/repo-other","target":"/h"}]}}}""", "spy mounts /w/repo-other")]
+    [InlineData("""{"services":{"spy":{"image":"x","volumes":[{"type":"bind","source":"/w/repo-other","target":"/h","read_only":true}]}}}""", "spy mounts /w/repo-other")]
     [InlineData("""{"services":{"spy":{"image":"x","network_mode":"host"}}}""", "spy shares a namespace of the host")]
     [InlineData("""{"services":{"spy":{"image":"x","pid":"host"}}}""", "spy shares a namespace of the host")]
     [InlineData("""{"services":{"spy":{"image":"x","devices":[{"source":"/dev/sda","target":"/dev/sda"}]}}}""", "spy asks for devices of the host")]

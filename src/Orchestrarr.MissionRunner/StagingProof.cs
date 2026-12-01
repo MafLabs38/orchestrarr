@@ -167,13 +167,15 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     private const int StackSettleSeconds = 8;
 
     /// <summary>
-    /// What a stack may not ask for on the staging machine (ADR 0066), read on the file as compose resolves it (<c>docker compose config</c>): a mount, a build context, an environment file or a configuration outside its clone
+    /// What a stack may not ask for on the staging machine (ADR 0066), read on the file as compose resolves it (<c>docker compose config</c>): a mount of its clone that is not read-only (a service could make a link there
+    /// while the stack runs, which another one would then mount: data goes in named volumes), a mount, a build context, an environment file or a configuration outside its clone
     /// (the machine's container engine, the user's home), a namespace of the host, a device, or a volume with driver options (a mount of anything). Each is said, joined; nothing said is nothing refused. A privileged service is
     /// let through: the engine is rootless, so it holds the user's rights only, and none of what it could reach is mounted. A jq program, run on the machine.
     /// </summary>
     internal const string StackPolicy = "def outside: . != $pwd and (startswith($pwd + \"/\") | not); "
         + "[(.services // {} | to_entries[] | .key as $s | .value | "
         + "((.volumes // [])[] | select(.type == \"bind\" and (.source | outside)) | \"\\($s) mounts \\(.source)\"), "
+        + "((.volumes // [])[] | select(.type == \"bind\" and (.source | outside | not) and (.read_only | not)) | \"\\($s) mounts \\(.source) writable\"), "
         + "((.build.context // empty), ((.build.additional_contexts // {}) | to_entries[] | .value) | select(startswith(\"/\") and outside) | \"\\($s) builds from \\(.)\"), "
         + "(select(.build.ssh != null) | \"\\($s) asks for an ssh agent of the host\"), "
         + "((.env_file // [])[] | (if type == \"object\" then .path else . end) | select(outside) | \"\\($s) reads \\(.)\"), "
@@ -186,7 +188,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     /// The links of the clone that lead outside it, one "link -> target" per line (the policy reads the paths as text, and the engine follows a link when it mounts: a link that the change or a script of its tests made
     /// would mount what it points to). A shell loop, run in the clone right before the stack is started, after the tests.
     /// </summary>
-    internal const string OutsideLinks = "find . -path ./.git -prune -o -type l -print | while IFS= read -r l; do t=$(readlink -f -- \"$l\"); case \"$t\" in \"$PWD\"|\"$PWD\"/*) ;; *) echo \"$l -> $t\" ;; esac; done";
+    internal const string OutsideLinks = "root=$(pwd -P); find . -path ./.git -prune -o -type l -print | while IFS= read -r l; do t=$(readlink -f -- \"$l\"); case \"$t\" in \"$root\"|\"$root\"/*) ;; *) echo \"$l -> $t\" ;; esac; done";
 
     /// <summary>The services that stopped on an error, from <c>docker compose ps -a</c> as "service state exit-code" lines: exited with a code other than 0, restarting, or dead. An awk program.</summary>
     internal const string StoppedFilter = "($2==\"exited\" && $3!=\"0\") || $2==\"restarting\" || $2==\"dead\"";

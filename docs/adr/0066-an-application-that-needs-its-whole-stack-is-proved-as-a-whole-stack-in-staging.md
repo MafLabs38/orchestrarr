@@ -31,6 +31,7 @@ FR-STG-1 says that every application has a staging requirement: a blank machine,
 
    The stack is brought down with its volumes whatever happens. Its state and the last lines of its logs are the output of the step. The time it has to become healthy is a setting of the runner (`MissionRunner:StackWaitSeconds`, 180 by default, within the step's own timeout).
 3. **A stack that reaches outside its clone is not started, and the step fails.** Right before it starts the stack (after the tests, which may write in the clone), the runner refuses a clone that holds a link leading outside it: the engine follows a link when it mounts. It then reads the file as compose resolves it (`docker compose config`) and refuses any of these:
+   - a mount of the clone that is not read-only: a service could make a link there while the stack runs, which another service would then mount. A stack keeps its data in named volumes;
    - a mount, a build context (additional contexts included), an environment file or a configuration outside the clone (the container engine's socket, the user's home);
    - an ssh agent of the host for a build;
    - a namespace of the host (network, process, IPC, user, UTS, cgroup);
