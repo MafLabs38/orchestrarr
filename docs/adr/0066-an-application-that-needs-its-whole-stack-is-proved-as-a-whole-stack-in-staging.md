@@ -20,7 +20,8 @@ FR-STG-1 says that every application has a staging requirement: a blank machine,
 
 1. **The description of a repository says when the application needs its whole stack in staging**: `staging: { requirement: full-stack }` on `repository:<owner>/<name>`, like `mergeDeploys` (ADR 0063).
    - `blank-machine` and `dependencies` are read too, and change nothing yet.
-   - A value that is not one of the three stops the start.
+   - A value that is not one of the three, or a requirement written on an id that is not a repository's, stops the start.
+   - A declared whole stack is honoured or the step fails: with no compose file at the root of the repository, the proof fails and says so, never passes on the tests alone.
    - The control plane passes the declaration to the runner with the mission.
    - **Nothing is guessed from the files.** A compose file that is not declared is only read (`config -q`), as before. Many repositories hold their production compose file, with an environment file that is not committed and networks of the host.
 2. **For such an application, the staging proof brings the stack of its compose file up on the staging machine, after the tests of the project.** It runs `docker compose up --build --wait`, under a project of its own for the base and for the change. The stack must meet three conditions:
@@ -29,8 +30,9 @@ FR-STG-1 says that every application has a staging requirement: a blank machine,
    - no service has stopped on an error a few seconds after the start. A one-shot service that ended cleanly is not a failure.
 
    The stack is brought down with its volumes whatever happens. Its state and the last lines of its logs are the output of the step. The time it has to become healthy is a setting of the runner (`MissionRunner:StackWaitSeconds`, 180 by default, within the step's own timeout).
-3. **A stack that reaches outside its clone is not started, and the step fails.** The runner reads the file as compose resolves it (`docker compose config`) and refuses any of these:
-   - a mount, a build context, an environment file or a configuration outside the clone (the container engine's socket, the user's home);
+3. **A stack that reaches outside its clone is not started, and the step fails.** Right before it starts the stack (after the tests, which may write in the clone), the runner refuses a clone that holds a link leading outside it: the engine follows a link when it mounts. It then reads the file as compose resolves it (`docker compose config`) and refuses any of these:
+   - a mount, a build context (additional contexts included), an environment file or a configuration outside the clone (the container engine's socket, the user's home);
+   - an ssh agent of the host for a build;
    - a namespace of the host (network, process, IPC, user, UTS, cgroup);
    - a device;
    - a volume with driver options.

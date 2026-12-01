@@ -174,12 +174,19 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     internal const string StackPolicy = "def outside: . != $pwd and (startswith($pwd + \"/\") | not); "
         + "[(.services // {} | to_entries[] | .key as $s | .value | "
         + "((.volumes // [])[] | select(.type == \"bind\" and (.source | outside)) | \"\\($s) mounts \\(.source)\"), "
-        + "((.build.context // empty) | select(startswith(\"/\") and outside) | \"\\($s) builds from \\(.)\"), "
+        + "((.build.context // empty), ((.build.additional_contexts // {}) | to_entries[] | .value) | select(startswith(\"/\") and outside) | \"\\($s) builds from \\(.)\"), "
+        + "(select(.build.ssh != null) | \"\\($s) asks for an ssh agent of the host\"), "
         + "((.env_file // [])[] | (if type == \"object\" then .path else . end) | select(outside) | \"\\($s) reads \\(.)\"), "
         + "(select(.network_mode == \"host\" or .pid == \"host\" or .ipc == \"host\" or .userns_mode == \"host\" or .uts == \"host\" or .cgroup == \"host\") | \"\\($s) shares a namespace of the host\"), "
         + "(select((.devices // []) | length > 0) | \"\\($s) asks for devices of the host\")), "
         + "((.volumes // {}) | to_entries[] | select(.value.driver_opts != null) | \"the volume \\(.key) has driver options\"), "
         + "((.configs // {}), (.secrets // {}) | to_entries[] | select(.value.file != null and (.value.file | outside)) | \"\\(.key) reads \\(.value.file)\")] | join(\"; \")";
+
+    /// <summary>
+    /// The links of the clone that lead outside it, one "link -> target" per line (the policy reads the paths as text, and the engine follows a link when it mounts: a link that the change or a script of its tests made
+    /// would mount what it points to). A shell loop, run in the clone right before the stack is started, after the tests.
+    /// </summary>
+    internal const string OutsideLinks = "find . -path ./.git -prune -o -type l -print | while IFS= read -r l; do t=$(readlink -f -- \"$l\"); case \"$t\" in \"$PWD\"|\"$PWD\"/*) ;; *) echo \"$l -> $t\" ;; esac; done";
 
     /// <summary>The services that stopped on an error, from <c>docker compose ps -a</c> as "service state exit-code" lines: exited with a code other than 0, restarting, or dead. An awk program.</summary>
     internal const string StoppedFilter = "($2==\"exited\" && $3!=\"0\") || $2==\"restarting\" || $2==\"dead\"";
@@ -204,9 +211,10 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         {
             (kind, tests) = ("python", "docker run --rm --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app python:3.12-slim sh -c \"pip install -q -r requirements.txt pytest && python -m pytest -q\"");
         }
-        if (compose is not null && wholeStack)
+        if (wholeStack)
         {
-            var stack = Stack(compose, stackWaitSeconds);
+            // The declaration is the operator's word: it is honoured or the step fails, never dropped for the tests alone
+            var stack = compose is null ? "(echo \"the description declares the whole stack, and no compose file is at the root of the repository\"; exit 1)" : Stack(compose, stackWaitSeconds);
             return tests is null ? ("compose", stack) : ($"{kind}+compose", $"{tests} && {stack}");
         }
         return (tests, compose) switch
@@ -221,7 +229,9 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     private static string Stack(string compose, int waitSeconds)
     {
         var dc = $"docker compose -p \"staging-$(basename \"$PWD\")\" -f {compose}";
-        return $"(rc=0; refused=$({dc} config --format json | jq -r --arg pwd \"$PWD\" '{StackPolicy}') || refused=\"the compose file cannot be read\"; "
+        return "(set -o pipefail; rc=0; command -v jq >/dev/null || { echo \"the staging machine has no jq to read the stack\"; exit 1; }; "
+            + $"links=$({OutsideLinks}); if [ -n \"$links\" ]; then echo \"the stack is not started, a link of the clone leads outside it: $links\"; exit 1; fi; "
+            + $"refused=$({dc} config --format json | jq -r --arg pwd \"$PWD\" '{StackPolicy}') || refused=\"the compose file cannot be read\"; "
             + "if [ -n \"$refused\" ]; then echo \"the stack is not started, it asks for what the staging does not give: $refused\"; exit 1; fi; "
             + $"{dc} up -d --build --wait --wait-timeout {waitSeconds} || rc=$?; "
             + $"if [ $rc -eq 0 ]; then sleep {StackSettleSeconds}; bad=$({dc} ps -a --format '{{{{.Service}}}} {{{{.State}}}} {{{{.ExitCode}}}}' | awk '{StoppedFilter}'); "

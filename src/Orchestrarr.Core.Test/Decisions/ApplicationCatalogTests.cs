@@ -70,6 +70,7 @@ public sealed class ApplicationCatalogTests
     [Theory]
     [InlineData("repository:example/a", "everything", "*staging requirement of 'repository:example/a' is blank-machine, dependencies or full-stack*")]
     [InlineData("shop", "full-stack", "*staging requirement of 'shop' is said of the repository*")]
+    [InlineData("shop", "dependencies", "*staging requirement of 'shop' is said of the repository*")]
     public void A_staging_requirement_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string requirement, string message)
     {
         var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "staging": { "requirement": "{{requirement}}" } } ] }""");

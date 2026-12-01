@@ -140,7 +140,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         {
             throw new InvalidOperationException($"The staging requirement of '{raw.Id}' is blank-machine, dependencies or full-stack.");
         }
-        if (requirement == "full-stack" && raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
+        if (raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
         {
             throw new InvalidOperationException($"The staging requirement of '{raw.Id}' is said of the repository whose compose file describes it: write it on 'repository:<owner>/<name>'.");
         }
