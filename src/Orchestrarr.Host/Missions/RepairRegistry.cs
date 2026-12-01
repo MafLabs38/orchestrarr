@@ -55,6 +55,9 @@ internal sealed class RepairRegistry : IProblemRestarts
 
     public void Opened(string problemId, int number, string head, string originalHead) => _fixes[problemId] = new FixPullRequest(number, head, originalHead);
 
+    /// <summary>The pull requests that the gateway opened, by problem: what the table must not offer as a decision of its own (a pull request that Orchestrarr opened is carried by its problem).</summary>
+    public IReadOnlyList<(string ProblemId, FixPullRequest Fix)> AllFixes() => [.. _fixes.Select(fix => (fix.Key, fix.Value))];
+
     /// <summary>The pull request that the problem is about now: the one that carries its repair, else the one it started from.</summary>
     public (int Number, string Head)? Effective(string problemId, PlanEntry entry)
     {

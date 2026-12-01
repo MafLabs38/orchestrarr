@@ -158,10 +158,20 @@ internal static class ProblemsEndpoints
         {
             working.Add(run.ProblemId);
         }
-        return working.Count == 0 && done.Count == 0 ? rows : [.. rows.Select(row =>
+        // The pull request that Orchestrarr opened for a problem (a free agent's change, a repair) is carried by that problem, in progress or waiting for a review: it is no decision of its own to take
+        var carried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (problemId, fix) in services.GetService<Orchestrarr.Host.Missions.RepairRegistry>()?.AllFixes() ?? [])
+        {
+            if (problems.Get(problemId) is { Entry.Repositories.Count: 1 } carrier)
+            {
+                _ = carried.Add($"{carrier.Entry.Repositories[0]}#{fix.Number}");
+            }
+        }
+        return working.Count == 0 && done.Count == 0 && carried.Count == 0 ? rows : [.. rows.Select(row =>
         {
             var id = Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id);
-            var marked = !row.InProgress && working.Contains(id) ? row with { InProgress = true } : row;
+            var isCarried = row.PullRequest is { } number && carried.Contains($"{row.Source ?? row.Application}#{number}");
+            var marked = !row.InProgress && (working.Contains(id) || isCarried) ? row with { InProgress = true } : row;
             return done.Contains(id) ? marked with { RecentlyDone = true } : marked;
         })];
     }

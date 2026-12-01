@@ -19,9 +19,13 @@ public sealed class WorkedOnRowsTests
     private static ProblemRun Run(string rowId, ProblemState state, DateTimeOffset? endedAt = null) =>
         new(PlanEntryFactory.ProblemIdOf(rowId), "shop", state, T0, Entry(rowId), World.Release, true, new SignedApproval(new ApprovalCertificate("c", CertificateKind.Problem, "p", "shop", ["o/shop"], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x", "n", [], 8), []), EndedAt: endedAt);
 
-    private static ServiceProvider Services(IProblemStore? problems, ProblemQueue? queue = null, Orchestrarr.Host.Missions.ProblemPlanning? planning = null)
+    private static ServiceProvider Services(IProblemStore? problems, ProblemQueue? queue = null, Orchestrarr.Host.Missions.ProblemPlanning? planning = null, Orchestrarr.Host.Missions.RepairRegistry? repairs = null)
     {
         var services = new ServiceCollection();
+        if (repairs is not null)
+        {
+            services.AddSingleton(repairs);
+        }
         if (planning is not null)
         {
             services.AddSingleton(planning);
@@ -65,6 +69,22 @@ public sealed class WorkedOnRowsTests
         // The maintainer, 2026-12-01: a validated row never comes back to the decisions to take; one put aside is validated again from the decisions taken
         before.Select(row => (row.Id, row.RecentlyDone, row.InProgress)).Should().Equal(("row-done", true, false), ("row-aside", false, true));
         ProblemsEndpoints.MarkWorkedOn([Row("row-done")], services, fleetReadAt: T0.AddMinutes(40)).Single().RecentlyDone.Should().BeFalse("a read of the fleet made after it was done that still reports it says it is there again");
+    }
+
+    [Fact]
+    public void A_pull_request_that_orchestrarr_opened_for_a_problem_is_carried_by_it_and_is_no_decision_to_take()
+    {
+        var store = new InMemoryProblemStore();
+        store.Save(Run("row-image", ProblemState.InProgress));
+        var repairs = new Orchestrarr.Host.Missions.RepairRegistry();
+        repairs.Opened(PlanEntryFactory.ProblemIdOf("row-image"), 35, "head", "base");
+        using var services = Services(store, repairs: repairs);
+        ProblemRow Pull(int number) => Row($"pr:o/shop#{number}") with { PullRequest = number, Source = "o/shop" };
+
+        var rows = ProblemsEndpoints.MarkWorkedOn([Pull(35), Pull(36)], services);
+
+        // the one it opened (the change of a free agent, or one that waits for the maintainer's review) is in progress with its problem; another pull request of the repository is a decision of its own
+        rows.Select(row => (row.PullRequest, row.InProgress)).Should().Equal((35, true), (36, false));
     }
 
     [Fact]
