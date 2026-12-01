@@ -10,8 +10,8 @@ public sealed class MissionOrderTests
     private static Mission MissionOf(string id, string problem, World world) =>
         new(id, problem, "app", world, "o", new MissionFrame(["o/r"], [], ""), new MissionBudget(1, 1, 1), MissionState.Mandated);
 
-    private static void Add(InMemoryProblemStore store, string problem, int priority, int startedMinutes = 0) =>
-        store.Save(new ProblemRun(problem, "app", ProblemState.InProgress, T0.AddMinutes(startedMinutes), new PlanEntry(problem, "app", "c", "o", ["o/r"], World.Release, new MissionBudget(1, 1, 1), new Validation("x", null), T0),
+    private static void Add(InMemoryProblemStore store, string problem, int priority, int startedMinutes = 0, ProblemBrief? brief = null) =>
+        store.Save(new ProblemRun(problem, "app", ProblemState.InProgress, T0.AddMinutes(startedMinutes), new PlanEntry(problem, "app", "c", "o", ["o/r"], World.Release, new MissionBudget(1, 1, 1), new Validation("x", null), T0) { Brief = brief },
             World.Release, true, new SignedApproval(new ApprovalCertificate("c", CertificateKind.Problem, problem, "app", ["o/r"], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x", "n", [], 8), []), Priority: priority));
 
     [Fact]
@@ -41,6 +41,19 @@ public sealed class MissionOrderTests
         Add(problems, "b", FlowPriority.Normal);
 
         new[] { MissionOf("m2", "a", World.Staging), MissionOf("m3", "b", World.Git), MissionOf("m1", "b", World.Git) }.FirstNext(problems)!.Id.Should().Be("m1");
+    }
+
+    [Fact]
+    public void At_the_same_priority_and_world_the_runtime_goes_before_an_update_and_the_oldest_before_the_newest()
+    {
+        var problems = new InMemoryProblemStore();
+        Add(problems, "update-old", FlowPriority.Normal, 0, new ProblemBrief("DependencyUpdate", "o/r", "express 4 → 5", true, Nature: "LibraryUpdate"));
+        Add(problems, "runtime", FlowPriority.Normal, 9, new ProblemBrief("DependencyUpdate", "o/r", "node:14 → 22", true, Nature: "BaseImageUpdate"));
+        Add(problems, "update-new", FlowPriority.Normal, 5, new ProblemBrief("DependencyUpdate", "o/r", "mocha 8 → 10", true, Nature: "LibraryUpdate"));
+
+        // a mission is not chosen by its identifier, which says nothing of who waited longest
+        new[] { MissionOf("m1", "update-new", World.Staging), MissionOf("m2", "update-old", World.Staging), MissionOf("m3", "runtime", World.Staging) }.FirstNext(problems)!.ProblemId.Should().Be("runtime");
+        new[] { MissionOf("m1", "update-new", World.Staging), MissionOf("m2", "update-old", World.Staging) }.FirstNext(problems)!.ProblemId.Should().Be("update-old");
     }
 
     [Fact]
