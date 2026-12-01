@@ -81,7 +81,8 @@ internal static class PlanEndpoints
             var report = await catalog.GetAsync(refresh: false, ct);
             var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, queue, history, approvalStore, time, policy).ToDictionary(row => row.Id, StringComparer.Ordinal);
             // The lead thinks about each problem first (two at a time), then the problems are started one after the other: nothing is started that the lead did not plan, and no approval is used for a problem that has no plan.
-            // A row is asked once, at most Agents:LeadMaxRows rows are asked in one selection, and the global stop is read again before each question: every question is a run of the subscription
+            // A row is asked once, and the global stop is read again before each question: every question is a run of the subscription. Every row that was ticked is asked (the maintainer, 2026-12-01: what is validated goes),
+            // Agents:LeadMaxConcurrent at a time: a large selection takes longer to plan, it is never cut
             // The rows are taken **in the order of the route** (ADR 0055: the runtime, then the alerts, then the updates), not in the order of the ticks, and a problem **starts as soon as its own plan is ready**: the machines
             // do not wait for the lead to have thought about every row of the selection (a plan is a minute of the subscription, and a hundred rows would keep them idle for an hour). The planning goes on behind it
             var rows = InRouteOrder(request.Rows ?? [], table);
@@ -100,7 +101,7 @@ internal static class PlanEndpoints
             using var tracked = planned?.Track(plannedRows);
             live.Publish(LiveTopics.Missions);
             var sources = new ProblemSources(findings, pipelines, secrets);
-            var planning = rows.Select((chosen, index) => PrepareAsync(chosen, table, approver.Subject, lead, sources, conductor, audit, stop, NotAsked(index, agents.LeadMaxRows), time, applications, ct)).ToList();
+            var planning = rows.Select(chosen => PrepareAsync(chosen, table, approver.Subject, lead, sources, conductor, audit, stop, time, applications, ct)).ToList();
             // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the lots
             // go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
             var placed = new ValidatedProblem?[planning.Count];
@@ -164,12 +165,10 @@ internal static class PlanEndpoints
         return SandboxBudget with { MaxMinutes = described?.BudgetMinutes ?? SandboxBudget.MaxMinutes, MaxAttempts = described?.BudgetAttempts ?? SandboxBudget.MaxAttempts };
     }
 
-    // Why a row is not asked about at all: the selection is beyond what the lead is asked about at once (Agents:LeadMaxRows)
-    private static string? NotAsked(int index, int maxRows) => index >= maxRows ? "tooManyToPlanAtOnce" : null;
 
 
 
-    private static async Task<PreparedProblem> PrepareAsync(ValidatedRow chosen, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, string? notAsked, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
+    private static async Task<PreparedProblem> PrepareAsync(ValidatedRow chosen, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
     {
         var id = chosen.Id ?? string.Empty;
         PreparedProblem Refused(string reason, string? problemId = null) => new(id, null, new ValidatedProblem(id, problemId, null, null, reason));
@@ -192,10 +191,6 @@ internal static class PlanEndpoints
         if (entry is null)
         {
             return Refused("noRepository");
-        }
-        if (notAsked is not null)
-        {
-            return Refused(notAsked, entry.ProblemId);
         }
         // The staging of the test bed is declared: the first world is the staging. The lead proposes; the conductor checks the proposal against the powers as they are when the problem starts
         var brief = ProblemBrief.Of(row);
