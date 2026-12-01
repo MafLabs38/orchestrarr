@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
+using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Machines;
 using Orchestrarr.Core.Missions;
@@ -348,7 +349,9 @@ internal static partial class MissionRunnerEndpoints
         }
         var current = repairs?.Effective(mission.ProblemId, entry);
         return Results.Ok(new MissionClaimResponse(new ClaimedMission(mission.Id, mission.ProblemId, mission.ApplicationId, mission.World.ToString(), mission.Objective, entry.Repositories[0], current?.Number ?? entry.PullRequest, current?.Head ?? entry.HeadSha,
-            mandate.Mandate.ExpiresAt, [.. mandate.Mandate.Acts.Select(act => act.ToString())], conductor.AcceptedCommit(mission.Id) ?? entry.HeadSha, rework, rework ? progress.RemarksOf(mission.Id) : null, repairs?.FixOf(mission.ProblemId) is not null ? entry.PullRequest : null, mission.Instruction, mission.World is World.Staging or World.Release ? machine : null)));
+            mandate.Mandate.ExpiresAt, [.. mandate.Mandate.Acts.Select(act => act.ToString())], conductor.AcceptedCommit(mission.Id) ?? entry.HeadSha, rework, rework ? progress.RemarksOf(mission.Id) : null, repairs?.FixOf(mission.ProblemId) is not null ? entry.PullRequest : null, mission.Instruction, mission.World is World.Staging or World.Release ? machine : null,
+            // The description of the repository says whether the application is proved as its whole stack in staging (ADR 0066): what is not declared is proved by its tests alone, as before
+            WholeStack: context.RequestServices.GetService<IApplicationCatalog>()?.Find($"repository:{entry.Repositories[0]}")?.WholeStackInStaging == true)));
     }
 
     private static bool IsSentBack(Mission candidate, IDossierStore dossiers) => candidate.State == MissionState.Running && candidate.SendBacks > 0 && dossiers.Get(candidate.Id) is not null;

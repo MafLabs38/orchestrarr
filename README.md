@@ -67,6 +67,7 @@ repositories:                                # read for the versions in the code
 applications:
   - { id: shop, kind: own, source: { repository: example/shop }, environments: [prod] }      # the application, as Portarr names it
   - { id: "repository:example/shop", kind: own, source: example/shop, promote: { mergeDeploys: false }, update: { promote: [patch, minor] } }   # optional: a merge does not deploy (ADR 0063), how far its updates may go
+  - { id: "repository:example/edge", kind: own, source: example/edge, staging: { requirement: full-stack } }   # optional: proved in staging as the whole stack of its compose file (ADR 0066)
 ```
 
 The sections and their fields are in the table under *Configuration* (`Description:File`).

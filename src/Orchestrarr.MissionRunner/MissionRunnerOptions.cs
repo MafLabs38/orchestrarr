@@ -80,6 +80,12 @@ public sealed partial class MissionRunnerOptions
 
     public int StepTimeoutMinutes { get; set; } = 15;
 
+    /// <summary>The default of <see cref="StackWaitSeconds"/>.</summary>
+    public const int DefaultStackWaitSeconds = 180;
+
+    /// <summary>How long the whole stack of an application has to come up and be healthy in staging (ADR 0066); it runs within <see cref="StepTimeoutMinutes"/>, with the build of its images and the tests.</summary>
+    public int StackWaitSeconds { get; set; } = DefaultStackWaitSeconds;
+
     /// <summary>What a runner cannot start without: where the control plane is, its token, and the machine it works on. Throws with the name of the setting that is missing.</summary>
     public void Validate()
     {
@@ -110,9 +116,9 @@ public sealed partial class MissionRunnerOptions
         {
             throw new InvalidOperationException($"MissionRunner:GitLanes must be 1 to {MaxGitLanes}.");
         }
-        if (PipelineAskSeconds < 1 || PipelineWaitMinutes < 1 || StepTimeoutMinutes < 1 || !DeploymentPort.IsValidBase(DeployPortBase))
+        if (PipelineAskSeconds < 1 || PipelineWaitMinutes < 1 || StepTimeoutMinutes < 1 || StackWaitSeconds < 10 || StackWaitSeconds >= StepTimeoutMinutes * 60 || !DeploymentPort.IsValidBase(DeployPortBase))
         {
-            throw new InvalidOperationException("MissionRunner: PipelineAskSeconds, PipelineWaitMinutes and StepTimeoutMinutes must be at least 1, and DeployPortBase must leave room for 100 ports below 65535.");
+            throw new InvalidOperationException("MissionRunner: PipelineAskSeconds, PipelineWaitMinutes and StepTimeoutMinutes must be at least 1, StackWaitSeconds at least 10 and below the step's timeout, and DeployPortBase must leave room for 100 ports below 65535.");
         }
         if (IsolationCanaries.Concat(RequiredRoutes).FirstOrDefault(address => !MachineAddressShape().IsMatch(address)) is { } wrong)
         {

@@ -285,16 +285,75 @@ public sealed class StagingProofTests
     }
 
     [Fact]
-    public void An_application_that_a_compose_file_describes_is_brought_up_whole_after_its_tests_and_always_brought_down()
+    public void An_application_declared_as_needing_its_whole_stack_is_brought_up_after_its_tests_and_always_brought_down()
     {
         // CASE-19, ADR 0066: a break that shows only when the services run together fails in staging, not after the release
-        var recipe = StagingProof.Recipe(new HashSet<string> { "package.json", "package-lock.json", "docker-compose.yml" });
+        var recipe = StagingProof.Recipe(new HashSet<string> { "package.json", "package-lock.json", "docker-compose.yml" }, wholeStack: true, stackWaitSeconds: 240);
 
         recipe.Kind.Should().Be("node+compose");
         recipe.Command.Should().StartWith("docker run").And.Contain("npm test\" && (", "the tests run first, and the stack only when they pass");
-        recipe.Command.Should().Contain("-f docker-compose.yml up -d --build --wait").And.Contain("staging-$(basename", "the base and the change each run under a project of their own");
+        recipe.Command.Should().Contain("-f docker-compose.yml up -d --build --wait --wait-timeout 240").And.Contain("staging-$(basename", "the base and the change each run under a project of their own");
+        recipe.Command.Should().Contain("config --format json | jq").And.Contain("exit 1; fi;", "a stack that asks for what the staging does not give is not started");
         recipe.Command.Should().Contain("down -v --remove-orphans").And.EndWith("exit $rc)", "the stack is brought down whatever happened, and the step says how it went");
-        recipe.Command.Should().Contain("\"exited\" && $3!=\"0\"", "a service that stops on an error after the start fails the step; one that ran and ended cleanly does not");
+
+        var stackOnly = StagingProof.Recipe(new HashSet<string> { "compose.yaml" }, wholeStack: true);
+        stackOnly.Kind.Should().Be("compose");
+        stackOnly.Command.Should().Contain("-f compose.yaml up -d --build --wait").And.NotContain("config -q");
+    }
+
+    [Fact]
+    public void A_compose_file_that_the_description_does_not_declare_is_only_read_as_before()
+    {
+        StagingProof.Recipe(new HashSet<string> { "compose.yaml" }).Command.Should().Be("docker compose -f compose.yaml config -q");
+        var withTests = StagingProof.Recipe(new HashSet<string> { "package.json", "docker-compose.yml" });
+        withTests.Kind.Should().Be("node");
+        withTests.Command.Should().NotContain("docker compose");
+    }
+
+    [Theory]
+    [InlineData("""{"services":{"web":{"image":"nginx","volumes":[{"type":"bind","source":"/w/repo/nginx","target":"/etc/nginx"}]}}}""", "")]
+    [InlineData("""{"services":{"app":{"image":"x","privileged":true,"volumes":[{"type":"volume","source":"data","target":"/data"}]}},"volumes":{"data":{}}}""", "")]
+    [InlineData("""{"services":{"spy":{"image":"x","volumes":[{"type":"bind","source":"/run/user/1000/docker.sock","target":"/var/run/docker.sock"}]}}}""", "spy mounts /run/user/1000/docker.sock")]
+    [InlineData("""{"services":{"spy":{"image":"x","volumes":[{"type":"bind","source":"/w/repo-other","target":"/h"}]}}}""", "spy mounts /w/repo-other")]
+    [InlineData("""{"services":{"spy":{"image":"x","network_mode":"host"}}}""", "spy shares a namespace of the host")]
+    [InlineData("""{"services":{"spy":{"image":"x","pid":"host"}}}""", "spy shares a namespace of the host")]
+    [InlineData("""{"services":{"spy":{"image":"x","devices":[{"source":"/dev/sda","target":"/dev/sda"}]}}}""", "spy asks for devices of the host")]
+    [InlineData("""{"services":{"spy":{"build":{"context":"/home/u"}}}}""", "spy builds from /home/u")]
+    [InlineData("""{"services":{"spy":{"image":"x","env_file":[{"path":"/home/u/.env","required":true}]}}}""", "spy reads /home/u/.env")]
+    [InlineData("""{"services":{},"volumes":{"all":{"driver_opts":{"type":"none","o":"bind","device":"/"}}}}""", "the volume all has driver options")]
+    [InlineData("""{"services":{},"secrets":{"key":{"file":"/home/u/.ssh/id_ed25519"}}}""", "key reads /home/u/.ssh/id_ed25519")]
+    public void A_stack_that_reaches_outside_its_clone_is_refused_and_one_that_stays_in_it_is_not(string config, string refused)
+    {
+        // The real jq runs the policy that the staging machine runs, on what `docker compose config --format json` gives for a clone at /w/repo
+        Run("jq", ["-r", "--arg", "pwd", "/w/repo", StagingProof.StackPolicy], config).Should().Be(refused);
+    }
+
+    [Theory]
+    [InlineData("api exited 1", true)]
+    [InlineData("web restarting 0", true)]
+    [InlineData("db dead 137", true)]
+    [InlineData("migrate exited 0", false)]
+    [InlineData("web running 0", false)]
+    public void A_service_that_stopped_on_an_error_fails_the_stack_and_one_that_ended_cleanly_does_not(string line, bool stopped)
+    {
+        Run("awk", [StagingProof.StoppedFilter], line + "\n").Should().Be(stopped ? line : string.Empty);
+    }
+
+    private static string Run(string program, IReadOnlyList<string> arguments, string input)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo(program) { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        foreach (var argument in arguments)
+        {
+            start.ArgumentList.Add(argument);
+        }
+        using var process = System.Diagnostics.Process.Start(start)!;
+        process.StandardInput.Write(input);
+        process.StandardInput.Close();
+        var output = process.StandardOutput.ReadToEnd();
+        var error = process.StandardError.ReadToEnd();
+        process.WaitForExit();
+        process.ExitCode.Should().Be(0, error);
+        return output.Trim();
     }
 
     [Theory]

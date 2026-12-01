@@ -55,6 +55,29 @@ public sealed class ApplicationCatalogTests
     }
 
     [Theory]
+    [InlineData("full-stack", true)]
+    [InlineData("dependencies", false)]
+    [InlineData("blank-machine", false)]
+    public void Only_a_repository_declared_full_stack_is_proved_as_its_whole_stack_in_staging(string requirement, bool whole)
+    {
+        // ADR 0066: the stack is run when the description says the application needs it, never guessed from the files
+        var catalog = ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "staging": { "requirement": "{{requirement}}" } }, { "id": "repository:example/b", "kind": "own", "source": "x" } ] }""");
+
+        catalog.Find("repository:example/a")!.WholeStackInStaging.Should().Be(whole);
+        catalog.Find("repository:example/b")!.WholeStackInStaging.Should().BeFalse("what is not declared is proved by its tests alone");
+    }
+
+    [Theory]
+    [InlineData("repository:example/a", "everything", "*staging requirement of 'repository:example/a' is blank-machine, dependencies or full-stack*")]
+    [InlineData("shop", "full-stack", "*staging requirement of 'shop' is said of the repository*")]
+    public void A_staging_requirement_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string requirement, string message)
+    {
+        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "staging": { "requirement": "{{requirement}}" } } ] }""");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+    }
+
+    [Theory]
     [InlineData("repository:example/a", "\"no\"", "*mergeDeploys of 'repository:example/a' is true or false*")]
     [InlineData("repository:example/a", "0", "*mergeDeploys of 'repository:example/a' is true or false*")]
     [InlineData("shop", "false", "*mergeDeploys of 'shop' is said of a repository*")]

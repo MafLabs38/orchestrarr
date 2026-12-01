@@ -63,7 +63,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
 
         var recipe = await OnMachineAsync(machine, "cd ~/work/repo && ls -1", timeout, cancellationToken);
         var files = recipe.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
-        var (kind, command) = Recipe(files);
+        var (kind, command) = Recipe(files, mission.WholeStack, options.StackWaitSeconds);
         if (command is null)
         {
             // A repository that holds nothing the runner builds (its pipelines, its scripts) is proved by its pipeline on the forge, which the Git world requires green on the exact head: said as it is (ADR 0055)
@@ -73,7 +73,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
                 evidence, [], Complex: false, null, head);
         }
 
-        var baseRun = await RunBaseAsync(machine, timeout, evidence, report, cancellationToken);
+        var baseRun = await RunBaseAsync(machine, mission.WholeStack, timeout, evidence, report, cancellationToken);
         if (baseRun.Result == BaseResult.Unprepared)
         {
             return Refused(mission, $"The unchanged base could not be prepared on the staging machine, so a failure could not be told apart: {baseRun.LastLines}");
@@ -140,7 +140,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
 
     // The application's checks run first on the unchanged base, in a full clone of its own (git works in it as in the change) with the recipe of the base's own files, so that a failure can be told apart: the change's, or one
     // that the base shares (CASE-20, FR-MAN-6, ADR 0059). A base that cannot be prepared is not a base that fails; a base with nothing to build is not run
-    private async Task<BaseRun> RunBaseAsync(string machine, TimeSpan timeout, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    private async Task<BaseRun> RunBaseAsync(string machine, bool wholeStack, TimeSpan timeout, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
     {
         await report("Preparing the unchanged base, to run the application's checks on it before the change");
         var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && base=$(git -C ../repo rev-parse origin/HEAD) && git checkout --quiet --detach \"$base\" && echo \"BASE $base\" && ls -1", timeout, cancellationToken);
@@ -150,7 +150,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         }
         evidence.Add($"{MissionEvidence.BaselineCommit}{found.Groups[1].Value}");
         var files = prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
-        if (Recipe(files) is not (var kind, { } command))
+        if (Recipe(files, wholeStack, options.StackWaitSeconds) is not (var kind, { } command))
         {
             return new BaseRun(BaseResult.NotRun, "nothing to build", string.Empty);
         }
@@ -163,19 +163,36 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         return new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Tail(run.Output), kind);
     }
 
-    // How long the whole stack has to come up and be healthy (the health checks that the compose file declares), and how long it is watched afterwards for a service that stops
-    private const int StackWaitSeconds = 180;
+    // How long the stack is watched after it came up, for a service that stops on an error
     private const int StackSettleSeconds = 8;
 
     /// <summary>
-    /// The application's checks, from the files of the repository: its tests (Node, Python), then, when a compose file describes the application, **the whole stack brought up on the staging machine** (CASE-19, ADR 0066): every
-    /// service started, healthy where the file declares a health check, and none stopped on an error a few seconds later; it is brought down with its volumes whatever happens. A break that only shows when the services run
-    /// together (a front end that proxies to a service that moved) fails here, not after the release.
+    /// What a stack may not ask for on the staging machine (ADR 0066), read on the file as compose resolves it (<c>docker compose config</c>): a mount, a build context, an environment file or a configuration outside its clone
+    /// (the machine's container engine, the user's home), a namespace of the host, a device, or a volume with driver options (a mount of anything). Each is said, joined; nothing said is nothing refused. A privileged service is
+    /// let through: the engine is rootless, so it holds the user's rights only, and none of what it could reach is mounted. A jq program, run on the machine.
     /// </summary>
-    internal static (string Kind, string? Command) Recipe(IReadOnlySet<string> files)
+    internal const string StackPolicy = "def outside: . != $pwd and (startswith($pwd + \"/\") | not); "
+        + "[(.services // {} | to_entries[] | .key as $s | .value | "
+        + "((.volumes // [])[] | select(.type == \"bind\" and (.source | outside)) | \"\\($s) mounts \\(.source)\"), "
+        + "((.build.context // empty) | select(startswith(\"/\") and outside) | \"\\($s) builds from \\(.)\"), "
+        + "((.env_file // [])[] | (if type == \"object\" then .path else . end) | select(outside) | \"\\($s) reads \\(.)\"), "
+        + "(select(.network_mode == \"host\" or .pid == \"host\" or .ipc == \"host\" or .userns_mode == \"host\" or .uts == \"host\" or .cgroup == \"host\") | \"\\($s) shares a namespace of the host\"), "
+        + "(select((.devices // []) | length > 0) | \"\\($s) asks for devices of the host\")), "
+        + "((.volumes // {}) | to_entries[] | select(.value.driver_opts != null) | \"the volume \\(.key) has driver options\"), "
+        + "((.configs // {}), (.secrets // {}) | to_entries[] | select(.value.file != null and (.value.file | outside)) | \"\\(.key) reads \\(.value.file)\")] | join(\"; \")";
+
+    /// <summary>The services that stopped on an error, from <c>docker compose ps -a</c> as "service state exit-code" lines: exited with a code other than 0, restarting, or dead. An awk program.</summary>
+    internal const string StoppedFilter = "($2==\"exited\" && $3!=\"0\") || $2==\"restarting\" || $2==\"dead\"";
+
+    /// <summary>
+    /// The application's checks, from the files of the repository: its tests (Node, Python); and for an application whose description declares that it needs its whole stack in staging (<paramref name="wholeStack"/>,
+    /// <c>staging.requirement: full-stack</c>), **the whole stack of its compose file brought up on the staging machine** after the tests (CASE-19, ADR 0066): every service started, healthy where the file declares a health
+    /// check, and none stopped on an error a few seconds later; it is brought down with its volumes whatever happens. A stack that asks for what the staging does not give (<see cref="StackPolicy"/>) is not started and fails
+    /// the step. A compose file that is not declared so is only read (<c>config -q</c>), as before.
+    /// </summary>
+    internal static (string Kind, string? Command) Recipe(IReadOnlySet<string> files, bool wholeStack = false, int stackWaitSeconds = MissionRunnerOptions.DefaultStackWaitSeconds)
     {
         var compose = new[] { "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml" }.FirstOrDefault(files.Contains);
-        var stack = compose is null ? null : Stack(compose);
         string? tests = null;
         string? kind = null;
         if (files.Contains("package.json"))
@@ -187,21 +204,27 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         {
             (kind, tests) = ("python", "docker run --rm --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app python:3.12-slim sh -c \"pip install -q -r requirements.txt pytest && python -m pytest -q\"");
         }
-        return (tests, stack) switch
+        if (compose is not null && wholeStack)
         {
-            ({ } unit, { } whole) => ($"{kind}+compose", $"{unit} && {whole}"),
-            ({ } unit, null) => (kind!, unit),
-            (null, { } whole) => ("compose", whole),
+            var stack = Stack(compose, stackWaitSeconds);
+            return tests is null ? ("compose", stack) : ($"{kind}+compose", $"{tests} && {stack}");
+        }
+        return (tests, compose) switch
+        {
+            ({ } unit, _) => (kind!, unit),
+            (null, { } file) => ("compose", $"docker compose -f {file} config -q"),
             _ => ("none", null),
         };
     }
 
     // The stack runs under a project of its own (the clone's directory: the base and the change never share containers or volumes) and is always brought down; its state and the last lines of its logs are what the dossier shows
-    private static string Stack(string compose)
+    private static string Stack(string compose, int waitSeconds)
     {
         var dc = $"docker compose -p \"staging-$(basename \"$PWD\")\" -f {compose}";
-        return $"(rc=0; {dc} up -d --build --wait --wait-timeout {StackWaitSeconds} || rc=$?; "
-            + $"if [ $rc -eq 0 ]; then sleep {StackSettleSeconds}; bad=$({dc} ps -a --format '{{{{.Service}}}} {{{{.State}}}} {{{{.ExitCode}}}}' | awk '($2==\"exited\" && $3!=\"0\") || $2==\"restarting\" || $2==\"dead\"'); "
+        return $"(rc=0; refused=$({dc} config --format json | jq -r --arg pwd \"$PWD\" '{StackPolicy}') || refused=\"the compose file cannot be read\"; "
+            + "if [ -n \"$refused\" ]; then echo \"the stack is not started, it asks for what the staging does not give: $refused\"; exit 1; fi; "
+            + $"{dc} up -d --build --wait --wait-timeout {waitSeconds} || rc=$?; "
+            + $"if [ $rc -eq 0 ]; then sleep {StackSettleSeconds}; bad=$({dc} ps -a --format '{{{{.Service}}}} {{{{.State}}}} {{{{.ExitCode}}}}' | awk '{StoppedFilter}'); "
             + "if [ -n \"$bad\" ]; then echo \"stopped on an error: $bad\"; rc=1; fi; fi; "
             + $"{dc} ps -a || true; {dc} logs --no-color --tail 15 || true; {dc} down -v --remove-orphans -t 5 >/dev/null 2>&1 || true; echo \"stack exit $rc\"; exit $rc)";
     }
