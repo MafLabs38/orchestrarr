@@ -1,0 +1,63 @@
+# 0070: The decisions say what the missions will do, and a row that is validated never comes back to them
+
+- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Date**: 2026-12-01
+- **Spec**: D-125 ([SPEC.md](../SPEC.md)), FR-MIS-11 of [FUNCTIONAL.md](../FUNCTIONAL.md). Builds on [ADR 0056](0056-the-screens-follow-the-fab.md) (the decisions to take and taken, the Queue) and [ADR 0063](0063-the-frame-of-the-merge-is-read-from-the-forge-and-a-repository-that-fails-it-is-not-admitted.md) (a repository whose merge may deploy is not admitted); amends [ADR 0055](0055-the-flow-is-a-fab-lots-routes-machines-and-rules-that-keep-it-moving.md) point 3 (the requests to a bot).
+
+## Context
+
+On 2026-12-01 the maintainer ran the test he cares about:
+- he ticked the whole table of decisions on the test bed (about a hundred rows) and validated it, then watched the screens.
+
+What he saw:
+- rows that could not be ticked;
+- rows that came back to the decisions to take after he had validated them.
+
+His rule:
+- every row of the decisions can be validated, or it has nothing to do in the table;
+- once validated, a row never comes back: it is followed in the decisions taken;
+- a list may be as long as he wants, and only the priority and the resources pace it.
+
+The same test, played again by the coding agent and watched on every screen minute by minute, found what broke that rule, and where a screen did not say what the product was doing:
+- **The table said how far a row goes by the first design's runners** (the typed tasks). The missions do not use them, so every row read *qualification, no runner*: a plan of one step, *validate, nothing merged*, while the missions merge and release. A row that the conductor refuses at its start (a repository whose description does not declare that a merge does not deploy, ADR 0063) was offered all the same, and was put aside once validated.
+- **The decisions taken disappeared when nothing was left to decide**, the moment they matter most. The answer of the validation disappeared with them.
+- **The Queue showed only the operations already placed**, not the rows the lead was still planning, so most of a large selection was seen nowhere on it.
+- **A validated row came back to the decisions to take**:
+  - for a moment, while its problem left the line and its start read the forge (in neither the line nor in progress);
+  - for good, when that start was refused (only the trail said it);
+  - at each read of a fleet that is a file (the sandbox's), which never observes the fix.
+- **The fifth bot pull request of a lot was put aside for its place.** Each merge before it put it behind its base again, and its bot was asked to rebase it at most four times in all, even though the bot had answered each time.
+
+## Decision
+
+1. **With the missions on, a row says how far the missions take it.** That is:
+   - the release, or the merge when the person stops it before production;
+   - within the grant of its application, read now (the conductor reads it again at each crossing);
+   - an exposed secret stops at the merge (ADR 0061).
+
+   The screen, the bell and the validation read the same table, so no row offers a step that will not be done, and none hides one that will.
+2. **A row that the conductor would refuse for a reason the table can know is not offered.** A repository whose description does not declare that a merge into it does not deploy is not admitted to the Git world, which every plan reaches (ADR 0063 point 4). Its rows have no action, and the bell lists them with the reason: *a merge may deploy*. What only the forge shows (its workflows, its settings) is read when the problem starts. A row that it refuses then is a decision taken, put aside with what the forge showed.
+3. **A row that is validated is a decision taken until its problem ends, and after.**
+   - **While it starts**: once it leaves the line, it is counted as taken until it is recorded as in progress.
+   - **When its start is refused** (from the line as at its validation): it is put aside with why, in the decisions taken, and validated again from there.
+   - **When it is done**: a fleet that is a file observes nothing new when it is read again, so its observation is as old as the file. A fix done after it is not taken for a problem that a newer observation still reports.
+
+   The bell's list of problems left aside never lists a problem that was taken or done.
+4. **The screens show the whole selection.**
+   - The decisions taken, and the answer of the validation, stay in view when nothing is left to decide.
+   - The Queue lists the rows the lead still plans at the end of its line, in the order they are planned. They have no lever (priority, hold) until they are placed.
+   - A bot's pull request parked while its lot is busy says when it is read again.
+   - A long note of a decision taken is shown on two lines, and whole on hover and in the History.
+5. **Only the requests that a bot left unanswered count against it** (amends ADR 0055 point 3). A new head from the bot is its answer, and the count of requests starts again from it. The last pull request of a long lot is therefore not dropped for its place in the line. Two requests in one wait, and four left unanswered, still bound what is written to a bot that does not answer.
+
+## Consequences
+
+- On the test bed, the table reads *validate, merge, production* for a granted application, and *validate, merge* for one granted up to the Git world (a compose stack). The rows of `shop-api-d` (the copy of CASE-21 whose description declares nothing) are in the bell. The scenario `CASE-21` still finds the repository not admitted: it plants a pull request and validates it through the API, which refuses it at once (the table changed).
+- The table of the first design (the typed tasks of the Runner) is unchanged: a deployment without the missions reads it as before.
+- A row that its start refused is put aside for a day in the decisions taken, then offered again if it is still reported, as one that failed (ADR 0056).
+- The end-to-end test of the maintainer (`big-test` in the developer's scratch, not committed) ticks every row of the table, validates it, and watches every screen each minute until every validated problem has ended. It is the check that this decision holds.
+
+## Not decided here, not built
+
+- Leaving aside, from the decisions taken, a problem that waits for the maintainer (escalated), without validating it again.
+- A row of a bot's pull request and a row of an image that make the same change on one repository (a runtime raised by both): the second finds the change already made and the controller escalates it. Merging the two rows is left open.

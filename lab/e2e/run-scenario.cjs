@@ -234,7 +234,32 @@ async function checkboxOf(page, tick) {
   return names.length > 0 ? new RegExp(names.map((name) => `^Select ${escape(name)} `).join('|')) : scopeOf(tick);
 }
 
+// "leftAside": the round ends well when each row of the ticks is offered nowhere (no table of decisions to take lists it, the API gives it no action) and the bell says why, in the words given (a repository whose
+// description does not declare that a merge does not deploy, CASE-21, ADR 0070): nothing is validated, so nothing can start
+async function leftAside(page, ticks, reasons) {
+  for (const tick of ticks ?? []) {
+    let row = null;
+    for (let i = 0; i < 24 && !row; i++) {
+      row = (await problemRowsOf(page)).find((candidate) => rowMatches(candidate, tick)) ?? null;
+      if (!row) await page.waitForTimeout(5000);
+    }
+    expect(row !== null && row.goesUpTo === 'noAction', `the table knows "${tickText(tick)}" and gives it no action (${row ? `${row.goesUpTo}, ${row.why}` : 'no row'})`);
+    const toTake = page.getByRole('table', { name: 'Decisions to take' });
+    const offered = await toTake.locator('tbody tr', { hasText: tickText(tick) }).filter({ hasText: row?.application ?? scopeOf(tick) ?? '' }).count().catch(() => 0);
+    expect(offered === 0, `no decision to take offers "${tickText(tick)}"`);
+  }
+  const bell = page.getByRole('button', { name: /Notifications/ });
+  await bell.click();
+  const told = ((await page.getByRole('dialog').innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+  for (const text of reasons) expect(told.includes(text), `the bell says why: "${text}"`);
+  await page.keyboard.press('Escape').catch(() => {});
+}
+
 async function tickAndValidate(page, ticks) {
+  if (scenario.expect?.leftAside) {
+    await leftAside(page, ticks, [].concat(scenario.expect.leftAside));
+    return false;
+  }
   let selectionOk = true;
   for (const tick of ticks ?? []) {
     const pattern = tickText(tick);
