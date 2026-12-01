@@ -1,3 +1,5 @@
+using Orchestrarr.Core.Approvals;
+using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.WorkItems;
 
 namespace Orchestrarr.Host;
@@ -32,6 +34,36 @@ internal sealed class ExposedSecretsStatus
             }
             _told = now;
             return true;
+        }
+    }
+}
+
+/// <summary>A problem stopped because the change the agent pushed may have sent out a secret that the CI gives to its branch (ADR 0065): the repository, and the reason that names the secret to revoke.</summary>
+public sealed record SuspectedExposure(string Repository, string Reason);
+
+/// <summary>
+/// What the bell says of the suspected exposures (ADR 0065): every problem that waits, escalated, on one, however old. It holds as long as the problem waits for the maintainer; it is read from the problems kept, so it
+/// survives a restart.
+/// </summary>
+internal static class SuspectedExposures
+{
+    public static IReadOnlyList<SuspectedExposure> Of(IProblemStore? problems)
+    {
+        if (problems is null)
+        {
+            return [];
+        }
+        try
+        {
+            return [.. problems.Escalated()
+                .Where(run => run.Note is { } note && note.StartsWith(ExposureSign.NotePrefix, StringComparison.Ordinal))
+                .OrderBy(run => run.ProblemId, StringComparer.Ordinal)
+                .Select(run => new SuspectedExposure(run.Entry.Repositories.Count > 0 ? run.Entry.Repositories[0] : run.ApplicationId, run.Note!))];
+        }
+        catch (StorageUnavailableException)
+        {
+            // The status still answers when the storage cannot be read (the stop is then said engaged): the problems are told again once it can
+            return [];
         }
     }
 }

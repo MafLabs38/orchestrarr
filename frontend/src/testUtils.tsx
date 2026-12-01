@@ -120,5 +120,6 @@ export function status(
     runners: [],
     code: { problems: [], warnings: [], error: null },
     exposedSecrets: [],
+    suspectedExposures: [],
   };
 }

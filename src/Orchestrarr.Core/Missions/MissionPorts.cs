@@ -78,4 +78,7 @@ public static class MissionAuditEvents
 
     /// <summary>The code ended a mission because its runner refused to build (a conflict, a pull request that moved): no controller decided it, and the trail does not say so.</summary>
     public const string RunnerRefused = "mission.runner-refused";
+
+    /// <summary>The change that the agent pushed may have sent out a secret that the CI gives to its branch (ADR 0065): the code escalated the problem, and the trail names the secrets (never a value) and the file.</summary>
+    public const string SecretSuspectedExposure = "secret.suspected-exposure";
 }

@@ -90,6 +90,8 @@ public sealed class InMemoryProblemStore : IProblemStore
     }
 
     public IReadOnlyList<ProblemRun> InProgress() => [.. _runs.Values.Where(run => run.State == ProblemState.InProgress)];
+
+    public IReadOnlyList<ProblemRun> Escalated() => [.. _runs.Values.Where(run => run.State == ProblemState.Escalated)];
 }
 
 public sealed class InMemoryDossierStore : IDossierStore

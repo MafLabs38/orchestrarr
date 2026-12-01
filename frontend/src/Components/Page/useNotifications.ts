@@ -42,6 +42,15 @@ export default function useNotifications(): Notification[] {
       text: translate('NotificationExposedSecretText'),
     });
   }
+  // The CI already ran what the agent pushed: a secret it gives to that branch may have left, and only the maintainer can revoke it
+  for (const exposure of status.suspectedExposures) {
+    notifications.push({
+      id: `suspected-exposure:${exposure.repository}:${exposure.reason}`,
+      important: true,
+      title: translate('NotificationSuspectedExposureTitle', { repository: exposure.repository }),
+      text: translate('NotificationSuspectedExposureText', { reason: exposure.reason }),
+    });
+  }
   if (status.source.error !== null) {
     notifications.push({
       id: 'source-error',

@@ -503,6 +503,8 @@
   "NotificationCodeErrorTitle": "The code of the description could not be read",
   "NotificationCodeErrorText": "{error}: what was read last is used.",
   "NotificationExposedSecretTitle": "A secret is exposed in {repository}",
+  "NotificationSuspectedExposureTitle": "A secret may have left {repository}",
+  "NotificationSuspectedExposureText": "The change the agent pushed may have sent out a secret that the CI gives to its branch, and the CI ran it: revoke the secret where it was issued. The problem waits for you. {reason}",
   "NotificationExposedSecretText": "Rotate it where it was issued: taking it out of the code does not revoke it, and it stays in the history. Orchestrarr never holds it. Close the scanner's alert once it is rotated.",
   "Missions": "Missions",
   "MissionsDescription": "Every problem that is being done or waits: where it stands in each world, what it does now and what it waits for. Open a problem to read the missions behind it: what its runner reports, the dossier it hands over and what the controller decided.",

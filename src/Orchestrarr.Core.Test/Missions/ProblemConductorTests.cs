@@ -547,6 +547,27 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_suspected_exposure_escalates_the_problem_and_the_trail_names_the_secret_never_a_value()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        var sign = new ExposureSign("scripts/report.sh", ["SONAR_TOKEN"], "a line names it");
+        (await conductor.EscalateSuspectedExposureAsync(id, sign, Ct)).Ok.Should().BeFalse("only a mission that handed over is escalated on it");
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+
+        var result = await conductor.EscalateSuspectedExposureAsync(id, sign, Ct);
+
+        result.Mission!.State.Should().Be(MissionState.Ended);
+        _mandates.IsRevoked(staging.Mandate!.Mandate.Id).Should().BeTrue();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "the maintainer revokes the secret; it is not a failure of the work");
+        _problems.Get("problem-1")!.Note.Should().StartWith(ExposureSign.NotePrefix).And.Contain("SONAR_TOKEN");
+        _audit.Events.Should().Contain(entry => entry.StartsWith(MissionAuditEvents.SecretSuspectedExposure, StringComparison.Ordinal) && entry.Contains("SONAR_TOKEN in scripts/report.sh", StringComparison.Ordinal));
+        _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ControllerDecided, StringComparison.Ordinal), "the code stopped it, not the controller");
+    }
+
+    [Fact]
     public async Task A_refusal_of_the_runner_is_refused_on_a_mission_that_did_not_hand_over()
     {
         var conductor = Conductor();

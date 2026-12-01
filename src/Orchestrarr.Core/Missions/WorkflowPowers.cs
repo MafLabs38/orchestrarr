@@ -82,7 +82,7 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     private static IReadOnlyList<string> Names(string text)
     {
         var names = SecretName().Matches(text).Select(match => match.Groups[1].Value).Where(name => !string.Equals(name, "GITHUB_TOKEN", StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        return names.Count == 0 ? ["every secret"] : names;
+        return names.Count == 0 ? [RepositoryFrame.EverySecret] : names;
     }
 
     // A runner of the forge is named by one of its labels; a runner of the repository's own (a label of its own, a group, a list of labels, an expression) has the powers of its host: a kubeconfig, a cloud role, a socket
