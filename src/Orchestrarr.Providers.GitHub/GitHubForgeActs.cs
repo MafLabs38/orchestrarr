@@ -59,12 +59,12 @@ public sealed partial class GitHubForgeActs : IForgeActs
                 return new MergeResult(true, commit, null);
             }
             var message = body?.RootElement.TryGetProperty("message", out var text) == true ? text.GetString() : null;
-            return new MergeResult(false, null, $"{(int)response.StatusCode}: {message ?? "the forge refused the merge"}", ChecksNotOverYet(message), ReviewMissing(message));
+            return new MergeResult(false, null, $"{(int)response.StatusCode}: {message ?? "the forge refused the merge"}", ChecksNotOverYet(message), ReviewMissing(message), Transient: (int)response.StatusCode >= 500);
         }
         catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or JsonException)
         {
             // The merge may have been made before the answer was lost: it is said, and the next read of the pull request tells
-            return new MergeResult(false, null, "the forge did not answer; the merge may have been made, the pull request is read again to know");
+            return new MergeResult(false, null, "the forge did not answer; the merge may have been made, the pull request is read again to know", Transient: true);
         }
     }
 
