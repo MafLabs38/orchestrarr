@@ -20,6 +20,9 @@ public sealed partial class ProblemConductor
         /// <summary>The work stops: nothing that going back could change.</summary>
         Stop,
 
+        /// <summary>A bound of the loop or a budget is reached: the work stops cleanly and the problem waits for the maintainer with what was tried (CASE-14), never as a failure.</summary>
+        OutOfBudget,
+
         /// <summary>The release did not verify: the problem is fixed forward in staging, or goes to a person with no staging (ADR 0058).</summary>
         BackToFirstWorld,
 
@@ -67,12 +70,12 @@ public sealed partial class ProblemConductor
         }
         if (failures.Contains(PreconditionFailure.LoopLimitReached))
         {
-            return (Route.Stop, "the loop reached its limit");
+            return (Route.OutOfBudget, "the loop reached its limit");
         }
         // A loop never goes on past a budget (D-89): wherever the budget is said to be used up, the work stops
         if (failures.Contains(PreconditionFailure.BudgetUnavailable))
         {
-            return (Route.Stop, "the budget is used up");
+            return (Route.OutOfBudget, "the budget is used up");
         }
         // A merge on a branch that was red before it: the change is in, and no mission of this problem can make the branch green (ADR 0055)
         if (world == World.Git && failures.Contains(PreconditionFailure.IntegrationBranchRedBeforeMerge))
@@ -100,6 +103,7 @@ public sealed partial class ProblemConductor
         {
             Route.Escalate => Moved(await EscalateAsync(run, mission, why), "escalated to the maintainer", failures),
             Route.Stop => Moved(await EndAsync(run, mission, MissionEvent.EndedByController, why), $"{why}: the work stops", failures),
+            Route.OutOfBudget => Moved(await EscalateAsync(run, mission, why == BudgetUsedUp ? why : $"{BudgetUsedUp}: {why}"), $"{why}: the work stops and waits for the maintainer", failures),
             Route.BackToFirstWorld => await BackToFirstWorldAsync(mission, run, failures),
             Route.FixForward => await FixForwardAsync(mission, run, failures),
             _ => Moved(await SendBackAsync(mission, run), why, failures),

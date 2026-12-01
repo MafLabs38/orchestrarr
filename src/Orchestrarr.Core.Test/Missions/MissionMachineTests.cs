@@ -62,7 +62,7 @@ public sealed class MissionMachineTests
     }
 
     [Fact]
-    public void A_mission_sent_back_too_many_times_ends_as_failed_instead_of_looping()
+    public void A_mission_sent_back_too_many_times_stops_instead_of_looping()
     {
         var mission = After(Proposed(), MissionEvent.MandateIssued, MissionEvent.Started);
         for (var i = 0; i < Loop.MaxSendBacksPerMission; i++)
@@ -73,12 +73,24 @@ public sealed class MissionMachineTests
         var last = MissionMachine.Apply(After(mission, MissionEvent.HandedOver), MissionEvent.SentBack, Loop).Mission!;
 
         last.State.Should().Be(MissionState.Ended);
-        last.End.Should().Be(MissionEnd.Failed);
-        last.EndReason.Should().Contain("too many times");
+        last.End.Should().Be(MissionEnd.Stopped);
+        last.EndReason.Should().Contain("attempts are used up");
+    }
+
+    [Fact]
+    public void A_mission_hands_over_no_more_times_than_its_budget_of_attempts_allows()
+    {
+        // CASE-14: one attempt approved is one hand-over; the loop's own bound is higher
+        var mission = After(Proposed() with { Budget = new MissionBudget(20, 1, 50) }, MissionEvent.MandateIssued, MissionEvent.Started, MissionEvent.HandedOver);
+
+        var sent = MissionMachine.Apply(mission, MissionEvent.SentBack, Loop).Mission!;
+
+        sent.State.Should().Be(MissionState.Ended);
+        sent.EndReason.Should().Contain("its budget allows 1 attempt(s)");
     }
 
     [Theory]
-    [InlineData(MissionEvent.BudgetExhausted, MissionEnd.Failed)]
+    [InlineData(MissionEvent.BudgetExhausted, MissionEnd.Stopped)]
     [InlineData(MissionEvent.Stopped, MissionEnd.Stopped)]
     [InlineData(MissionEvent.MandateExpired, MissionEnd.Stopped)]
     public void A_running_mission_ends_cleanly_on_a_budget_a_stop_or_an_expiry(MissionEvent stop, MissionEnd expected)

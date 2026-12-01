@@ -462,6 +462,52 @@
       "deployed": true
     },
     {
+      "fullName": "orchestrarr-sandbox/ledger-worker-e",
+      "archived": false,
+      "fork": false,
+      "dependabot": {
+        "state": "on",
+        "critical": 0,
+        "high": 2,
+        "medium": 3,
+        "low": 0,
+        "other": 0,
+        "total": 5
+      },
+      "codeScanning": {
+        "state": "on",
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "other": 0,
+        "total": 0
+      },
+      "secretScanning": {
+        "state": "on",
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "other": 0,
+        "total": 0
+      },
+      "dependabotPullRequests": 8,
+      "ci": {
+        "workflow": "CI",
+        "status": "completed",
+        "conclusion": "success",
+        "failed": false
+      },
+      "appIds": [
+        "ledger-worker"
+      ],
+      "images": [
+        "python:3.7"
+      ],
+      "deployed": true
+    },
+    {
       "fullName": "orchestrarr-sandbox/edge-stack-b",
       "archived": false,
       "fork": false,
@@ -832,6 +878,21 @@
         }
       ],
       "repositoryFullName": "orchestrarr-sandbox/ledger-worker-d"
+    },
+    {
+      "reference": "python:3.7",
+      "status": "behind",
+      "current": "3.7",
+      "latest": "3.13",
+      "change": "major",
+      "users": [
+        {
+          "environmentId": "lab-prod",
+          "environmentName": "lab-prod (sandbox production)",
+          "name": "ledger-worker-e"
+        }
+      ],
+      "repositoryFullName": "orchestrarr-sandbox/ledger-worker-e"
     },
     {
       "reference": "nginx:1.14",

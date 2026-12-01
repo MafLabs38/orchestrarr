@@ -54,6 +54,22 @@ public sealed class ApplicationCatalogTests
         catalog.Find("repository:example/a")!.MergeDoesNotDeploy.Should().Be(declared);
     }
 
+    [Fact]
+    public void A_repository_may_set_the_budget_of_its_missions_and_a_budget_that_cannot_be_read_stops_the_start()
+    {
+        // CASE-14: the operator sets the budget per application, generous by default
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "budget": { "minutes": 2, "attempts": 1 } }, { "id": "repository:example/b", "kind": "own", "source": "x" } ] }""");
+
+        catalog.Find("repository:example/a")!.BudgetMinutes.Should().Be(2);
+        catalog.Find("repository:example/a")!.BudgetAttempts.Should().Be(1);
+        catalog.Find("repository:example/b")!.BudgetMinutes.Should().BeNull("the default of the control plane holds");
+
+        var zero = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "budget": { "minutes": 0 } } ] }""");
+        zero.Should().Throw<InvalidOperationException>().WithMessage("*budget.minutes of 'repository:example/a' is a positive number*");
+        var elsewhere = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "shop", "kind": "own", "source": "x", "budget": { "attempts": 2 } } ] }""");
+        elsewhere.Should().Throw<InvalidOperationException>().WithMessage("*budget of 'shop' is said of the repository*");
+    }
+
     [Theory]
     [InlineData("full-stack", true)]
     [InlineData("dependencies", false)]

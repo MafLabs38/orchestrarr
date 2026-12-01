@@ -42,7 +42,9 @@ internal static class PlanEndpoints
 {
     // What a ticked row asks for: the plan goes as far as the last world, and the standing grant of the application decides how far it really goes (the intersection, read at each crossing)
     private static readonly World PlanCeiling = World.Release;
-    private static readonly MissionBudget SandboxBudget = new(30, 3, 50);
+    // The budget of a mission when the description of its repository sets none: generous (the maintainer, 2026-11-03: a budget cut a legitimate job is worse than none), within the lifetime of a mandate. Four
+    // attempts are the hand-over and three send-backs of the loop
+    private static readonly MissionBudget SandboxBudget = new(120, 4, 50);
 
     // A selection is a screenful, not a flood: more rows than the table can hold at once is refused
     private const int MaxRows = 400;
@@ -98,7 +100,7 @@ internal static class PlanEndpoints
             using var tracked = planned?.Track(plannedRows);
             live.Publish(LiveTopics.Missions);
             var sources = new ProblemSources(findings, pipelines, secrets);
-            var planning = rows.Select((chosen, index) => PrepareAsync(chosen, table, approver.Subject, lead, sources, conductor, audit, stop, NotAsked(index, agents.LeadMaxRows), time, ct)).ToList();
+            var planning = rows.Select((chosen, index) => PrepareAsync(chosen, table, approver.Subject, lead, sources, conductor, audit, stop, NotAsked(index, agents.LeadMaxRows), time, applications, ct)).ToList();
             // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the lots
             // go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
             var placed = new ValidatedProblem?[planning.Count];
@@ -154,12 +156,20 @@ internal static class PlanEndpoints
     private static string LotOf(ValidatedRow chosen, Dictionary<string, ProblemRow> table) =>
         chosen.Id is { } rowId && table.TryGetValue(rowId, out var known) ? known.Source ?? known.Application : $"row:{chosen.Id}";
 
+    // The budget that is approved with a row (CASE-14): what the description of its repository sets, the default otherwise
+    internal static MissionBudget BudgetOf(ProblemRow row, IApplicationCatalog applications)
+    {
+        // The row's repository: its source, or the work item that names it
+        var described = applications.Find(row.Source is { } repository ? $"repository:{repository}" : row.WorkItemId);
+        return SandboxBudget with { MaxMinutes = described?.BudgetMinutes ?? SandboxBudget.MaxMinutes, MaxAttempts = described?.BudgetAttempts ?? SandboxBudget.MaxAttempts };
+    }
+
     // Why a row is not asked about at all: the selection is beyond what the lead is asked about at once (Agents:LeadMaxRows)
     private static string? NotAsked(int index, int maxRows) => index >= maxRows ? "tooManyToPlanAtOnce" : null;
 
 
 
-    private static async Task<PreparedProblem> PrepareAsync(ValidatedRow chosen, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, string? notAsked, TimeProvider time, CancellationToken cancellationToken)
+    private static async Task<PreparedProblem> PrepareAsync(ValidatedRow chosen, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, string? notAsked, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
     {
         var id = chosen.Id ?? string.Empty;
         PreparedProblem Refused(string reason, string? problemId = null) => new(id, null, new ValidatedProblem(id, problemId, null, null, reason));
@@ -178,7 +188,7 @@ internal static class PlanEndpoints
         }
         // An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061)
         var ceiling = row.Kind == ProblemKind.ExposedSecret ? World.Git : CeilingOf(chosen);
-        var entry = PlanEntryFactory.From(row, approver, time.GetUtcNow(), ceiling, SandboxBudget);
+        var entry = PlanEntryFactory.From(row, approver, time.GetUtcNow(), ceiling, BudgetOf(row, applications));
         if (entry is null)
         {
             return Refused("noRepository");

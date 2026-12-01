@@ -30,9 +30,9 @@ public sealed partial class ProblemConductor
             return new ConductResult(true, null, [], null, null);
         }, cancellationToken);
 
-    /// <summary>The mission used up its budget: it ends as failed and the problem fails with it; a loop never goes on past a budget.</summary>
+    /// <summary>The mission used up its budget: it ends, and the problem waits for the maintainer with what was tried (CASE-14); a loop never goes on past a budget.</summary>
     public async Task<ConductResult> BudgetExhaustedAsync(string missionId, CancellationToken cancellationToken) =>
-        await OnMissionAsync(missionId, async mission => problems.Get(mission.ProblemId) is { } run ? await EndAsync(run, mission, MissionEvent.BudgetExhausted, "the budget is used up") : ConductResult.Fail("the problem of this mission is unknown"), cancellationToken);
+        await OnMissionAsync(missionId, async mission => problems.Get(mission.ProblemId) is { } run ? await EscalateAsync(run, mission, BudgetUsedUp, MissionEvent.BudgetExhausted) : ConductResult.Fail("the problem of this mission is unknown"), cancellationToken);
 
     /// <summary>
     /// What no runner will ever say for itself: with the global stop engaged every problem in progress is stopped; a mandate that expired while its mission had not handed over ends it (a runner
@@ -48,8 +48,8 @@ public sealed partial class ProblemConductor
             {
                 // The reason is found **under the lock of the problem**, on the problem as it is then: an operation that is moving the problem between two worlds has the lock, so a problem is never stopped on
                 // a state that is only half way through a move, and the reason written in the trail is the true one
-                var stopped = await LockedAsync(problemId, async () => problems.Get(problemId) is { State: ProblemState.InProgress } current && SweepReason(current) is { } reason
-                    ? await StopLockedAsync(problemId, reason)
+                var stopped = await LockedAsync(problemId, async () => problems.Get(problemId) is { State: ProblemState.InProgress } current && SweepReason(current) is ({ } reason, var budget)
+                    ? await StopLockedAsync(problemId, reason, budget)
                     : ConductResult.Fail("nothing to stop"), cancellationToken);
                 if (stopped.Ok)
                 {
@@ -64,37 +64,40 @@ public sealed partial class ProblemConductor
         return ended;
     }
 
-    private string? SweepReason(ProblemRun run)
+    // Why the sweep stops a problem, and whether that is a budget (the time of the problem, a mandate that expired: the problem waits for the maintainer with what was tried, CASE-14) or a stop of a person or of the
+    // system (it fails)
+    private (string? Reason, bool Budget) SweepReason(ProblemRun run)
     {
         var now = time.GetUtcNow();
         if (stop.Engaged)
         {
-            return "the global stop is engaged";
+            return ("the global stop is engaged", false);
         }
         if (now - run.StartedAt >= options.Loop.MaxTimePerProblem)
         {
-            return "the problem reached its time limit";
+            return ("the problem reached its time limit", true);
         }
         if (HighestNow(run.Entry, run.Approval) is not { } highest)
         {
-            return "the grant of the application was withdrawn";
+            return ("the grant of the application was withdrawn", false);
         }
         if (run.CurrentWorld is { } current && current > highest)
         {
-            return "the grant of the application was lowered below the world that is running";
+            return ("the grant of the application was lowered below the world that is running", false);
         }
-        var expired = missions.ForProblem(run.ProblemId).Any(mission => mission.State is MissionState.Mandated or MissionState.Running
-            && mission.MandateId is { } id && mandates.Get(id) is { } signed && now >= signed.Mandate.ExpiresAt);
-        if (expired)
+        var expired = missions.ForProblem(run.ProblemId).Where(mission => mission.State is MissionState.Mandated or MissionState.Running)
+            .Select(mission => mission.MandateId is { } id ? mandates.Get(id) : null).FirstOrDefault(signed => signed is not null && now >= signed.Mandate.ExpiresAt);
+        if (expired is not null)
         {
-            return "the mandate expired";
+            // The mission's own time is a budget; an approval that expired first is not, and is said as it is
+            return expired.Mandate.ExpiresAt >= run.Approval.Certificate.ExpiresAt ? ("the mandate expired with the approval it falls inside", false) : ("the mandate expired: the mission ran out of its time", true);
         }
         // A crash between two writes (the mission ended, the problem not yet moved) leaves a problem in progress with nothing running: no other mission follows, so the work stopped half done
         var all = missions.ForProblem(run.ProblemId);
-        return all.Count > 0 && all.All(mission => mission.IsOver) ? "the work stopped half done: no mission is running and none follows" : null;
+        return (all.Count > 0 && all.All(mission => mission.IsOver) ? "the work stopped half done: no mission is running and none follows" : null, false);
     }
 
-    private async Task<ConductResult> StopLockedAsync(string problemId, string reason)
+    private async Task<ConductResult> StopLockedAsync(string problemId, string reason, bool budget = false)
     {
         if (problems.Get(problemId) is not { State: ProblemState.InProgress } run)
         {
@@ -120,7 +123,10 @@ public sealed partial class ProblemConductor
                     last = ended;
                 }
             }
-            problems.Save(run with { State = ProblemState.Failed, Note = reason, EndedAt = time.GetUtcNow() });
+            // A budget used up is not a failure of the work: the problem waits for the maintainer, with what was tried
+            problems.Save(budget
+                ? run with { State = ProblemState.Escalated, Note = Reported($"{BudgetUsedUp}: {reason}", problemId, last), EndedAt = time.GetUtcNow() }
+                : run with { State = ProblemState.Failed, Note = reason, EndedAt = time.GetUtcNow() });
         });
         foreach (var (mission, id) in revoked)
         {
@@ -130,8 +136,8 @@ public sealed partial class ProblemConductor
         {
             await BestEffortAsync(MissionAuditEvents.MissionEnded, ended.Id, Text($"stopped: {reason}"));
         }
-        await BestEffortAsync(MissionAuditEvents.ProblemFailed, problemId, reason);
-        // The problem moved to Failed even when no mission was running: that is a stop that worked
+        await BestEffortAsync(budget ? MissionAuditEvents.ProblemEscalated : MissionAuditEvents.ProblemFailed, problemId, budget ? $"{BudgetUsedUp}: {reason}" : reason);
+        // The problem moved on even when no mission was running: that is a stop that worked
         return new ConductResult(true, null, [], last, null);
     }
 }

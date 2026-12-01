@@ -316,14 +316,14 @@ async function followMissions(page, known, round = scenario) {
   const mayEnd = round.endsWithoutDone ?? 0;
   const lastWorld = round.lastWorld ?? 'Release';
   const reached = () => wanted.every((w) => prState(w) === w.state);
-  let last = '', outcome = 'timeout', mine = [];
+  let last = '', outcome = 'timeout', mine = [], notes = [];
   while ((Date.now() - begin) / 1000 < maxSeconds) {
     mine = (await missionsOf(page)).filter((m) => !known.has(m.id));
     const labels = mine.map((m) => `${m.world} ${m.state}${m.end ? ` (${m.end})` : ''}`).join(' | ');
     if (labels !== last) { console.log(`[${Math.round((Date.now() - begin) / 1000)}s] ${labels}`); last = labels; }
     if (escalates) {
       const ours = (await apiList(page, '/api/v1/flow')).filter((problem) => Date.parse(problem.startedAt) >= runStart);
-      if (ours.length > 0 && ours.every((problem) => problem.state === 'escalated') && mine.every((m) => m.state === 'Ended' || m.state === 'Accepted')) { outcome = 'escalated'; break; }
+      if (ours.length > 0 && ours.every((problem) => problem.state === 'escalated') && mine.every((m) => m.state === 'Ended' || m.state === 'Accepted')) { outcome = 'escalated'; notes = ours.map((problem) => String(problem.note ?? '')); break; }
       if (ours.some((problem) => problem.state === 'closed')) { outcome = 'closed although it should escalate'; break; }
       await page.waitForTimeout(5000);
       continue;
@@ -337,6 +337,8 @@ async function followMissions(page, known, round = scenario) {
   followed = mine;
   if (escalates) {
     expect(outcome === 'escalated', `the problem was escalated to a person, nothing going on (${outcome}; last: ${last || 'nothing'})`);
+    // "note": what the maintainer is told with the problem (the reason, and what was tried, CASE-14)
+    for (const text of round.expect?.note ?? []) expect(notes.some((note) => note.includes(text)), `the note of the problem says "${text}" (${notes.join(' | ').slice(0, 300) || 'no note'})`);
     return;
   }
   expect(outcome === 'released', `the chain went from staging to the ${lastWorld.toLowerCase()} (${outcome}; last: ${last || 'nothing'})`);
