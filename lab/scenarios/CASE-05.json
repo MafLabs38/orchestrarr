@@ -6,7 +6,10 @@
   ],
   "lastWorld": "Git",
   "tick": [
-    "http-echo:latest"
+    {
+      "text": "http-echo:latest",
+      "repo": "edge-stack"
+    }
   ],
   "expect": {
     "pullRequests": [

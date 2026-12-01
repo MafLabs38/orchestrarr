@@ -163,19 +163,47 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         return new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Tail(run.Output), kind);
     }
 
+    // How long the whole stack has to come up and be healthy (the health checks that the compose file declares), and how long it is watched afterwards for a service that stops
+    private const int StackWaitSeconds = 180;
+    private const int StackSettleSeconds = 8;
+
+    /// <summary>
+    /// The application's checks, from the files of the repository: its tests (Node, Python), then, when a compose file describes the application, **the whole stack brought up on the staging machine** (CASE-19, ADR 0066): every
+    /// service started, healthy where the file declares a health check, and none stopped on an error a few seconds later; it is brought down with its volumes whatever happens. A break that only shows when the services run
+    /// together (a front end that proxies to a service that moved) fails here, not after the release.
+    /// </summary>
     internal static (string Kind, string? Command) Recipe(IReadOnlySet<string> files)
     {
+        var compose = new[] { "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml" }.FirstOrDefault(files.Contains);
+        var stack = compose is null ? null : Stack(compose);
+        string? tests = null;
+        string? kind = null;
         if (files.Contains("package.json"))
         {
             var install = files.Contains("package-lock.json") ? "npm ci" : "npm install";
-            return ("node", $"docker run --rm --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:22-alpine sh -c \"{install} --no-audit --no-fund && npm test\"");
+            (kind, tests) = ("node", $"docker run --rm --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:22-alpine sh -c \"{install} --no-audit --no-fund && npm test\"");
         }
-        if (files.Contains("requirements.txt"))
+        else if (files.Contains("requirements.txt"))
         {
-            return ("python", "docker run --rm --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app python:3.12-slim sh -c \"pip install -q -r requirements.txt pytest && python -m pytest -q\"");
+            (kind, tests) = ("python", "docker run --rm --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app python:3.12-slim sh -c \"pip install -q -r requirements.txt pytest && python -m pytest -q\"");
         }
-        var compose = new[] { "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml" }.FirstOrDefault(files.Contains);
-        return compose is null ? ("none", null) : ("compose", $"docker compose -f {compose} config -q");
+        return (tests, stack) switch
+        {
+            ({ } unit, { } whole) => ($"{kind}+compose", $"{unit} && {whole}"),
+            ({ } unit, null) => (kind!, unit),
+            (null, { } whole) => ("compose", whole),
+            _ => ("none", null),
+        };
+    }
+
+    // The stack runs under a project of its own (the clone's directory: the base and the change never share containers or volumes) and is always brought down; its state and the last lines of its logs are what the dossier shows
+    private static string Stack(string compose)
+    {
+        var dc = $"docker compose -p \"staging-$(basename \"$PWD\")\" -f {compose}";
+        return $"(rc=0; {dc} up -d --build --wait --wait-timeout {StackWaitSeconds} || rc=$?; "
+            + $"if [ $rc -eq 0 ]; then sleep {StackSettleSeconds}; bad=$({dc} ps -a --format '{{{{.Service}}}} {{{{.State}}}} {{{{.ExitCode}}}}' | awk '($2==\"exited\" && $3!=\"0\") || $2==\"restarting\" || $2==\"dead\"'); "
+            + "if [ -n \"$bad\" ]; then echo \"stopped on an error: $bad\"; rc=1; fi; fi; "
+            + $"{dc} ps -a || true; {dc} logs --no-color --tail 15 || true; {dc} down -v --remove-orphans -t 5 >/dev/null 2>&1 || true; echo \"stack exit $rc\"; exit $rc)";
     }
 
     private Task<ShellResult> OnMachineAsync(string machine, string script, TimeSpan timeout, CancellationToken cancellationToken) =>

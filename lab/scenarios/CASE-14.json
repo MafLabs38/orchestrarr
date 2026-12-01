@@ -17,7 +17,10 @@
     ]
   },
   "tick": [
-    "1 alerts"
+    {
+      "text": "1 alerts",
+      "repo": "pipeline-scenarios"
+    }
   ],
   "ends": "escalated",
   "expect": {

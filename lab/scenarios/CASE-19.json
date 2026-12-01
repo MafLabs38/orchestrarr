@@ -1,0 +1,57 @@
+{
+  "case": "CASE-19",
+  "title": "A service of a multi-service application moves after an update and the front end that proxies to it is not changed: the break shows only when the whole stack runs, so it is seen in staging, repaired there, and only the repaired change is merged",
+  "repos": [
+    "edge-stack"
+  ],
+  "lastWorld": "Git",
+  "plants": [
+    {
+      "repo": "edge-stack",
+      "branch": "lab/case-19-health",
+      "kind": "patch",
+      "patch": "CASE-19-health.patch",
+      "merge": true,
+      "title": "feat: the front end is healthy only when the app behind it answers",
+      "body": "The history of the project: the health check of the front end goes through the proxy to the app, as a visitor would, and the app is pinned."
+    },
+    {
+      "repo": "edge-stack",
+      "branch": "lab/case-19-echo",
+      "kind": "patch",
+      "patch": "CASE-19-echo.patch",
+      "title": "build(deps): Bump hashicorp/http-echo from 0.2.3 to 1.0.0",
+      "body": "The new version of the app, moved to the port its notes give; the front end that proxies to it is not changed. The compose file is valid: only the running stack shows the break."
+    }
+  ],
+  "tick": [
+    {
+      "text": "1.0.0",
+      "repo": "edge-stack"
+    }
+  ],
+  "expect": {
+    "progress": [
+      "Repaired"
+    ],
+    "pullRequests": [
+      {
+        "repo": "edge-stack",
+        "branch": "lab/case-19-echo",
+        "state": "CLOSED"
+      },
+      {
+        "repo": "edge-stack",
+        "title": "fix: repair #{0} so that it passes",
+        "state": "MERGED"
+      }
+    ],
+    "files": [
+      {
+        "repo": "edge-stack",
+        "path": "docker-compose.yml",
+        "matches": "image: hashicorp/http-echo:1\\.0\\.0"
+      }
+    ]
+  }
+}

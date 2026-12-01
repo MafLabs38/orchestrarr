@@ -284,6 +284,19 @@ public sealed class StagingProofTests
         recipe.Command.Should().Contain("npm ci");
     }
 
+    [Fact]
+    public void An_application_that_a_compose_file_describes_is_brought_up_whole_after_its_tests_and_always_brought_down()
+    {
+        // CASE-19, ADR 0066: a break that shows only when the services run together fails in staging, not after the release
+        var recipe = StagingProof.Recipe(new HashSet<string> { "package.json", "package-lock.json", "docker-compose.yml" });
+
+        recipe.Kind.Should().Be("node+compose");
+        recipe.Command.Should().StartWith("docker run").And.Contain("npm test\" && (", "the tests run first, and the stack only when they pass");
+        recipe.Command.Should().Contain("-f docker-compose.yml up -d --build --wait").And.Contain("staging-$(basename", "the base and the change each run under a project of their own");
+        recipe.Command.Should().Contain("down -v --remove-orphans").And.EndWith("exit $rc)", "the stack is brought down whatever happened, and the step says how it went");
+        recipe.Command.Should().Contain("\"exited\" && $3!=\"0\"", "a service that stops on an error after the start fails the step; one that ran and ended cleanly does not");
+    }
+
     [Theory]
     [InlineData("package.json", "node")]
     [InlineData("requirements.txt", "python")]

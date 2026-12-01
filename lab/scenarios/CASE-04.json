@@ -6,7 +6,10 @@
   ],
   "lastWorld": "Git",
   "tick": [
-    "nginx:1.14"
+    {
+      "text": "nginx:1.14",
+      "repo": "edge-stack"
+    }
   ],
   "expect": {
     "pullRequests": [

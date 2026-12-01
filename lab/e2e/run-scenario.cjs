@@ -273,7 +273,7 @@ async function judgeInstances(page, ours) {
   // A problem is an instance's when its title holds one of the texts it ticked; a problem whose title is not the text of its row (an alerts row is "2 alerts" on the screen and "2 dependency alerts" in the flow)
   // is the instance's when it is on its repository and no other instance there claims it by its title
   const onRepository = (problem, instance) => namesRepository(problem.repository ?? '', org, instance.primary);
-  const byTitle = (problem, instance) => (instance.scenario.tick ?? []).some((text) => String(problem.title ?? '').includes(text));
+  const byTitle = (problem, instance) => (instance.scenario.tick ?? []).some((tick) => String(problem.title ?? '').includes(typeof tick === 'string' ? tick : tick.text));
   for (const instance of scenario.instances) {
     let own = ours.filter((problem) => onRepository(problem, instance) && byTitle(problem, instance));
     if (own.length === 0) {

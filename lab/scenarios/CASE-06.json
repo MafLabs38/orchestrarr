@@ -20,7 +20,10 @@
     }
   ],
   "tick": [
-    "3.0.3"
+    {
+      "text": "3.0.3",
+      "repo": "ledger-worker"
+    }
   ],
   "expect": {
     "pullRequests": [

@@ -25,7 +25,10 @@
     ]
   },
   "tick": [
-    "2 alerts"
+    {
+      "text": "2 alerts",
+      "repo": "shop-api"
+    }
   ],
   "expect": {
     "pullRequests": [
