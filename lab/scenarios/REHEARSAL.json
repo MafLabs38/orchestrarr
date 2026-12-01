@@ -79,6 +79,9 @@
       "as": {
         "edge-stack": "edge-stack-d"
       }
+    },
+    {
+      "scenario": "CASE-14b.json"
     }
   ]
 }

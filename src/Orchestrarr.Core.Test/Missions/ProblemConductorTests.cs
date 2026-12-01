@@ -506,7 +506,8 @@ public sealed class ProblemConductorTests : IDisposable
         var second = await conductor.DecideAsync(id, sendBack, Ct);
 
         second.Mission!.State.Should().Be(MissionState.Ended);
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a budget used up is not a failure of the work: the problem waits for the maintainer (CASE-14)");
+        _problems.Get("problem-1")!.Note.Should().StartWith(ProblemConductor.BudgetUsedUp).And.Contain("What was tried: (1) Staging");
     }
 
     [Theory]
@@ -526,6 +527,11 @@ public sealed class ProblemConductorTests : IDisposable
         _mandates.IsRevoked(staging.Mandate!.Mandate.Id).Should().BeTrue();
         _problems.Get("problem-1")!.State.Should().Be(expected);
         _problems.Get("problem-1")!.Note.Should().Contain(reason);
+        if (expected == ProblemState.Escalated)
+        {
+            // CASE-14: what comes back to the maintainer says what was tried, in the words of the worker
+            _problems.Get("problem-1")!.Note.Should().StartWith(reason).And.Contain("What was tried: (1) Staging: Refused").And.Contain("its worker said: done");
+        }
     }
 
     [Fact]
@@ -635,12 +641,13 @@ public sealed class ProblemConductorTests : IDisposable
         var third = await conductor.DecideAsync(id, Grant(), Ct);
 
         third.Ok.Should().BeFalse();
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a budget used up is not a failure of the work: the problem waits for the maintainer (CASE-14)");
+        _problems.Get("problem-1")!.Note.Should().StartWith(ProblemConductor.BudgetUsedUp).And.Contain("What was tried: (1) Staging");
         _problems.Get("problem-1")!.Note.Should().Contain("limit");
     }
 
     [Fact]
-    public async Task A_mission_that_uses_up_its_budget_fails_the_problem_cleanly()
+    public async Task A_mission_that_uses_up_its_budget_ends_and_its_problem_waits_for_the_maintainer_with_what_was_tried()
     {
         var conductor = Conductor();
         var id = (await StartStaged(conductor)).Mission!.Id;
@@ -649,7 +656,8 @@ public sealed class ProblemConductorTests : IDisposable
         var result = await conductor.BudgetExhaustedAsync(id, Ct);
 
         result.Mission!.End.Should().Be(MissionEnd.Failed);
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a budget used up is not a failure of the work: the problem waits for the maintainer (CASE-14)");
+        _problems.Get("problem-1")!.Note.Should().StartWith(ProblemConductor.BudgetUsedUp).And.Contain("What was tried: (1) Staging");
     }
 
     [Fact]
@@ -724,6 +732,21 @@ public sealed class ProblemConductorTests : IDisposable
 
         result.Ok.Should().BeTrue();
         _problems.Get("problem-1")!.HighestAllowed.Should().Be(World.Git);
+    }
+
+    [Fact]
+    public async Task A_mandate_lives_no_longer_than_the_budget_of_minutes_that_was_approved()
+    {
+        // CASE-14: the budget of minutes that the maintainer approved is the time of a mission; a mission that runs past it is stopped by the sweep, and its problem waits for the maintainer
+        var conductor = Conductor();
+
+        var staging = await StartStaged(conductor, Entry() with { Budget = new MissionBudget(5, 3, 50) });
+
+        staging.Mandate!.Mandate.ExpiresAt.Should().Be(staging.Mandate.Mandate.IssuedAt.AddMinutes(5));
+        _time.Advance(TimeSpan.FromMinutes(6));
+        (await conductor.SweepAsync(Ct)).Should().Be(1);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
+        _problems.Get("problem-1")!.Note.Should().StartWith($"{ProblemConductor.BudgetUsedUp}: the mandate expired").And.Contain("nothing handed over");
     }
 
     [Fact]
@@ -950,7 +973,8 @@ public sealed class ProblemConductorTests : IDisposable
         ended.Should().Be(1);
         _missions.Get(id)!.End.Should().Be(MissionEnd.Stopped);
         _missions.Get(id)!.EndReason.Should().Contain("expired");
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a budget used up is not a failure of the work: the problem waits for the maintainer (CASE-14)");
+        _problems.Get("problem-1")!.Note.Should().StartWith(ProblemConductor.BudgetUsedUp).And.Contain("What was tried: (1) Staging");
         _mandates.IsRevoked(_missions.Get(id)!.MandateId!).Should().BeTrue();
     }
 
@@ -1572,7 +1596,8 @@ public sealed class ProblemConductorTests : IDisposable
         result.Mandate.Should().BeNull("the third mandate was the last the loop allowed");
         result.Moved.Should().BeTrue("the release mission ended whatever Open said");
         result.Mission!.World.Should().Be(World.Release);
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a budget used up is not a failure of the work: the problem waits for the maintainer (CASE-14)");
+        _problems.Get("problem-1")!.Note.Should().StartWith(ProblemConductor.BudgetUsedUp).And.Contain("What was tried: (1) Staging");
     }
 
     [Fact]

@@ -28,6 +28,8 @@ public enum QualifyMode
 /// <param name="HasCheckAfterDeploy">A check after the deployment is described.</param>
 /// <param name="PromotesAutomatically">The classes of update that may reach production by themselves; the others stop before.</param>
 /// <param name="MergeDoesNotDeploy">The description declares that a merge into the repository's default branch does not deploy (<c>promote.mergeDeploys: false</c>, ADR 0063): the only way a merge is known not to deploy.</param>
+/// <param name="BudgetMinutes">The minutes a mission of this repository may run (<c>budget.minutes</c>, CASE-14); none: the default of the control plane.</param>
+/// <param name="BudgetAttempts">The attempts a mission of this repository may hand over (<c>budget.attempts</c>, CASE-14); none: the default of the control plane.</param>
 /// <param name="WholeStackInStaging">The description of the repository declares that the application needs its whole stack in staging (<c>staging.requirement: full-stack</c>, FR-STG-1, ADR 0066): its compose file is brought up there for every proof.</param>
 public sealed record ApplicationDescription(
     string Id,
@@ -38,7 +40,9 @@ public sealed record ApplicationDescription(
     bool HasCheckAfterDeploy,
     IReadOnlyList<UpdateKind> PromotesAutomatically,
     bool MergeDoesNotDeploy = false,
-    bool WholeStackInStaging = false);
+    bool WholeStackInStaging = false,
+    int? BudgetMinutes = null,
+    int? BudgetAttempts = null);
 
 /// <summary>The descriptions the product knows, and a version that changes whenever one of them does: an approval records it (ADR 0019).</summary>
 public interface IApplicationCatalog
@@ -125,7 +129,27 @@ public sealed class ApplicationCatalog : IApplicationCatalog
             !string.IsNullOrWhiteSpace(raw.Promote?.Check),
             [.. (raw.Update?.Promote ?? []).Where(promoted => promoted is UpdateKind.Patch or UpdateKind.Minor or UpdateKind.Major).Distinct()],
             mergeDeploys == false,
-            WholeStackOf(raw));
+            WholeStackOf(raw),
+            BudgetOf(raw, raw.Budget?.Minutes, "minutes"),
+            BudgetOf(raw, raw.Budget?.Attempts, "attempts"));
+    }
+
+    // The budget of the missions of a repository (CASE-14): a positive number, written on the repository's entry; anything else is a mistake said at the start
+    private static int? BudgetOf(RawApplication raw, int? value, string name)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+        if (value < 1)
+        {
+            throw new InvalidOperationException($"The budget.{name} of '{raw.Id}' is a positive number.");
+        }
+        if (raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
+        {
+            throw new InvalidOperationException($"The budget of '{raw.Id}' is said of the repository its missions work on: write it on 'repository:<owner>/<name>'.");
+        }
+        return value;
     }
 
     // What an application needs in staging (FR-STG-1), said of a repository: only the whole stack changes what the runner does; a value it does not know is a mistake said at the start
@@ -168,7 +192,9 @@ public sealed class ApplicationCatalog : IApplicationCatalog
 
     private sealed record FileShape(List<RawApplication>? Applications);
 
-    private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawQualify? Qualify, RawPromote? Promote, RawUpdate? Update, RawStaging? Staging = null);
+    private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawQualify? Qualify, RawPromote? Promote, RawUpdate? Update, RawStaging? Staging = null, RawBudget? Budget = null);
+
+    private sealed record RawBudget(int? Minutes, int? Attempts);
 
     private sealed record RawStaging(string? Requirement);
 

@@ -74,7 +74,19 @@ public sealed class MissionMachineTests
 
         last.State.Should().Be(MissionState.Ended);
         last.End.Should().Be(MissionEnd.Failed);
-        last.EndReason.Should().Contain("too many times");
+        last.EndReason.Should().Contain("attempts are used up");
+    }
+
+    [Fact]
+    public void A_mission_hands_over_no_more_times_than_its_budget_of_attempts_allows()
+    {
+        // CASE-14: one attempt approved is one hand-over; the loop's own bound is higher
+        var mission = After(Proposed() with { Budget = new MissionBudget(20, 1, 50) }, MissionEvent.MandateIssued, MissionEvent.Started, MissionEvent.HandedOver);
+
+        var sent = MissionMachine.Apply(mission, MissionEvent.SentBack, Loop).Mission!;
+
+        sent.State.Should().Be(MissionState.Ended);
+        sent.EndReason.Should().Contain("its budget allows 1 attempt(s)");
     }
 
     [Theory]

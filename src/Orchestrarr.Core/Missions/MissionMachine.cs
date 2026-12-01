@@ -41,9 +41,10 @@ public static class MissionMachine
         {
             return Refuse(mission, MissionEvent.SentBack, "only a mission that handed over is sent back");
         }
-        if (mission.SendBacks + 1 > loop.MaxSendBacksPerMission)
+        // A mission hands over at most as many times as its budget of attempts says, within the bound of the loop (CASE-14)
+        if (mission.SendBacks + 1 > Math.Min(loop.MaxSendBacksPerMission, mission.Budget.MaxAttempts - 1))
         {
-            return new MissionTransition(Ended(mission, MissionEnd.Failed, "the controller sent it back too many times"), null);
+            return new MissionTransition(Ended(mission, MissionEnd.Failed, $"its attempts are used up: the controller sent it back {mission.SendBacks} time(s), and its budget allows {mission.Budget.MaxAttempts} attempt(s)"), null);
         }
         return new MissionTransition(mission with { State = MissionState.Running, SendBacks = mission.SendBacks + 1 }, null);
     }

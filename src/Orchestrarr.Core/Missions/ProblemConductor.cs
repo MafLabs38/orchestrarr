@@ -453,7 +453,9 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
         var sentBack = new AuditLine(MissionAuditEvents.MissionSentBack, mission.Id, Text($"send-back {sent.SendBacks}"));
         if (sent.State == MissionState.Ended)
         {
-            await SettleAsync(mission, sent, run with { State = ProblemState.Failed, Note = sent.EndReason, EndedAt = time.GetUtcNow() }, sentBack, new AuditLine(MissionAuditEvents.ProblemFailed, run.ProblemId, sent.EndReason));
+            // Its attempts are used up: not a failure of the work, a budget (CASE-14). The problem waits for the maintainer with what was tried
+            var why = $"{BudgetUsedUp}: {sent.EndReason}";
+            await SettleAsync(mission, sent, run with { State = ProblemState.Escalated, Note = Reported(why, run.ProblemId, sent), EndedAt = time.GetUtcNow() }, sentBack, new AuditLine(MissionAuditEvents.ProblemEscalated, run.ProblemId, why));
         }
         else
         {
@@ -471,7 +473,7 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
         {
             return ConductResult.Fail(transition.Refusal ?? "refused");
         }
-        await SettleAsync(mission, ended, run with { State = ProblemState.Escalated, Note = reason, EndedAt = time.GetUtcNow() },
+        await SettleAsync(mission, ended, run with { State = ProblemState.Escalated, Note = Reported(reason, run.ProblemId, ended), EndedAt = time.GetUtcNow() },
             new AuditLine(MissionAuditEvents.MissionEnded, mission.Id, Text($"escalated: {reason}")), new AuditLine(MissionAuditEvents.ProblemEscalated, run.ProblemId, reason));
         return ConductResult.Success(ended);
     }
@@ -554,7 +556,7 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
         var loop = options.Loop.Check(mandates.CountForRun(run.ProblemId, run.Approval.Certificate.Id), time.GetUtcNow() - run.StartedAt);
         if (loop != LoopVerdict.Allowed)
         {
-            return await FailedAsync(run, $"the loop reached its limit: {loop}", [PreconditionFailure.LoopLimitReached]);
+            return await BudgetUsedUpAsync(run, $"the loop reached its limit: {loop}", [PreconditionFailure.LoopLimitReached]);
         }
         if (mandates.CountForApproval(run.Approval.Certificate.Id) >= run.Approval.Certificate.MaxMandates)
         {
@@ -564,7 +566,9 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
         var mission = new Mission(newId(), run.ProblemId, run.ApplicationId, world, ObjectiveOf(world, entry), frame, entry.Budget, MissionState.Proposed, Instruction: entry.Plan?.InstructionFor(world));
         var now = time.GetUtcNow();
         // A mandate never outlives the approval it falls inside
-        var expires = now + options.MandateLifetime < run.Approval.Certificate.ExpiresAt ? now + options.MandateLifetime : run.Approval.Certificate.ExpiresAt;
+        // A mandate lives as long as the budget of minutes that the maintainer approved allows, within the bound of the control plane and of the certificate (CASE-14)
+        var lifetime = TimeSpan.FromMinutes(entry.Budget.MaxMinutes) < options.MandateLifetime ? TimeSpan.FromMinutes(entry.Budget.MaxMinutes) : options.MandateLifetime;
+        var expires = now + lifetime < run.Approval.Certificate.ExpiresAt ? now + lifetime : run.Approval.Certificate.ExpiresAt;
         var mandate = new Mandate(newId(), mission.Id, run.ProblemId, world, runners.RunnerFor(world, run.ApplicationId), WorldActs.Of(world, entry), frame, entry.Budget, now, expires, source, newId(), run.Approval.Certificate.Id, entry.ApplicationId, entry.ProblemClass);
         var covered = approvalVerifier.Check(run.Approval, mandate);
         if (covered != ApprovalRefusal.None)
@@ -589,6 +593,25 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     }
 
     // A mandate that cannot be issued ends the problem as failed, with the reason and an entry in the trail: nothing is left in progress with no mission and no way forward
+    /// <summary>What the note of a problem that ends on a budget starts with (CASE-14): a budget used up is not a failure of the work, the problem waits for the maintainer.</summary>
+    public const string BudgetUsedUp = "the budget is used up";
+
+    // A bound of the loop or of the budget was reached when a new mandate would be issued: nothing runs, so nothing is ended; the problem waits for the maintainer with what was tried
+    private async Task<ConductResult> BudgetUsedUpAsync(ProblemRun run, string reason, IReadOnlyList<PreconditionFailure> failures)
+    {
+        var why = $"{BudgetUsedUp}: {reason}";
+        problems.Save(run with { State = ProblemState.Escalated, Note = Reported(why, run.ProblemId), EndedAt = time.GetUtcNow() });
+        await BestEffortAsync(MissionAuditEvents.ProblemEscalated, run.ProblemId, why);
+        return ConductResult.Fail(why, failures);
+    }
+
+    // The reason, then what was tried on the problem (each mission, how it ended, what its worker said), the mission that is ending as it is now
+    private string Reported(string reason, string problemId, Mission? ending = null)
+    {
+        var all = missions.ForProblem(problemId).Select(mission => ending is not null && mission.Id == ending.Id ? ending : mission).ToList();
+        return TriedReport.Of(all, dossiers.Get) is { } tried ? $"{reason}. {tried}" : reason;
+    }
+
     private async Task<ConductResult> FailedAsync(ProblemRun run, string reason, IReadOnlyList<PreconditionFailure>? failures = null)
     {
         problems.Save(run with { State = ProblemState.Failed, Note = reason, EndedAt = time.GetUtcNow() });

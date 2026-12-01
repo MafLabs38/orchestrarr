@@ -1,0 +1,48 @@
+{
+  "case": "CASE-14",
+  "title": "A mission runs out of its budget: the repository allows one minute and its tests take longer, so the staging mission is stopped cleanly, nothing is merged, and the problem waits for the maintainer with what was tried",
+  "repos": [
+    "ledger-worker-e"
+  ],
+  "plants": [
+    {
+      "repo": "ledger-worker-e",
+      "branch": "lab/case-14b-slow",
+      "kind": "patch",
+      "patch": "CASE-14b-slow.patch",
+      "merge": true,
+      "title": "test: a slow integration test of the ledger",
+      "body": "The history of the project: a test that takes a minute and a half, longer than the minute the repository gives its missions."
+    },
+    {
+      "repo": "ledger-worker-e",
+      "branch": "lab/case-14b-requests",
+      "kind": "pip-bump",
+      "package": "requests",
+      "from": "2.19.1",
+      "version": "2.20.0",
+      "title": "build(deps): Bump requests from 2.19.1 to 2.20.0",
+      "body": "A minor bump, as a bot would open it, on a repository whose description gives its missions one minute."
+    }
+  ],
+  "tick": [
+    {
+      "text": "2.20.0",
+      "repo": "ledger-worker-e"
+    }
+  ],
+  "ends": "escalated",
+  "expect": {
+    "note": [
+      "the budget is used up: the mandate expired",
+      "What was tried: (1) Staging"
+    ],
+    "pullRequests": [
+      {
+        "repo": "ledger-worker-e",
+        "branch": "lab/case-14b-requests",
+        "state": "OPEN"
+      }
+    ]
+  }
+}
