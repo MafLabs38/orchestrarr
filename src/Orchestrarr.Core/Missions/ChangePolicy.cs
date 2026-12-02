@@ -35,9 +35,9 @@ public static partial class ChangePolicy
     /// Why what a branch holds cannot become a pull request, or null when it can. **The forge's own reading**, never a runner's: how many files, where (this policy and the paths that the frame of the mission forbids), what happened to each,
     /// how big, and whether it is text (the forge gives no patch for a binary file or a very large one: a generated file may have none, anything else without a patch is refused). <paramref name="before"/> and <paramref name="after"/> are the
     /// texts of the workflows that the change touches, at the merge base and at the commit (ADR 0057): a workflow is then read as YAML and compared; a text that could not be read is null, and a workflow
-    /// that is new has no text before. <paramref name="pipelineCreation"/>: the change creates the pipeline of a repository that has none, and carries only added workflow and linter-configuration files.
+    /// that is new has no text before. <paramref name="newFilesOnly"/>: when given, the change carries only files that are added, and only at these paths (the creation of a pipeline, ADR 0071).
     /// </summary>
-    public static string? Refusal(BranchChange change, IEnumerable<string>? forbidden = null, IReadOnlyDictionary<string, string?>? before = null, IReadOnlyDictionary<string, string?>? after = null, bool pipelineCreation = false)
+    public static string? Refusal(BranchChange change, IEnumerable<string>? forbidden = null, IReadOnlyDictionary<string, string?>? before = null, IReadOnlyDictionary<string, string?>? after = null, IReadOnlyList<string>? newFilesOnly = null)
     {
         ArgumentNullException.ThrowIfNull(change);
         if (change.Files.Count is 0 or > MaxFiles || !change.FilesComplete)
@@ -66,9 +66,9 @@ public static partial class ChangePolicy
                 return $"the path '{file.Path}' is forbidden by the frame of the mission";
             }
             // The creation of a pipeline (CASE-17) carries new files only, and only where a pipeline lives: nothing that exists is touched, no code, no test, no dependency
-            if (pipelineCreation && (!string.Equals(file.Status, "added", StringComparison.Ordinal) || !PathPatterns.AnyMatches(PipelineChanges.NewPipelinePaths, [file.Path])))
+            if (newFilesOnly is not null && (!string.Equals(file.Status, "added", StringComparison.Ordinal) || !PathPatterns.AnyMatches(newFilesOnly, [file.Path])))
             {
-                return $"creating a pipeline carries new files only, a workflow and the configuration of a linter: '{file.Path}' ({file.Status}) is not one";
+                return $"creating a pipeline carries new files only, a workflow and the declarative configuration of a linter: '{file.Path}' ({file.Status}) is not one";
             }
             if (IsProtected(file.Path))
             {

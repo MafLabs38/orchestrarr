@@ -35,13 +35,13 @@ public static partial class PipelineChanges
     }
 
     /// <summary>
-    /// The only files that the creation of a pipeline may carry: a workflow of the forge, and the configuration that a linter needs so that its default rules apply (a file that does not exist yet: the change is added files, see
+    /// The only files that the creation of a pipeline may carry: a workflow of the forge, and the **declarative** configuration that a linter needs so that its default rules apply (a file that is not code: a configuration written in JavaScript runs in the pipeline and is not offered; a file that does not exist yet: the change is added files, see
     /// <see cref="ChangePolicy.Refusal"/>). The agent chooses the content; the policy chooses where it may write.
     /// </summary>
     public static readonly IReadOnlyList<string> NewPipelinePaths =
     [
         ".github/workflows/*.yml", ".github/workflows/*.yaml",
-        ".eslintrc", ".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.yml", "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs",
+        ".eslintrc", ".eslintrc.json", ".eslintrc.yml",
         ".flake8", "ruff.toml", ".ruff.toml", ".golangci.yml", ".golangci.yaml", ".rubocop.yml",
     ];
 

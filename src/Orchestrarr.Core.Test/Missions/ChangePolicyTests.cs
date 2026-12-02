@@ -23,30 +23,48 @@ public sealed class ChangePolicyTests
     {
         var workflow = "@@ -0,0 +1,9 @@\n+name: ci\n+on:\n+  pull_request:\n+  push:\n+    branches: [develop]\n+permissions:\n+  contents: read\n+jobs:\n+  check:\n+    runs-on: ubuntu-24.04";
 
-        ChangePolicy.Refusal(Change(File(path, "added", patch: workflow)), pipelineCreation: true).Should().BeNull();
+        ChangePolicy.Refusal(Change(File(path, "added", patch: workflow)), newFilesOnly: PipelineChanges.NewPipelinePaths).Should().BeNull();
     }
 
     [Theory]
     [InlineData("src/server.js", "added")]
     [InlineData("package.json", "modified")]
-    [InlineData("test/server.test.js", "added")]
+    [InlineData("eslint.config.js", "added")]
+    [InlineData(".eslintrc.js", "added")]
     [InlineData(".github/workflows/ci.yml", "modified")]
     [InlineData(".github/dependabot.yml", "added")]
     [InlineData("scripts/deploy.sh", "added")]
     public void Creating_a_pipeline_carries_nothing_else_and_changes_nothing_that_exists(string path, string status)
     {
         // CASE-17: new files only, where a pipeline lives; the code, a test, a dependency, an existing file are never touched by it
-        ChangePolicy.Refusal(Change(File(path, status)), pipelineCreation: true).Should().Contain("creating a pipeline carries new files only");
-        ChangePolicy.Refusal(Change(File(path, status))).Should().NotContain("creating a pipeline", "any other operation reads its change as before");
+        ChangePolicy.Refusal(Change(File(path, status)), newFilesOnly: PipelineChanges.NewPipelinePaths).Should().Contain("creating a pipeline carries new files only");
+    }
+
+    [Fact]
+    public void A_new_workflow_that_carries_one_more_file_is_refused_for_that_file()
+    {
+        var workflow = "@@ -0,0 +1,3 @@\n+name: ci\n+permissions:\n+  contents: read";
+
+        ChangePolicy.Refusal(Change(File(NewWorkflow, "added", patch: workflow), File("greeting.js")), newFilesOnly: PipelineChanges.NewPipelinePaths).Should().Contain("greeting.js");
+    }
+
+    [Fact]
+    public void Any_other_operation_reads_its_change_as_before()
+    {
+        ChangePolicy.Refusal(Change(File("package.json"))).Should().BeNull();
     }
 
     [Fact]
     public void A_pipeline_that_is_created_is_read_like_any_other_and_never_weakens_what_a_workflow_may_do()
     {
-        var after = new Dictionary<string, string?> { [NewWorkflow] = "name: ci\non:\n  pull_request_target:\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n" };
-        var before = new Dictionary<string, string?> { [NewWorkflow] = null };
+        // A workflow that is new has no text before (RepairBase.WorkflowsAsync puts no key for it)
+        var before = new Dictionary<string, string?>();
+        var patch = "@@ -0,0 +1 @@\n+name: ci";
+        var risky = new Dictionary<string, string?> { [NewWorkflow] = "name: ci\non:\n  pull_request_target:\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n" };
+        var plain = new Dictionary<string, string?> { [NewWorkflow] = "name: ci\non:\n  pull_request:\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n" };
 
-        ChangePolicy.Refusal(Change(File(NewWorkflow, "added", patch: "@@ -0,0 +1 @@\n+name: ci")), before: before, after: after, pipelineCreation: true).Should().NotBeNull("a trigger that runs with the base's credentials is refused in a new workflow as in a changed one");
+        ChangePolicy.Refusal(Change(File(NewWorkflow, "added", patch: patch)), before: before, after: risky, newFilesOnly: PipelineChanges.NewPipelinePaths).Should().Contain("pull_request_target", "a trigger that runs with the base's credentials is refused in a new workflow as in a changed one");
+        ChangePolicy.Refusal(Change(File(NewWorkflow, "added", patch: patch)), before: before, after: plain, newFilesOnly: PipelineChanges.NewPipelinePaths).Should().BeNull("a plain workflow passes");
     }
 
     [Theory]

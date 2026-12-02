@@ -32,7 +32,7 @@ public sealed class DecisionTableTests
         withPipeline.GoesUpTo.Should().Be(Ceiling.Production, "the same bump goes all the way where a pipeline verifies it");
         bump.GoesUpTo.Should().Be(Ceiling.NoAction, "the conductor refuses a merge it cannot know green: it is not offered");
         bump.Why.Should().Be(CeilingReason.NothingVerifies);
-        create.GoesUpTo.Should().NotBe(Ceiling.NoAction, "the pipeline to create is the row that is offered");
+        create.GoesUpTo.Should().Be(Ceiling.MergeIntoDevelop, "the pipeline to create is the row that is offered, up to the merge and never to a release");
     }
 
     [Fact]
