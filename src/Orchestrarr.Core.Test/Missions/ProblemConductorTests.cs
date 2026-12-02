@@ -781,6 +781,29 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_grant_withdrawn_or_lowered_while_the_merge_waited_for_a_review_ends_the_problem_and_issues_no_power()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        var git = (await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.Grant, ["the change is proved"], null), Ct)).Mission!;
+        await conductor.StartedAsync(git.Id, Ct);
+        await conductor.PauseForReviewAsync(git.Id, Ct);
+        var missionsBefore = _missions.ForProblem("problem-1").Count;
+        // the sweep leaves a paused problem alone: the grant is read when the work would go on
+        _grants.Max = World.Staging;
+
+        var resumed = await conductor.ResumeAfterReviewAsync("problem-1", Ct);
+
+        resumed.Ok.Should().BeFalse();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _problems.Get("problem-1")!.Note.Should().Contain("grant");
+        _missions.ForProblem("problem-1").Count.Should().Be(missionsBefore, "no mandate of the Git world is issued on a grant that is gone");
+    }
+
+    [Fact]
     public async Task A_review_given_after_the_approval_expired_does_not_resume_and_the_maintainer_is_told_to_validate_again()
     {
         _authority.Lifetime = TimeSpan.FromMinutes(20);

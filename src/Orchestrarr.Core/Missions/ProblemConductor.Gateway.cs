@@ -97,6 +97,11 @@ public sealed partial class ProblemConductor
                 await BestEffortAsync(MissionAuditEvents.ProblemEscalated, problemId, why);
                 return ConductResult.Fail(why);
             }
+            // The sweep leaves a paused problem alone, so the grant is read here, before any power is issued again: a grant that was withdrawn or lowered while the merge waited ends the problem, as the sweep would have
+            if (stop.Engaged || HighestNow(run.Entry, run.Approval) is not { } highest || highest < World.Git)
+            {
+                return await FailedAsync(run with { WaitingForReviewSince = null }, stop.Engaged ? "the global stop is engaged" : "the grant of the application was withdrawn or lowered below the Git world while the merge waited for a review");
+            }
             var resumed = run with { WaitingForReviewSince = null, Note = null, StartedAt = run.StartedAt + (time.GetUtcNow() - since) };
             problems.Save(resumed);
             await BestEffortAsync(MissionAuditEvents.ProblemReviewGiven, problemId, "the forge lets the pull request be merged: the work goes on");

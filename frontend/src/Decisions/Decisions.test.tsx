@@ -857,6 +857,84 @@ describe('Decisions', () => {
     expect(screen.getByRole('form', { name: 'Validate the selection' })).toBeInTheDocument();
   });
 
+  describe('validating again from the decisions taken', () => {
+    const escalated = (state: 'escalated' | 'putAside') => ({
+      places: ['queue', 'Staging', 'Git', 'out'],
+      workshops: [],
+      lots: [
+        {
+          repository: 'example/shop',
+          operations: [
+            {
+              problemId: 'p-9',
+              title: 'express 4 → 5',
+              kind: 'DependencyUpdate',
+              repository: 'example/shop',
+              place: 'out',
+              state,
+              detail: 'the budget is used up',
+              priority: 50,
+              since: new Date().toISOString(),
+              equipment: null,
+            },
+          ],
+        },
+      ],
+      counters: { queued: 0, inProcess: 0, waiting: 0, done: 0, putAside: 0, oldestQueuedSince: null, held: 0 },
+    });
+
+    function stubAgain(
+      state: 'escalated' | 'putAside',
+      isOperator: boolean,
+      goesUpTo: 'production' | 'noAction' = 'production',
+    ) {
+      const base = stubApi({
+        '/api/v1/problems': problemsReport([
+          problem({
+            id: 'pr:example/shop#9',
+            problemId: 'p-9',
+            inProgress: true,
+            goesUpTo,
+            headSha: head('a'),
+            pullRequest: 9,
+          }),
+        ]),
+        '/api/v1/flow/board': escalated(state),
+        '/api/v1/system/status': status({}, { isOperator }),
+        '/api/v1/plan/validate': { problems: [] },
+      });
+      vi.stubGlobal('fetch', base);
+      return base;
+    }
+
+    it.each(['escalated', 'putAside'] as const)(
+      'sends the row of an operation that is %s to the plan, once, from its own button',
+      async (state) => {
+        const fetchMock = stubAgain(state, true);
+        renderWithProviders(<Decisions />);
+
+        await userEvent.click(await screen.findByRole('button', { name: /Validate again: express 4 → 5/ }));
+
+        await waitFor(() =>
+          expect(fetchMock.mock.calls.some(([path]) => String(path) === '/api/v1/plan/validate')).toBe(true),
+        );
+      },
+    );
+
+    it('shows no button to someone who is not an operator, and none for a row that has no action', async () => {
+      stubAgain('escalated', false);
+      const reader = renderWithProviders(<Decisions />);
+      await screen.findByText('express 4 → 5');
+      expect(screen.queryByRole('button', { name: /Validate again/ })).not.toBeInTheDocument();
+      reader.unmount();
+
+      stubAgain('putAside', true, 'noAction');
+      renderWithProviders(<Decisions />);
+      await screen.findByText('express 4 → 5');
+      expect(screen.queryByRole('button', { name: /Validate again/ })).not.toBeInTheDocument();
+    });
+  });
+
   it('reads the rows set aside only when they are opened, newest first, and takes a skip back', async () => {
     const line = (id: number, state: HistoryLine['state'], outcome: HistoryLine['outcome']): HistoryLine => ({
       id,

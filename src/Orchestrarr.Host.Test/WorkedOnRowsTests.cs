@@ -99,6 +99,25 @@ public sealed class WorkedOnRowsTests
     }
 
     [Fact]
+    public void A_decision_taken_that_failed_stays_taken_for_a_day_and_one_that_waits_for_a_person_stays_taken_until_it_is_dealt_with()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(T0.AddDays(10));
+        var store = new InMemoryProblemStore();
+        store.Save(Run("row-recent", ProblemState.Failed, endedAt: T0.AddDays(10).AddHours(-2)));
+        store.Save(Run("row-old", ProblemState.Failed, endedAt: T0.AddDays(10).AddHours(-30)));
+        store.Save(Run("row-waits", ProblemState.Escalated));
+        var services = new ServiceCollection();
+        services.AddSingleton<IProblemStore>(store);
+        services.AddSingleton<TimeProvider>(time);
+        using var provider = services.BuildServiceProvider();
+
+        var rows = ProblemsEndpoints.MarkWorkedOn([Row("row-recent"), Row("row-old"), Row("row-waits")], provider);
+
+        // a failure is taken for a day, then offered again if the fleet still reports it; what waits for the maintainer is taken until he deals with it
+        rows.Select(row => (row.Id, row.InProgress)).Should().Equal(("row-recent", true), ("row-old", false), ("row-waits", true));
+    }
+
+    [Fact]
     public void A_row_validated_and_being_planned_is_a_decision_taken()
     {
         var planning = new Orchestrarr.Host.Missions.ProblemPlanning();

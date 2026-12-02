@@ -39,6 +39,7 @@ ADR 0068 made a merge that the forge refuses for a missing review stop the missi
   4. The lab removes the rule. It cannot review a pull request that its own account opened, so removing the rule stands for the review.
   5. The work goes on by itself to the release.
 - A pull request that the maintainer must review cannot be one he opened himself, as the forge says. For a bot's pull request (Dependabot) he reviews it as usual. For the pull requests that Orchestrarr opens with the maintainer's token, the author is the maintainer: who can review them is the identity question that ADR 0016 left open, and it is not decided here.
+- **The repository of a paused merge waits behind it**, as the maintainer asked: its line holds the other problems of that repository (its base does not move under the change that was proved) while every other repository goes on. A problem that waits in the line longer than `Missions:QueuedLifetimeHours` is put aside with why (ADR 0070).
 - On the development test bed the approvals are signed by an authority inside the host, whose key changes when the host starts again. A merge paused across a restart cannot go on, and fails, as any problem in progress does there.
 
 ## Not decided here, not built

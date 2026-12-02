@@ -48,7 +48,6 @@ internal static class PlanEndpoints
     private static readonly MissionBudget SandboxBudget = new(120, 4, 50);
 
     // A selection is a screenful, not a flood: more rows than the table can hold at once is refused
-    private const int MaxRows = 400;
 
     // The places of an image that the lead is told about: a few are enough to know what the change touches
     private const int MaxPlaces = 10;
@@ -74,10 +73,6 @@ internal static class PlanEndpoints
             if (!approver.IsPerson || !approver.IsOperator)
             {
                 return Results.Json(new ErrorResponse(ApiErrors.NotAnOperator), statusCode: StatusCodes.Status403Forbidden);
-            }
-            if ((request.Rows?.Count ?? 0) > MaxRows)
-            {
-                return Results.Json(new ErrorResponse("tooManyRows"), statusCode: StatusCodes.Status422UnprocessableEntity);
             }
             var report = await catalog.GetAsync(refresh: false, ct);
             var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, queue, history, approvalStore, time, policy, services).ToDictionary(row => row.Id, StringComparer.Ordinal);
@@ -125,7 +120,8 @@ internal static class PlanEndpoints
                                     abandoned.ThrowIfCancellationRequested();
                                     var placed = await starter.StartOrQueueAsync(prepared, stopping);
                                     // A row refused when it was planned or started is a decision taken, put aside with why
-                                    if (placed.Refusal is { } refused)
+                                    // Only a real refusal is kept: a row already waiting, or done by another operation, is a decision taken that the line or the store already shows
+                                    if (placed.Refusal is { } refused && refused is not ("alreadyQueued" or "doneByAnotherOperation"))
                                     {
                                         planned?.Refuse(mine, refused, placed.Detail, time.GetUtcNow());
                                     }
@@ -151,6 +147,11 @@ internal static class PlanEndpoints
                 catch (OperationCanceledException) when (stopping.IsCancellationRequested)
                 {
                     // The host is stopping: what was not placed is not started
+                }
+                catch (Exception failure)
+                {
+                    // Nothing observes this task: what stops it is told, and what was not placed goes back to the decisions to take when the tracking ends
+                    logger.LogError(failure, "The planning of a validation stopped");
                 }
                 finally
                 {

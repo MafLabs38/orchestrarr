@@ -130,8 +130,8 @@ public sealed partial class ProblemConductor
             }
             // A budget used up is not a failure of the work: the problem waits for the maintainer, with what was tried
             problems.Save(budget
-                ? run with { State = ProblemState.Escalated, Note = Reported($"{BudgetUsedUp}: {reason}", problemId, last), EndedAt = time.GetUtcNow() }
-                : run with { State = ProblemState.Failed, Note = reason, EndedAt = time.GetUtcNow() });
+                ? run with { State = ProblemState.Escalated, Note = Reported($"{BudgetUsedUp}: {reason}", problemId, last), EndedAt = time.GetUtcNow(), WaitingForReviewSince = null }
+                : run with { State = ProblemState.Failed, Note = reason, EndedAt = time.GetUtcNow(), WaitingForReviewSince = null });
         });
         foreach (var (mission, id) in revoked)
         {

@@ -117,7 +117,7 @@ public sealed class MissionWorldsApiTests
         /// <summary>The head of the pull request that the gateway opened: a repair's commit, or the commit of the branch of an agent.</summary>
         public string PullHead { get; private set; } = RepairHead;
 
-        public bool Merged { get; private set; }
+        public bool Merged { get; set; }
 
         public ChecksState HeadChecks { get; set; } = ChecksState.Passing;
 
@@ -158,8 +158,11 @@ public sealed class MissionWorldsApiTests
         /// <summary>The forge refuses every merge because the repository requires a review the pull request does not have (CASE-15).</summary>
         public bool RequiresReview { get; set; }
 
+        /// <summary>What the forge says of the reviews, when it is not just "required or given" (a review that asks for changes, a verdict that cannot be read yet).</summary>
+        public ReviewDecision? Verdict { get; set; }
+
         public Task<ReviewDecision> ReadReviewAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
-            Task.FromResult(RequiresReview ? ReviewDecision.Required : ReviewDecision.Approved);
+            Task.FromResult(Verdict ?? (RequiresReview ? ReviewDecision.Required : ReviewDecision.Approved));
 
         public Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
         {
@@ -857,6 +860,30 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task Engaging_the_global_stop_abandons_what_is_being_planned_by_the_endpoint_and_by_the_pass_of_the_starter()
+    {
+        // A validation of many rows is planned for a long time: the stop must end it, and it must not start again when the stop is released (put aside, "stopEngaged", the maintainer validates again)
+        using var factory = new WorldsFactory(new FakeForge());
+        var planning = factory.Services.GetRequiredService<ProblemPlanning>();
+        using var person = await Operator(factory);
+        var beforeEndpoint = planning.Abandoned;
+
+        (await person.PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = true }, Ct)).EnsureSuccessStatusCode();
+
+        beforeEndpoint.IsCancellationRequested.Should().BeTrue("the stop endpoint abandons the validations being planned at once");
+        (await person.PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = false }, Ct)).EnsureSuccessStatusCode();
+        planning.Abandoned.IsCancellationRequested.Should().BeFalse("a validation made after the release plans as usual");
+
+        // Engaged by another way, the pass of the starter abandons them too (it also empties the line)
+        var beforePass = planning.Abandoned;
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(true, new AuditEntry(DateTimeOffset.UtcNow, AuditEvents.KillSwitchEngaged, "alice", null, null), Ct);
+
+        await factory.Services.GetRequiredService<ProblemStarter>().StartReadyAsync(Ct);
+
+        beforePass.IsCancellationRequested.Should().BeTrue("the pass of the starter abandons what is being planned, even when the line is empty");
+    }
+
+    [Fact]
     public async Task The_global_stop_empties_the_line_and_nothing_starts()
     {
         using var factory = new WorldsFactory(new FakeForge());
@@ -1095,6 +1122,60 @@ public sealed class MissionWorldsApiTests
         forge.Merged.Should().BeTrue();
     }
 
+
+    [Theory]
+    [InlineData("changesRequested", true)]
+    [InlineData("unknown", true)]
+    [InlineData("closed", false)]
+    [InlineData("mergedByAPerson", false)]
+    public async Task A_paused_merge_waits_on_a_review_that_asks_for_changes_or_cannot_be_read_ends_when_closed_and_goes_on_when_a_person_merged_it(string forgeSays, bool keepsWaiting)
+    {
+        var forge = new FakeForge { RequiresReview = true };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        await HandOverAsync(runner, (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        var store = factory.Services.GetRequiredService<IProblemStore>();
+        store.Get("p-worlds")!.WaitsForReview.Should().BeTrue();
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        switch (forgeSays)
+        {
+            case "changesRequested":
+                forge.Verdict = ReviewDecision.ChangesRequested;
+                break;
+            case "unknown":
+                forge.Verdict = ReviewDecision.Unknown;
+                break;
+            case "closed":
+                forge.Closed.Add(7);
+                break;
+            default:
+                forge.Merged = true;
+                break;
+        }
+
+        await driver.ReviewsAsync(new HashSet<string>(["example/shop"]), Ct);
+
+        var run = store.Get("p-worlds")!;
+        if (keepsWaiting)
+        {
+            run.WaitsForReview.Should().BeTrue("a review that asks for changes, or that the forge cannot tell yet, is not a review given");
+            return;
+        }
+        run.WaitsForReview.Should().BeFalse();
+        if (forgeSays == "closed")
+        {
+            run.State.Should().Be(ProblemState.Failed, "a pull request that a person closed ends the problem: nothing holds its repository's line for ever");
+            run.Note.Should().Contain("closed");
+        }
+        else
+        {
+            run.State.Should().Be(ProblemState.InProgress, "merged by a person: the work goes on from the merge");
+        }
+    }
 
     [Fact]
     public async Task A_release_of_a_merge_that_is_not_the_tree_proved_in_staging_is_not_deployed()

@@ -387,6 +387,7 @@ User interface, deferred: the light theme (its accent text color is ready, nothi
 | 2026-12-01 | v0.56: a problem that runs out of its budget waits for the maintainer with what was tried (D-122, ADR 0067) |
 | 2026-12-01 | v0.57: the repository an agent works on gives its tool no server and no settings, and a required review is waited for (D-123, ADR 0068) |
 | 2026-12-01 | v0.58: a merge held for a review pauses and goes on by itself; Q-14 answered (D-124, ADR 0069) |
+| 2026-12-02 | v0.59: the decisions say what the missions will do, a validated row never comes back, and a long list is paced by priority and resources only (D-125, ADR 0070) |
 | 2026-11-28 | v0.48: the proof of a pull request in staging runs the application's checks on its unchanged base first; a failure the base shares is not repaired and is escalated whatever the controller decided, and so is a change that passes where its base failed; CASE-20 is a scenario (D-113, ADR 0059) |
 | 2026-11-28 | v0.47: a release that fails after its merge is fixed forward and a failure its runner reports is never overruled; Q-06 answered (D-112, ADR 0058) |
 | 2026-11-27 | v0.46: a broken pipeline control is mended, never taken out; a dead path filter and a missing secret are the maintainer's; the failures of a red pipeline are read on the forge; the worlds after staging read the staging change's justification; cases 08 and 14 are scenarios (D-111, ADR 0057) |

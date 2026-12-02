@@ -53,7 +53,10 @@ internal static class MissionEndpoints
         api.MapGet("/flow/board", (IServiceProvider services, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, MissionProgress progress, RunnerRegistry runners) =>
             WhenReadable(() =>
             {
-                var recent = missions.Recent(MaxPageSize);
+                // The machine of a running mission is found among the missions: the ones that are not over too, however old (a long wait for a machine put them behind the newest)
+                var newest = missions.Recent(MaxPageSize);
+                var known = newest.Select(mission => mission.Id).ToHashSet(StringComparer.Ordinal);
+                IReadOnlyList<Mission> recent = [.. newest, .. missions.Open().Where(mission => !known.Contains(mission.Id))];
                 var machines = services.GetService<MachinePool>()?.All() ?? [];
                 return Results.Ok(FlowBoard.Build(FlowOf(services, recent, mandates, problems, progress, runners), machines, recent, runners.LanesOf));
             }))

@@ -66,4 +66,14 @@ public sealed class MissionOrderTests
         MissionRunnerEndpoints.IsItsTurn(MissionOf("m1", "older", World.Release), problems).Should().BeTrue("a change that is half way to production keeps the repository");
         MissionRunnerEndpoints.IsItsTurn(MissionOf("m2", "raised", World.Staging), problems).Should().BeFalse();
     }
+
+    [Fact]
+    public void The_line_waits_a_day_and_the_approval_of_the_test_bed_lasts_a_day_so_that_the_wait_for_a_machine_does_not_use_it_up()
+    {
+        // The wait for a turn is not work (ADR 0070): a long list takes hours, and the approval is made when the work starts
+        var options = new MissionsOptions();
+
+        options.QueuedLifetime.Should().Be(TimeSpan.FromHours(24));
+        options.SandboxApprovalHours.Should().Be(24);
+    }
 }

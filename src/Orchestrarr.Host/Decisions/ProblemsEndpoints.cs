@@ -140,10 +140,14 @@ internal static class ProblemsEndpoints
         {
             working.Add(planned.ProblemId);
         }
-        // A row validated and refused when it was planned or started is a decision taken, put aside with why: it is not offered again (the maintainer, 2026-12-01)
+        // A row validated and refused when it was planned or started is a decision taken, put aside with why: it is not offered again (the maintainer, 2026-12-01), for a day, as one put aside in the store is
+        var refusedNow = services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
         foreach (var refused in services.GetService<Orchestrarr.Host.Missions.ProblemPlanning>()?.Refused() ?? [])
         {
-            working.Add(refused.Row.ProblemId);
+            if (refusedNow - refused.At < TakenAfterFailure)
+            {
+                working.Add(refused.Row.ProblemId);
+            }
         }
         // A decision that was taken and done is not one to take again while the fleet has not been read since it was done (the fleet is read on its own beat, and a read from before the fix still reports what it fixed): it is in the
         // decisions taken (ADR 0056). A read made after it was done that still reports it says the problem is there again: it is a decision to take. What was put aside is shown again, to be ticked again (ADR 0055 point 4)

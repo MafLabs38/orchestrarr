@@ -107,19 +107,32 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
                 continue;
             }
             _reviewReadAt[run.ProblemId] = now;
-            var pull = await forge.ReadAsync(repository, number.Value, cancellationToken);
-            // The forge's own verdict on the reviews says whether a person reviewed it (or no review is required now); what it cannot tell yet is asked again later
-            if (pull is null || (!pull.Merged && !pull.Closed && await reviews.ReadReviewAsync(repository, number.Value, cancellationToken) is not (ReviewDecision.Approved or ReviewDecision.NotRequired)))
+            try
             {
-                continue;
+                await ReviewOneAsync(run, repository, number.Value, forge, reviews, cancellationToken);
             }
-            var result = pull.Closed && !pull.Merged
-                ? await conductor.StopAsync(run.ProblemId, $"pull request #{number} was closed while its merge waited for a review", cancellationToken)
-                : await conductor.ResumeAfterReviewAsync(run.ProblemId, cancellationToken);
-            logger.LogInformation("Problem {Problem}: the forge let its pull request #{Number} go on ({Outcome})", run.ProblemId, number, result.Ok ? "resumed" : result.Refusal);
-            live.Publish(LiveTopics.Missions);
-            live.Publish(LiveTopics.Status);
+            catch (Exception failure) when (failure is not OperationCanceledException)
+            {
+                // One forge that does not answer for one problem must not stop the others, nor the questions to the controller that follow in the same pass
+                logger.LogWarning(failure, "The review of the pull request #{Number} of problem {Problem} could not be read; the next pass tries again", number, run.ProblemId);
+            }
         }
+    }
+
+    private async Task ReviewOneAsync(ProblemRun run, string repository, int number, IPullRequestFacts forge, IReviewDecisions reviews, CancellationToken cancellationToken)
+    {
+        var pull = await forge.ReadAsync(repository, number, cancellationToken);
+        // The forge's own verdict on the reviews says whether a person reviewed it (or no review is required now); what it cannot tell yet is asked again later
+        if (pull is null || (!pull.Merged && !pull.Closed && await reviews.ReadReviewAsync(repository, number, cancellationToken) is not (ReviewDecision.Approved or ReviewDecision.NotRequired)))
+        {
+            return;
+        }
+        var result = pull.Closed && !pull.Merged
+            ? await conductor.StopAsync(run.ProblemId, $"pull request #{number} was closed while its merge waited for a review", cancellationToken)
+            : await conductor.ResumeAfterReviewAsync(run.ProblemId, cancellationToken);
+        logger.LogInformation("Problem {Problem}: the forge let its pull request #{Number} go on ({Outcome})", run.ProblemId, number, result.Ok ? "resumed" : result.Refusal);
+        live.Publish(LiveTopics.Missions);
+        live.Publish(LiveTopics.Status);
     }
 
     /// <summary>

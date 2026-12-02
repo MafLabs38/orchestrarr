@@ -59,6 +59,19 @@ The same test, played again by the coding agent and watched on every screen minu
 - A problem that waited longer than the line allows, or whose start was refused, is put aside for a day in the decisions taken, then offered again if it is still reported, as one that failed (ADR 0056).
 - The end-to-end test of the maintainer (`big-test` in the developer's scratch, not committed) ticks every row of the table, validates it, and watches every screen each minute until every validated problem has ended. It is the check that this decision holds.
 
+## Also in this change
+
+What the long end-to-end runs showed, each a behaviour of the code that the decisions above rely on:
+- **The lead plans the first operation of every lot before the second of any**, each lot in the order of its route (the machines get work at once, instead of waiting behind the plans of operations that cannot be placed yet). The planning has no cap on the number of rows (`Agents:LeadMaxRows` is gone), nor does a selection (the cap of 400 rows is gone).
+- **The global stop abandons the validations being planned** (by the stop endpoint and by the pass of the starter), and the rows are put aside with why (`stopEngaged`); a stop that is released does not start them again.
+- **A machine goes to the mission that the line shows first** (priority, then the later world, then the rank in the route, then the oldest), not to the smallest identifier.
+- **A pull request that Orchestrarr opened is carried by its problem**: it is not a decision of its own to take while its problem runs, nor when it waits for a review.
+- **A problem that is over and never had a mission** (done by another operation because its bot closed the pull request, put aside before it started) stays among the decisions taken.
+- **A merge that failed on the forge's side** (a 500-class error, no answer) is asked again by the runner, instead of ending the problem.
+- **The controller is told that a bot's bump of a pipeline tool is the operation itself** (no worker wrote the change, so there is no justification to wait for); it still checks the lines.
+- **A paused merge resumes only if the grant still allows the Git world and no stop is engaged**: the sweep leaves a paused problem alone, so the grant is read when the work would go on.
+- **The planning, the line and the refused rows are in memory**: a restart of the host sends back to the decisions to take the rows that were not placed yet. The rows put aside and the problems are in the store.
+
 ## Not decided here, not built
 
 - Leaving aside, from the decisions taken, a problem that waits for the maintainer (escalated), without validating it again.

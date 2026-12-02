@@ -25,7 +25,8 @@ public sealed record FlowProblem(string ProblemId, string Title, string? Kind, s
 /// </summary>
 internal static class FlowView
 {
-    private const int MaxFinished = 50;
+    // A window of what is over, the latest first: a long selection is followed whole in the decisions taken, so it is wide; what waits for a person and what was refused come first and are never cut by it
+    private const int MaxFinished = 300;
 
     internal static IReadOnlyList<FlowProblem> Build(IReadOnlyList<Mission> recent, IProblemStore problems, IReadOnlyList<QueuedProblem> waiting, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews, Func<Mission, DateTimeOffset?> issuedAt, Func<Mission, bool>? reworkPending = null, Func<string, int>? lanesOf = null, Func<string, string?>? parkedReason = null, Func<string, HeldProblem?>? heldOf = null, IReadOnlyList<PlannedRow>? planning = null, IReadOnlyList<RefusedRow>? refused = null)
     {
@@ -79,7 +80,7 @@ internal static class FlowView
             .Select(row => new FlowProblem(row.Row.ProblemId, row.Row.Title, row.Row.Kind, row.Row.Repository, "refused", FlowPriority.Normal, row.At, [], null, row.Detail is { Length: > 0 } detail ? $"{row.Reason}: {detail}" : row.Reason));
         // What waits for the maintainer is never cut by the bound of what is over
         var waitingForPerson = finished.Where(flow => flow.State == "escalated").ToList();
-        return [.. going, .. queued, .. planned, .. waitingForPerson, .. finished.Except(waitingForPerson).Concat(put).Take(MaxFinished)];
+        return [.. going, .. queued, .. planned, .. waitingForPerson, .. put, .. finished.Except(waitingForPerson).Take(MaxFinished)];
     }
 
     private static FlowProblem Of(ProblemRun run, IReadOnlyList<Mission> missions, IReadOnlyList<ProblemRun> inProgress, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews,

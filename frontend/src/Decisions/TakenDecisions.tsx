@@ -8,6 +8,7 @@ import { useFlowBoard } from 'Flow/useFlowBoard';
 import useNow from 'Helpers/Hooks/useNow';
 import { iconSizes } from 'Helpers/Props/sizes';
 import { useValidatePlan } from 'Missions/useMissions';
+import useSystemStatus from 'System/useSystemStatus';
 import { describeAge, describeOutcomeNote } from 'Utilities/describe';
 import translate from 'Utilities/translate';
 
@@ -24,6 +25,9 @@ export default function TakenDecisions() {
   // A decision taken that waits for the maintainer, failed or was put aside is validated again from here, never offered again as a decision to take (the maintainer, 2026-12-01)
   const { data: problems } = useProblems();
   const validate = useValidatePlan();
+  // Only an operator validates: the button is what the selection bar does, for one row
+  const { data: status } = useSystemStatus();
+  const canValidate = status?.approvals.isOperator ?? false;
   const rowOf = new Map((problems?.rows ?? []).map((row) => [row.problemId, row]));
   return (
     <section className={styles.taken} aria-label={translate('DecisionsTaken')}>
@@ -63,13 +67,15 @@ export default function TakenDecisions() {
                           {describeOutcomeNote(operation.detail)}
                         </p>
                       ) : null}
-                      {(operation.state === 'escalated' || operation.state === 'putAside') &&
+                      {canValidate &&
+                      (operation.state === 'escalated' || operation.state === 'putAside') &&
                       rowOf.get(operation.problemId)?.goesUpTo !== 'noAction' &&
                       rowOf.has(operation.problemId) ? (
                         <button
                           type="button"
                           className={styles.again}
                           disabled={validate.isPending}
+                          aria-label={`${translate('ValidateAgain')}: ${operation.title}`}
                           onClick={() => {
                             const row = rowOf.get(operation.problemId);
                             if (row) {
