@@ -27,7 +27,12 @@ public static class PushGrants
         {
             return new PushGrant(false, "the frame of the mission forbids the pipeline files: the credential cannot change a workflow");
         }
-        var about = entry.Brief?.Kind == nameof(ProblemKind.FailingCi) ? "a red pipeline" : $"a {entry.Brief?.Nature ?? "change"} that the pipeline follows";
+        var about = entry.Brief?.Kind switch
+        {
+            nameof(ProblemKind.FailingCi) => "a red pipeline",
+            nameof(ProblemKind.NoPipeline) => "a pipeline to create",
+            _ => $"a {entry.Brief?.Nature ?? "change"} that the pipeline follows",
+        };
         return new PushGrant(true, $"the operation is about its pipeline ({about}) and the approved frame of the mission leaves the pipeline files open");
     }
 

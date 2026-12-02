@@ -88,6 +88,11 @@ public enum CeilingReason
     /// <summary>The description of the repository does not declare that a merge into it does not deploy: a GitOps controller may watch the branch, so nothing of it is merged (ADR 0063).</summary>
     MergeMayDeploy,
 
+    /// <summary>The repository has no pipeline: no check can be known green on a commit, so nothing is merged there until a pipeline exists (the maintainer, 2026-12-02, CASE-17). The row that creates it is the one offered.</summary>
+    NothingVerifies,
+
+    /// <summary>A pipeline that is created is merged and not released: there is nothing to deploy in a workflow.</summary>
+    NothingToRelease,
 }
 
 /// <summary>What the workshop last said about this very commit of a pull request, for the column that sits beside the forge's checks.</summary>
@@ -121,6 +126,9 @@ public enum ProblemKind
 
     /// <summary>No push for a long time and the CI is red: the repository is probably dead, and its pull requests cannot pass. Archive it or fix it.</summary>
     DormantRepository,
+
+    /// <summary>The repository has no pipeline at all: nothing verifies a change to it. A minimal pipeline is created, as new files only, and merged (CASE-17).</summary>
+    NoPipeline,
 }
 
 /// <summary>
@@ -200,6 +208,7 @@ public static class DecisionTable
             {
                 ActOnProblemsWithNoPullRequest(rows, before, item, applications, runners);
             }
+            MarkNothingVerifies(rows, before, item);
             NameApplication(rows, before, item, applicationNames ?? []);
             Warn(rows, before, infrastructure);
             NameNature(rows, before);
@@ -219,6 +228,23 @@ public static class DecisionTable
         }
         var days = (int)(at - lastPush).TotalDays;
         return days > policy.DormantAfterDays ? days : null;
+    }
+
+    // A repository with no pipeline has no check that can be known green on a commit, and a merge needs it: nothing is merged there until a pipeline exists (the maintainer, 2026-12-02, CASE-17: it is not deployed, and the answer
+    // is to create the pipeline). The other rows of it have no action, with the reason, so that the table offers nothing that the conductor would refuse; the row that creates the pipeline is the one offered
+    private static void MarkNothingVerifies(List<ProblemRow> rows, int from, WorkItem item)
+    {
+        if (!item.Findings.Any(finding => finding.Kind == FindingKind.NoPipeline))
+        {
+            return;
+        }
+        for (var index = from; index < rows.Count; index++)
+        {
+            if (rows[index].Kind != ProblemKind.NoPipeline && rows[index].GoesUpTo != Ceiling.NoAction)
+            {
+                rows[index] = rows[index] with { GoesUpTo = Ceiling.NoAction, Why = CeilingReason.NothingVerifies, CanStopBeforeProduction = false };
+            }
+        }
     }
 
     // A row that is not a bot's pull request is what its kind says it is
@@ -442,7 +468,7 @@ public static class DecisionTable
     // The problems that have no pull request and that a worker agent solves in staging (ADR 0048, ADR 0051, ADR 0055, ADR 0061): a dependency alert, an image that has a newer version, an image run under a tag that moves, a pipeline that is red on the main branch, a credential committed in
     // the code (removed from the code; its rotation stays the maintainer's). An image that the platform or
     // an automation keeps, that is not written in the code that was read, or that differs from what runs, stays without action, with its own reason: only the reasons below leave a row that an agent can work on.
-    private static readonly ProblemKind[] SolvedInStaging = [ProblemKind.DependencyAlert, ProblemKind.ImageUpdate, ProblemKind.FloatingImage, ProblemKind.FailingCi, ProblemKind.ExposedSecret];
+    private static readonly ProblemKind[] SolvedInStaging = [ProblemKind.DependencyAlert, ProblemKind.ImageUpdate, ProblemKind.FloatingImage, ProblemKind.FailingCi, ProblemKind.ExposedSecret, ProblemKind.NoPipeline];
 
     private static readonly CeilingReason[] LeavesAnAgentWork = [CeilingReason.NoActionDefined, CeilingReason.MajorNeedsPlan];
 
@@ -474,6 +500,11 @@ public static class DecisionTable
             {
                 (ceiling, why, canStop) = (Ceiling.MergeIntoDevelop, CeilingReason.NewCredentialToPlace, false);
             }
+            // A pipeline that is created is merged, never released: there is nothing to deploy in a workflow (CASE-17)
+            if (rows[index].Kind == ProblemKind.NoPipeline && ceiling > Ceiling.MergeIntoDevelop)
+            {
+                (ceiling, why, canStop) = (Ceiling.MergeIntoDevelop, CeilingReason.NothingToRelease, false);
+            }
             rows[index] = rows[index] with { GoesUpTo = ceiling, Why = why, CanStopBeforeProduction = canStop, UpdateClass = null };
         }
     }
@@ -494,6 +525,7 @@ public static class DecisionTable
                 FindingKind.CodeScanningAlerts => ProblemKind.CodeScanningAlert,
                 FindingKind.SecretScanningAlerts => ProblemKind.ExposedSecret,
                 FindingKind.FailingCi => ProblemKind.FailingCi,
+                FindingKind.NoPipeline => ProblemKind.NoPipeline,
                 FindingKind.OutdatedImage => ProblemKind.ImageUpdate,
                 FindingKind.FloatingImage => ProblemKind.FloatingImage,
                 FindingKind.DependencyScanUnavailable => ProblemKind.DependencyScanUnavailable,

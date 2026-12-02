@@ -212,6 +212,17 @@ internal static class PlanEndpoints
         return earlier is { } before && before < world ? before : world;
     }
 
+    /// <summary>
+    /// The ceiling of the entry of a row. An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061). A pipeline that is created (CASE-17, ADR 0071) is merged,
+    /// never released, and goes no further than the row showed (a grant that stops at staging narrows it).
+    /// </summary>
+    internal static World PlanCeilingOf(ProblemRow row, ValidatedRow chosen, World? earlier = null) => row.Kind switch
+    {
+        ProblemKind.ExposedSecret => World.Git,
+        ProblemKind.NoPipeline => CeilingOf(chosen, row.GoesUpTo == Ceiling.Qualification ? Ceiling.Qualification : Ceiling.MergeIntoDevelop, earlier),
+        _ => CeilingOf(chosen, row.GoesUpTo, earlier),
+    };
+
     // What a person reads of a row being planned: the same name as the flow gives it once it is placed
     private static string PlannedTitle(ProblemRow row) => FlowView.TitleOf(row.Kind.ToString(), row.Description, row.ParsedChange ?? row.Description ?? string.Empty);
 
@@ -291,8 +302,7 @@ internal static class PlanEndpoints
         {
             return Refused("notActionable");
         }
-        // An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061)
-        var ceiling = row.Kind == ProblemKind.ExposedSecret ? World.Git : CeilingOf(chosen, row.GoesUpTo, earlier);
+        var ceiling = PlanCeilingOf(row, chosen, earlier);
         var entry = PlanEntryFactory.From(row, approver, time.GetUtcNow(), ceiling, BudgetOf(row, applications));
         if (entry is null)
         {
@@ -318,6 +328,11 @@ internal static class PlanEndpoints
         {
             var red = await sources.Pipelines.ReadAsync(entry.Repositories[0], cancellationToken);
             brief = brief with { Details = red.Count > 0 ? red : ["the forge says the pipeline of the default branch fails, and which workflow could not be read: run them all and repair the ones that fail"] };
+        }
+        // A repository with no pipeline: what the control plane knows goes to the lead as data (nothing else is known of it before the agent looks)
+        if (row.Kind == ProblemKind.NoPipeline)
+        {
+            brief = brief with { Details = ["the repository has no pipeline: no workflow is committed on its default branch, so nothing verifies a change to it"] };
         }
         // An exposed secret is about the places where a credential is written: the kind and the place go to the lead, as data, never the value (CASE-13, ADR 0061)
         if (row.Kind == ProblemKind.ExposedSecret && entry.Repositories.Count == 1)

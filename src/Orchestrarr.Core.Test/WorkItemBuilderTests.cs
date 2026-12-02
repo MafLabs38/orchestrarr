@@ -13,6 +13,15 @@ public sealed class WorkItemBuilderTests
     }
 
     [Fact]
+    public void A_repository_that_the_source_says_has_no_pipeline_is_a_finding_and_one_whose_pipeline_is_not_known_is_not()
+    {
+        // CASE-17: nothing verifies a change to a repository without a pipeline; a source that does not know (null) says nothing
+        Build(Snapshot([Repository(hasPipeline: false)])).Should().ContainSingle().Which.Findings.Should().ContainSingle(finding => finding.Kind == FindingKind.NoPipeline && finding.Severity == Severity.Warning);
+        Build(Snapshot([Repository(hasPipeline: true)])).Should().BeEmpty();
+        Build(Snapshot([Repository(hasPipeline: null)])).Should().BeEmpty();
+    }
+
+    [Fact]
     public void An_archived_repository_and_a_fork_are_ignored_whatever_their_alerts()
     {
         var alerts = new AlertCounts(3, 0, 0, 0);

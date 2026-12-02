@@ -47,6 +47,15 @@ public sealed class PortarrFleetMapperTests
         Repository("\"archived\": false").DependencyAlerts.Should().Be(new AlertScan(AlertScanState.Unknown, AlertCounts.None));
     }
 
+    [Theory]
+    [InlineData("\"hasPipeline\": true", true)]
+    [InlineData("\"hasPipeline\": false", false)]
+    [InlineData("\"archived\": false", null)]
+    public void Whether_a_repository_has_a_pipeline_is_mapped_and_a_missing_field_is_unknown_not_none(string body, bool? expected)
+    {
+        Repository(body).HasPipeline.Should().Be(expected);
+    }
+
     [Fact]
     public void A_bare_repository_has_nothing_to_report_and_the_flags_are_mapped()
     {

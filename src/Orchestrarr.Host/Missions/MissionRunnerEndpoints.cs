@@ -225,7 +225,7 @@ internal static partial class MissionRunnerEndpoints
                 {
                     refused = "the places of the exposed secret cannot be read again: the change is not judged without them";
                 }
-                else if (await RepairBase.WorkflowsAsync(branches, repository, change, pushed, ct) is var (before, after) && ChangePolicy.Refusal(change, staged.Frame.ForbiddenPaths, before, after) is { } policy)
+                else if (await RepairBase.WorkflowsAsync(branches, repository, change, pushed, ct) is var (before, after) && PolicyRefusalOf(entry, staged.Frame.ForbiddenPaths, change, before, after) is { } policy)
                 {
                     refused = policy;
                 }
@@ -377,6 +377,10 @@ internal static partial class MissionRunnerEndpoints
     // What a runner may put in a dossier is bounded here as it is in the prompt of the controller: a runner that is not trusted cannot fill the store
     private const int MaxListed = 20;
     private const int MaxTextLength = 2000;
+
+    // What the policy refuses of a branch: the creation of a pipeline carries new files only, where a pipeline lives (ADR 0071); any other operation reads its change as before
+    internal static string? PolicyRefusalOf(PlanEntry entry, IEnumerable<string> forbidden, BranchChange change, IReadOnlyDictionary<string, string?> before, IReadOnlyDictionary<string, string?> after) =>
+        ChangePolicy.Refusal(change, forbidden, before, after, PipelineChanges.CreatesPipeline(entry) ? PipelineChanges.NewPipelinePaths : null);
 
     // What is hidden of the change of an exposed secret, from the places the source names again now; nothing for any other problem (ADR 0061)
     internal static async Task<SecretRedaction> RedactionOfAsync(PlanEntry entry, string repository, BranchChange change, IExposedSecrets secrets, CancellationToken cancellationToken) =>

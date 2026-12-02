@@ -13,6 +13,7 @@ public sealed class PushGrantsTests
 
     [Theory]
     [InlineData("FailingCi", null, true)]
+    [InlineData("NoPipeline", null, true)]
     [InlineData("DependencyUpdate", "PipelineToolUpdate", true)]
     [InlineData("ImageUpdate", "BaseImageUpdate", true)]
     [InlineData("DependencyAlert", "SecurityAlert", false)]

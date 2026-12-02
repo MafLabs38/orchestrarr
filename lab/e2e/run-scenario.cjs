@@ -133,7 +133,18 @@ const versionAtLeast = (found, wanted) => {
 };
 
 // A check of the final content of the application: a dependency of package.json at least at a version, or a dependency that is gone; for any other file, a captured version or a pattern
+// `inDir`: the name of a file that the agent chooses (a workflow is `ci.yml` by the lead's instruction, but the name is a convention, not a rule): the first file of the directory that holds the pattern
+function pathInDir(want) {
+  let names = [];
+  try {
+    names = JSON.parse(execFileSync('gh', ['api', `repos/${org}/${want.repo}/contents/${want.inDir}`, '-q', '[.[]|select(.type=="file")|.path]'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+  } catch { return `${want.inDir}/(none)`; }
+  const pattern = new RegExp(want.matches, 'm');
+  return names.find((name) => pattern.test(fileOnForge(want.repo, name) ?? '')) ?? `${want.inDir}/(no file matching ${want.matches})`;
+}
+
 function checkFile(want) {
+  if (want.inDir) want = { ...want, path: pathInDir(want) };
   const content = fileOnForge(want.repo, want.path);
   if (content === null) { expect(false, `${want.repo}/${want.path} exists`); return; }
   // A file that is not JSON (a compose file, a Dockerfile): a number captured by a pattern is at least a version, or a pattern is present (matches) or absent (notMatches)
@@ -250,7 +261,7 @@ async function leftAside(page, ticks, reasons) {
   }
   const bell = page.getByRole('button', { name: /Notifications/ });
   await bell.click();
-  const told = ((await page.getByRole('dialog').innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+  const told = ((await page.getByRole('region', { name: /Notifications/ }).first().innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
   for (const text of reasons) expect(told.includes(text), `the bell says why: "${text}"`);
   await page.keyboard.press('Escape').catch(() => {});
 }
@@ -437,6 +448,8 @@ async function followMissions(page, known, round = scenario) {
       plantedLines = [...output.matchAll(/^(\S+): planted #(\d+) \((.*)\)$/gm)].map((m) => ({ repo: m[1], number: Number(m[2]), title: m[3] }));
     }
     else if (scenario.findings) fs.writeFileSync(findingsFile, JSON.stringify(Object.fromEntries(Object.entries(scenario.findings).map(([repo, list]) => [`${org}/${repo}`, list]))));
+    // A fleet that is a file is observed when the file was written: a problem that a previous run closed (a repository with no pipeline, CASE-17) comes back only if the file is newer than its end, as a real fleet is read again
+    if (scenario.observeAgain && process.env.LAB_FLEET_FILE) { const now = new Date(); fs.utimesSync(process.env.LAB_FLEET_FILE, now, now); }
 
     browser = await chromium.launch({ headless: true });
     const page = await (await browser.newContext({ viewport: { width: 1700, height: 1000 } })).newPage();

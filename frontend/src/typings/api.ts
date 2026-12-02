@@ -259,7 +259,9 @@ export type CeilingReason =
   | 'severalEnvironments'
   | 'pinnedByDigest'
   | 'codeNotFullyRead'
-  | 'mergeMayDeploy';
+  | 'mergeMayDeploy'
+  | 'nothingVerifies'
+  | 'nothingToRelease';
 
 // What the workshop last said about this very commit: the column beside the forge's checks
 export type WorkshopVerdict = 'unknown' | 'passes' | 'fails' | 'repaired';
@@ -274,7 +276,8 @@ export type ProblemKind =
   | 'dependencyScanUnavailable'
   | 'floatingImage'
   | 'dormantRepository'
-  | 'pullRequestsNotRead';
+  | 'pullRequestsNotRead'
+  | 'noPipeline';
 
 // What a row really is, in the words of a person: the kind says how it was found, the nature says what it concerns
 export type ProblemNature =
@@ -286,7 +289,8 @@ export type ProblemNature =
   | 'securityAlert'
   | 'imageBehind'
   | 'floatingImage'
-  | 'failingPipeline';
+  | 'failingPipeline'
+  | 'missingPipeline';
 
 // One problem, one row. A dependency update carries its pull request and the commit that was read; an alert has a severity and no action yet.
 export interface ProblemRow {

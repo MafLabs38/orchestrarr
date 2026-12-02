@@ -32,6 +32,8 @@ public static class RouteRank
     public static int Of(Decisions.ProblemKind kind, Decisions.ProblemNature nature) => (kind, nature) switch
     {
         (Decisions.ProblemKind.FailingCi, _) => Pipeline,
+        // A repository with nothing that verifies it gets its pipeline first: every other change to it is then verified (CASE-17)
+        (Decisions.ProblemKind.NoPipeline, _) => Pipeline,
         (_, Decisions.ProblemNature.BaseImageUpdate) => Runtime,
         (Decisions.ProblemKind.DependencyAlert, _) => Alert,
         // An exposed secret is a security problem: it goes with the alerts, after a red pipeline (nothing merges before it is green) and the runtime (ADR 0061)

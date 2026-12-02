@@ -48,6 +48,8 @@ describe('the words of the table', () => {
     'noCheckAfterDeployDescribed',
     'updateClassStopsBeforeProduction',
     'mergeMayDeploy',
+    'nothingVerifies',
+    'nothingToRelease',
   ])('has a sentence for the reason %s', (reason) => {
     expect(describeWhy(reason).length).toBeGreaterThan(10);
   });
@@ -58,6 +60,7 @@ describe('the words of the table', () => {
     ['codeScanningAlert', 'Code scanning alert'],
     ['exposedSecret', 'Exposed secret'],
     ['failingCi', 'CI failing'],
+    ['noPipeline', 'No pipeline'],
     ['imageUpdate', 'Image update'],
     ['dependencyScanUnavailable', 'Dependency scan unavailable'],
     ['pullRequestsNotRead', 'Pull requests not read'],

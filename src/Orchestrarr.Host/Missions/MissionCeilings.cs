@@ -49,6 +49,11 @@ internal static class MissionCeilings
         {
             return Ceilinged(row, Ceiling.MergeIntoDevelop, CeilingReason.NewCredentialToPlace, false);
         }
+        // A pipeline that is created is merged, never released: there is nothing to deploy in a workflow (CASE-17)
+        if (row.Kind == ProblemKind.NoPipeline)
+        {
+            return Ceilinged(row, Ceiling.MergeIntoDevelop, CeilingReason.NothingToRelease, false);
+        }
         return granted >= World.Release ? Ceilinged(row, Ceiling.Production, CeilingReason.None, true) : Ceilinged(row, Ceiling.MergeIntoDevelop, CeilingReason.NotGranted, false);
     }
 

@@ -1,0 +1,14 @@
+{
+  "name": "tiny-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A tiny application of the test bed with a test, no pipeline and no staging (CASE-17)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "lodash": "4.17.4"
+  }
+}

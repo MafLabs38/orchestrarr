@@ -20,6 +20,22 @@ public sealed class DecisionTableTests
             [new DependencyChange("lodash", "1.0.0", "1.1.0", kind)], At, head.Length == 0 ? Head : head);
 
     [Fact]
+    public void A_repository_with_no_pipeline_gets_a_row_that_creates_one_and_offers_nothing_else()
+    {
+        // CASE-17 (the maintainer, 2026-12-02): no check can be known green on a commit there, so nothing is merged until a pipeline exists; the answer is to create it, and the other rows say why they wait
+        var withPipeline = Table(Item([Pull(1)], [new Finding(FindingKind.OpenDependencyPullRequests, Severity.Info, 1)])).Single(row => row.PullRequest == 1);
+        var rows = Table(Item([Pull(1)], [new Finding(FindingKind.OpenDependencyPullRequests, Severity.Info, 1), new Finding(FindingKind.NoPipeline, Severity.Warning, 1)]));
+
+        var create = rows.Single(row => row.Kind == ProblemKind.NoPipeline);
+        create.Nature.Should().Be(ProblemNature.MissingPipeline);
+        var bump = rows.Single(row => row.PullRequest == 1);
+        withPipeline.GoesUpTo.Should().Be(Ceiling.Production, "the same bump goes all the way where a pipeline verifies it");
+        bump.GoesUpTo.Should().Be(Ceiling.NoAction, "the conductor refuses a merge it cannot know green: it is not offered");
+        bump.Why.Should().Be(CeilingReason.NothingVerifies);
+        create.GoesUpTo.Should().Be(Ceiling.MergeIntoDevelop, "the pipeline to create is the row that is offered, up to the merge and never to a release");
+    }
+
+    [Fact]
     public void A_row_says_what_it_really_is_whatever_its_kind()
     {
         var item = Item([Pull(1) with { HeadBranch = "dependabot/github_actions/actions/checkout-7" }, Pull(2)], [new Finding(FindingKind.OpenDependencyPullRequests, Severity.Info, 2), new Finding(FindingKind.FailingCi, Severity.Warning, 1)]);

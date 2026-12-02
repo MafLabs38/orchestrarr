@@ -1,0 +1,40 @@
+{
+  "case": "CASE-17",
+  "title": "A repository with no pipeline at all: nothing verifies a change to it, so a minimal pipeline is created as new files only (a workflow with a read-only token), proves itself on its own pull request and is merged, never released",
+  "observeAgain": true,
+  "repos": [
+    "tiny-app"
+  ],
+  "tick": [
+    {
+      "text": "Nothing verifies a change",
+      "repo": "tiny-app"
+    }
+  ],
+  "lastWorld": "Git",
+  "expect": {
+    "pullRequests": [
+      {
+        "repo": "tiny-app",
+        "title": "fix: no pipeline of orchestrarr-sandbox/tiny-app",
+        "state": "MERGED",
+        "thisRun": true
+      }
+    ],
+    "files": [
+      {
+        "repo": "tiny-app",
+        "inDir": ".github/workflows",
+        "matches": "contents: read"
+      },
+      {
+        "repo": "tiny-app",
+        "path": "greeting.js",
+        "matches": "hello from the tiny application"
+      }
+    ],
+    "greenPipelines": [
+      "tiny-app"
+    ]
+  }
+}

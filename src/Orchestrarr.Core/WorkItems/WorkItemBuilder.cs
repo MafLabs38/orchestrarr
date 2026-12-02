@@ -103,6 +103,12 @@ public static class WorkItemBuilder
             findings.Add(new Finding(FindingKind.FailingCi, Severity.Warning, 1));
         }
 
+        // A source that says the repository has no pipeline (and not one that does not know: null) makes a problem of it: nothing verifies a change to it
+        if (repository.HasPipeline == false)
+        {
+            findings.Add(new Finding(FindingKind.NoPipeline, Severity.Warning, 1));
+        }
+
         return findings;
     }
 
