@@ -1,6 +1,6 @@
 # 0067: A problem that runs out of its budget waits for the maintainer with what was tried
 
-- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Status**: accepted
 - **Date**: 2026-12-01
 - **Spec**: D-122 ([SPEC.md](../SPEC.md)), FR-MIS-4 of [FUNCTIONAL.md](../FUNCTIONAL.md), CASE-14 of [USE-CASES.md](../USE-CASES.md). Builds on [ADR 0036](0036-loops-are-bounded-and-a-failure-is-told.md) point 4 (a mission that cannot finish in its budget stops cleanly, the branch and the notes kept, with a report of what was tried).
 

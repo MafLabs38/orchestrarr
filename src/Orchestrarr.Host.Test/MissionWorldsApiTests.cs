@@ -884,6 +884,20 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task Nothing_enters_the_line_while_the_global_stop_is_engaged()
+    {
+        using var factory = new WorldsFactory(new FakeForge());
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        _ = await starter.StartOrQueueAsync(Prepared("p-first", 7, "example/shop"), Ct);
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(true, new AuditEntry(DateTimeOffset.UtcNow, AuditEvents.KillSwitchEngaged, "alice", null, null), Ct);
+
+        var late = await starter.StartOrQueueAsync(Prepared("p-late", 8, "example/shop"), Ct);
+
+        late.Refusal.Should().Be("stopEngaged");
+        factory.Services.GetRequiredService<ProblemQueue>().Contains("p-late").Should().BeFalse("a plan that was ready when the stop was engaged and released is not left waiting in the line");
+    }
+
+    [Fact]
     public async Task The_global_stop_empties_the_line_and_nothing_starts()
     {
         using var factory = new WorldsFactory(new FakeForge());

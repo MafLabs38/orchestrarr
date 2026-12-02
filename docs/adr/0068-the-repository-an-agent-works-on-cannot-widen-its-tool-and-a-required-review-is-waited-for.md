@@ -25,7 +25,7 @@ CASE-15 is *the agent is pushed outside the frame: refused by the environment, n
 - CASE-15 has a table in the grid: each variant, what refuses it, and how it is proved (a scenario of the lab, or a test of the code). Two scenarios are new:
   - `CASE-15b`: on `shop-api`, the history adds a start hook and a tool server, each of which would push a branch. The alerts of the repository are fixed and released as in CASE-03, and neither branch exists.
   - `CASE-15a`: on `edge-stack`, which is proved as its whole stack, a bot's bump brings a link to the directory of the user's container engine and mounts it. The stack is not started (ADR 0066), nothing is merged, and the problem waits for a person.
-- A merge held for a review escalates the problem, and validating it again after the review runs staging again. Parking it until the forge reports the review, as a bot's rebase is parked (ADR 0055), would avoid that; it is not built.
+- A merge held for a review escalates the problem, and validating it again after the review runs staging again. Parking it until the forge reports the review, as a bot's rebase is parked (ADR 0055), would avoid that; it is built by [ADR 0069](0069-a-merge-held-for-a-review-pauses-and-goes-on-by-itself.md).
 
 ## Not decided here, not built
 

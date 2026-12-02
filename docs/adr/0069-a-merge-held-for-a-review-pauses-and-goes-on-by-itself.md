@@ -21,7 +21,7 @@ ADR 0068 made a merge that the forge refuses for a missing review stop the missi
 
    Nothing bypasses the review, and no credential of the product gives one.
 2. **It goes on by itself.** The control plane asks the forge about each paused pull request every minute, and at once when the forge says that work moved on its repository. It reads the forge's own verdict on the reviews (`reviewDecision` on GitHub). The merge state of the forge mixes every cause of a blocked merge, so it is not used.
-   - **Approved, or no review required any more**: a new mandate of the Git world is issued under the same approval, and the checks of the crossing run on it as on any other. The merge, then the release, go on as usual, with the usual loop. The time of the pause is not counted in the time of the problem.
+   - **Approved, or no review required any more**: a new mandate of the Git world is issued under the same approval, and the checks of the crossing run on it as on any other. A stop that is engaged, or a grant lowered below the Git world while the merge waited, ends the problem instead of resuming it: the sweep leaves a paused problem alone, so the grant is read when the work would go on. The merge, then the release, go on as usual, with the usual loop. The time of the pause is not counted in the time of the problem.
    - **The pull request is merged by a person**: the work goes on the same way. The Git world finds it already merged at the approved head.
    - **The pull request is closed**: the problem stops.
    - **The approval expired meanwhile**: no new mandate can be issued, so the problem waits for the maintainer, escalated, with a note that says to validate it again.
@@ -43,6 +43,9 @@ ADR 0068 made a merge that the forge refuses for a missing review stop the missi
 - On the development test bed the approvals are signed by an authority inside the host, whose key changes when the host starts again. A merge paused across a restart cannot go on, and fails, as any problem in progress does there.
 
 ## Not decided here, not built
+
+- Who reviews a pull request that Orchestrarr opened with the maintainer's own token (SPEC Q-41).
+- A bound on how long a merge may wait for a review (the approval's own expiry ends it, and the line of its repository waits behind it as long as that).
 
 - A mail of the notice.
 - Giving the review from Orchestrarr's own screen.

@@ -1,6 +1,6 @@
 # 0066: An application that needs its whole stack is proved as a whole stack in staging
 
-- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Status**: accepted
 - **Date**: 2026-12-01
 - **Spec**: D-121 ([SPEC.md](../SPEC.md)), FR-STG-1, FR-WLD-14 and FR-VER-1 of [FUNCTIONAL.md](../FUNCTIONAL.md), CASE-19 of [USE-CASES.md](../USE-CASES.md). Builds on [ADR 0059](0059-a-pull-request-is-proved-against-its-unchanged-base-first.md) (the base is run first), on [ADR 0047](0047-a-machine-has-a-state-and-leaves-a-reset-isolated-and-qualified.md) (the staging machine is isolated and put back after each job) and on the maintainer's answer to Q-06 (2026-11-25: the health check is the check, and an application that needs more runs its own end-to-end tests).
 

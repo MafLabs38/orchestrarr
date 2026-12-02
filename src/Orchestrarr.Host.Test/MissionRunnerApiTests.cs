@@ -358,6 +358,12 @@ public sealed class MissionRunnerApiTests
     {
         PlanEndpoints.CeilingOf(new ValidatedRow("pr:example/shop#1", Head)).Should().Be(World.Release);
         PlanEndpoints.CeilingOf(new ValidatedRow("pr:example/shop#1", Head, StopBeforeProduction: true)).Should().Be(World.Git, "the plan keeps what the operator chose, and never widens it");
+        var row = new ValidatedRow("pr:example/shop#1", Head);
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Production).Should().Be(World.Release);
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.MergeIntoDevelop).Should().Be(World.Git, "a row shown as a merge has a certificate that does not reach the release, whatever the grant becomes while it waits");
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Qualification).Should().Be(World.Staging);
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Production, earlier: World.Git).Should().Be(World.Git, "validating again never widens what an earlier run was allowed to reach");
+        PlanEndpoints.CeilingOf(new ValidatedRow("pr:example/shop#1", Head, StopBeforeProduction: true), Orchestrarr.Core.Decisions.Ceiling.Production, earlier: World.Release).Should().Be(World.Git);
     }
 
     [Fact]

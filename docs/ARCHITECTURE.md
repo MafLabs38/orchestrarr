@@ -489,7 +489,7 @@ sequenceDiagram
 | **History** | The traveler of an operation, from the audit trail (ADR 0056) |
 | **Activity** | The audit trail |
 | **Status** | Sources, runners, the staging state per application, the kill switch |
-| The bell | Notices (unreadable repositories, a broken staging, a loop that hit its limit) |
+| The bell | Notices (unreadable repositories, a broken staging, a loop that hit its limit, a merge that waits for the maintainer's review, the problems that nothing can act on, with why) |
 
 The **API** stays REST, first, and the live hub carries what changes (topics for the plan, missions, mandates, staging, notices). The routes follow the entities of section 4. **Open**: the detailed route list, written with the implementation.
 

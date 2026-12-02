@@ -781,6 +781,27 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
+    public async Task A_paused_merge_whose_approval_expired_is_ended_by_the_sweep_so_that_it_does_not_hold_its_line_for_nothing()
+    {
+        _authority.Lifetime = TimeSpan.FromMinutes(20);
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        var git = (await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.Grant, ["the change is proved"], null), Ct)).Mission!;
+        await conductor.StartedAsync(git.Id, Ct);
+        await conductor.PauseForReviewAsync(git.Id, Ct);
+        (await conductor.SweepAsync(Ct)).Should().Be(0, "within its approval, a paused merge is left alone");
+
+        _time.Advance(TimeSpan.FromMinutes(30));
+
+        (await conductor.SweepAsync(Ct)).Should().Be(1);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _problems.Get("problem-1")!.Note.Should().Contain("approval expired").And.Contain("validate");
+    }
+
+    [Fact]
     public async Task A_grant_withdrawn_or_lowered_while_the_merge_waited_for_a_review_ends_the_problem_and_issues_no_power()
     {
         var conductor = Conductor();

@@ -2,7 +2,7 @@
 
 - **Status**: proposed (accepted when the pull request that carries it is merged)
 - **Date**: 2026-12-01
-- **Spec**: D-125 ([SPEC.md](../SPEC.md)), FR-MIS-11 of [FUNCTIONAL.md](../FUNCTIONAL.md). Builds on [ADR 0056](0056-the-screens-follow-the-fab.md) (the decisions to take and taken, the Queue) and [ADR 0063](0063-the-frame-of-the-merge-is-read-from-the-forge-and-a-repository-that-fails-it-is-not-admitted.md) (a repository whose merge may deploy is not admitted); amends [ADR 0055](0055-the-flow-is-a-fab-lots-routes-machines-and-rules-that-keep-it-moving.md) point 3 (the requests to a bot).
+- **Spec**: D-125 ([SPEC.md](../SPEC.md)), FR-MIS-11 of [FUNCTIONAL.md](../FUNCTIONAL.md). Builds on [ADR 0056](0056-the-screens-follow-the-fab.md) (the decisions to take and taken, the Queue) and [ADR 0063](0063-the-frame-of-the-merge-is-read-from-the-forge-and-a-repository-that-fails-it-is-not-admitted.md) (a repository whose merge may deploy is not admitted); amends [ADR 0055](0055-the-flow-is-a-fab-lots-routes-machines-and-rules-that-keep-it-moving.md) point 3 (the requests to a bot) and the point that the validation answers when the last row is placed (it answers at once, and the planning goes on behind it), [ADR 0049](0049-problems-on-one-repository-are-done-one-at-a-time-and-a-conflict-is-not-mended-here.md) and [ADR 0056](0056-the-screens-follow-the-fab-flow-dispatch-traveler-and-decisions.md) (the bound of the line and of a hold is `Missions:QueuedLifetimeHours`, a day, not the two hours of an approval).
 
 ## Context
 
@@ -69,7 +69,10 @@ What the long end-to-end runs showed, each a behaviour of the code that the deci
 - **A problem that is over and never had a mission** (done by another operation because its bot closed the pull request, put aside before it started) stays among the decisions taken.
 - **A merge that failed on the forge's side** (a 500-class error, no answer) is asked again by the runner, instead of ending the problem.
 - **The controller is told that a bot's bump of a pipeline tool is the operation itself** (no worker wrote the change, so there is no justification to wait for); it still checks the lines.
-- **A paused merge resumes only if the grant still allows the Git world and no stop is engaged**: the sweep leaves a paused problem alone, so the grant is read when the work would go on.
+- **A paused merge resumes only if the grant still allows the Git world and no stop is engaged**: the sweep leaves a paused problem alone, so the grant is read when the work would go on. The sweep ends a paused problem whose approval has expired (nothing could resume it, and it would hold the line of its repository for nothing).
+- **The certificate of a problem reaches no further than the table promised**: a row shown as a merge has an entry that stops at the Git world, whatever the grant becomes while it waits; and validating again, from the decisions taken, never widens what an earlier run of the same problem was allowed to reach.
+- **A row that is already being planned, waits in the line, starts or is in progress is not planned again** by a second validation (a double click, a second tab): every plan is a run of the subscription. Nothing enters the line while the global stop is engaged.
+- **The controller is told that a bump is the bot's own only if no worker repaired the pull request.**
 - **The planning, the line and the refused rows are in memory**: a restart of the host sends back to the decisions to take the rows that were not placed yet. The rows put aside and the problems are in the store.
 
 ## Not decided here, not built

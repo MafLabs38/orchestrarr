@@ -1,6 +1,6 @@
 # 0063: The frame of the merge is read from the forge, and a repository that does not meet it is not admitted
 
-- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Status**: accepted
 - **Date**: 2026-11-30
 - **Spec**: D-118 ([SPEC.md](../SPEC.md)), FR-WLD-10b and FR-WLD-11a of [FUNCTIONAL.md](../FUNCTIONAL.md), CASE-21 of [USE-CASES.md](../USE-CASES.md). Builds on [ADR 0035](0035-the-frame-is-enforced-by-the-environment.md) point 7, which decided the checks, and on [ADR 0057](0057-the-control-plane-justifies-the-powers-on-a-pipeline.md) (the structure of a workflow read as YAML).
 

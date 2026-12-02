@@ -86,7 +86,16 @@ internal static class PlanEndpoints
             var planned = services.GetService<ProblemPlanning>();
             // A row the table does not know (it moved since it was shown), or that has no action now, is refused at once: it was never a decision that could be taken
             var unknown = rows.Where(chosen => chosen.Id is not { } rowId || !table.TryGetValue(rowId, out var known) || known.GoesUpTo == Ceiling.NoAction).ToList();
-            rows = [.. rows.Except(unknown)];
+            // A row that is already being planned, waits in the line, starts or is in progress is not planned again: every plan is a run of the subscription, and a double click or a second tab would pay each of them twice
+            var store = services.GetService<IProblemStore>();
+            var line = services.GetService<ProblemQueue>();
+            var starting = starter.Starting();
+            var alreadyTaken = rows.Except(unknown).Where(chosen =>
+            {
+                var problemId = PlanEntryFactory.ProblemIdOf(chosen.Id!);
+                return planned?.All().Any(row => row.ProblemId == problemId) == true || line?.Contains(problemId) == true || starting.Contains(problemId) || store?.Get(problemId) is { State: ProblemState.InProgress };
+            }).ToList();
+            rows = [.. rows.Except(unknown).Except(alreadyTaken)];
             var plannedRows = rows.Select(chosen => table[chosen.Id!]).Select(known => new PlannedRow(PlanEntryFactory.ProblemIdOf(known.Id), PlannedTitle(known), known.Kind.ToString(), known.Source ?? known.Application, time.GetUtcNow(), RouteRank.Of(known.Kind, known.Nature))).ToList();
             var tracked = planned?.Track(plannedRows);
             live.Publish(LiveTopics.Missions);
@@ -96,6 +105,8 @@ internal static class PlanEndpoints
             var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
             var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Plan");
             var subject = approver.Subject;
+            // What an earlier run of the same problem was allowed to reach: validating again never widens it
+            World? earlierOf(ValidatedRow chosen) => chosen.Id is { } rowId && store?.Get(PlanEntryFactory.ProblemIdOf(rowId)) is { } before ? before.Entry.MaxWorld : null;
             // The global stop abandons what this validation has not placed yet: it does not go on once the stop is released
             var abandoned = planned?.Abandoned ?? CancellationToken.None;
             _ = Task.Run(async () =>
@@ -103,7 +114,7 @@ internal static class PlanEndpoints
                 using var bound = CancellationTokenSource.CreateLinkedTokenSource(stopping, abandoned);
                 try
                 {
-                    var planning = PlannedInTurn(rows, table, Math.Max(1, agents.LeadMaxConcurrent), chosen => PrepareAsync(chosen, table, subject, lead, sources, conductor, audit, stop, time, applications, bound.Token));
+                    var planning = PlannedInTurn(rows, table, Math.Max(1, agents.LeadMaxConcurrent), chosen => PrepareAsync(chosen, earlierOf(chosen), table, subject, lead, sources, conductor, audit, stop, time, applications, bound.Token));
                     // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the
                     // lots go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
                     var lots = planning.Select((plan, index) => (Plan: plan, Index: index, Lot: LotOf(rows[index], table)))
@@ -160,6 +171,7 @@ internal static class PlanEndpoints
                 }
             }, CancellationToken.None);
             var answer = rows.Select(chosen => new ValidatedProblem(chosen.Id!, PlanEntryFactory.ProblemIdOf(chosen.Id!), null, null, null, Planning: true))
+                .Concat(alreadyTaken.Select(chosen => new ValidatedProblem(chosen.Id!, PlanEntryFactory.ProblemIdOf(chosen.Id!), null, null, "alreadyQueued")))
                 .Concat(unknown.Select(chosen => new ValidatedProblem(chosen.Id ?? string.Empty, null, null, null, "theTableChanged"))).ToList();
             return Results.Json(new ValidatePlanResponse(answer), statusCode: StatusCodes.Status202Accepted);
         }).RequireAuthorization(Permissions.ApprovalsCreate).RequireRateLimiting(ApprovalsServiceCollectionExtensions.ApprovingPolicy);
@@ -173,7 +185,21 @@ internal static class PlanEndpoints
     internal static List<ValidatedRow> InRouteOrder(IEnumerable<ValidatedRow> chosen, IReadOnlyDictionary<string, ProblemRow> table) =>
         [.. chosen.DistinctBy(row => row.Id, StringComparer.Ordinal).OrderBy(row => row.Id is { } rowId && table.TryGetValue(rowId, out var known) ? RouteRank.Of(known.Kind, known.Nature) : int.MaxValue)];
 
-    internal static World CeilingOf(ValidatedRow chosen) => chosen.StopBeforeProduction ? World.Git : PlanCeiling;
+    /// <summary>
+    /// How far the entry of a problem may go: what the person chose (the release, or the merge when stopped before production), **within what the table promised for the row** (a row shown as "merge" never has a certificate that
+    /// reaches the release, whatever the grant becomes while it waits) and within the ceiling of an earlier run of the same problem (validating again from the decisions taken never widens what the maintainer had narrowed).
+    /// </summary>
+    internal static World CeilingOf(ValidatedRow chosen, Ceiling? shown = null, World? earlier = null)
+    {
+        var world = chosen.StopBeforeProduction ? World.Git : PlanCeiling;
+        world = shown switch
+        {
+            Ceiling.MergeIntoDevelop when world > World.Git => World.Git,
+            Ceiling.Qualification => World.Staging,
+            _ => world,
+        };
+        return earlier is { } before && before < world ? before : world;
+    }
 
     // What a person reads of a row being planned: the same name as the flow gives it once it is placed
     private static string PlannedTitle(ProblemRow row) => FlowView.TitleOf(row.Kind.ToString(), row.Description, row.ParsedChange ?? row.Description ?? string.Empty);
@@ -237,7 +263,7 @@ internal static class PlanEndpoints
 
 
 
-    private static async Task<PreparedProblem> PrepareAsync(ValidatedRow chosen, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
+    private static async Task<PreparedProblem> PrepareAsync(ValidatedRow chosen, World? earlier, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
     {
         var id = chosen.Id ?? string.Empty;
         PreparedProblem Refused(string reason, string? problemId = null) => new(id, null, new ValidatedProblem(id, problemId, null, null, reason));
@@ -255,7 +281,7 @@ internal static class PlanEndpoints
             return Refused("notActionable");
         }
         // An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061)
-        var ceiling = row.Kind == ProblemKind.ExposedSecret ? World.Git : CeilingOf(chosen);
+        var ceiling = row.Kind == ProblemKind.ExposedSecret ? World.Git : CeilingOf(chosen, row.GoesUpTo, earlier);
         var entry = PlanEntryFactory.From(row, approver, time.GetUtcNow(), ceiling, BudgetOf(row, applications));
         if (entry is null)
         {

@@ -76,7 +76,8 @@ public sealed partial class ProblemConductor
         // A problem that waits for a person's review runs nothing and holds nothing: its time does not run, and nothing of it is half done
         if (run.WaitsForReview)
         {
-            return (null, false);
+            // Its time does not run, but the approval it falls inside does: once expired nothing can resume it, and it holds the line of its repository for nothing (the maintainer validates it again)
+            return now >= run.Approval.Certificate.ExpiresAt ? ("the approval expired while the merge waited for a review: validate the problem again", false) : (null, false);
         }
         if (now - run.StartedAt >= options.Loop.MaxTimePerProblem)
         {

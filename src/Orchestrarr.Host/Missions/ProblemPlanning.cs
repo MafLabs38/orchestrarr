@@ -26,6 +26,8 @@ public sealed class ProblemPlanning
     {
         var old = Interlocked.Exchange(ref _abandon, new CancellationTokenSource());
         old.Cancel();
+        // The tokens already given stay cancelled; only the source is let go
+        old.Dispose();
     }
 
     /// <summary>A validated row was refused when it was planned or started: it is kept, with why, as a decision taken that was put aside (the maintainer, 2026-12-01: a validated row never comes back to the decisions to take).</summary>

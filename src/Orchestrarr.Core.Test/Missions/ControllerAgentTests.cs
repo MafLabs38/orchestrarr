@@ -257,5 +257,8 @@ public sealed class ControllerAgentTests
             var asked = agent.Build(input with { Brief = other }, "MARK");
             asked.UserPrompt.Should().Contain("justification of each pipeline change: none given").And.NotContain("made by a bot's own pull request");
         }
+        // a pull request that a worker repaired is partly the worker's: it is no longer told as the bot's own, and waits for the worker's justification
+        var repaired = agent.Build(input with { Dossier = input.Dossier with { EvidenceDigests = ["repair:files=1"] } }, "MARK");
+        repaired.UserPrompt.Should().Contain("justification of each pipeline change: none given").And.NotContain("made by a bot's own pull request");
     }
 }

@@ -154,8 +154,10 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
     }
 
     // The nature is the control plane's reading of the row (the table), and a pull request number says it is an operation on a bot's pull request (the others are not followed, ADR 0055)
+    // Not when a worker repaired the pull request: its lines are then partly the worker's, and its own justification is what the second control waits for
     private static bool BotRaisesAPipelineTool(ControllerInput input) =>
-        input.Brief is { PullRequest: not null } brief && string.Equals(brief.Nature, nameof(Decisions.ProblemNature.PipelineToolUpdate), StringComparison.Ordinal);
+        input.Brief is { PullRequest: not null } brief && string.Equals(brief.Nature, nameof(Decisions.ProblemNature.PipelineToolUpdate), StringComparison.Ordinal)
+        && !input.Dossier.EvidenceDigests.Any(digest => digest.StartsWith("repair:", StringComparison.Ordinal));
 
     public async Task<ControllerOutcome> DecideAsync(ControllerInput input, CancellationToken cancellationToken)
     {

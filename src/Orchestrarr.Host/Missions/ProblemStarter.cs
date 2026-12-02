@@ -26,6 +26,11 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
     /// <summary>The problem starts when its repository is free and nothing waits before it; otherwise it goes behind the others (it is not started, and the answer says so).</summary>
     public async Task<ValidatedProblem> StartOrQueueAsync(PreparedProblem one, CancellationToken cancellationToken)
     {
+        // Nothing enters the line while the global stop is engaged: a stop that is engaged and released between two passes of the starter must not leave a problem waiting that the stop should have ended
+        if (stop.Engaged)
+        {
+            return new ValidatedProblem(one.RowId, one.Entry?.ProblemId, null, null, "stopEngaged");
+        }
         // A problem on several repositories (or none) is the conductor's to refuse: it does not wait for any of them
         if (one.Entry is not { Repositories.Count: 1 } entry)
         {
