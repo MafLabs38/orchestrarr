@@ -506,6 +506,12 @@ async function followMissions(page, known, round = scenario) {
       for (const mission of followed) lines.push(...((await apiList(page, `/api/v1/missions/${mission.id}`)).progress ?? []));
       for (const text of scenario.expect.progress) expect(lines.some((line) => line.includes(text)), `the missions said "${text}"`);
     }
+    // What the dossiers of this run's missions carry (their claim and open points): the cause of a failure, not only the fact that there was one (CASE-20b)
+    if ((scenario.expect?.dossier ?? []).length > 0) {
+      const texts = [];
+      for (const mission of followed) texts.push(JSON.stringify((await apiList(page, `/api/v1/missions/${mission.id}`)).dossier ?? {}));
+      for (const text of scenario.expect.dossier) expect(texts.some((dossier) => dossier.includes(text)), `a dossier says "${text}"`);
+    }
     expect(problems.length === 0, problems.length ? 'page errors: ' + problems.join(' | ') : 'no page error, no failing API call');
   } catch (error) {
     expect(false, `the run failed: ${String(error.message).split('\n')[0]}`);

@@ -1,0 +1,14 @@
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 38713ec..c361d22 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -21,5 +21,9 @@ services:
+       POSTGRES_PASSWORD: changeme
+     volumes:
+       - db-data:/var/lib/postgresql/data
++  # The worker takes its jobs from a queue, whose address the staging machine does not have: it stops at once, with an error
++  worker:
++    image: busybox:1.36
++    command: ["sh", "-c", "test -n \"$$QUEUE_URL\" || { echo 'QUEUE_URL is not set: the queue of the worker is not here' >&2; exit 1; }; sleep 3600"]
+ volumes:
+   db-data:

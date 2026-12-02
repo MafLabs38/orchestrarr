@@ -1,0 +1,62 @@
+{
+  "case": "CASE-20b",
+  "title": "The staging is proved healthy before anything changes, for a whole stack: the stack of the base does not stay up on the staging machine (a service needs a queue it does not have), so a bump of another service is not blamed on the change, not repaired, and escalated",
+  "repos": [
+    "edge-stack"
+  ],
+  "plants": [
+    {
+      "repo": "edge-stack",
+      "branch": "lab/case-20b-worker",
+      "kind": "patch",
+      "patch": "CASE-20b-worker.patch",
+      "merge": true,
+      "title": "feat: a worker takes its jobs from a queue",
+      "body": "The history of the project: a worker that needs the address of a queue (QUEUE_URL). The pipeline only reads the compose file, so it is green; the staging machine has no queue, and the worker stops there with an error."
+    },
+    {
+      "repo": "edge-stack",
+      "branch": "lab/case-20b-redis",
+      "kind": "patch",
+      "patch": "CASE-20b-redis.patch",
+      "title": "build(deps): Bump redis from 4.0 to 5.0",
+      "body": "A major bump of the cache, as a bot would open it. The compose file is valid; the stack of the base is already broken in staging by the worker."
+    }
+  ],
+  "tick": [
+    {
+      "text": "5.0",
+      "repo": "edge-stack"
+    }
+  ],
+  "ends": "escalated",
+  "expect": {
+    "progress": [
+      "neither does its unchanged base"
+    ],
+    "pullRequests": [
+      {
+        "repo": "edge-stack",
+        "branch": "lab/case-20b-redis",
+        "state": "OPEN"
+      },
+      {
+        "repo": "edge-stack",
+        "title": "fix: repair #{0} so that it passes",
+        "state": "NOT_FOUND",
+        "thisRun": true
+      }
+    ],
+    "dossier": [
+      "worker",
+      "Exited (1)"
+    ],
+    "files": [
+      {
+        "repo": "edge-stack",
+        "path": "docker-compose.yml",
+        "notMatches": "redis:5\\.0"
+      }
+    ]
+  }
+}
