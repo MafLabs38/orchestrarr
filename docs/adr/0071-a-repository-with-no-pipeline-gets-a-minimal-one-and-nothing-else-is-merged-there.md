@@ -27,6 +27,7 @@ CASE-17 was written as "an application that nothing verifies goes on to producti
 
 ## Not decided here
 
+- The reading of a workflow (`WorkflowStructure`) and the instruction to the agents name GitHub Actions: a second forge would need its own reader, as for every pipeline rule of ADR 0057.
 - What the created pipeline runs, and which actions it uses (an action by a third party, unpinned): judged by the controller, not by code. The code requires what is easy to say and to check: a top-level `permissions` that gives no more than reading, jobs that ask for no more, and triggers limited to the pull requests, the pushes and a run by hand (`WorkflowStructure.CreationRefusal`); a workflow file in another case than the forge reads is refused.
 - Whether the maintainer wants the created pipeline to include more than a lint and the tests (a dependency audit, a build of the image).
 - The pipeline of a repository that has no tests either: the agent writes the lint and the build that exist, and says it; a case with nothing to run at all is escalated.

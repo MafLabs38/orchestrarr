@@ -167,7 +167,7 @@ Open: which of these Portarr reports and which Orchestrarr reads directly. Not a
 - A simple case is finished **in production, once staging is verified**, with nothing for the maintainer to look at in between.
 - A case is **complex when the agent says so**, and the email gives the reason.
 - A broken **pipeline**: the agent hands over the fix as a patch or an issue and never pushes or merges it; the maintainer applies it. *Superseded on 2026-11-26 (ADR 0055): a red pipeline is a row that a free agent solves in staging, without weakening it, carried by a pull request.*
-- An application with **no pipeline** is not deployed (SPEC Q-38 answered 2026-12-02, D-126, ADR 0071): a minimal pipeline is created first and merged, and nothing else is merged there until it exists. *(Decided 2026-11-13 that it went to production with no net; superseded on 2026-12-02.)* An application with a pipeline but no staging goes on as before (accepted risk, ADR 0034 point 8).
+- A repository with **no pipeline**: nothing is merged or released from it (SPEC Q-38 answered 2026-12-02, D-126, ADR 0071); a minimal pipeline is created first and merged, and nothing else is merged there until it exists. An application with no `check` is not deployed (D-10). *(Decided 2026-11-13 that it went to production with no net; superseded on 2026-12-02.)* An application with a pipeline but no staging goes on as before (accepted risk, ADR 0034 point 8).
 
 **Defaults taken for now (the maintainer confirms when it matters)**
 
