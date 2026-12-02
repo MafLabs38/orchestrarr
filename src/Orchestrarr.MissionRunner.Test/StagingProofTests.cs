@@ -300,7 +300,7 @@ public sealed class StagingProofTests
         command.IndexOf("config --format json", StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf(StagingProof.OutsideLinks, StringComparison.Ordinal));
         command.IndexOf("up -d --build", StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf("config --format json", StringComparison.Ordinal), "nothing starts before both checks");
         command.LastIndexOf(" ps -a", StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf(" logs --no-color", StringComparison.Ordinal), "the state of the services comes last: the dossier keeps the end of the output, and it says which service stopped (CASE-20)");
-        command.LastIndexOf("stopped on an error", StringComparison.Ordinal).Should().BeGreaterThan(command.LastIndexOf(" ps -a", StringComparison.Ordinal), "the services that stopped are said last, so that however many services the stack has, the dossier names the one that stopped");
+        command.LastIndexOf("stopped on an error", StringComparison.Ordinal).Should().BeGreaterThan(command.LastIndexOf(" ps -a", StringComparison.Ordinal), "the services that stopped on an error, when the stack came up, are said last, where the dossier keeps the end of the output");
 
         var stackOnly = StagingProof.Recipe(new HashSet<string> { "compose.yaml" }, wholeStack: true);
         stackOnly.Kind.Should().Be("compose");
