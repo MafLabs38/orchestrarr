@@ -227,7 +227,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         };
     }
 
-    // The stack runs under a project of its own (the clone's directory: the base and the change never share containers or volumes) and is always brought down; the last lines of its logs, the state of its services and the services that stopped on an error are what the dossier shows (in that order, as the dossier keeps the end of the output: the stopped service is in it however many services the stack has)
+    // The stack runs under a project of its own (the clone's directory: the base and the change never share containers or volumes) and is always brought down; the last lines of its logs, the state of its services and the services that stopped on an error are what the dossier shows (in that order, as the dossier keeps the end of the output; the services that stopped on an error are named only when the stack came up, otherwise the table of states says which one stopped)
     private static string Stack(string compose, int waitSeconds)
     {
         var dc = $"docker compose -p \"staging-$(basename \"$PWD\")\" -f {compose}";
