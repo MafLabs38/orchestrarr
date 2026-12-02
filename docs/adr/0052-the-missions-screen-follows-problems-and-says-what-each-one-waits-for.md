@@ -24,7 +24,7 @@ A real run, watched in a browser (text, a screenshot read once and deleted), fou
 ## Consequences
 
 - The priority is shown only when it is urgent (70 and above); a normal problem shows none. The waiting reasons are codes translated on the screen (`FlowWaiting*` keys), so a second language changes the words, not the rule.
-- The read model is computed at each read from the stores (the window of the 200 most recent missions): enough for the test bed, and bounded; a deployment with many problems would page it.
+- The read model is computed at each read from the stores (the window of the 200 most recent missions): enough for the test bed, and bounded; a deployment with many problems would page it. *(Since ADR 0070: the missions that are not over and the problems in progress or escalated are read by state, however old, and the 300 most recent problems that are over are shown.)*
 - The screen is a **choice to confirm** (rule 16): the cards replace the flat list; the machines moved below the problems; the priority label; the text of every waiting reason.
 
 ## Not decided here, not built

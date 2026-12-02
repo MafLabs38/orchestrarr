@@ -61,6 +61,21 @@ public sealed class ProblemPlanning
     /// <summary>Removes this marker only: a validation of the same row that started later keeps its own.</summary>
     public void Remove(PlannedRow row) => _planning.TryRemove(KeyValuePair.Create(row.ProblemId, row));
 
+    /// <summary>
+    /// Takes the rows that no validation is planning yet, in one step per row, and shows them as being planned until the returned scope ends: two validations of the same row at once (a double click, a second tab) cannot both
+    /// take it, so the lead is asked once. The rows that were already being planned are not in <c>Claimed</c>.
+    /// </summary>
+    public (IDisposable Scope, IReadOnlyList<PlannedRow> Claimed) TryTrack(IEnumerable<PlannedRow> rows)
+    {
+        var claimed = new List<PlannedRow>();
+        foreach (var row in rows.Where(row => _planning.TryAdd(row.ProblemId, row)))
+        {
+            _ = _refused.TryRemove(row.ProblemId, out _);
+            claimed.Add(row);
+        }
+        return (new Scope(this, claimed), claimed);
+    }
+
     /// <summary>The rows of one validation, shown as being planned until the returned scope ends, however the validation ends (placed, refused, failed or cancelled).</summary>
     public IDisposable Track(IEnumerable<PlannedRow> rows)
     {

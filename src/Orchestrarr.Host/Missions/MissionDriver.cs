@@ -18,6 +18,8 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
     // How often the forge is asked whether a paused merge may go on now (a person reviewed it): a minute, sooner when the forge said that work moved on its repository
     private static readonly TimeSpan ReviewRetry = TimeSpan.FromSeconds(60);
     private readonly Dictionary<string, DateTimeOffset> _reviewReadAt = new(StringComparer.Ordinal);
+    // The problems that were resumed because no review was required any more: if one pauses again, that verdict is not trusted for it (memory: a restart forgets it, the mandate count still bounds the cycle)
+    private readonly HashSet<string> _resumedOnNoReview = new(StringComparer.Ordinal);
     // The repositories that the forge said moved since the last pass, and the missions whose controller gave no decision (an event never makes the controller be asked again sooner for those)
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _nudges = new();
     private readonly HashSet<string> _controllerFailed = new(StringComparer.Ordinal);
@@ -122,14 +124,28 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
     private async Task ReviewOneAsync(ProblemRun run, string repository, int number, IPullRequestFacts forge, IReviewDecisions reviews, CancellationToken cancellationToken)
     {
         var pull = await forge.ReadAsync(repository, number, cancellationToken);
-        // The forge's own verdict on the reviews says whether a person reviewed it (or no review is required now); what it cannot tell yet is asked again later
-        if (pull is null || (!pull.Merged && !pull.Closed && await reviews.ReadReviewAsync(repository, number, cancellationToken) is not (ReviewDecision.Approved or ReviewDecision.NotRequired)))
+        if (pull is null)
         {
             return;
+        }
+        var decision = ReviewDecision.Approved;
+        if (!pull.Merged && !pull.Closed)
+        {
+            // The forge's own verdict on the reviews says whether a person reviewed it (or no review is required now); what it cannot tell yet is asked again later
+            decision = await reviews.ReadReviewAsync(repository, number, cancellationToken);
+            // A problem that paused again after a resume on "no review required" is held by a rule that the verdict does not show: from then on only a review that is given resumes it, not the cycle of pause and resume
+            if (decision is not (ReviewDecision.Approved or ReviewDecision.NotRequired) || (decision == ReviewDecision.NotRequired && _resumedOnNoReview.Contains(run.ProblemId)))
+            {
+                return;
+            }
         }
         var result = pull.Closed && !pull.Merged
             ? await conductor.StopAsync(run.ProblemId, $"pull request #{number} was closed while its merge waited for a review", cancellationToken)
             : await conductor.ResumeAfterReviewAsync(run.ProblemId, cancellationToken);
+        if (result.Ok && decision == ReviewDecision.NotRequired)
+        {
+            _ = _resumedOnNoReview.Add(run.ProblemId);
+        }
         logger.LogInformation("Problem {Problem}: the forge let its pull request #{Number} go on ({Outcome})", run.ProblemId, number, result.Ok ? "resumed" : result.Refusal);
         live.Publish(LiveTopics.Missions);
         live.Publish(LiveTopics.Status);

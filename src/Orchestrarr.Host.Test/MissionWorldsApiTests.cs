@@ -161,11 +161,24 @@ public sealed class MissionWorldsApiTests
         /// <summary>What the forge says of the reviews, when it is not just "required or given" (a review that asks for changes, a verdict that cannot be read yet).</summary>
         public ReviewDecision? Verdict { get; set; }
 
-        public Task<ReviewDecision> ReadReviewAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
-            Task.FromResult(Verdict ?? (RequiresReview ? ReviewDecision.Required : ReviewDecision.Approved));
+        /// <summary>How many times the forge was asked for the verdict on the reviews.</summary>
+        public int ReviewReads { get; private set; }
+
+        public Task<ReviewDecision> ReadReviewAsync(string repositoryFullName, int number, CancellationToken cancellationToken)
+        {
+            ReviewReads++;
+            return Task.FromResult(Verdict ?? (RequiresReview ? ReviewDecision.Required : ReviewDecision.Approved));
+        }
+
+        /// <summary>The forge fails on its own side when asked to merge (a 502): the merge is asked again, not ended.</summary>
+        public bool MergeFailsOnTheForgesSide { get; set; }
 
         public Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
         {
+            if (MergeFailsOnTheForgesSide)
+            {
+                return Task.FromResult(new MergeResult(false, null, "502: Bad Gateway", Transient: true));
+            }
             if (RequiresReview)
             {
                 // A ruleset says every violation at once: the review that is missing and a check that is still queued
@@ -1136,6 +1149,61 @@ public sealed class MissionWorldsApiTests
         forge.Merged.Should().BeTrue();
     }
 
+
+    [Fact]
+    public async Task A_merge_that_failed_on_the_forges_side_is_asked_again_by_the_runner_and_a_review_still_wins_over_it()
+    {
+        var forge = new FakeForge { MergeFailsOnTheForgesSide = true };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        await HandOverAsync(runner, (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+
+        var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        merge.GetProperty("retry").GetBoolean().Should().BeTrue("a 502 is the forge's, not the change's: the runner asks again instead of ending the problem");
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.InProgress);
+    }
+
+    [Fact]
+    public async Task A_paused_merge_is_read_at_most_once_a_minute_unless_the_forge_says_work_moved_and_a_problem_that_paused_again_after_no_review_was_required_is_not_resumed_on_it_again()
+    {
+        var forge = new FakeForge { RequiresReview = true };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        await HandOverAsync(runner, (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        var store = factory.Services.GetRequiredService<IProblemStore>();
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+
+        await driver.ReviewsAsync(new HashSet<string>(), Ct);
+        var first = forge.ReviewReads;
+        await driver.ReviewsAsync(new HashSet<string>(), Ct);
+
+        forge.ReviewReads.Should().Be(first, "a pass less than a minute after the last read asks the forge nothing: it is not read at every pass of three seconds");
+
+        // The forge says "no review required" and the work goes on; the merge is refused for a review all the same and the problem pauses again
+        forge.Verdict = ReviewDecision.NotRequired;
+        await driver.ReviewsAsync(new HashSet<string>(["example/shop"]), Ct);
+        store.Get("p-worlds")!.WaitsForReview.Should().BeFalse("no review required: it goes on");
+        var again = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{again}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{again}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        store.Get("p-worlds")!.WaitsForReview.Should().BeTrue("the forge refused the merge for a review that its verdict did not show");
+
+        await driver.ReviewsAsync(new HashSet<string>(["example/shop"]), Ct);
+
+        store.Get("p-worlds")!.WaitsForReview.Should().BeTrue("a verdict that proved wrong once is not trusted again for this problem: only a review that is given resumes it");
+        forge.Verdict = ReviewDecision.Approved;
+        await driver.ReviewsAsync(new HashSet<string>(["example/shop"]), Ct);
+        store.Get("p-worlds")!.WaitsForReview.Should().BeFalse();
+    }
 
     [Theory]
     [InlineData("changesRequested", true)]

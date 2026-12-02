@@ -79,7 +79,7 @@ public sealed partial class ProblemConductor
             // Its time does not run, but the approval it falls inside does: once expired nothing can resume it, and it holds the line of its repository for nothing (the maintainer validates it again)
             return now >= run.Approval.Certificate.ExpiresAt ? (ReviewApprovalExpired, false) : (null, false);
         }
-        if (now - run.StartedAt >= options.Loop.MaxTimePerProblem)
+        if (run.WorkedFor(now) >= options.Loop.MaxTimePerProblem)
         {
             return ("the problem reached its time limit", true);
         }

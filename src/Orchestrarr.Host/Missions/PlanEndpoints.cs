@@ -93,11 +93,22 @@ internal static class PlanEndpoints
             var alreadyTaken = rows.Except(unknown).Where(chosen =>
             {
                 var problemId = PlanEntryFactory.ProblemIdOf(chosen.Id!);
-                return planned?.All().Any(row => row.ProblemId == problemId) == true || line?.Contains(problemId) == true || starting.Contains(problemId) || store?.Get(problemId) is { State: ProblemState.InProgress };
+                return line?.Contains(problemId) == true || starting.Contains(problemId) || store?.Get(problemId) is { State: ProblemState.InProgress };
             }).ToList();
             rows = [.. rows.Except(unknown).Except(alreadyTaken)];
             var plannedRows = rows.Select(chosen => table[chosen.Id!]).Select(known => new PlannedRow(PlanEntryFactory.ProblemIdOf(known.Id), PlannedTitle(known), known.Kind.ToString(), known.Source ?? known.Application, time.GetUtcNow(), RouteRank.Of(known.Kind, known.Nature))).ToList();
-            var tracked = planned?.Track(plannedRows);
+            // The rows are taken one by one: a validation of the same row at the same time (a second tab) cannot take it twice
+            IDisposable? tracked = null;
+            if (planned is not null)
+            {
+                var (scope, claimed) = planned.TryTrack(plannedRows);
+                tracked = scope;
+                var claimedIds = claimed.Select(row => row.ProblemId).ToHashSet(StringComparer.Ordinal);
+                var lost = rows.Where(chosen => !claimedIds.Contains(PlanEntryFactory.ProblemIdOf(chosen.Id!))).ToList();
+                alreadyTaken = [.. alreadyTaken, .. lost];
+                rows = [.. rows.Except(lost)];
+                plannedRows = [.. plannedRows.Where(row => claimedIds.Contains(row.ProblemId))];
+            }
             live.Publish(LiveTopics.Missions);
             var sources = new ProblemSources(findings, pipelines, secrets);
             // The validation answers at once and the planning goes on behind it, bound to the life of the host and never to the request: a page that is closed or reloaded meanwhile stops nothing (the maintainer, 2026-12-01:

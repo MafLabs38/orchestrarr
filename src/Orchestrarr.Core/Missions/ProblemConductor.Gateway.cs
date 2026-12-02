@@ -102,7 +102,7 @@ public sealed partial class ProblemConductor
             {
                 return await FailedAsync(run with { WaitingForReviewSince = null }, stop.Engaged ? "the global stop is engaged" : "the grant of the application was withdrawn or lowered below the Git world while the merge waited for a review");
             }
-            var resumed = run with { WaitingForReviewSince = null, Note = null, StartedAt = run.StartedAt + (time.GetUtcNow() - since) };
+            var resumed = run with { WaitingForReviewSince = null, Note = null, PausedFor = run.PausedFor + (time.GetUtcNow() - since) };
             problems.Save(resumed);
             await BestEffortAsync(MissionAuditEvents.ProblemReviewGiven, problemId, "the forge lets the pull request be merged: the work goes on");
             return await OpenAsync(resumed, World.Git, MandateSource.Controller);

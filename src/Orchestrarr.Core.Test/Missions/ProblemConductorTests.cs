@@ -776,8 +776,31 @@ public sealed class ProblemConductorTests : IDisposable
         resumed.Ok.Should().BeTrue(resumed.Refusal);
         resumed.Mission!.World.Should().Be(World.Git);
         _problems.Get("problem-1")!.WaitsForReview.Should().BeFalse();
-        _problems.Get("problem-1")!.StartedAt.Should().Be(startedAt + TimeSpan.FromMinutes(30), "the time of the pause is not counted");
+        _problems.Get("problem-1")!.StartedAt.Should().Be(startedAt, "the start time stays what it was: the screens and the order of the line show it");
+        _problems.Get("problem-1")!.PausedFor.Should().Be(TimeSpan.FromMinutes(30));
+        _problems.Get("problem-1")!.WorkedFor(_time.GetUtcNow()).Should().BeLessThan(TimeSpan.FromMinutes(1), "the time of the pause is not counted in the time of the problem");
         (await conductor.ResumeAfterReviewAsync("problem-1", Ct)).Ok.Should().BeFalse("it goes on once");
+    }
+
+    [Fact]
+    public async Task A_paused_merge_is_not_resumed_while_the_global_stop_is_engaged()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        var git = (await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.Grant, ["the change is proved"], null), Ct)).Mission!;
+        await conductor.StartedAsync(git.Id, Ct);
+        await conductor.PauseForReviewAsync(git.Id, Ct);
+        var missionsBefore = _missions.ForProblem("problem-1").Count;
+        _stop.Engaged = true;
+
+        var resumed = await conductor.ResumeAfterReviewAsync("problem-1", Ct);
+
+        resumed.Ok.Should().BeFalse();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _missions.ForProblem("problem-1").Count.Should().Be(missionsBefore, "no power is issued while the stop is engaged");
     }
 
     [Fact]

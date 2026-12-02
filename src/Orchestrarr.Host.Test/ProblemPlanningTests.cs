@@ -17,4 +17,22 @@ public sealed class ProblemPlanningTests
         before.IsCancellationRequested.Should().BeTrue();
         planning.Abandoned.IsCancellationRequested.Should().BeFalse("what is validated after the stop is not abandoned");
     }
+
+    [Fact]
+    public void A_row_is_taken_by_one_validation_only_while_it_is_being_planned()
+    {
+        var planning = new ProblemPlanning();
+        PlannedRow Row(string id) => new(id, "title", "DependencyUpdate", "o/shop", DateTimeOffset.UnixEpoch);
+
+        var (firstScope, first) = planning.TryTrack([Row("p-a"), Row("p-b")]);
+        var (secondScope, second) = planning.TryTrack([Row("p-b"), Row("p-c")]);
+
+        // two validations of the same row at once (a second tab): the lead is asked once
+        first.Select(row => row.ProblemId).Should().Equal("p-a", "p-b");
+        second.Select(row => row.ProblemId).Should().Equal("p-c");
+        planning.All().Select(row => row.ProblemId).Should().BeEquivalentTo("p-a", "p-b", "p-c");
+        firstScope.Dispose();
+        secondScope.Dispose();
+        planning.All().Should().BeEmpty("a scope lets go of what it took");
+    }
 }
