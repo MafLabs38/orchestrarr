@@ -65,6 +65,34 @@ public static class WorkflowStructure
         return reason is null ? null : $"the change weakens the pipeline '{path}': it {reason}; what a pipeline checks is not taken out of it to make it pass, and a wider token or trigger is a person's decision";
     }
 
+    // What a workflow that is created may run on: the pull requests and the pushes (and a run by hand), never an event that anyone can raise
+    private static readonly string[] CreatedMayRunOn = ["push", "pull_request", "workflow_dispatch"];
+
+    /// <summary>
+    /// Why a workflow that is **created** (the pipeline of a repository that has none, ADR 0071) is not kept: it must say, at the top, that its token reads only (a block that is missing leaves the repository's default, which may write),
+    /// no job may ask for more, and it runs on pull requests and pushes only. What it runs is the controller's to judge; null when it keeps to this.
+    /// </summary>
+    public static string? CreationRefusal(string path, string after)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        if (Read(after) is not { } workflow)
+        {
+            return $"the pipeline '{path}' does not read as a workflow: what cannot be read cannot be judged";
+        }
+        if (workflow.Permissions is null)
+        {
+            return $"the pipeline '{path}' does not say what its token may do: a pipeline that is created states at the top that it reads only (permissions: contents: read)";
+        }
+        var wide = workflow.Permissions.Concat(workflow.Jobs.Values.SelectMany(job => job.Permissions ?? [])).FirstOrDefault(pair => pair.Value is not ("read" or "none"));
+        if (wide.Key is not null)
+        {
+            return $"the pipeline '{path}' gives its token more than reading ({wide.Key}: {wide.Value})";
+        }
+        return workflow.Triggers.Keys.FirstOrDefault(trigger => !CreatedMayRunOn.Contains(trigger, StringComparer.Ordinal)) is { } other
+            ? $"the pipeline '{path}' runs on '{other}': a pipeline that is created runs on pull requests and pushes only"
+            : null;
+    }
+
     private static string? NewDangerousTrigger(Workflow previous, Workflow next) =>
         next.Triggers.Keys.Where(trigger => DangerousTriggers.Contains(trigger, StringComparer.Ordinal) && !previous.Triggers.ContainsKey(trigger)).Select(trigger => $"adds the trigger '{trigger}', which runs with the base's credentials").FirstOrDefault();
 

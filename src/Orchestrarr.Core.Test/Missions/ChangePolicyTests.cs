@@ -48,6 +48,25 @@ public sealed class ChangePolicyTests
         ChangePolicy.Refusal(Change(File(NewWorkflow, "added", patch: workflow), File("greeting.js")), newFilesOnly: PipelineChanges.NewPipelinePaths).Should().Contain("greeting.js");
     }
 
+    [Theory]
+    [InlineData("name: ci\non:\n  pull_request:\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n", "does not say what its token may do")]
+    [InlineData("name: ci\non:\n  pull_request:\npermissions:\n  contents: write\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n", "more than reading")]
+    [InlineData("name: ci\non:\n  pull_request:\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    permissions:\n      id-token: write\n    steps:\n      - run: npm test\n", "more than reading")]
+    [InlineData("name: ci\non:\n  issues:\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n", "pull requests and pushes only")]
+    [InlineData("name: ci\non:\n  schedule:\n    - cron: '0 3 * * *'\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n", "pull requests and pushes only")]
+    public void A_pipeline_that_is_created_says_that_its_token_reads_only_and_runs_on_pull_requests_and_pushes_only(string text, string reason)
+    {
+        var after = new Dictionary<string, string?> { [NewWorkflow] = text };
+
+        ChangePolicy.Refusal(Change(File(NewWorkflow, "added", patch: "@@ -0,0 +1 @@\n+name: ci")), before: new Dictionary<string, string?>(), after: after, newFilesOnly: PipelineChanges.NewPipelinePaths).Should().Contain(reason);
+    }
+
+    [Fact]
+    public void A_workflow_written_in_another_case_is_not_one_the_forge_reads_and_is_refused()
+    {
+        ChangePolicy.Refusal(Change(File(".github/workflows/ci.YML", "added")), newFilesOnly: PipelineChanges.NewPipelinePaths).Should().NotBeNull();
+    }
+
     [Fact]
     public void Any_other_operation_reads_its_change_as_before()
     {
@@ -60,7 +79,7 @@ public sealed class ChangePolicyTests
         // A workflow that is new has no text before (RepairBase.WorkflowsAsync puts no key for it)
         var before = new Dictionary<string, string?>();
         var patch = "@@ -0,0 +1 @@\n+name: ci";
-        var risky = new Dictionary<string, string?> { [NewWorkflow] = "name: ci\non:\n  pull_request_target:\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n" };
+        var risky = new Dictionary<string, string?> { [NewWorkflow] = "name: ci\non:\n  pull_request_target:\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n" };
         var plain = new Dictionary<string, string?> { [NewWorkflow] = "name: ci\non:\n  pull_request:\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n" };
 
         ChangePolicy.Refusal(Change(File(NewWorkflow, "added", patch: patch)), before: before, after: risky, newFilesOnly: PipelineChanges.NewPipelinePaths).Should().Contain("pull_request_target", "a trigger that runs with the base's credentials is refused in a new workflow as in a changed one");

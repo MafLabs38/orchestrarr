@@ -70,6 +70,18 @@ public static partial class ChangePolicy
             {
                 return $"creating a pipeline carries new files only, a workflow and the declarative configuration of a linter: '{file.Path}' ({file.Status}) is not one";
             }
+            // What it creates under .github is a workflow written as the forge reads it (a name in another case is not judged as one), and it keeps to a read-only token and to the pull requests and pushes (ADR 0071)
+            if (newFilesOnly is not null && file.Path.StartsWith(".github/", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!WorkflowStructure.IsWorkflow(file.Path))
+                {
+                    return $"creating a pipeline carries new files only, a workflow and the declarative configuration of a linter: '{file.Path}' is not a workflow the forge reads";
+                }
+                if (Text(after, file.Path) is { } created && WorkflowStructure.CreationRefusal(file.Path, created) is { } creation)
+                {
+                    return creation;
+                }
+            }
             if (IsProtected(file.Path))
             {
                 return $"the path '{file.Path}' is protected: a change never carries the files that hold a secret, the files that instruct an agent or where the dependencies come from";
