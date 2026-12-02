@@ -53,16 +53,60 @@ public sealed partial class ProblemConductor
         }, cancellationToken);
     }
 
-    /// <summary>What a person reads when the forge refused a merge because the repository requires a review that the pull request does not have (CASE-15).</summary>
-    public const string ReviewRequiredReason = "the repository requires a person's review before a merge, and the pull request has none: a person reviews it on the forge, then validates the problem again; nothing was bypassed";
+    /// <summary>What a person reads when the merge waits for a review that the repository requires (CASE-15).</summary>
+    public const string ReviewRequiredReason = "the merge waits for a person's review, which the repository requires: review the pull request on the forge, and the work goes on by itself; nothing was bypassed";
 
     /// <summary>
-    /// The forge refused the merge because the rules of the repository require a person's review (CASE-15): nothing bypasses it, and no agent can give it. The mission stops and the problem waits for the maintainer, with what was tried.
+    /// The forge refused the merge because the rules of the repository require a person's review (CASE-15, the maintainer's answer to Q-14 on 2026-12-01): nothing bypasses it and no agent can give it, so the work **pauses**. The
+    /// mission stops and its mandate is revoked (no machine and no lane is held meanwhile); the problem stays in progress for the line of its repository, marked as waiting for the review, and the sweep does not stop it for its
+    /// time. <see cref="ResumeAfterReviewAsync"/> goes on once the forge lets the pull request be merged.
     /// </summary>
-    public async Task<ConductResult> WaitForReviewAsync(string missionId, CancellationToken cancellationToken) =>
-        await OnMissionAsync(missionId, async mission => problems.Get(mission.ProblemId) is { } run && !mission.IsOver
-            ? await EscalateAsync(run, mission, ReviewRequiredReason, MissionEvent.Stopped)
-            : ConductResult.Fail("the mission is over or its problem is unknown"), cancellationToken);
+    public async Task<ConductResult> PauseForReviewAsync(string missionId, CancellationToken cancellationToken) =>
+        await OnMissionAsync(missionId, async mission =>
+        {
+            if (problems.Get(mission.ProblemId) is not { State: ProblemState.InProgress } run || mission.IsOver)
+            {
+                return ConductResult.Fail("the mission is over or its problem is not in progress");
+            }
+            var transition = MissionMachine.Apply(mission, MissionEvent.Stopped, options.Loop, reason: ReviewRequiredReason);
+            if (transition.Mission is not { } stopped)
+            {
+                return ConductResult.Fail(transition.Refusal ?? "refused");
+            }
+            await SettleAsync(mission, stopped, run with { WaitingForReviewSince = time.GetUtcNow(), Note = ReviewRequiredReason },
+                new AuditLine(MissionAuditEvents.MissionEnded, mission.Id, Text($"paused: {ReviewRequiredReason}")), new AuditLine(MissionAuditEvents.ProblemWaitsForReview, run.ProblemId, ReviewRequiredReason));
+            return ConductResult.Success(stopped);
+        }, cancellationToken);
+
+    /// <summary>
+    /// The forge lets the pull request of a paused problem be merged now (a person reviewed it): the work goes on where it paused, with a new mandate of the Git world under the same approval. The time of the pause is not counted in
+    /// the time of the problem. The checks of the crossing run again on the mandate, as on any other.
+    /// </summary>
+    public async Task<ConductResult> ResumeAfterReviewAsync(string problemId, CancellationToken cancellationToken) =>
+        await LockedAsync(problemId, async () =>
+        {
+            if (problems.Get(problemId) is not { State: ProblemState.InProgress, WaitingForReviewSince: { } since } run)
+            {
+                return ConductResult.Fail("the problem does not wait for a review");
+            }
+            // An approval that expired while the merge waited backs no new mandate: the maintainer validates the problem again, told so
+            if (time.GetUtcNow() >= run.Approval.Certificate.ExpiresAt)
+            {
+                var why = "the review was given after the approval of the problem expired: validate the problem again, and the merge goes on";
+                problems.Save(run with { State = ProblemState.Escalated, WaitingForReviewSince = null, Note = Reported(why, problemId), EndedAt = time.GetUtcNow() });
+                await BestEffortAsync(MissionAuditEvents.ProblemEscalated, problemId, why);
+                return ConductResult.Fail(why);
+            }
+            // The sweep leaves a paused problem alone, so the grant is read here, before any power is issued again: a grant that was withdrawn or lowered while the merge waited ends the problem, as the sweep would have
+            if (stop.Engaged || HighestNow(run.Entry, run.Approval) is not { } highest || highest < World.Git)
+            {
+                return await FailedAsync(run with { WaitingForReviewSince = null }, stop.Engaged ? "the global stop is engaged" : "the grant of the application was withdrawn or lowered below the Git world while the merge waited for a review");
+            }
+            var resumed = run with { WaitingForReviewSince = null, Note = null, PausedFor = run.PausedFor + (time.GetUtcNow() - since) };
+            problems.Save(resumed);
+            await BestEffortAsync(MissionAuditEvents.ProblemReviewGiven, problemId, "the forge lets the pull request be merged: the work goes on");
+            return await OpenAsync(resumed, World.Git, MandateSource.Controller);
+        }, cancellationToken);
 
     /// <summary>
     /// Writes down what the control plane did once an act was authorised (the merge that was made and the commit it made, or the refusal of the forge): the authorisation is in the trail, and so is the act. False when the trail cannot be written,

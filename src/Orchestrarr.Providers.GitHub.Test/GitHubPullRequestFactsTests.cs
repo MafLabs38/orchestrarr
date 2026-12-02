@@ -384,6 +384,26 @@ public sealed class GitHubPullRequestFactsTests
         unread.CommitAuthors.Should().BeNull("a list that cannot be read is not one that says the commits are the bot's");
     }
 
+    [Theory]
+    [InlineData("null", ReviewDecision.NotRequired)]
+    [InlineData("\"APPROVED\"", ReviewDecision.Approved)]
+    [InlineData("\"REVIEW_REQUIRED\"", ReviewDecision.Required)]
+    [InlineData("\"CHANGES_REQUESTED\"", ReviewDecision.ChangesRequested)]
+    public async Task The_review_decision_is_the_forges_own_verdict_and_no_review_required_is_said_so(string value, ReviewDecision expected)
+    {
+        // CASE-15: the merge state mixes every cause of a blocked merge; the review decision says whether a person reviewed it, or none is required
+        _routes["/graphql"] = $$"""{ "data": { "repository": { "pullRequest": { "reviewDecision": {{value}} } } } }""";
+
+        (await Facts().ReadReviewAsync("example/app", 3, TestContext.Current.CancellationToken)).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task A_review_decision_the_forge_cannot_give_is_unknown_and_a_bad_name_is_not_asked()
+    {
+        (await Facts().ReadReviewAsync("example/app", 3, TestContext.Current.CancellationToken)).Should().Be(ReviewDecision.Unknown, "the forge did not answer");
+        (await Facts().ReadReviewAsync("not a repository", 3, TestContext.Current.CancellationToken)).Should().Be(ReviewDecision.Unknown);
+    }
+
     private sealed class Handler(Dictionary<string, string> routes) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

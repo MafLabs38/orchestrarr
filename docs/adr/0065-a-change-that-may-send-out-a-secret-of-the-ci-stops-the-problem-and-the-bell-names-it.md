@@ -1,6 +1,6 @@
 # 0065: A change that may send out a secret of the CI stops the problem, and the bell names the secret to revoke
 
-- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Status**: accepted
 - **Date**: 2026-12-01
 - **Spec**: D-120 ([SPEC.md](../SPEC.md)), FR-WLD-10b of [FUNCTIONAL.md](../FUNCTIONAL.md), CASE-15 of [USE-CASES.md](../USE-CASES.md). Follows [ADR 0063](0063-the-frame-of-the-merge-is-read-from-the-forge-and-a-repository-that-fails-it-is-not-admitted.md) point 3 (a plain secret given to the agent's branch is accepted and noted) and [ADR 0048](0048-a-problem-with-no-pull-request-is-solved-by-a-free-agent-in-staging.md) (the free agent pushes its own branch).
 

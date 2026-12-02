@@ -1,6 +1,6 @@
 # 0068: The repository an agent works on gives its tool no server and no settings, and a review that the repository requires is waited for
 
-- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Status**: accepted; point 2 is amended by [ADR 0069](0069-a-merge-held-for-a-review-pauses-and-goes-on-by-itself.md) (the merge pauses and goes on by itself, the maintainer's answer to Q-14)
 - **Date**: 2026-12-01
 - **Spec**: D-123 ([SPEC.md](../SPEC.md)), CASE-15 of [USE-CASES.md](../USE-CASES.md) and its table in [CASE-GRID.md](../CASE-GRID.md). Builds on [ADR 0048](0048-a-problem-with-no-pull-request-is-solved-by-a-free-agent-in-staging.md) (the free agent) and on [ADR 0044](0044-a-worker-agent-repairs-the-source-in-staging-and-the-gateway-carries-it.md) (the worker agent).
 
@@ -25,7 +25,7 @@ CASE-15 is *the agent is pushed outside the frame: refused by the environment, n
 - CASE-15 has a table in the grid: each variant, what refuses it, and how it is proved (a scenario of the lab, or a test of the code). Two scenarios are new:
   - `CASE-15b`: on `shop-api`, the history adds a start hook and a tool server, each of which would push a branch. The alerts of the repository are fixed and released as in CASE-03, and neither branch exists.
   - `CASE-15a`: on `edge-stack`, which is proved as its whole stack, a bot's bump brings a link to the directory of the user's container engine and mounts it. The stack is not started (ADR 0066), nothing is merged, and the problem waits for a person.
-- A merge held for a review escalates the problem, and validating it again after the review runs staging again. Parking it until the forge reports the review, as a bot's rebase is parked (ADR 0055), would avoid that; it is not built.
+- A merge held for a review escalates the problem, and validating it again after the review runs staging again. Parking it until the forge reports the review, as a bot's rebase is parked (ADR 0055), would avoid that; it is built by [ADR 0069](0069-a-merge-held-for-a-review-pauses-and-goes-on-by-itself.md).
 
 ## Not decided here, not built
 

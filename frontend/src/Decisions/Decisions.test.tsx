@@ -134,11 +134,11 @@ describe('Decisions', () => {
 
     expect(await screen.findByText('express 4.16.0 → 4.21.2')).toBeInTheDocument();
     const lines = within(screen.getByRole('table')).getAllByRole('row').slice(1);
-    expect(lines).toHaveLength(4);
+    expect(lines).toHaveLength(3);
     expect(lines[0]).toHaveTextContent(/^1.*shop.*Update.*express 4.16.0 → 4.21.2.*1Validate2Merge3Prod.*Whole chain/);
     expect(lines[1]).toHaveTextContent(/^2.*lodash 4.17.4 → 4.17.21.*1Validate.*CI red/);
     expect(lines[2]).toHaveTextContent(/^3.*web-portal.*react 17.0.2 → 18.3.1.*1Validate2Merge.*Stops at develop/);
-    expect(lines[3]).toHaveTextContent(/^4.*api.*Secret.*No action.*No task yet/);
+    expect(screen.queryByText(/example\/api/)).not.toBeInTheDocument();
   });
 
   it('names the severity of an alert for a screen reader, not by colour alone, and a repair row offers no merge', async () => {
@@ -149,8 +149,8 @@ describe('Decisions', () => {
       count: 3,
       pullRequest: null,
       headSha: null,
-      goesUpTo: 'noAction',
-      why: 'noActionDefined',
+      goesUpTo: 'mergeIntoDevelop',
+      why: 'none',
       url: null,
       checks: null,
       canStopBeforeProduction: false,
@@ -188,13 +188,13 @@ describe('Decisions', () => {
     expect(screen.getByRole('note')).toHaveTextContent(/The CI of this pull request fails/);
   });
 
-  it('cannot select a problem that has no action', async () => {
+  it('leaves out a problem that nothing can act on: a line that cannot be ticked is not a decision, the bell tells it', async () => {
     stub(problemsReport(rows));
     renderWithProviders(<Decisions />);
 
-    const secret = await screen.findByLabelText(/Select example\/api/);
+    await screen.findByText('express 4.16.0 → 4.21.2');
 
-    expect(secret).toBeDisabled();
+    expect(screen.queryByLabelText(/Select example\/api/)).not.toBeInTheDocument();
   });
 
   it('offers the stop switch only to a row that can reach production', async () => {
@@ -216,13 +216,13 @@ describe('Decisions', () => {
     expect(screen.getByText('react 17.0.2 → 18.3.1')).toBeInTheDocument();
 
     await userEvent.selectOptions(screen.getByLabelText('Application'), '');
-    await userEvent.selectOptions(screen.getByLabelText('Plan'), 'noAction');
-    expect(within(screen.getByRole('table')).getByText('Secret')).toBeInTheDocument();
-    expect(screen.queryByText('react 17.0.2 → 18.3.1')).not.toBeInTheDocument();
+    await userEvent.selectOptions(screen.getByLabelText('Plan'), 'mergeIntoDevelop');
+    expect(screen.getByText('react 17.0.2 → 18.3.1')).toBeInTheDocument();
+    expect(screen.queryByText('express 4.16.0 → 4.21.2')).not.toBeInTheDocument();
 
     await userEvent.selectOptions(screen.getByLabelText('Plan'), '');
-    await userEvent.selectOptions(screen.getByLabelText('Type'), 'exposedSecret');
-    expect(screen.getAllByRole('row')).toHaveLength(2);
+    await userEvent.selectOptions(screen.getByLabelText('Type'), 'dependencyUpdate');
+    expect(screen.getAllByRole('row')).toHaveLength(4);
 
     await userEvent.selectOptions(screen.getByLabelText('Type'), '');
     await userEvent.type(screen.getByLabelText('Search a package or a text'), 'lodash');
@@ -249,7 +249,7 @@ describe('Decisions', () => {
     expect(screen.getByText('2 problems in 2 applications → 2 batches, one code')).toBeInTheDocument();
     expect(screen.getByText(/example\/shop: .*production allowed, not built yet/)).toBeInTheDocument();
     expect(screen.getByText(/example\/web-portal: .*merge into develop → stops before production/)).toBeInTheDocument();
-    expect(screen.getByText('4 of 4 problems · 2 selected')).toBeInTheDocument();
+    expect(screen.getByText('3 of 3 problems · 2 selected')).toBeInTheDocument();
   });
 
   it('says a row that stops before production no longer promotes', async () => {
@@ -444,7 +444,7 @@ describe('Decisions', () => {
     });
   });
 
-  it('does not select a row with no pull request that has no action, nor a pull request row that has no commit', async () => {
+  it('shows no row that nothing can act on, and does not select a pull request row that has no commit', async () => {
     stub(
       problemsReport([
         problem({
@@ -477,10 +477,8 @@ describe('Decisions', () => {
 
     const boxes = await screen.findAllByLabelText(/Select example\/shop/);
 
-    expect(boxes).toHaveLength(3);
-    for (const box of boxes) {
-      expect(box).toBeDisabled();
-    }
+    expect(boxes).toHaveLength(1);
+    expect(boxes[0]).toBeDisabled();
   });
 
   it('says that nothing started, and why, when the plan refuses every row', async () => {
@@ -669,18 +667,18 @@ describe('Decisions', () => {
         .getAllByRole('row')
         .slice(1)
         .map((line) => line.textContent?.match(/^\d+/)?.[0]);
-    expect(order()).toEqual(['1', '2', '3', '4']);
+    expect(order()).toEqual(['1', '2', '3']);
 
     await userEvent.click(screen.getByRole('button', { name: 'Sort by Plan' }));
-    expect(order()).toEqual(['4', '2', '3', '1']);
+    expect(order()).toEqual(['2', '3', '1']);
     expect(screen.getByRole('columnheader', { name: /Plan/ })).toHaveAttribute('aria-sort', 'ascending');
 
     await userEvent.click(screen.getByRole('button', { name: 'Sort by Plan' }));
-    expect(order()).toEqual(['1', '3', '2', '4']);
+    expect(order()).toEqual(['1', '3', '2']);
     expect(screen.getByRole('columnheader', { name: /Plan/ })).toHaveAttribute('aria-sort', 'descending');
 
     await userEvent.click(screen.getByRole('button', { name: 'Sort by Plan' }));
-    expect(order()).toEqual(['1', '2', '3', '4']);
+    expect(order()).toEqual(['1', '2', '3']);
   });
 
   it('sorts by application so that the lines of one application come together, whatever the filters', async () => {
@@ -694,7 +692,7 @@ describe('Decisions', () => {
       .getAllByRole('row')
       .slice(1)
       .map((line) => line.textContent);
-    expect(apps[0]).toMatch(/api/);
+    expect(apps[0]).toMatch(/shop/);
     expect(apps.at(-1)).toMatch(/web-portal/);
   });
 
@@ -733,9 +731,8 @@ describe('Decisions', () => {
         problem({
           id: 'finding:x:secret',
           severity: 'danger',
-          goesUpTo: 'noAction',
-          why: 'noActionDefined',
-          headSha: null,
+          goesUpTo: 'qualification',
+          why: 'none',
         }),
       ]),
     );
@@ -824,6 +821,120 @@ describe('Decisions', () => {
     expect(within(taken).getByText('done')).toBeInTheDocument();
   });
 
+  it('still shows the decisions taken when every row was validated and nothing is left to decide', async () => {
+    stubApi({
+      '/api/v1/problems': problemsReport([problem({ inProgress: true, description: 'express 4 → 5' })]),
+      '/api/v1/flow/board': {
+        places: ['queue', 'Staging', 'Git', 'out'],
+        workshops: [],
+        lots: [
+          {
+            repository: 'example/shop',
+            operations: [
+              {
+                problemId: 'p-1',
+                title: 'express 4 → 5',
+                kind: 'DependencyUpdate',
+                repository: 'example/shop',
+                place: 'Staging',
+                state: 'working',
+                detail: null,
+                priority: 50,
+                since: new Date().toISOString(),
+                equipment: 'leipzig',
+              },
+            ],
+          },
+        ],
+        counters: { queued: 0, inProcess: 1, waiting: 0, done: 0, putAside: 0, oldestQueuedSince: null, held: 0 },
+      },
+    });
+    renderWithProviders(<Decisions />);
+
+    expect(await screen.findByText(/Nothing needs a decision/)).toBeInTheDocument();
+    const taken = screen.getByRole('region', { name: 'Decisions taken' });
+    expect(await within(taken).findByText('express 4 → 5')).toBeInTheDocument();
+    expect(screen.getByRole('form', { name: 'Validate the selection' })).toBeInTheDocument();
+  });
+
+  describe('validating again from the decisions taken', () => {
+    const escalated = (state: 'escalated' | 'putAside') => ({
+      places: ['queue', 'Staging', 'Git', 'out'],
+      workshops: [],
+      lots: [
+        {
+          repository: 'example/shop',
+          operations: [
+            {
+              problemId: 'p-9',
+              title: 'express 4 → 5',
+              kind: 'DependencyUpdate',
+              repository: 'example/shop',
+              place: 'out',
+              state,
+              detail: 'the budget is used up',
+              priority: 50,
+              since: new Date().toISOString(),
+              equipment: null,
+            },
+          ],
+        },
+      ],
+      counters: { queued: 0, inProcess: 0, waiting: 0, done: 0, putAside: 0, oldestQueuedSince: null, held: 0 },
+    });
+
+    function stubAgain(
+      state: 'escalated' | 'putAside',
+      isOperator: boolean,
+      goesUpTo: 'production' | 'noAction' = 'production',
+    ) {
+      const base = stubApi({
+        '/api/v1/problems': problemsReport([
+          problem({
+            id: 'pr:example/shop#9',
+            problemId: 'p-9',
+            inProgress: true,
+            goesUpTo,
+            headSha: head('a'),
+            pullRequest: 9,
+          }),
+        ]),
+        '/api/v1/flow/board': escalated(state),
+        '/api/v1/system/status': status({}, { isOperator }),
+        '/api/v1/plan/validate': { problems: [] },
+      });
+      vi.stubGlobal('fetch', base);
+      return base;
+    }
+
+    it.each(['escalated', 'putAside'] as const)(
+      'sends the row of an operation that is %s to the plan, once, from its own button',
+      async (state) => {
+        const fetchMock = stubAgain(state, true);
+        renderWithProviders(<Decisions />);
+
+        await userEvent.click(await screen.findByRole('button', { name: /Validate again: express 4 → 5/ }));
+
+        await waitFor(() =>
+          expect(fetchMock.mock.calls.some(([path]) => String(path) === '/api/v1/plan/validate')).toBe(true),
+        );
+      },
+    );
+
+    it('shows no button to someone who is not an operator, and none for a row that has no action', async () => {
+      stubAgain('escalated', false);
+      const reader = renderWithProviders(<Decisions />);
+      await screen.findByText('express 4 → 5');
+      expect(screen.queryByRole('button', { name: /Validate again/ })).not.toBeInTheDocument();
+      reader.unmount();
+
+      stubAgain('putAside', true, 'noAction');
+      renderWithProviders(<Decisions />);
+      await screen.findByText('express 4 → 5');
+      expect(screen.queryByRole('button', { name: /Validate again/ })).not.toBeInTheDocument();
+    });
+  });
+
   it('reads the rows set aside only when they are opened, newest first, and takes a skip back', async () => {
     const line = (id: number, state: HistoryLine['state'], outcome: HistoryLine['outcome']): HistoryLine => ({
       id,
@@ -903,7 +1014,7 @@ describe('Decisions', () => {
     await userEvent.click(await screen.findByLabelText('Select every problem shown that can be done'));
 
     expect(screen.getByText(/3 problems in 2 applications/)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Select example\/api/)).not.toBeChecked();
+    expect(screen.queryByLabelText(/Select example\/api/)).not.toBeInTheDocument();
   });
 
   it('validates the selection with one code, sends the commit that was shown and the switches, then clears it', async () => {
@@ -980,14 +1091,13 @@ describe('Decisions', () => {
 
   it('drops a selected row whose pull request moved to another commit', async () => {
     const moved = [{ ...rows[0], headSha: head('f') }, ...rows.slice(1)];
-    let call = 0;
+    // The table is read again by the refresh: from then on it shows the pull request at its new commit (other readers of the table share the first answer)
+    let refreshed = false;
     const fetchMock = vi.fn((input: string) => {
       const path = String(input);
       if (path.startsWith('/api/v1/problems')) {
-        call += 1;
-        return Promise.resolve(
-          new Response(JSON.stringify(problemsReport(call === 1 ? rows : moved)), { status: 200 }),
-        );
+        refreshed ||= path.includes('refresh=true');
+        return Promise.resolve(new Response(JSON.stringify(problemsReport(refreshed ? moved : rows)), { status: 200 }));
       }
       return Promise.resolve(
         new Response(JSON.stringify(status({}, { requiresSecondFactor: false })), { status: 200 }),

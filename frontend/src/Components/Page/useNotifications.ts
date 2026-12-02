@@ -1,4 +1,5 @@
 import useSystemStatus from 'System/useSystemStatus';
+import { describeWhy } from 'Utilities/describe';
 import translate from 'Utilities/translate';
 
 export interface Notification {
@@ -42,6 +43,17 @@ export default function useNotifications(): Notification[] {
       text: translate('NotificationExposedSecretText'),
     });
   }
+  // A merge that waits for the maintainer's review is a person's action: the work goes on by itself once it is given (CASE-15)
+  for (const review of status.reviewsWaiting) {
+    notifications.push({
+      id: `review-waiting:${review.repository}:${review.pullRequest ?? ''}`,
+      important: true,
+      title: translate('NotificationReviewWaitingTitle', { repository: review.repository }),
+      text: translate('NotificationReviewWaitingText', {
+        pullRequest: review.pullRequest === null ? '' : `#${review.pullRequest}`,
+      }),
+    });
+  }
   // The CI already ran what the agent pushed: a secret it gives to that branch may have left, and only the maintainer can revoke it
   for (const exposure of status.suspectedExposures) {
     notifications.push({
@@ -49,6 +61,22 @@ export default function useNotifications(): Notification[] {
       important: true,
       title: translate('NotificationSuspectedExposureTitle', { repository: exposure.repository }),
       text: translate('NotificationSuspectedExposureText', { reason: exposure.reason }),
+    });
+  }
+  // A problem that nothing can act on is not a row of the decisions: it is said here, by reason, with the problems it concerns
+  const byWhy = new Map<string, typeof status.notActionable>();
+  for (const left of status.notActionable) {
+    byWhy.set(left.why, [...(byWhy.get(left.why) ?? []), left]);
+  }
+  for (const [why, lefts] of byWhy) {
+    notifications.push({
+      id: `not-actionable:${why}`,
+      important: false,
+      title: translate('NotificationNotActionableTitle', { count: lefts.length }),
+      text: [
+        describeWhy(lefts[0].why),
+        lefts.map((left) => left.application + ': ' + left.description).join('; '),
+      ].join(' '),
     });
   }
   if (status.source.error !== null) {

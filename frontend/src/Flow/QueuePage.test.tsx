@@ -33,6 +33,13 @@ const view: DispatchView = {
       state: 'held',
       held: { by: 'alice', at: new Date().toISOString(), reason: 'an analysis first' },
     }),
+    entry('p-planned', 3, {
+      title: '3 dependency alerts',
+      kind: 'DependencyAlert',
+      rank: 2,
+      state: 'planning',
+      detail: null,
+    }),
   ],
   inProcess: [
     {
@@ -88,6 +95,10 @@ describe('QueuePage', () => {
     expect(rows[2]).toHaveTextContent('Held by alice: an analysis first');
     expect(within(rows[2]).getByRole('button', { name: 'Release' })).toBeInTheDocument();
     expect(within(screen.getAllByRole('table')[1]).getByText('Staging')).toBeInTheDocument();
+    // a row the lead still plans is in the line, with no lever: it is no problem yet
+    expect(rows[3]).toHaveTextContent('3 dependency alerts');
+    expect(within(rows[3]).queryByRole('button', { name: 'Hold' })).not.toBeInTheDocument();
+    expect(within(rows[3]).queryByRole('button', { name: 'Set' })).not.toBeInTheDocument();
   });
 
   it('holds an operation only with a reason, and sets a priority', async () => {

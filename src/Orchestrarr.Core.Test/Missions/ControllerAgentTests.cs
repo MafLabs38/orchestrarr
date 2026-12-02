@@ -233,4 +233,32 @@ public sealed class ControllerAgentTests
         request.UserPrompt.Should().Contain("justification of each pipeline change: p1 used the removed set-output command");
         new ControllerAgent(new FakeGateway("{}"), "m", TimeSpan.FromMinutes(1)).Build(Input(), "MARK").UserPrompt.Should().NotContain("pipeline files", "a change that touches no pipeline has nothing to justify");
     }
+
+    [Fact]
+    public void A_bots_bump_of_a_pipeline_tool_is_told_as_the_operation_itself_so_that_no_worker_justification_is_waited_for()
+    {
+        var bump = new ProblemBrief("DependencyUpdate", "o/shop", "actions/checkout 3 → 7", true, PullRequest: 165, Nature: "PipelineToolUpdate");
+        var input = Input() with
+        {
+            Brief = bump,
+            Dossier = new Dossier("m1", "done", "proved", [], [], false, null),
+            Facts = new FactsView([".github/workflows/ci.yml"], "unknown", "not applicable", []),
+        };
+        var agent = new ControllerAgent(new FakeGateway("{}"), "m", TimeSpan.FromMinutes(1));
+
+        var request = agent.Build(input, "MARK");
+
+        var facts = request.UserPrompt[..request.UserPrompt.IndexOf("<<<DATA", StringComparison.Ordinal)];
+        facts.Should().Contain("the update of a tool of the pipeline, made by a bot's own pull request").And.Contain("only raise the version of that tool");
+        request.UserPrompt.Should().Contain("none: the change is its bot's pull request");
+        // anything else that touches a pipeline keeps waiting for its justification: a library bump, a worker's change, a problem with no pull request
+        foreach (var other in new[] { bump with { Nature = "LibraryUpdate" }, bump with { PullRequest = null } })
+        {
+            var asked = agent.Build(input with { Brief = other }, "MARK");
+            asked.UserPrompt.Should().Contain("justification of each pipeline change: none given").And.NotContain("made by a bot's own pull request");
+        }
+        // a pull request that a worker repaired is partly the worker's: it is no longer told as the bot's own, and waits for the worker's justification
+        var repaired = agent.Build(input with { Dossier = input.Dossier with { EvidenceDigests = ["repair:files=1"] } }, "MARK");
+        repaired.UserPrompt.Should().Contain("justification of each pipeline change: none given").And.NotContain("made by a bot's own pull request");
+    }
 }

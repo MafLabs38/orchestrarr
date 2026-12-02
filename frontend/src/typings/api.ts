@@ -31,6 +31,10 @@ export interface SystemStatus {
   exposedSecrets: string[];
   // The problems stopped because the change the agent pushed may have sent out a secret that the CI gives to its branch (ADR 0065): the reason names the secret to revoke
   suspectedExposures: { repository: string; reason: string }[];
+  // The merges that wait for the maintainer's review, which their repository requires (CASE-15): the work goes on by itself once the review is given
+  reviewsWaiting: { repository: string; pullRequest: number | null }[];
+  // The problems that the table leaves out because nothing can act on them, with why: told in the bell, never as rows that cannot be ticked
+  notActionable: { application: string; description: string; why: CeilingReason }[];
 }
 
 export type TaskKind = 'validatePullRequest' | 'mergePullRequest' | 'repairPullRequest';
@@ -254,7 +258,8 @@ export type CeilingReason =
   | 'codeDiffersFromRunning'
   | 'severalEnvironments'
   | 'pinnedByDigest'
-  | 'codeNotFullyRead';
+  | 'codeNotFullyRead'
+  | 'mergeMayDeploy';
 
 // What the workshop last said about this very commit: the column beside the forge's checks
 export type WorkshopVerdict = 'unknown' | 'passes' | 'fails' | 'repaired';
@@ -286,6 +291,8 @@ export type ProblemNature =
 // One problem, one row. A dependency update carries its pull request and the commit that was read; an alert has a severity and no action yet.
 export interface ProblemRow {
   id: string;
+  // The problem the row is once validated: what became of it is joined by it
+  problemId?: string;
   workItemId: string;
   application: string;
   kind: ProblemKind;
@@ -383,7 +390,7 @@ export interface FlowStep {
 }
 
 export interface FlowWaiting {
-  code: 'turn' | 'machine' | 'busy' | 'bot' | 'held' | 'planning' | 'runner' | 'pickup';
+  code: 'turn' | 'machine' | 'busy' | 'bot' | 'review' | 'held' | 'planning' | 'runner' | 'pickup';
   subject: string | null;
 }
 
@@ -454,6 +461,8 @@ export interface ValidatedProblem {
   queued?: boolean;
   // What decided a refusal when its code does not say it all (a repository that is not admitted: what the forge showed of it)
   detail?: string | null;
+  // The lead plans it behind the answer: it takes its place in the line when its plan is ready, or is put aside with why in the decisions taken
+  planning?: boolean;
 }
 
 // A lab machine and its state, as for equipment in a clean room (ADR 0047), with its statistics over a window
@@ -520,6 +529,7 @@ export type OperationState =
   | 'waitingRunner'
   | 'waitingTurn'
   | 'waitingBot'
+  | 'waitingReview'
   | 'held'
   | 'planning'
   | 'done'
@@ -586,7 +596,7 @@ export interface DispatchEntry {
   priority: number;
   rank: number;
   since: string;
-  state: 'waitingTurn' | 'waitingBot' | 'held';
+  state: 'waitingTurn' | 'waitingBot' | 'held' | 'planning';
   detail: string | null;
   held: HeldBy | null;
   next: boolean;

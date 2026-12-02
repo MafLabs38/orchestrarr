@@ -58,6 +58,22 @@ public sealed class GitHubForgeActsTests
         result.ChecksPending.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.BadGateway, true)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, true)]
+    [InlineData(HttpStatusCode.MethodNotAllowed, false)]
+    [InlineData(HttpStatusCode.Conflict, false)]
+    public async Task A_merge_that_failed_on_the_forges_side_is_asked_again_and_a_refusal_is_not(HttpStatusCode status, bool transient)
+    {
+        // A 502 of the forge is not the change's: ending the problem on it would cost the maintainer a decision
+        var handler = new Recorder(status, """{ "message": "Server Error" }""");
+
+        var result = await Acts(handler).MergePullRequestAsync("example/shop", 7, Head, TestContext.Current.CancellationToken);
+
+        result.Merged.Should().BeFalse();
+        result.Transient.Should().Be(transient);
+    }
+
     [Fact]
     public async Task A_bot_is_asked_to_rebase_by_one_comment_that_carries_its_command_and_nothing_else()
     {

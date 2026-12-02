@@ -68,6 +68,14 @@ public sealed class SqliteMissionStore(SqliteDatabase database) : IMissionStore
         return Bodies<Mission>(command);
     });
 
+    public IReadOnlyList<Mission> Open() => SqliteDatabase.Guard(() =>
+    {
+        using var connection = database.ConnectShared();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT body FROM missions WHERE json_extract(body, '$.state') NOT IN ('Accepted', 'Ended') ORDER BY rowid;";
+        return Bodies<Mission>(command);
+    });
+
     internal static object? Scalar(SqliteDatabase database, string sql, string key)
     {
         using var connection = database.ConnectShared();
@@ -184,6 +192,15 @@ public sealed class SqliteProblemStore(SqliteDatabase database) : IProblemStore
     public IReadOnlyList<ProblemRun> InProgress() => InState(ProblemState.InProgress);
 
     public IReadOnlyList<ProblemRun> Escalated() => InState(ProblemState.Escalated);
+
+    public IReadOnlyList<ProblemRun> Finished(int limit) => SqliteDatabase.Guard(() =>
+    {
+        using var connection = database.ConnectShared();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT body FROM problems WHERE state IN ('Closed', 'Failed', 'SetAside') ORDER BY COALESCE(json_extract(body, '$.endedAt'), json_extract(body, '$.startedAt')) DESC LIMIT $limit;";
+        command.Parameters.AddWithValue("$limit", Math.Max(0, limit));
+        return SqliteMissionStore.Bodies<ProblemRun>(command);
+    });
 
     private IReadOnlyList<ProblemRun> InState(ProblemState state) => SqliteDatabase.Guard(() =>
     {

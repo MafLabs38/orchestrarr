@@ -1,6 +1,6 @@
 # 0064: The review agents come from review-kit and follow its rules
 
-- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Status**: accepted
 - **Date**: 2026-11-30
 - **Spec**: D-119 ([SPEC.md](../SPEC.md)). Changes how [ADR 0008](0008-a-fifth-agent-keeps-the-documentation-true.md) and [ADR 0022](0022-review-findings-are-answered-in-a-register-the-agents-read.md) are applied; their principles stand.
 

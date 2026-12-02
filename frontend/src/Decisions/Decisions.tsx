@@ -33,7 +33,8 @@ import { type Sort, sortRows } from './sortRows';
 import TakenDecisions from './TakenDecisions';
 import useProblems, { isToTake, useRefreshProblems, useSkipProblems } from './useProblems';
 
-const ceilingOrder: Ceiling[] = ['production', 'mergeIntoDevelop', 'repair', 'qualification', 'noAction'];
+// What a row of the decisions can reach: a row that reaches nothing is never one of them (it is told in the bell)
+const ceilingOrder: Ceiling[] = ['production', 'mergeIntoDevelop', 'repair', 'qualification'];
 const workshopOrder: WorkshopVerdict[] = ['fails', 'passes', 'repaired', 'unknown'];
 export default function Decisions() {
   const { data: report, error, isPending } = useProblems();
@@ -141,6 +142,7 @@ function Problems({ report: all }: Readonly<{ report: ProblemsReport }>) {
   const select = (row: ProblemRow, on: boolean) => choose([row], on);
   const selectAll = (on: boolean) => choose(shown.filter(isActionable), on);
 
+  // Nothing left to decide is when the decisions taken matter most (a large selection was just validated): only the table of the decisions to take gives way to the notice
   return (
     <>
       {report.rows.length === 0 ? (
@@ -232,18 +234,19 @@ function Problems({ report: all }: Readonly<{ report: ProblemsReport }>) {
               }
             />
           )}
-          <TakenDecisions />
-          <SetAside canDecide={status?.approvals.isOperator ?? false} />
-          <SelectionBar
-            chosen={chosen}
-            descriptionsVersion={report.descriptionsVersion}
-            stops={stops}
-            requiresSecondFactor={status?.approvals.requiresSecondFactor ?? true}
-            isOperator={status?.approvals.isOperator ?? false}
-            onDone={() => setChosenAt({})}
-          />
         </>
       )}
+      <TakenDecisions />
+      <SetAside canDecide={status?.approvals.isOperator ?? false} />
+      {/* Last, as it sticks to the bottom of the page; kept when nothing is left to decide, so the answer to the validation that emptied the table stays in view */}
+      <SelectionBar
+        chosen={chosen}
+        descriptionsVersion={report.descriptionsVersion}
+        stops={stops}
+        requiresSecondFactor={status?.approvals.requiresSecondFactor ?? true}
+        isOperator={status?.approvals.isOperator ?? false}
+        onDone={() => setChosenAt({})}
+      />
     </>
   );
 }

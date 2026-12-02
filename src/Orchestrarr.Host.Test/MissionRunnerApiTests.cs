@@ -232,6 +232,48 @@ public sealed class MissionRunnerApiTests
     }
 
     [Fact]
+    public async Task A_mission_that_waits_for_its_runner_behind_two_hundred_newer_ones_is_still_offered()
+    {
+        // The pickup of a runner looked among the newest 200 missions: a mission made when its problem started, then waiting for a machine, was never offered on a long list
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        var store = factory.Services.GetRequiredService<IMissionStore>();
+        for (var index = 0; index < 250; index++)
+        {
+            store.Save(new Mission($"newer-{index}", $"p-newer-{index}", "shop", World.Staging, "o", new MissionFrame(["example/shop"], [], ""), new MissionBudget(1, 1, 1), MissionState.Ended));
+        }
+        store.Recent(200).Select(mission => mission.Id).Should().NotContain(missionId);
+        using var runner = Runner(factory, Token);
+
+        var claim = await (await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        claim.GetProperty("mission").GetProperty("missionId").GetString().Should().Be(missionId);
+    }
+
+    [Fact]
+    public async Task A_mission_that_hands_over_behind_a_hundred_newer_ones_is_still_read_by_the_controller()
+    {
+        // A long list: the mission was made when its problem started, waited hours for a machine, and hands over when a hundred newer missions exist (the controller never read it, and the problem stood still)
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
+        var dossier = new { claim = "c", whatChangedAndWhy = "w", evidenceDigests = new[] { "d" }, openPoints = Array.Empty<string>(), complex = false, commit = Head };
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover", dossier, Ct)).EnsureSuccessStatusCode();
+        var store = factory.Services.GetRequiredService<IMissionStore>();
+        for (var index = 0; index < 150; index++)
+        {
+            store.Save(new Mission($"newer-{index}", $"p-newer-{index}", "shop", World.Staging, "o", new MissionFrame(["example/shop"], [], ""), new MissionBudget(1, 1, 1), MissionState.Ended));
+        }
+        store.Recent(100).Select(mission => mission.Id).Should().NotContain(missionId);
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+
+        await driver.PassAsync(Ct);
+
+        factory.Services.GetRequiredService<MissionProgress>().Lines(missionId).Should().Contain(line => line.Contains("reads the dossier", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_grant_that_the_facts_do_not_support_ends_the_mission_and_the_controller_is_not_asked_again()
     {
         using var factory = new SandboxFactory { ControllerSays = """{"decision":"grant","reasons":["fine"],"remarks":""}""", ForgeReadable = false };
@@ -295,7 +337,7 @@ public sealed class MissionRunnerApiTests
 
         var response = await person.PostAsJsonAsync("/api/v1/plan/validate", new { rows = new[] { new { id = "pr:example/shop#99", headSha = Head } } }, Ct);
 
-        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        response.StatusCode.Should().Be(HttpStatusCode.Accepted);
         var problem = (await response.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("problems")[0];
         problem.GetProperty("refusal").GetString().Should().Be("theTableChanged");
         problem.GetProperty("missionId").ValueKind.Should().Be(JsonValueKind.Null);
@@ -316,6 +358,12 @@ public sealed class MissionRunnerApiTests
     {
         PlanEndpoints.CeilingOf(new ValidatedRow("pr:example/shop#1", Head)).Should().Be(World.Release);
         PlanEndpoints.CeilingOf(new ValidatedRow("pr:example/shop#1", Head, StopBeforeProduction: true)).Should().Be(World.Git, "the plan keeps what the operator chose, and never widens it");
+        var row = new ValidatedRow("pr:example/shop#1", Head);
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Production).Should().Be(World.Release);
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.MergeIntoDevelop).Should().Be(World.Git, "a row shown as a merge has a certificate that does not reach the release, whatever the grant becomes while it waits");
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Qualification).Should().Be(World.Staging);
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Production, earlier: World.Git).Should().Be(World.Git, "validating again never widens what an earlier run was allowed to reach");
+        PlanEndpoints.CeilingOf(new ValidatedRow("pr:example/shop#1", Head, StopBeforeProduction: true), Orchestrarr.Core.Decisions.Ceiling.Production, earlier: World.Release).Should().Be(World.Git);
     }
 
     [Fact]
@@ -345,8 +393,9 @@ public sealed class MissionRunnerApiTests
 
         (await anonymous.PostAsJsonAsync("/api/v1/plan/validate", new { rows = Array.Empty<object>() }, Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
         (await noHeader.PostAsJsonAsync("/api/v1/plan/validate", new { rows = Array.Empty<object>() }, Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        var tooMany = Enumerable.Range(0, 401).Select(n => new { id = $"pr:example/shop#{n}", headSha = Head }).ToArray();
-        (await person.PostAsJsonAsync("/api/v1/plan/validate", new { rows = tooMany }, Ct)).StatusCode.Should().Be(HttpStatusCode.UnprocessableEntity);
+        // no cap on the size of a selection: a long list is validated whole (rows the table does not know are refused one by one, "theTableChanged")
+        var many = Enumerable.Range(0, 450).Select(n => new { id = $"pr:example/shop#{n}", headSha = Head }).ToArray();
+        (await person.PostAsJsonAsync("/api/v1/plan/validate", new { rows = many }, Ct)).StatusCode.Should().Be(HttpStatusCode.Accepted);
     }
 
     [Fact]

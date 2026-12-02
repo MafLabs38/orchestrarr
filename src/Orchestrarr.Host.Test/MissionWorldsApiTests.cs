@@ -28,7 +28,7 @@ public sealed class MissionWorldsApiTests
     private static readonly object Hello = new { hello = new { name = "runner-staging", version = "1", kinds = new[] { "validatePullRequest" }, repositories = new[] { "example/*" }, delegations = Array.Empty<object>(), secondFactorRequired = false } };
 
     /// <summary>A forge in memory: a pull request that is green at its head, merged on demand, whose merge result has a tree and a pipeline of its own.</summary>
-    private sealed class FakeForge : IPullRequestFacts, IForgeActs, IDefaultBranchSource, IBranchSource, IPushCredentials
+    private sealed class FakeForge : IPullRequestFacts, IForgeActs, IDefaultBranchSource, IBranchSource, IPushCredentials, IReviewDecisions
     {
         /// <summary>The push credentials that the control plane asked the forge to make: for which repository, and whether with the permission on the pipelines.</summary>
         public List<(string Repository, bool Pipelines)> CredentialsMade { get; } = [];
@@ -76,6 +76,9 @@ public sealed class MissionWorldsApiTests
 
         public MergeState PullMerge { get; set; } = MergeState.Unknown;
 
+        /// <summary>The head the pull request is at now, when its bot made it again (null: the head that was ticked).</summary>
+        public string? BotHead { get; set; }
+
         /// <summary>The pull requests that the starter asked a bot to rebase.</summary>
         public List<int> RebaseAsked { get; } = [];
 
@@ -114,7 +117,7 @@ public sealed class MissionWorldsApiTests
         /// <summary>The head of the pull request that the gateway opened: a repair's commit, or the commit of the branch of an agent.</summary>
         public string PullHead { get; private set; } = RepairHead;
 
-        public bool Merged { get; private set; }
+        public bool Merged { get; set; }
 
         public ChecksState HeadChecks { get; set; } = ChecksState.Passing;
 
@@ -125,7 +128,7 @@ public sealed class MissionWorldsApiTests
         public string BaseRef { get; set; } = "main";
 
         public Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
-            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ["package.json"], PathsComplete: true, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMerge, Closed: Closed.Contains(number), CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
+            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ["package.json"], PathsComplete: true, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMerge, Closed: Closed.Contains(number), CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
 
         public Task<DefaultBranchHead?> ReadAsync(string repositoryFullName, CancellationToken cancellationToken) =>
             Task.FromResult<DefaultBranchHead?>(DefaultReadable ? new DefaultBranchHead("main", DefaultHead) : null);
@@ -155,8 +158,27 @@ public sealed class MissionWorldsApiTests
         /// <summary>The forge refuses every merge because the repository requires a review the pull request does not have (CASE-15).</summary>
         public bool RequiresReview { get; set; }
 
+        /// <summary>What the forge says of the reviews, when it is not just "required or given" (a review that asks for changes, a verdict that cannot be read yet).</summary>
+        public ReviewDecision? Verdict { get; set; }
+
+        /// <summary>How many times the forge was asked for the verdict on the reviews.</summary>
+        public int ReviewReads { get; private set; }
+
+        public Task<ReviewDecision> ReadReviewAsync(string repositoryFullName, int number, CancellationToken cancellationToken)
+        {
+            ReviewReads++;
+            return Task.FromResult(Verdict ?? (RequiresReview ? ReviewDecision.Required : ReviewDecision.Approved));
+        }
+
+        /// <summary>The forge fails on its own side when asked to merge (a 502): the merge is asked again, not ended.</summary>
+        public bool MergeFailsOnTheForgesSide { get; set; }
+
         public Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
         {
+            if (MergeFailsOnTheForgesSide)
+            {
+                return Task.FromResult(new MergeResult(false, null, "502: Bad Gateway", Transient: true));
+            }
             if (RequiresReview)
             {
                 // A ruleset says every violation at once: the review that is missing and a check that is still queued
@@ -207,6 +229,7 @@ public sealed class MissionWorldsApiTests
                 }
                 services.AddSingleton<IAgentGateway>(new SaysGateway(decisions));
                 services.AddSingleton<IPullRequestFacts>(forge);
+                services.AddSingleton<IReviewDecisions>(forge);
                 services.AddSingleton<IRepositoryFrames>(Frames);
                 services.AddSingleton<IForgeActs>(forge);
                 services.AddSingleton<IDefaultBranchSource>(forge);
@@ -417,6 +440,27 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_problem_refused_when_its_turn_comes_is_put_aside_with_why_and_its_row_is_taken_while_it_starts()
+    {
+        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames() };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        var problems = factory.Services.GetRequiredService<IProblemStore>();
+        _ = await starter.StartOrQueueAsync(Prepared("p-first", 7, "example/shop"), Ct);
+        _ = await starter.StartOrQueueAsync(Prepared("p-next", 8, "example/shop"), Ct);
+        // the repository gained a workflow that publishes on a merge while p-next waited
+        factory.Frames.Frame = new RepositoryFrame(true, false, ["the workflow release.yml publishes on a merge"]);
+        problems.Save(problems.Get("p-first")! with { State = ProblemState.Closed });
+
+        await starter.StartReadyAsync(Ct);
+
+        // a decision taken never comes back to the decisions to take: it is put aside with why, as one refused at its validation is (the maintainer, 2026-12-01)
+        var run = problems.Get("p-next")!;
+        run.State.Should().Be(ProblemState.Failed);
+        run.Note.Should().Contain("put aside before it started").And.Contain("notAdmitted");
+        starter.Starting().Should().BeEmpty("a start that is over is no longer counted as one that runs");
+    }
+
+    [Fact]
     public async Task A_repository_refused_for_the_reach_of_its_pushed_branch_alone_says_so()
     {
         using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(false, true, ["the workflow ci.yml runs on the agent's branch (push) with a secret"])) };
@@ -462,6 +506,28 @@ public sealed class MissionWorldsApiTests
         client.DefaultRequestHeaders.Add("X-Orchestrarr-Request", "test");
         (await client.PostAsJsonAsync("/api/v1/auth/login", new { name = AccountsApiFactory.AdminName, password = AccountsApiFactory.AdminPassword }, Ct)).EnsureSuccessStatusCode();
         return client;
+    }
+
+    [Fact]
+    public async Task The_line_shows_the_rows_the_lead_still_plans_at_its_end_in_the_order_they_are_planned_with_no_lever()
+    {
+        using var factory = new WorldsFactory(new FakeForge());
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        using var person = await Operator(factory);
+        _ = await starter.StartOrQueueAsync(Prepared("p-first", 7, "example/shop"), Ct);
+        _ = await starter.StartOrQueueAsync(Prepared("p-queued", 8, "example/shop"), Ct);
+        var planning = factory.Services.GetRequiredService<ProblemPlanning>();
+        var at = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+        planning.Add(new PlannedRow("p-update", "express 4 → 5", "DependencyUpdate", "example/web", at, RouteRank.Update));
+        planning.Add(new PlannedRow("p-alert", "3 dependency alerts", "DependencyAlert", "example/web", at, RouteRank.Alert));
+
+        var line = (await person.GetFromJsonAsync<JsonElement>("/api/v1/flow/queue", Ct)).GetProperty("line").EnumerateArray().ToList();
+
+        // A large selection is seen whole on the Queue screen, not only the part already placed (the maintainer, 2026-12-01)
+        line.Select(entry => (entry.GetProperty("position").GetInt32(), entry.GetProperty("problemId").GetString(), entry.GetProperty("state").GetString()))
+            .Should().Equal((1, "p-queued", "waitingTurn"), (2, "p-alert", "planning"), (3, "p-update", "planning"));
+        line.Skip(1).Should().OnlyContain(entry => !entry.GetProperty("next").GetBoolean());
+        (await person.PostAsJsonAsync("/api/v1/flow/p-alert/hold", new { reason = "look first" }, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict, "a row being planned is no problem yet: nothing to hold");
     }
 
     [Fact]
@@ -590,6 +656,29 @@ public sealed class MissionWorldsApiTests
 
         forge.RebaseAsked.Should().BeEmpty("a bot is not asked again and again over the life of a problem");
         parking.IsParked("p-bot").Should().BeTrue("it still waits, until the wait is over");
+    }
+
+    [Fact]
+    public async Task A_request_the_bot_answered_does_not_count_against_it_so_the_last_pull_request_of_a_long_lot_is_not_dropped()
+    {
+        // Each merge of a lot puts its other bot pull requests behind again: the fifth of a lot is asked a fifth time. The bot answered each time (a new head), so it is asked again (the maintainer, 2026-12-01: what is
+        // validated goes, only the priority and the resources pace it)
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Behind };
+        using var factory = new WorldsFactory(forge);
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        _ = await starter.StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+        // the bot rebased it while another operation of its lot held the lot, and that operation's merge put it behind again
+        forge.BotHead = new string('e', 40);
+        var parking = factory.Services.GetRequiredService<ProblemParking>();
+        parking.Set("p-bot", new ParkedProblem(DateTimeOffset.UtcNow - TimeSpan.FromMinutes(31), 2, DateTimeOffset.UtcNow - TimeSpan.FromMinutes(31), DateTimeOffset.UtcNow - TimeSpan.FromMinutes(31), "it is behind its base branch", AllRequests: 4));
+        parking.LotBusy("p-bot");
+        forge.RebaseAsked.Clear();
+
+        await starter.StartReadyAsync(Ct);
+
+        forge.RebaseAsked.Should().ContainSingle("the bot answered the requests before: it is asked again on the base as it is now");
+        var parked = parking.Get("p-bot")!;
+        parked.AllRequests.Should().Be(1, "only the requests the bot left unanswered count against it");
     }
 
     [Fact]
@@ -784,6 +873,44 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task Engaging_the_global_stop_abandons_what_is_being_planned_by_the_endpoint_and_by_the_pass_of_the_starter()
+    {
+        // A validation of many rows is planned for a long time: the stop must end it, and it must not start again when the stop is released (put aside, "stopEngaged", the maintainer validates again)
+        using var factory = new WorldsFactory(new FakeForge());
+        var planning = factory.Services.GetRequiredService<ProblemPlanning>();
+        using var person = await Operator(factory);
+        var beforeEndpoint = planning.Abandoned;
+
+        (await person.PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = true }, Ct)).EnsureSuccessStatusCode();
+
+        beforeEndpoint.IsCancellationRequested.Should().BeTrue("the stop endpoint abandons the validations being planned at once");
+        (await person.PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = false }, Ct)).EnsureSuccessStatusCode();
+        planning.Abandoned.IsCancellationRequested.Should().BeFalse("a validation made after the release plans as usual");
+
+        // Engaged by another way, the pass of the starter abandons them too (it also empties the line)
+        var beforePass = planning.Abandoned;
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(true, new AuditEntry(DateTimeOffset.UtcNow, AuditEvents.KillSwitchEngaged, "alice", null, null), Ct);
+
+        await factory.Services.GetRequiredService<ProblemStarter>().StartReadyAsync(Ct);
+
+        beforePass.IsCancellationRequested.Should().BeTrue("the pass of the starter abandons what is being planned, even when the line is empty");
+    }
+
+    [Fact]
+    public async Task Nothing_enters_the_line_while_the_global_stop_is_engaged()
+    {
+        using var factory = new WorldsFactory(new FakeForge());
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        _ = await starter.StartOrQueueAsync(Prepared("p-first", 7, "example/shop"), Ct);
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(true, new AuditEntry(DateTimeOffset.UtcNow, AuditEvents.KillSwitchEngaged, "alice", null, null), Ct);
+
+        var late = await starter.StartOrQueueAsync(Prepared("p-late", 8, "example/shop"), Ct);
+
+        late.Refusal.Should().Be("stopEngaged");
+        factory.Services.GetRequiredService<ProblemQueue>().Contains("p-late").Should().BeFalse("a plan that was ready when the stop was engaged and released is not left waiting in the line");
+    }
+
+    [Fact]
     public async Task The_global_stop_empties_the_line_and_nothing_starts()
     {
         using var factory = new WorldsFactory(new FakeForge());
@@ -799,18 +926,21 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task A_problem_that_waited_longer_than_its_approval_lasts_leaves_the_line_without_starting()
+    public async Task A_problem_that_waited_longer_than_the_line_allows_leaves_it_and_is_put_aside_with_why_never_forgotten()
     {
         using var factory = new WorldsFactory(new FakeForge());
         var line = factory.Services.GetRequiredService<ProblemQueue>();
         _ = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
         var entry = Prepared("p-old", 8, "example/shop").Entry!;
-        line.Enqueue(new QueuedProblem("row-old", entry, DateTimeOffset.UtcNow - ProblemStarter.QueuedLifetime - TimeSpan.FromMinutes(1))).Should().BeTrue();
+        line.Enqueue(new QueuedProblem("row-old", entry, DateTimeOffset.UtcNow - factory.Services.GetRequiredService<MissionsOptions>().QueuedLifetime - TimeSpan.FromMinutes(1))).Should().BeTrue();
 
         await factory.Services.GetRequiredService<ProblemStarter>().StartReadyAsync(Ct);
 
         line.Contains("p-old").Should().BeFalse();
-        factory.Services.GetRequiredService<IProblemStore>().Get("p-old").Should().BeNull();
+        // a decision taken is never forgotten: it is put aside with why, and shown in the decisions taken
+        var aside = factory.Services.GetRequiredService<IProblemStore>().Get("p-old")!;
+        aside.State.Should().Be(ProblemState.Failed);
+        aside.Note.Should().Contain("waited longer than the line allows");
     }
 
     [Fact]
@@ -978,9 +1108,9 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task A_repository_that_requires_a_review_of_every_merge_is_not_bypassed_and_the_problem_waits_for_a_person()
+    public async Task A_merge_held_for_a_review_pauses_holding_nothing_and_goes_on_by_itself_once_the_forge_lets_it_be_merged()
     {
-        // CASE-15: no agent and no credential of the product gives the review; the problem waits for the maintainer, with what was tried
+        // CASE-15, the maintainer's answer to Q-14 (2026-12-01): no agent and no credential gives the review; the work pauses, the maintainer is told, and it goes on once the review is given
         var forge = new FakeForge { RequiresReview = true };
         using var factory = new WorldsFactory(forge);
         _ = await StartProblemAsync(factory);
@@ -994,9 +1124,139 @@ public sealed class MissionWorldsApiTests
         merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
         merge.GetProperty("retry").GetBoolean().Should().BeFalse("a review is a person's, not a wait of the runner, even when a check is still queued as well");
         forge.Merged.Should().BeFalse();
-        var run = factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!;
-        run.State.Should().Be(ProblemState.Escalated);
-        run.Note.Should().StartWith(ProblemConductor.ReviewRequiredReason).And.Contain("What was tried: (1) Staging");
+        var store = factory.Services.GetRequiredService<IProblemStore>();
+        store.Get("p-worlds")!.State.Should().Be(ProblemState.InProgress, "the lot of its repository waits");
+        store.Get("p-worlds")!.WaitsForReview.Should().BeTrue();
+        factory.Services.GetRequiredService<IMissionStore>().Get(git)!.State.Should().Be(MissionState.Ended, "nothing runs and no lane is held meanwhile");
+        using var reader = await Operator(factory);
+        var status = await (await reader.GetAsync("/api/v1/system/status", Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        status.GetProperty("reviewsWaiting")[0].GetProperty("pullRequest").GetInt32().Should().Be(7, "the bell names the pull request to review");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        await driver.ReviewsAsync(new HashSet<string>(), Ct);
+        store.Get("p-worlds")!.WaitsForReview.Should().BeTrue("the forge still holds the merge");
+
+        // The maintainer reviews: the forge lets the pull request be merged, and the work goes on by itself
+        forge.RequiresReview = false;
+        // The forge said that work moved on the repository: it is asked again at once, not after the minute
+        await driver.ReviewsAsync(new HashSet<string>(["example/shop"]), Ct);
+
+        store.Get("p-worlds")!.WaitsForReview.Should().BeFalse();
+        var resumed = await NextMissionAsync(factory, runner, "Git");
+        resumed.Should().NotBe(git, "a new mandate of the Git world under the same approval");
+        (await runner.PostAsync($"/api/v1/runner/missions/{resumed}/started", null, Ct)).EnsureSuccessStatusCode();
+        var merged = await (await runner.PostAsync($"/api/v1/runner/missions/{resumed}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        merged.GetProperty("allowed").GetBoolean().Should().BeTrue(merged.ToString());
+        forge.Merged.Should().BeTrue();
+    }
+
+
+    [Fact]
+    public async Task A_merge_that_failed_on_the_forges_side_is_asked_again_by_the_runner_and_a_review_still_wins_over_it()
+    {
+        var forge = new FakeForge { MergeFailsOnTheForgesSide = true };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        await HandOverAsync(runner, (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+
+        var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        merge.GetProperty("retry").GetBoolean().Should().BeTrue("a 502 is the forge's, not the change's: the runner asks again instead of ending the problem");
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.InProgress);
+    }
+
+    [Fact]
+    public async Task A_paused_merge_is_read_at_most_once_a_minute_unless_the_forge_says_work_moved_and_a_problem_that_paused_again_after_no_review_was_required_is_not_resumed_on_it_again()
+    {
+        var forge = new FakeForge { RequiresReview = true };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        await HandOverAsync(runner, (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        var store = factory.Services.GetRequiredService<IProblemStore>();
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+
+        await driver.ReviewsAsync(new HashSet<string>(), Ct);
+        var first = forge.ReviewReads;
+        await driver.ReviewsAsync(new HashSet<string>(), Ct);
+
+        forge.ReviewReads.Should().Be(first, "a pass less than a minute after the last read asks the forge nothing: it is not read at every pass of three seconds");
+
+        // The forge says "no review required" and the work goes on; the merge is refused for a review all the same and the problem pauses again
+        forge.Verdict = ReviewDecision.NotRequired;
+        await driver.ReviewsAsync(new HashSet<string>(["example/shop"]), Ct);
+        store.Get("p-worlds")!.WaitsForReview.Should().BeFalse("no review required: it goes on");
+        var again = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{again}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{again}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        store.Get("p-worlds")!.WaitsForReview.Should().BeTrue("the forge refused the merge for a review that its verdict did not show");
+
+        await driver.ReviewsAsync(new HashSet<string>(["example/shop"]), Ct);
+
+        store.Get("p-worlds")!.WaitsForReview.Should().BeTrue("a verdict that proved wrong once is not trusted again for this problem: only a review that is given resumes it");
+        forge.Verdict = ReviewDecision.Approved;
+        await driver.ReviewsAsync(new HashSet<string>(["example/shop"]), Ct);
+        store.Get("p-worlds")!.WaitsForReview.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("changesRequested", true)]
+    [InlineData("unknown", true)]
+    [InlineData("closed", false)]
+    [InlineData("mergedByAPerson", false)]
+    public async Task A_paused_merge_waits_on_a_review_that_asks_for_changes_or_cannot_be_read_ends_when_closed_and_goes_on_when_a_person_merged_it(string forgeSays, bool keepsWaiting)
+    {
+        var forge = new FakeForge { RequiresReview = true };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        await HandOverAsync(runner, (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        var store = factory.Services.GetRequiredService<IProblemStore>();
+        store.Get("p-worlds")!.WaitsForReview.Should().BeTrue();
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        switch (forgeSays)
+        {
+            case "changesRequested":
+                forge.Verdict = ReviewDecision.ChangesRequested;
+                break;
+            case "unknown":
+                forge.Verdict = ReviewDecision.Unknown;
+                break;
+            case "closed":
+                forge.Closed.Add(7);
+                break;
+            default:
+                forge.Merged = true;
+                break;
+        }
+
+        await driver.ReviewsAsync(new HashSet<string>(["example/shop"]), Ct);
+
+        var run = store.Get("p-worlds")!;
+        if (keepsWaiting)
+        {
+            run.WaitsForReview.Should().BeTrue("a review that asks for changes, or that the forge cannot tell yet, is not a review given");
+            return;
+        }
+        run.WaitsForReview.Should().BeFalse();
+        if (forgeSays == "closed")
+        {
+            run.State.Should().Be(ProblemState.Failed, "a pull request that a person closed ends the problem: nothing holds its repository's line for ever");
+            run.Note.Should().Contain("closed");
+        }
+        else
+        {
+            run.State.Should().Be(ProblemState.InProgress, "merged by a person: the work goes on from the merge");
+        }
     }
 
     [Fact]
@@ -1688,13 +1948,13 @@ public sealed class MissionWorldsApiTests
         var holds = factory.Services.GetRequiredService<ProblemHolds>();
         using var person = await Operator(factory);
         var old = Prepared("p-old", 8, "example/shop").Entry ?? throw new InvalidOperationException("prepared");
-        line.Enqueue(new QueuedProblem("row-p-old", old, factory.Services.GetRequiredService<TimeProvider>().GetUtcNow() - ProblemStarter.QueuedLifetime - TimeSpan.FromMinutes(1), Held: new HeldProblem("alice", factory.Services.GetRequiredService<TimeProvider>().GetUtcNow(), "an analysis")));
+        line.Enqueue(new QueuedProblem("row-p-old", old, factory.Services.GetRequiredService<TimeProvider>().GetUtcNow() - factory.Services.GetRequiredService<MissionsOptions>().QueuedLifetime - TimeSpan.FromMinutes(1), Held: new HeldProblem("alice", factory.Services.GetRequiredService<TimeProvider>().GetUtcNow(), "an analysis")));
 
         await starter.StartReadyAsync(Ct);
 
         line.Contains("p-old").Should().BeFalse("a hold never keeps an approval alive");
         holds.IsHeld("p-old").Should().BeFalse("the hold leaves with its operation");
-        factory.Services.GetRequiredService<IProblemStore>().Get("p-old").Should().BeNull();
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-old")!.State.Should().Be(ProblemState.Failed, "put aside with why, not forgotten");
         (await person.PostAsync("/api/v1/flow/p-old/release", null, Ct)).StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 

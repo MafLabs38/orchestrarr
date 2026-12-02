@@ -18,8 +18,9 @@ export function intervalFor(report: ProblemsReport | undefined): number {
 }
 
 // A decision to take: not validated (in the line or in process), and not done lately (ADR 0056)
+// A decision to take is one that can be taken: a row that nothing can act on is said in the bell instead (the maintainer, 2026-11-26: a line that cannot be ticked has nothing to do in a table of decisions)
 export function isToTake(row: ProblemRow): boolean {
-  return !row.inProgress && !row.recentlyDone;
+  return !row.inProgress && !row.recentlyDone && row.goesUpTo !== 'noAction';
 }
 
 export default function useProblems() {

@@ -52,13 +52,13 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
                 await DoneByAnotherAsync(entry, verdict, cancellationToken);
                 return false;
             case Freshness.NeedsRebase:
-                // A new head is the bot answering: the wait starts again from it (a bot that keeps up with a base that keeps moving is not put aside for it)
-                // (the requests made over the life of the problem are kept: BotRebaseRequestsInAll is never passed)
+                // A new head is the bot answering: the wait starts again from it (a bot that keeps up with a base that keeps moving is not put aside for it), and the requests it answered no longer count against it:
+                // BotRebaseRequestsInAll bounds the requests left unanswered, never the place of a pull request in its lot (each merge before it puts it behind again; the maintainer, 2026-12-01: what is validated goes)
                 var before = parking.Get(id);
                 if (verdict.Head is { } newer)
                 {
                     _ = line.Replace(id, entry with { HeadSha = newer });
-                    before = before is null ? null : before with { Since = time.GetUtcNow(), Requests = 0, LastRequested = null, LotWasBusy = false };
+                    before = before is null ? null : before with { Since = time.GetUtcNow(), Requests = 0, LastRequested = null, LotWasBusy = false, AllRequests = 0 };
                 }
                 _ = await ParkAsync(entry, verdict.Reason ?? "it is behind its base branch", verdict.Author, before, cancellationToken);
                 return false;

@@ -43,6 +43,23 @@ public sealed class FlowViewTests
         FlowBoard.Build(flow, [], [], _ => 0).Lots.Single().Operations.Single(operation => operation.ProblemId == "p-planned").Should().Match<BoardOperation>(operation => operation.Place == "queue" && operation.State == "planning");
     }
 
+    [Fact]
+    public void A_validated_row_that_could_not_be_started_is_a_decision_taken_put_aside_with_why()
+    {
+        // The maintainer, 2026-12-01: a validated row never comes back to the decisions to take; it is in the decisions taken, with why
+        var refused = new[] { new RefusedRow(new PlannedRow("p-refused", "node:14 → 22", "ImageUpdate", "o/shop-d", T0), "notAdmitted", "the repository is not admitted to the Git world", T0) };
+
+        var flow = FlowView.Build([], new InMemoryProblemStore(), [], [], true, _ => (null, null), _ => null, refused: refused);
+
+        var problem = flow.Should().ContainSingle().Which;
+        problem.Operation.Should().Be("putAside");
+        problem.Note.Should().Be("notAdmitted: the repository is not admitted to the Git world");
+        var planning = new ProblemPlanning();
+        planning.Refuse(refused[0].Row, "notAdmitted", null, T0);
+        planning.Add(refused[0].Row);
+        planning.Refused().Should().BeEmpty("a row validated again is planned again");
+    }
+
     [Theory]
     [InlineData("DependencyAlert", "5", "5 dependency alerts")]
     [InlineData("FailingCi", "1", "the pipeline is red")]
@@ -59,7 +76,22 @@ public sealed class FlowViewTests
 
         var flow = Build([Mission("m1", "p1", World.Staging, MissionState.Running)], Store(Run("p1")), [waiting], parked: id => id == "p2" ? "it conflicts with its base branch" : null);
 
-        flow.Single(problem => problem.ProblemId == "p2").Activity!.Waiting.Should().Be(new FlowWaiting("bot", "it conflicts with its base branch"));
+        // Its lot went on with p1: the bot may have answered already, and the reason says when the pull request is read again
+        flow.Single(problem => problem.ProblemId == "p2").Activity!.Waiting.Should().Be(new FlowWaiting("bot", "it conflicts with its base branch; read again once nginx:1.14 → 1.28 is through"));
+        Build([], Store(), [waiting], parked: id => id == "p2" ? "it conflicts with its base branch" : null).Single().Activity!.Waiting.Should().Be(new FlowWaiting("bot", "it conflicts with its base branch"));
+    }
+
+    [Fact]
+    public void A_problem_that_is_over_and_never_had_a_mission_is_shown_with_what_became_of_it()
+    {
+        // Done by another operation (its bot closed the pull request), or put aside before it started: no mission was made, and the decision is taken all the same
+        var closed = Run("p-closed", ProblemState.Closed) with { EndedAt = T0.AddMinutes(5), Note = "done by another operation: its bot closed the pull request" };
+        var aside = Run("p-aside", ProblemState.Failed, description: "mocha 8 → 10") with { EndedAt = T0.AddMinutes(9), Note = "put aside before it started: the bot did not rebase" };
+
+        var flow = Build([], Store(closed, aside));
+
+        flow.Select(problem => (problem.ProblemId, problem.State)).Should().Equal(("p-aside", "failed"), ("p-closed", "closed"));
+        flow[1].Note.Should().Contain("done by another operation");
     }
 
     [Fact]
@@ -141,15 +173,15 @@ public sealed class FlowViewTests
     }
 
     [Fact]
-    public void What_is_over_comes_after_what_is_going_on_and_is_kept_to_a_few()
+    public void What_is_over_comes_after_what_is_going_on_in_a_wide_window()
     {
-        var finished = Enumerable.Range(1, 60).Select(index => Run($"f{index}", ProblemState.Closed, repository: $"o/r{index}")).ToArray();
+        var finished = Enumerable.Range(1, 320).Select(index => Run($"f{index}", ProblemState.Closed, repository: $"o/r{index}")).ToArray();
         var missions = finished.Select(run => Mission("m-" + run.ProblemId, run.ProblemId, World.Staging, MissionState.Accepted, MissionEnd.Done)).Append(Mission("m-live", "live", World.Staging, MissionState.Running)).ToList();
 
         var flow = Build(missions, Store([.. finished, Run("live", repository: "o/live")]));
 
         flow[0].ProblemId.Should().Be("live");
-        flow.Should().HaveCount(51);
+        flow.Should().HaveCount(301, "a window of the latest 300 that are over, wide enough to follow a long selection");
         flow.Skip(1).Should().OnlyContain(problem => problem.State == "closed" && problem.Activity == null);
     }
 

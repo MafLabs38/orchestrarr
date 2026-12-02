@@ -28,7 +28,8 @@ public sealed record ValidatedRow(string? Id, string? HeadSha, bool StopBeforePr
 /// <param name="Refusal">Why it was not started: a code the screens translate, or the conductor's own words.</param>
 /// <param name="Queued">It waits for its turn on its repository.</param>
 /// <param name="Detail">What decided a refusal, when the code of the refusal does not say it all (the frame of a repository that is not admitted: which workflow, which setting, what its description lacks).</param>
-public sealed record ValidatedProblem(string RowId, string? ProblemId, string? MissionId, string? World, string? Refusal, bool Queued = false, string? Detail = null);
+/// <param name="Planning">The lead plans it behind the answer: it takes its place in the line when its plan is ready, or is put aside with why.</param>
+public sealed record ValidatedProblem(string RowId, string? ProblemId, string? MissionId, string? World, string? Refusal, bool Queued = false, string? Detail = null, bool Planning = false);
 
 public sealed record PlanStatus(bool Available);
 
@@ -47,7 +48,6 @@ internal static class PlanEndpoints
     private static readonly MissionBudget SandboxBudget = new(120, 4, 50);
 
     // A selection is a screenful, not a flood: more rows than the table can hold at once is refused
-    private const int MaxRows = 400;
 
     // The places of an image that the lead is told about: a few are enough to know what the change touches
     private const int MaxPlaces = 10;
@@ -74,68 +74,117 @@ internal static class PlanEndpoints
             {
                 return Results.Json(new ErrorResponse(ApiErrors.NotAnOperator), statusCode: StatusCodes.Status403Forbidden);
             }
-            if ((request.Rows?.Count ?? 0) > MaxRows)
-            {
-                return Results.Json(new ErrorResponse("tooManyRows"), statusCode: StatusCodes.Status422UnprocessableEntity);
-            }
             var report = await catalog.GetAsync(refresh: false, ct);
-            var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, queue, history, approvalStore, time, policy).ToDictionary(row => row.Id, StringComparer.Ordinal);
+            var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, queue, history, approvalStore, time, policy, services).ToDictionary(row => row.Id, StringComparer.Ordinal);
             // The lead thinks about each problem first (two at a time), then the problems are started one after the other: nothing is started that the lead did not plan, and no approval is used for a problem that has no plan.
-            // A row is asked once, at most Agents:LeadMaxRows rows are asked in one selection, and the global stop is read again before each question: every question is a run of the subscription
+            // A row is asked once, and the global stop is read again before each question: every question is a run of the subscription. Every row that was ticked is asked (the maintainer, 2026-12-01: what is validated goes),
+            // Agents:LeadMaxConcurrent at a time: a large selection takes longer to plan, it is never cut
             // The rows are taken **in the order of the route** (ADR 0055: the runtime, then the alerts, then the updates), not in the order of the ticks, and a problem **starts as soon as its own plan is ready**: the machines
             // do not wait for the lead to have thought about every row of the selection (a plan is a minute of the subscription, and a hundred rows would keep them idle for an hour). The planning goes on behind it
             var rows = InRouteOrder(request.Rows ?? [], table);
             // Each row is a decision taken from now on: the table does not offer it again and the Flow shows it at the entry of the line while the lead plans it (ADR 0056)
             var planned = services.GetService<ProblemPlanning>();
-            var problemIds = rows.Select(chosen => chosen.Id is { } rowId ? PlanEntryFactory.ProblemIdOf(rowId) : null).ToList();
-            // A validation that ends early (the request was cancelled, a plan failed) leaves nothing shown as being planned: the scope ends with the request
-            var plannedRows = new List<PlannedRow>();
-            foreach (var (chosen, index) in rows.Select((chosen, index) => (chosen, index)))
+            // A row the table does not know (it moved since it was shown), or that has no action now, is refused at once: it was never a decision that could be taken
+            var unknown = rows.Where(chosen => chosen.Id is not { } rowId || !table.TryGetValue(rowId, out var known) || known.GoesUpTo == Ceiling.NoAction).ToList();
+            // A row that is already being planned, waits in the line, starts or is in progress is not planned again: every plan is a run of the subscription, and a double click or a second tab would pay each of them twice
+            var store = services.GetService<IProblemStore>();
+            var line = services.GetService<ProblemQueue>();
+            var starting = starter.Starting();
+            var alreadyTaken = rows.Except(unknown).Where(chosen =>
             {
-                if (problemIds[index] is { } id && chosen.Id is { } rowId && table.TryGetValue(rowId, out var known))
-                {
-                    plannedRows.Add(new PlannedRow(id, PlannedTitle(known), known.Kind.ToString(), known.Source ?? known.Application, time.GetUtcNow()));
-                }
+                var problemId = PlanEntryFactory.ProblemIdOf(chosen.Id!);
+                return line?.Contains(problemId) == true || starting.Contains(problemId) || store?.Get(problemId) is { State: ProblemState.InProgress };
+            }).ToList();
+            rows = [.. rows.Except(unknown).Except(alreadyTaken)];
+            var plannedRows = rows.Select(chosen => table[chosen.Id!]).Select(known => new PlannedRow(PlanEntryFactory.ProblemIdOf(known.Id), PlannedTitle(known), known.Kind.ToString(), known.Source ?? known.Application, time.GetUtcNow(), RouteRank.Of(known.Kind, known.Nature))).ToList();
+            // The rows are taken one by one: a validation of the same row at the same time (a second tab) cannot take it twice
+            IDisposable? tracked = null;
+            if (planned is not null)
+            {
+                var (scope, claimed) = planned.TryTrack(plannedRows);
+                tracked = scope;
+                var claimedIds = claimed.Select(row => row.ProblemId).ToHashSet(StringComparer.Ordinal);
+                var lost = rows.Where(chosen => !claimedIds.Contains(PlanEntryFactory.ProblemIdOf(chosen.Id!))).ToList();
+                alreadyTaken = [.. alreadyTaken, .. lost];
+                rows = [.. rows.Except(lost)];
+                plannedRows = [.. plannedRows.Where(row => claimedIds.Contains(row.ProblemId))];
             }
-            using var tracked = planned?.Track(plannedRows);
             live.Publish(LiveTopics.Missions);
             var sources = new ProblemSources(findings, pipelines, secrets);
-            var planning = rows.Select((chosen, index) => PrepareAsync(chosen, table, approver.Subject, lead, sources, conductor, audit, stop, NotAsked(index, agents.LeadMaxRows), time, applications, ct)).ToList();
-            // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the lots
-            // go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
-            var placed = new ValidatedProblem?[planning.Count];
-            var lots = planning.Select((plan, index) => (Plan: plan, Index: index, Lot: LotOf(rows[index], table)))
-                .GroupBy(item => item.Lot, StringComparer.Ordinal)
-                .Select(async lot =>
+            // The validation answers at once and the planning goes on behind it, bound to the life of the host and never to the request: a page that is closed or reloaded meanwhile stops nothing (the maintainer, 2026-12-01:
+            // a hundred rows validated are planned however long it takes, and none of them comes back to the decisions to take)
+            var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+            var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Plan");
+            var subject = approver.Subject;
+            // What an earlier run of the same problem was allowed to reach: validating again never widens it
+            World? earlierOf(ValidatedRow chosen) => chosen.Id is { } rowId && store?.Get(PlanEntryFactory.ProblemIdOf(rowId)) is { } before ? before.Entry.MaxWorld : null;
+            // The global stop abandons what this validation has not placed yet: it does not go on once the stop is released
+            var abandoned = planned?.Abandoned ?? CancellationToken.None;
+            _ = Task.Run(async () =>
+            {
+                using var bound = CancellationTokenSource.CreateLinkedTokenSource(stopping, abandoned);
+                try
                 {
-                    foreach (var (plan, index, _) in lot)
-                    {
-                        try
+                    var planning = PlannedInTurn(rows, table, Math.Max(1, agents.LeadMaxConcurrent), chosen => PrepareAsync(chosen, earlierOf(chosen), table, subject, lead, sources, conductor, audit, stop, time, applications, bound.Token));
+                    // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the
+                    // lots go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
+                    var lots = planning.Select((plan, index) => (Plan: plan, Index: index, Lot: LotOf(rows[index], table)))
+                        .GroupBy(item => item.Lot, StringComparer.Ordinal)
+                        .Select(async lot =>
                         {
-                            placed[index] = await starter.StartOrQueueAsync(await plan, ct);
-                        }
-                        finally
-                        {
-                            if (problemIds[index] is { } id && plannedRows.Find(row => row.ProblemId == id) is { } mine)
+                            foreach (var (plan, index, _) in lot)
                             {
-                                planned?.Remove(mine);
+                                var mine = plannedRows[index];
+                                try
+                                {
+                                    var prepared = await plan;
+                                    // A plan that was ready when the stop was engaged is not placed either (a start is never cut halfway: the stop is read before it)
+                                    abandoned.ThrowIfCancellationRequested();
+                                    var placed = await starter.StartOrQueueAsync(prepared, stopping);
+                                    // A row refused when it was planned or started is a decision taken, put aside with why
+                                    // Only a real refusal is kept: a row already waiting, or done by another operation, is a decision taken that the line or the store already shows
+                                    if (placed.Refusal is { } refused && refused is not ("alreadyQueued" or "doneByAnotherOperation"))
+                                    {
+                                        planned?.Refuse(mine, refused, placed.Detail, time.GetUtcNow());
+                                    }
+                                }
+                                catch (OperationCanceledException) when (abandoned.IsCancellationRequested && !stopping.IsCancellationRequested)
+                                {
+                                    planned?.Refuse(mine, "stopEngaged", null, time.GetUtcNow());
+                                }
+                                catch (Exception failure) when (failure is not OperationCanceledException)
+                                {
+                                    logger.LogWarning(failure, "The planning of {Problem} failed", mine.ProblemId);
+                                    planned?.Refuse(mine, "planningFailed", failure.GetType().Name, time.GetUtcNow());
+                                }
+                                finally
+                                {
+                                    planned?.Remove(mine);
+                                    live.Publish(LiveTopics.Missions);
+                                }
                             }
-                            live.Publish(LiveTopics.Missions);
-                        }
-                    }
-                });
-            try
-            {
-                await Task.WhenAll(lots);
-            }
-            finally
-            {
-                tracked?.Dispose();
-                live.Publish(LiveTopics.Missions);
-            }
-            var started = placed.OfType<ValidatedProblem>().ToList();
-            live.Publish(LiveTopics.Missions);
-            return Results.Json(new ValidatePlanResponse(started), statusCode: StatusCodes.Status201Created);
+                        });
+                    await Task.WhenAll(lots);
+                }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+                {
+                    // The host is stopping: what was not placed is not started
+                }
+                catch (Exception failure)
+                {
+                    // Nothing observes this task: what stops it is told, and what was not placed goes back to the decisions to take when the tracking ends
+                    logger.LogError(failure, "The planning of a validation stopped");
+                }
+                finally
+                {
+                    tracked?.Dispose();
+                    live.Publish(LiveTopics.Missions);
+                }
+            }, CancellationToken.None);
+            var answer = rows.Select(chosen => new ValidatedProblem(chosen.Id!, PlanEntryFactory.ProblemIdOf(chosen.Id!), null, null, null, Planning: true))
+                .Concat(alreadyTaken.Select(chosen => new ValidatedProblem(chosen.Id!, PlanEntryFactory.ProblemIdOf(chosen.Id!), null, null, "alreadyQueued")))
+                .Concat(unknown.Select(chosen => new ValidatedProblem(chosen.Id ?? string.Empty, null, null, null, "theTableChanged"))).ToList();
+            return Results.Json(new ValidatePlanResponse(answer), statusCode: StatusCodes.Status202Accepted);
         }).RequireAuthorization(Permissions.ApprovalsCreate).RequireRateLimiting(ApprovalsServiceCollectionExtensions.ApprovingPolicy);
     }
 
@@ -147,12 +196,70 @@ internal static class PlanEndpoints
     internal static List<ValidatedRow> InRouteOrder(IEnumerable<ValidatedRow> chosen, IReadOnlyDictionary<string, ProblemRow> table) =>
         [.. chosen.DistinctBy(row => row.Id, StringComparer.Ordinal).OrderBy(row => row.Id is { } rowId && table.TryGetValue(rowId, out var known) ? RouteRank.Of(known.Kind, known.Nature) : int.MaxValue)];
 
-    internal static World CeilingOf(ValidatedRow chosen) => chosen.StopBeforeProduction ? World.Git : PlanCeiling;
+    /// <summary>
+    /// How far the entry of a problem may go: what the person chose (the release, or the merge when stopped before production), **within what the table promised for the row** (a row shown as "merge" never has a certificate that
+    /// reaches the release, whatever the grant becomes while it waits) and within the ceiling of an earlier run of the same problem (validating again from the decisions taken never widens what the maintainer had narrowed).
+    /// </summary>
+    internal static World CeilingOf(ValidatedRow chosen, Ceiling? shown = null, World? earlier = null)
+    {
+        var world = chosen.StopBeforeProduction ? World.Git : PlanCeiling;
+        world = shown switch
+        {
+            Ceiling.MergeIntoDevelop when world > World.Git => World.Git,
+            Ceiling.Qualification => World.Staging,
+            _ => world,
+        };
+        return earlier is { } before && before < world ? before : world;
+    }
 
     // What a person reads of a row being planned: the same name as the flow gives it once it is placed
     private static string PlannedTitle(ProblemRow row) => FlowView.TitleOf(row.Kind.ToString(), row.Description, row.ParsedChange ?? row.Description ?? string.Empty);
 
     // The lot of a row is its repository (ADR 0055); a row that the table does not know is a lot of its own
+    /// <summary>
+    /// The rows are planned in a set order, never in the order their reads before the lead happen to end: the first operation of every lot, then the second of every lot, and so on, each lot in the order of its route. A lot is placed
+    /// in the order of its route, so a lot waits for its first operation's plan: planned first, every lot gets work early and the machines do not wait behind the plans of operations that cannot be placed yet (a hundred updates
+    /// asked before the alerts that go first in their lots). <paramref name="slots"/> workers take the rows one after the other.
+    /// </summary>
+    internal static IReadOnlyList<Task<T>> PlannedInTurn<T>(IReadOnlyList<ValidatedRow> rows, Dictionary<string, ProblemRow> table, int slots, Func<ValidatedRow, Task<T>> plan)
+    {
+        var seen = new Dictionary<string, int>(StringComparer.Ordinal);
+        var place = rows.Select(chosen =>
+        {
+            var lot = LotOf(chosen, table);
+            var nth = seen.GetValueOrDefault(lot);
+            seen[lot] = nth + 1;
+            return nth;
+        }).ToList();
+        var order = Enumerable.Range(0, rows.Count).OrderBy(index => place[index]).ThenBy(index => index).ToList();
+        var outcomes = rows.Select(_ => new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var next = -1;
+        for (var worker = 0; worker < Math.Max(1, slots); worker++)
+        {
+            _ = Task.Run(async () =>
+            {
+                int taken;
+                while ((taken = Interlocked.Increment(ref next)) < order.Count)
+                {
+                    var index = order[taken];
+                    try
+                    {
+                        outcomes[index].SetResult(await plan(rows[index]));
+                    }
+                    catch (OperationCanceledException cancelled)
+                    {
+                        _ = outcomes[index].TrySetCanceled(cancelled.CancellationToken);
+                    }
+                    catch (Exception failure)
+                    {
+                        _ = outcomes[index].TrySetException(failure);
+                    }
+                }
+            });
+        }
+        return [.. outcomes.Select(outcome => outcome.Task)];
+    }
+
     private static string LotOf(ValidatedRow chosen, Dictionary<string, ProblemRow> table) =>
         chosen.Id is { } rowId && table.TryGetValue(rowId, out var known) ? known.Source ?? known.Application : $"row:{chosen.Id}";
 
@@ -164,12 +271,10 @@ internal static class PlanEndpoints
         return SandboxBudget with { MaxMinutes = described?.BudgetMinutes ?? SandboxBudget.MaxMinutes, MaxAttempts = described?.BudgetAttempts ?? SandboxBudget.MaxAttempts };
     }
 
-    // Why a row is not asked about at all: the selection is beyond what the lead is asked about at once (Agents:LeadMaxRows)
-    private static string? NotAsked(int index, int maxRows) => index >= maxRows ? "tooManyToPlanAtOnce" : null;
 
 
 
-    private static async Task<PreparedProblem> PrepareAsync(ValidatedRow chosen, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, string? notAsked, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
+    private static async Task<PreparedProblem> PrepareAsync(ValidatedRow chosen, World? earlier, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
     {
         var id = chosen.Id ?? string.Empty;
         PreparedProblem Refused(string reason, string? problemId = null) => new(id, null, new ValidatedProblem(id, problemId, null, null, reason));
@@ -187,15 +292,11 @@ internal static class PlanEndpoints
             return Refused("notActionable");
         }
         // An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061)
-        var ceiling = row.Kind == ProblemKind.ExposedSecret ? World.Git : CeilingOf(chosen);
+        var ceiling = row.Kind == ProblemKind.ExposedSecret ? World.Git : CeilingOf(chosen, row.GoesUpTo, earlier);
         var entry = PlanEntryFactory.From(row, approver, time.GetUtcNow(), ceiling, BudgetOf(row, applications));
         if (entry is null)
         {
             return Refused("noRepository");
-        }
-        if (notAsked is not null)
-        {
-            return Refused(notAsked, entry.ProblemId);
         }
         // The staging of the test bed is declared: the first world is the staging. The lead proposes; the conductor checks the proposal against the powers as they are when the problem starts
         var brief = ProblemBrief.Of(row);

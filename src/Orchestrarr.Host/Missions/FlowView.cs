@@ -25,9 +25,10 @@ public sealed record FlowProblem(string ProblemId, string Title, string? Kind, s
 /// </summary>
 internal static class FlowView
 {
-    private const int MaxFinished = 50;
+    // A window of what is over, the latest first: a long selection is followed whole in the decisions taken, so it is wide; what waits for a person and what was refused come first and are never cut by it
+    private const int MaxFinished = 300;
 
-    internal static IReadOnlyList<FlowProblem> Build(IReadOnlyList<Mission> recent, IProblemStore problems, IReadOnlyList<QueuedProblem> waiting, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews, Func<Mission, DateTimeOffset?> issuedAt, Func<Mission, bool>? reworkPending = null, Func<string, int>? lanesOf = null, Func<string, string?>? parkedReason = null, Func<string, HeldProblem?>? heldOf = null, IReadOnlyList<PlannedRow>? planning = null)
+    internal static IReadOnlyList<FlowProblem> Build(IReadOnlyList<Mission> recent, IProblemStore problems, IReadOnlyList<QueuedProblem> waiting, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews, Func<Mission, DateTimeOffset?> issuedAt, Func<Mission, bool>? reworkPending = null, Func<string, int>? lanesOf = null, Func<string, string?>? parkedReason = null, Func<string, HeldProblem?>? heldOf = null, IReadOnlyList<PlannedRow>? planning = null, IReadOnlyList<RefusedRow>? refused = null)
     {
         heldOf ??= _ => null;
         reworkPending ??= _ => false;
@@ -38,7 +39,7 @@ internal static class FlowView
         var runs = problems.GetMany([.. byProblem.Select(group => group.Key)]);
         var inProgress = problems.InProgress();
         var working = new List<(ProblemRun Run, FlowProblem Flow)>();
-        var finished = new List<FlowProblem>();
+        var over = new List<(DateTimeOffset At, FlowProblem Flow)>();
         foreach (var group in byProblem)
         {
             if (!runs.TryGetValue(group.Key, out var run))
@@ -53,9 +54,17 @@ internal static class FlowView
             }
             else
             {
-                finished.Add(flow);
+                over.Add((run.EndedAt ?? run.StartedAt, flow));
             }
         }
+        // A problem that is over and has no mission among those read (done by another operation because its bot closed its pull request, put aside before it started) is a decision taken: what became of it is shown like the others
+        var known = byProblem.Select(group => group.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var run in problems.Finished(MaxFinished).Where(run => !known.Contains(run.ProblemId)))
+        {
+            over.Add((run.EndedAt ?? run.StartedAt, Of(run, [], inProgress, machines, runnerConnected, lastNews, reworkPending, recent, lanesOf)));
+        }
+        // What is over comes last, the one that ended latest first
+        var finished = over.OrderByDescending(item => item.At).Select(item => item.Flow).ToList();
         // What is going on keeps its place from one read to the next (the order it was started in), so that a card does not jump while it is read; what is over comes last, the newest first
         var going = working.OrderBy(pair => pair.Run.StartedAt).ThenBy(pair => pair.Run.ProblemId, StringComparer.Ordinal).Select(pair => pair.Flow).ToList();
         var started = going.Select(flow => flow.ProblemId).ToHashSet(StringComparer.Ordinal);
@@ -65,7 +74,13 @@ internal static class FlowView
         var shownNow = going.Concat(queued).Select(flow => flow.ProblemId).ToHashSet(StringComparer.Ordinal);
         var planned = (planning ?? []).Where(row => !shownNow.Contains(row.ProblemId))
             .Select(row => new FlowProblem(row.ProblemId, row.Title, row.Kind, row.Repository, "queued", FlowPriority.Normal, row.Since, [], new FlowActivity("waiting", null, row.Since, new FlowWaiting("planning", null)), null)).ToList();
-        return [.. going, .. queued, .. planned, .. finished.Take(MaxFinished)];
+        // A validated row that could not be started is a decision taken that was put aside, with why: never one to take again (the maintainer, 2026-12-01)
+        var shownAll = shownNow.Concat(planned.Select(flow => flow.ProblemId)).Concat(finished.Select(flow => flow.ProblemId)).ToHashSet(StringComparer.Ordinal);
+        var put = (refused ?? []).Where(row => !shownAll.Contains(row.Row.ProblemId))
+            .Select(row => new FlowProblem(row.Row.ProblemId, row.Row.Title, row.Row.Kind, row.Row.Repository, "refused", FlowPriority.Normal, row.At, [], null, row.Detail is { Length: > 0 } detail ? $"{row.Reason}: {detail}" : row.Reason));
+        // What waits for the maintainer is never cut by the bound of what is over
+        var waitingForPerson = finished.Where(flow => flow.State == "escalated").ToList();
+        return [.. going, .. queued, .. planned, .. waitingForPerson, .. put, .. finished.Except(waitingForPerson).Take(MaxFinished)];
     }
 
     private static FlowProblem Of(ProblemRun run, IReadOnlyList<Mission> missions, IReadOnlyList<ProblemRun> inProgress, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews,
@@ -73,7 +88,22 @@ internal static class FlowView
     {
         var active = missions.FirstOrDefault(mission => !mission.IsOver);
         return new FlowProblem(run.ProblemId, TitleOf(run.Entry), run.Entry.Brief?.Kind ?? run.Entry.ProblemClass, run.Entry.Repositories.FirstOrDefault() ?? string.Empty, StateOf(run.State), run.Priority, run.StartedAt,
-            StepsOf(run, missions, reworkPending), run.State == ProblemState.InProgress && active is not null ? ActivityOf(active, run, inProgress, machines, runnerConnected, lastNews, reworkPending(active), LoadOf(active.World, all, reworkPending, lanesOf)) : null, run.Note);
+            StepsOf(run, missions, reworkPending), ProblemActivityOf(run, active, inProgress, machines, runnerConnected, lastNews, reworkPending, all, lanesOf), run.Note);
+    }
+
+    // What an operation in progress does: its mission's activity, or, paused for a review that the repository requires, the wait for the maintainer (CASE-15)
+    private static FlowActivity? ProblemActivityOf(ProblemRun run, Mission? active, IReadOnlyList<ProblemRun> inProgress, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews,
+        Func<Mission, bool> reworkPending, IReadOnlyList<Mission> all, Func<string, int> lanesOf)
+    {
+        if (run.State != ProblemState.InProgress)
+        {
+            return null;
+        }
+        if (run.WaitingForReviewSince is { } since)
+        {
+            return new FlowActivity("waiting", null, since, new FlowWaiting("review", run.Entry.PullRequest is { } number ? $"#{number}" : null));
+        }
+        return active is null ? null : ActivityOf(active, run, inProgress, machines, runnerConnected, lastNews, reworkPending(active), LoadOf(active.World, all, reworkPending, lanesOf));
     }
 
     private static FlowProblem Queued(QueuedProblem problem, IReadOnlyList<ProblemRun> inProgress, string? parked, HeldProblem? held)
@@ -87,9 +117,11 @@ internal static class FlowView
         {
             waiting = new FlowWaiting("held", $"{held.Reason} ({held.By})");
         }
+        // A parked pull request is read again when its lot is free: while another operation of its lot is in process, the bot may have rebased it already and the merge ahead will move the base again, so the reason says
+        // when it is read again, not only what was read last (the clock of its bot does not run meanwhile, ADR 0055)
         else if (parked is not null)
         {
-            waiting = new FlowWaiting("bot", parked);
+            waiting = new FlowWaiting("bot", behind is null ? parked : $"{parked}; read again once {behind} is through");
         }
         return new FlowProblem(entry.ProblemId, TitleOf(entry), entry.Brief?.Kind ?? entry.ProblemClass, entry.Repositories.FirstOrDefault() ?? string.Empty, "queued", problem.Priority, problem.QueuedAt,
             [.. Worlds(entry.MaxWorld, true).Select(world => new FlowStep(world.ToString(), "notStarted", null, 0))], new FlowActivity("waiting", null, problem.QueuedAt, waiting), null);

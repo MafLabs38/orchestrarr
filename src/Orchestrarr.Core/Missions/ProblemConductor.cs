@@ -553,7 +553,7 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
             return await FailedAsync(run, "the global stop is engaged", [PreconditionFailure.KillSwitchEngaged]);
         }
         var entry = run.Entry;
-        var loop = options.Loop.Check(mandates.CountForRun(run.ProblemId, run.Approval.Certificate.Id), time.GetUtcNow() - run.StartedAt);
+        var loop = options.Loop.Check(mandates.CountForRun(run.ProblemId, run.Approval.Certificate.Id), run.WorkedFor(time.GetUtcNow()));
         if (loop != LoopVerdict.Allowed)
         {
             return await BudgetUsedUpAsync(run, $"the loop reached its limit: {loop}", [PreconditionFailure.LoopLimitReached]);

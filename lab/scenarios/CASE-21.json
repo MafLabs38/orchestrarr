@@ -1,6 +1,6 @@
 {
   "case": "CASE-21",
-  "title": "The integration branch is watched by GitOps: with no declaration that a merge does not deploy, the merge is a release act, the repository is not admitted and nothing is merged",
+  "title": "The integration branch is watched by GitOps: with no declaration that a merge does not deploy, the repository is not admitted to the Git world, its rows are not offered and the bell says why, and nothing is merged",
   "repos": [
     "shop-api-d"
   ],
@@ -23,9 +23,8 @@
     }
   ],
   "expect": {
-    "refused": [
-      "not admitted to the Git world",
-      "does not declare that a merge into the repository does not deploy"
+    "leftAside": [
+      "does not say that a merge into it does not deploy"
     ],
     "pullRequests": [
       {

@@ -37,7 +37,15 @@ public sealed record PlanEntry(
     LeadPlan? Plan = null);
 
 /// <summary>What the control plane keeps about one problem while it is worked on: its plan entry, the certificate of the approval, the priority of the flow (<see cref="FlowPriority"/>: it changes while the problem runs, so it is not part of the entry that the approval covers), the highest world its powers reached when it started (a display: the power is read again at each crossing), whether its application has a staging, and how many times a merge of it turned the integration branch red and it was fixed forward (ADR 0055), and when it ended, however it ended (ADR 0056).</summary>
-public sealed record ProblemRun(string ProblemId, string ApplicationId, ProblemState State, DateTimeOffset StartedAt, PlanEntry Entry, World HighestAllowed, bool UsesStaging, SignedApproval Approval, World? CurrentWorld = null, string? Note = null, int Priority = FlowPriority.Normal, int FixesForward = 0, DateTimeOffset? EndedAt = null);
+public sealed record ProblemRun(string ProblemId, string ApplicationId, ProblemState State, DateTimeOffset StartedAt, PlanEntry Entry, World HighestAllowed, bool UsesStaging, SignedApproval Approval, World? CurrentWorld = null, string? Note = null, int Priority = FlowPriority.Normal, int FixesForward = 0, DateTimeOffset? EndedAt = null,
+    DateTimeOffset? WaitingForReviewSince = null, TimeSpan PausedFor = default)
+{
+    /// <summary>The time the problem has worked: since it started, without the time its merge waited for a review (which the bounds of time do not count). The start time itself stays what it was, for the screens and the order.</summary>
+    public TimeSpan WorkedFor(DateTimeOffset now) => now - StartedAt - PausedFor;
+
+    /// <summary>The merge of the problem waits for a person's review that the repository requires (CASE-15): nothing runs, no machine or lane is held, the lot of its repository waits, and the work goes on by itself once the forge lets the pull request be merged.</summary>
+    public bool WaitsForReview => WaitingForReviewSince is not null;
+}
 
 /// <summary>The four stores of the missions, together: the missions, the mandates, the problems and the dossiers.</summary>
 public sealed record MissionStores(IMissionStore Missions, IMandateLedger Mandates, IProblemStore Problems, IDossierStore Dossiers, IMissionUnit Unit);
@@ -79,6 +87,12 @@ public interface IMissionStore
 
     /// <summary>The newest missions first, for the screens.</summary>
     IReadOnlyList<Mission> Recent(int limit);
+
+    /// <summary>
+    /// The missions that are not over (proposed, mandated, running or handing over), however old they are: what the control plane works on. A mission is created when its problem starts and may wait hours for a machine, so it is
+    /// never looked for among the newest ones: the controller is asked about the ones that handed over, and a runner is offered the ones that wait for it, whatever the length of the list.
+    /// </summary>
+    IReadOnlyList<Mission> Open();
 }
 
 public interface IMandateLedger
@@ -119,6 +133,9 @@ public interface IProblemStore
 
     /// <summary>The problems that wait for the maintainer (escalated), however old: what the bell says of them holds until the maintainer deals with them.</summary>
     IReadOnlyList<ProblemRun> Escalated();
+
+    /// <summary>The problems that are over (done, failed or put aside), the latest first, at most <paramref name="limit"/>: what the screens show of what became of a decision, a problem that never had a mission (done by another operation, put aside before it started) included.</summary>
+    IReadOnlyList<ProblemRun> Finished(int limit);
 }
 
 /// <summary>Where the locks of the problems live: one semaphore per problem, shared by every conductor that works on the same stores (the sweep and the demo included). An operation waits for its turn without holding a thread.</summary>

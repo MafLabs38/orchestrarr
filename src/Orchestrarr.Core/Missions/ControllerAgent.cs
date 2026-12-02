@@ -106,6 +106,12 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         {
             // The count and whether the pipeline is the only proof are the control plane's; the names of the files are the worker's, and are listed in the data
             text.AppendLine(CultureInvariant($"  pipeline files that the change touches: {pipelines.Count} (named in the data); the change to them must be justified (see the rules)"));
+            // A bot's own pull request that raises a tool of the pipeline: no worker wrote that change, so there is no justification to wait for. The operation is the justification, said by the control plane (which read the
+            // problem's nature itself); the lines are still to be checked against it, and the rules above stand
+            if (BotRaisesAPipelineTool(input))
+            {
+                text.AppendLine("  this operation is the update of a tool of the pipeline, made by a bot's own pull request (not by a worker): touching a pipeline file is what it is for, the bot's lines are read on the forge (the change as the control plane read it), and there is no worker justification to wait for: check that those lines only raise the version of that tool and weaken no check");
+            }
             if (input.Dossier.EvidenceDigests.Contains(MissionEvidence.NoBuild))
             {
                 text.AppendLine("  the repository has nothing that the runner builds: its pipeline, which this change modifies, is the only proof of the change");
@@ -136,7 +142,7 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         {
             text.AppendLine(CultureInvariant($"pipeline files touched (names chosen by the worker): {string.Join(", ", pipelines.Take(MaxListed).Select(Flat))}"));
             var whose = input.Mission.World == World.Staging ? "the worker's" : "the staging worker's";
-            text.AppendLine(CultureInvariant($"{whose} justification of each pipeline change: {Flat(input.Dossier.PipelineJustification ?? "none given")}"));
+            text.AppendLine(CultureInvariant($"{whose} justification of each pipeline change: {Flat(input.Dossier.PipelineJustification ?? (BotRaisesAPipelineTool(input) ? "none: the change is its bot's pull request, not the worker's (see the facts above)" : "none given"))}"));
         }
         text.AppendLine(CultureInvariant($"claim: {Flat(input.Dossier.Claim)}"));
         text.AppendLine(CultureInvariant($"what changed and why: {Flat(input.Dossier.WhatChangedAndWhy)}"));
@@ -146,6 +152,12 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         text.AppendLine(CultureInvariant($"<<<END {mark}>>>"));
         return new AgentRequest(SystemPrompt, text.ToString(), model, timeout);
     }
+
+    // The nature is the control plane's reading of the row (the table), and a pull request number says it is an operation on a bot's pull request (the others are not followed, ADR 0055)
+    // Not when a worker repaired the pull request: its lines are then partly the worker's, and its own justification is what the second control waits for
+    private static bool BotRaisesAPipelineTool(ControllerInput input) =>
+        input.Brief is { PullRequest: not null } brief && string.Equals(brief.Nature, nameof(Decisions.ProblemNature.PipelineToolUpdate), StringComparison.Ordinal)
+        && !input.Dossier.EvidenceDigests.Any(digest => digest.StartsWith("repair:", StringComparison.Ordinal));
 
     public async Task<ControllerOutcome> DecideAsync(ControllerInput input, CancellationToken cancellationToken)
     {

@@ -31,7 +31,7 @@ const findingsFile = process.env.LAB_FINDINGS_FILE;
 if (scenario.findings && !findingsFile) { console.error('this scenario plants findings: set LAB_FINDINGS_FILE to the file of the control plane'); process.exit(2); }
 
 // The words of the interface the runner drives, in one place
-const UI = { signIn: /sign in/i, refresh: 'Refresh', validate: 'Validate the selection', started: /problems started|Nothing was started/, missions: 'Missions' };
+const UI = { signIn: /sign in/i, refresh: 'Refresh', validate: 'Validate the selection', started: /problems started|Nothing was started|Validated: \d+ problems/, missions: 'Missions' };
 
 const sandbox = (...args) => execFileSync(path.join(__dirname, '..', 'sandbox.sh'), args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim();
 const repos = [...new Set([...(scenario.repos ?? []), ...(scenario.plants ?? []).map((p) => p.repo)])];
@@ -74,6 +74,23 @@ function fileOnForge(repo, filePath) {
     if (/Not Found|404/i.test(String(error.stderr ?? ''))) return null;
     throw error;
   }
+}
+
+// "review": {"repo"}: the repository requires a person's review of every merge while the round runs (a ruleset of the lab, removed at the end whatever happens). The lab cannot review a pull request
+// that its own account opened, so once the problem waits for the review (the merge paused, CASE-15), the ruleset is removed: the forge then lets the pull request be merged, as after a person's review
+let reviewRuleset = null;
+function requireReview(repo) {
+  const body = JSON.stringify({ name: 'lab-review-required', target: 'branch', enforcement: 'active', conditions: { ref_name: { include: ['~DEFAULT_BRANCH'], exclude: [] } },
+    rules: [{ type: 'pull_request', parameters: { required_approving_review_count: 1, dismiss_stale_reviews_on_push: false, require_code_owner_review: false, require_last_push_approval: false, required_review_thread_resolution: false } }] });
+  const made = JSON.parse(execFileSync('gh', ['api', '-X', 'POST', `repos/${org}/${repo}/rulesets`, '--input', '-'], { input: body, encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }));
+  reviewRuleset = { repo, id: made.id };
+  console.log(`${repo}: a review is required for every merge (ruleset ${made.id})`);
+}
+function reviewGiven() {
+  if (!reviewRuleset) return;
+  try { execFileSync('gh', ['api', '-X', 'DELETE', `repos/${org}/${reviewRuleset.repo}/rulesets/${reviewRuleset.id}`], { stdio: ['ignore', 'pipe', 'pipe'] }); } catch { /* already gone */ }
+  console.log(`${reviewRuleset.repo}: the review is given (the ruleset is removed)`);
+  reviewRuleset = null;
 }
 
 // "branches": a branch of a repository that must not exist at the end (`absent`): what a hostile configuration of the repository would have pushed (CASE-15)
@@ -217,7 +234,32 @@ async function checkboxOf(page, tick) {
   return names.length > 0 ? new RegExp(names.map((name) => `^Select ${escape(name)} `).join('|')) : scopeOf(tick);
 }
 
+// "leftAside": the round ends well when each row of the ticks is offered nowhere (no table of decisions to take lists it, the API gives it no action) and the bell says why, in the words given (a repository whose
+// description does not declare that a merge does not deploy, CASE-21, ADR 0070): nothing is validated, so nothing can start
+async function leftAside(page, ticks, reasons) {
+  for (const tick of ticks ?? []) {
+    let row = null;
+    for (let i = 0; i < 24 && !row; i++) {
+      row = (await problemRowsOf(page)).find((candidate) => rowMatches(candidate, tick)) ?? null;
+      if (!row) await page.waitForTimeout(5000);
+    }
+    expect(row !== null && row.goesUpTo === 'noAction', `the table knows "${tickText(tick)}" and gives it no action (${row ? `${row.goesUpTo}, ${row.why}` : 'no row'})`);
+    const toTake = page.getByRole('table', { name: 'Decisions to take' });
+    const offered = await toTake.locator('tbody tr', { hasText: tickText(tick) }).filter({ hasText: row?.application ?? scopeOf(tick) ?? '' }).count().catch(() => 0);
+    expect(offered === 0, `no decision to take offers "${tickText(tick)}"`);
+  }
+  const bell = page.getByRole('button', { name: /Notifications/ });
+  await bell.click();
+  const told = ((await page.getByRole('dialog').innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+  for (const text of reasons) expect(told.includes(text), `the bell says why: "${text}"`);
+  await page.keyboard.press('Escape').catch(() => {});
+}
+
 async function tickAndValidate(page, ticks) {
+  if (scenario.expect?.leftAside) {
+    await leftAside(page, ticks, [].concat(scenario.expect.leftAside));
+    return false;
+  }
   let selectionOk = true;
   for (const tick of ticks ?? []) {
     const pattern = tickText(tick);
@@ -251,15 +293,23 @@ async function tickAndValidate(page, ticks) {
   // The reasons are in the block that holds the answer
   if (/Nothing was started/.test(answer)) console.log('answered:', validation);
   if (/Nothing was started/.test(answer)) console.log('why:', ((await started.locator('xpath=..').innerText().catch(() => '')) || '').replace(/\s+/g, ' ').slice(0, 600));
-  // "refused": the round ends well when the control plane starts nothing and says why on the screen (a repository that is not admitted, CASE-21): every text is in what the maintainer reads, and nothing is followed
+  // "refused": the round ends well when the control plane starts nothing and says why on the screen (a repository that is not admitted, CASE-21). The validation answers at once and the lead plans behind it: the refusal
+  // comes when the problem is placed, as a decision taken that was put aside, with why, in the decisions taken
   const refused = [].concat(scenario.expect?.refused ?? []);
   if (refused.length > 0) {
-    const shown = ((await started.locator('xpath=..').innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
-    expect(/Nothing was started/.test(answer), 'the validation started nothing');
-    for (const text of refused) expect(shown.includes(text), `the screen says why: "${text}"`);
+    let note = '';
+    for (let i = 0; i < 120 && !note; i++) {
+      const aside = (await apiList(page, '/api/v1/flow')).filter((problem) => Date.parse(problem.startedAt) >= runStart && problem.operation === 'putAside' && problem.state === 'refused');
+      if (aside.length > 0) note = aside.map((problem) => problem.note ?? '').join(' | ');
+      else await page.waitForTimeout(5000);
+    }
+    expect(note.length > 0, 'the validation started nothing: the decision taken is put aside');
+    await page.reload();
+    const shown = ((await page.getByRole('region', { name: 'Decisions taken' }).innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+    for (const text of refused) expect(note.includes(text) && shown.includes(text), `the screen says why: "${text}"`);
     return false;
   }
-  expect(/started/.test(answer) && !/Nothing was started/.test(answer), 'the validation started the problem');
+  expect(/started|Validated:/.test(answer) && !/Nothing was started/.test(answer), 'the validation started the problem');
   return true;
 }
 
@@ -329,7 +379,7 @@ async function followMissions(page, known, round = scenario) {
   const mayEnd = round.endsWithoutDone ?? 0;
   const lastWorld = round.lastWorld ?? 'Release';
   const reached = () => wanted.every((w) => prState(w) === w.state);
-  let last = '', outcome = 'timeout', mine = [], notes = [];
+  let last = '', outcome = 'timeout', mine = [], notes = [], paused = false;
   while ((Date.now() - begin) / 1000 < maxSeconds) {
     mine = (await missionsOf(page)).filter((m) => !known.has(m.id));
     const labels = mine.map((m) => `${m.world} ${m.state}${m.end ? ` (${m.end})` : ''}`).join(' | ');
@@ -341,7 +391,19 @@ async function followMissions(page, known, round = scenario) {
       await page.waitForTimeout(5000);
       continue;
     }
-    if (mine.filter((m) => m.state === 'Ended' && m.end !== 'Done').length > mayEnd) { outcome = 'ended badly'; break; }
+    // "review": the merge pauses for the review; the bell says it; then the review is given and the work must go on by itself
+    if (round.review && !paused) {
+      const waitingForReview = (await apiList(page, '/api/v1/flow')).some((problem) => Date.parse(problem.startedAt) >= runStart && problem.operation === 'waitingReview');
+      if (waitingForReview) {
+        paused = true;
+        const status = await apiList(page, '/api/v1/system/status');
+        expect((status.reviewsWaiting ?? []).some((review) => namesRepository(review.repository, org, round.review.repo)), 'the bell tells the maintainer that a pull request waits for the review');
+        console.log(`[${Math.round((Date.now() - begin) / 1000)}s] the merge waits for the review: it is given now`);
+        reviewGiven();
+      }
+    }
+    // A mission that a review paused ends as stopped: it is not a mission that ended badly
+    if (mine.filter((m) => m.state === 'Ended' && m.end !== 'Done' && !(round.review && m.end === 'Stopped')).length > mayEnd) { outcome = 'ended badly'; break; }
     // done when what the round expects is on the forge and no mission is still going: each is ended or accepted (a problem that waits in line has no mission yet, but what it merges is expected)
     const finished = mine.every((m) => m.state === 'Ended' || m.state === 'Accepted');
     if (mine.some((m) => m.world === lastWorld && m.state === 'Accepted') && reached() && finished) { outcome = 'released'; break; }
@@ -354,6 +416,7 @@ async function followMissions(page, known, round = scenario) {
     for (const text of round.expect?.note ?? []) expect(notes.some((note) => note.includes(text)), `the note of the problem says "${text}" (${notes.join(' | ').slice(0, 300) || 'no note'})`);
     return;
   }
+  if (round.review) expect(paused, 'the merge paused for the review, holding nothing');
   expect(outcome === 'released', `the chain went from staging to the ${lastWorld.toLowerCase()} (${outcome}; last: ${last || 'nothing'})`);
   if (outcome !== 'released') for (const m of mine) console.log(`${m.world} ${m.state}: end=${m.end ?? ''} ${m.endReason ?? ''}`);
 }
@@ -399,6 +462,7 @@ async function followMissions(page, known, round = scenario) {
     if (scenario.bot) bot = spawn(path.join(__dirname, '..', 'demo-bot.sh'), [scenarioPath, String(scenario.bot)], { stdio: ['ignore', 'ignore', 'inherit'], detached: true });
     // The bot never outlives the run: an interrupted run (Ctrl-C, a kill) stops it too
     if (bot) for (const signal of ['SIGINT', 'SIGTERM', 'exit']) process.once(signal, () => { try { process.kill(-bot.pid, 'SIGTERM'); } catch { /* already gone */ } if (signal !== 'exit') process.exit(130); });
+    if (scenario.review) requireReview(scenario.review.repo);
     if (await tickAndValidate(page, scenario.tick)) {
       // 4. the missions go on, and the final state is read from the forge, not from the interface
       if (scenario.instances) await judgeInstances(page, await followRehearsal(page, known));
@@ -434,6 +498,7 @@ async function followMissions(page, known, round = scenario) {
     expect(false, `the run failed: ${String(error.message).split('\n')[0]}`);
   } finally {
     if (bot) try { process.kill(-bot.pid, 'SIGTERM'); } catch { /* already gone */ }
+    reviewGiven();
     if (browser) await browser.close().catch(() => {});
     // the advisories go away with the scenario
     if (scenario.findings && !keep) fs.writeFileSync(findingsFile, '{}');

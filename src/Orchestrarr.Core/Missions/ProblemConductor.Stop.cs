@@ -73,7 +73,13 @@ public sealed partial class ProblemConductor
         {
             return ("the global stop is engaged", false);
         }
-        if (now - run.StartedAt >= options.Loop.MaxTimePerProblem)
+        // A problem that waits for a person's review runs nothing and holds nothing: its time does not run, and nothing of it is half done
+        if (run.WaitsForReview)
+        {
+            // Its time does not run, but the approval it falls inside does: once expired nothing can resume it, and it holds the line of its repository for nothing (the maintainer validates it again)
+            return now >= run.Approval.Certificate.ExpiresAt ? (ReviewApprovalExpired, false) : (null, false);
+        }
+        if (run.WorkedFor(now) >= options.Loop.MaxTimePerProblem)
         {
             return ("the problem reached its time limit", true);
         }
@@ -96,6 +102,9 @@ public sealed partial class ProblemConductor
         var all = missions.ForProblem(run.ProblemId);
         return (all.Count > 0 && all.All(mission => mission.IsOver) ? "the work stopped half done: no mission is running and none follows" : null, false);
     }
+
+    /// <summary>The note of a paused merge whose approval expired before anyone reviewed it: it waits for the maintainer, who validates the problem again (the same outcome as a review given too late).</summary>
+    public const string ReviewApprovalExpired = "the approval expired while the merge waited for a review: validate the problem again";
 
     private async Task<ConductResult> StopLockedAsync(string problemId, string reason, bool budget = false)
     {
@@ -123,10 +132,22 @@ public sealed partial class ProblemConductor
                     last = ended;
                 }
             }
-            // A budget used up is not a failure of the work: the problem waits for the maintainer, with what was tried
-            problems.Save(budget
-                ? run with { State = ProblemState.Escalated, Note = Reported($"{BudgetUsedUp}: {reason}", problemId, last), EndedAt = time.GetUtcNow() }
-                : run with { State = ProblemState.Failed, Note = reason, EndedAt = time.GetUtcNow() });
+            // A budget used up is not a failure of the work: the problem waits for the maintainer, with what was tried. So does a paused merge whose approval expired
+            var endedAt = time.GetUtcNow();
+            var finished = run with { WaitingForReviewSince = null, EndedAt = endedAt };
+            if (reason == ReviewApprovalExpired)
+            {
+                finished = finished with { State = ProblemState.Escalated, Note = Reported(reason, problemId, last) };
+            }
+            else if (budget)
+            {
+                finished = finished with { State = ProblemState.Escalated, Note = Reported($"{BudgetUsedUp}: {reason}", problemId, last) };
+            }
+            else
+            {
+                finished = finished with { State = ProblemState.Failed, Note = reason };
+            }
+            problems.Save(finished);
         });
         foreach (var (mission, id) in revoked)
         {

@@ -22,6 +22,8 @@ public sealed class InMemoryMissionStore : IMissionStore
 
     public IReadOnlyList<Mission> Recent(int limit) => [.. _order.Reverse().Take(Math.Max(limit, 0)).Select(id => _missions[id])];
 
+    public IReadOnlyList<Mission> Open() => [.. _order.Select(id => _missions[id]).Where(mission => !mission.IsOver)];
+
     public IReadOnlyList<Mission> ForProblem(string problemId) => [.. _order.Select(id => _missions[id]).Where(mission => mission.ProblemId == problemId)];
 }
 
@@ -92,6 +94,9 @@ public sealed class InMemoryProblemStore : IProblemStore
     public IReadOnlyList<ProblemRun> InProgress() => [.. _runs.Values.Where(run => run.State == ProblemState.InProgress)];
 
     public IReadOnlyList<ProblemRun> Escalated() => [.. _runs.Values.Where(run => run.State == ProblemState.Escalated)];
+
+    public IReadOnlyList<ProblemRun> Finished(int limit) =>
+        [.. _runs.Values.Where(run => run.State is ProblemState.Closed or ProblemState.Failed or ProblemState.SetAside).OrderByDescending(run => run.EndedAt ?? run.StartedAt).Take(Math.Max(0, limit))];
 }
 
 public sealed class InMemoryDossierStore : IDossierStore

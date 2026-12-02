@@ -15,8 +15,13 @@
   font-size: var(--fontSizeMeta);
 }
 
+/* Two lines at most: a long report (what was tried) is read whole on hover, or in the History of the operation */
 .detail {
+  display: -webkit-box;
+  overflow: hidden;
   margin: 4px 0 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .wrap {
@@ -47,4 +52,20 @@
 
 .operation {
   font-weight: 800;
+}
+
+.again {
+  margin-top: 4px;
+  padding: 2px 8px;
+  border: var(--borderWidth) solid var(--hairlineStrong);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--fontSizeMeta);
+  cursor: pointer;
+}
+
+.again:disabled {
+  cursor: default;
+  opacity: 0.6;
 }

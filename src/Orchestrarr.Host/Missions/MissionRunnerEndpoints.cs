@@ -302,20 +302,25 @@ internal static partial class MissionRunnerEndpoints
 
     /// <summary>
     /// The mission to offer first among those that could be: the more urgent problem first (a release that failed goes ahead of the normal ones, ADR 0050), then the later worlds (what is on its way to production is finished
-    /// before something new is started), then the identifier. A mission whose problem is unknown goes last. A running mission is never taken from its runner for it.
+    /// before something new is started), then the order of the line (the rank in the route, then the oldest problem, ADR 0055: a runtime that has waited longest is not overtaken by an update that came later), then the
+    /// identifier. A mission whose problem is unknown goes last. A running mission is never taken from its runner for it.
     /// </summary>
     internal static Mission? FirstNext(this IEnumerable<Mission> candidates, IProblemStore problems)
     {
         var list = candidates.ToList();
         var runs = problems.GetMany([.. list.Select(candidate => candidate.ProblemId)]);
-        return list.OrderByDescending(candidate => runs.TryGetValue(candidate.ProblemId, out var run) ? run.Priority : FlowPriority.Lowest).ThenByDescending(candidate => candidate.World).ThenBy(candidate => candidate.Id, StringComparer.Ordinal).FirstOrDefault();
+        return list.OrderByDescending(candidate => runs.TryGetValue(candidate.ProblemId, out var run) ? run.Priority : FlowPriority.Lowest)
+            .ThenByDescending(candidate => candidate.World)
+            .ThenBy(candidate => runs.TryGetValue(candidate.ProblemId, out var run) ? RouteRank.Of(run.Entry) : RouteRank.Other)
+            .ThenBy(candidate => runs.TryGetValue(candidate.ProblemId, out var run) ? run.StartedAt : DateTimeOffset.MaxValue)
+            .ThenBy(candidate => candidate.Id, StringComparer.Ordinal).FirstOrDefault();
     }
 
     // Choosing a mission, taking the lease of its machine and noting that it was offered: one step, under the gate of the claims
     private static IResult Claim(string? world, string? machine, string name, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IDossierStore dossiers, MissionProgress progress, RepairRegistry? repairs, TimeProvider time)
     {
         // A mission is offered when its mandate has just been issued, or when the controller sent it back after a dossier (once for each send-back): the same mandate goes on with the remarks
-        var mission = missions.Recent(200).Where(candidate => ((candidate.State == MissionState.Mandated && !progress.RecentlyOffered(candidate.Id, machine)) || (IsSentBack(candidate, dossiers) && !progress.WasOffered(candidate.Id, candidate.SendBacks))) && MandateOf(candidate, mandates) is { } signed && signed.Mandate.RunnerId == name && signed.Mandate.ExpiresAt > time.GetUtcNow() && (world is null || string.Equals(candidate.World.ToString(), world, StringComparison.OrdinalIgnoreCase)))
+        var mission = missions.Open().Where(candidate => ((candidate.State == MissionState.Mandated && !progress.RecentlyOffered(candidate.Id, machine)) || (IsSentBack(candidate, dossiers) && !progress.WasOffered(candidate.Id, candidate.SendBacks))) && MandateOf(candidate, mandates) is { } signed && signed.Mandate.RunnerId == name && signed.Mandate.ExpiresAt > time.GetUtcNow() && (world is null || string.Equals(candidate.World.ToString(), world, StringComparison.OrdinalIgnoreCase)))
             .Where(candidate => IsItsTurn(candidate, problems))
             .FirstNext(problems);
         if (mission is null || MandateOf(mission, mandates) is not { } mandate || problems.Get(mission.ProblemId)?.Entry is not { Repositories.Count: 1 } entry)

@@ -29,6 +29,7 @@ export {
   CircleQuestionMark as UNKNOWN,
   Hourglass as WAITING,
   Bot as WAITING_BOT,
+  UserCheck as WAITING_REVIEW,
   ListOrdered as WAITING_TURN,
   TriangleAlert as WARNING,
   Cog as WORKING,

@@ -19,9 +19,13 @@ public sealed class WorkedOnRowsTests
     private static ProblemRun Run(string rowId, ProblemState state, DateTimeOffset? endedAt = null) =>
         new(PlanEntryFactory.ProblemIdOf(rowId), "shop", state, T0, Entry(rowId), World.Release, true, new SignedApproval(new ApprovalCertificate("c", CertificateKind.Problem, "p", "shop", ["o/shop"], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x", "n", [], 8), []), EndedAt: endedAt);
 
-    private static ServiceProvider Services(IProblemStore? problems, ProblemQueue? queue = null, Orchestrarr.Host.Missions.ProblemPlanning? planning = null)
+    private static ServiceProvider Services(IProblemStore? problems, ProblemQueue? queue = null, Orchestrarr.Host.Missions.ProblemPlanning? planning = null, Orchestrarr.Host.Missions.RepairRegistry? repairs = null)
     {
         var services = new ServiceCollection();
+        if (repairs is not null)
+        {
+            services.AddSingleton(repairs);
+        }
         if (planning is not null)
         {
             services.AddSingleton(planning);
@@ -53,7 +57,7 @@ public sealed class WorkedOnRowsTests
     }
 
     [Fact]
-    public void A_decision_done_is_taken_until_the_fleet_is_read_again_and_one_put_aside_is_one_to_take_again()
+    public void A_decision_done_is_taken_until_the_fleet_is_read_again_and_one_put_aside_stays_a_decision_taken()
     {
         var store = new InMemoryProblemStore();
         store.Save(Run("row-done", ProblemState.Closed, endedAt: T0.AddMinutes(30)));
@@ -62,8 +66,55 @@ public sealed class WorkedOnRowsTests
 
         var before = ProblemsEndpoints.MarkWorkedOn([Row("row-done"), Row("row-aside")], services, fleetReadAt: T0.AddMinutes(20));
 
-        before.Select(row => (row.Id, row.RecentlyDone, row.InProgress)).Should().Equal(("row-done", true, false), ("row-aside", false, false));
+        // The maintainer, 2026-12-01: a validated row never comes back to the decisions to take; one put aside is validated again from the decisions taken
+        before.Select(row => (row.Id, row.RecentlyDone, row.InProgress)).Should().Equal(("row-done", true, false), ("row-aside", false, true));
         ProblemsEndpoints.MarkWorkedOn([Row("row-done")], services, fleetReadAt: T0.AddMinutes(40)).Single().RecentlyDone.Should().BeFalse("a read of the fleet made after it was done that still reports it says it is there again");
+    }
+
+    [Fact]
+    public void A_pull_request_that_orchestrarr_opened_for_a_problem_is_carried_by_it_and_is_no_decision_to_take()
+    {
+        var store = new InMemoryProblemStore();
+        store.Save(Run("row-image", ProblemState.InProgress));
+        var repairs = new Orchestrarr.Host.Missions.RepairRegistry();
+        repairs.Opened(PlanEntryFactory.ProblemIdOf("row-image"), 35, "head", "base");
+        using var services = Services(store, repairs: repairs);
+        ProblemRow Pull(int number) => Row($"pr:o/shop#{number}") with { PullRequest = number, Source = "o/shop" };
+
+        var rows = ProblemsEndpoints.MarkWorkedOn([Pull(35), Pull(36)], services);
+
+        // the one it opened (the change of a free agent, or one that waits for the maintainer's review) is in progress with its problem; another pull request of the repository is a decision of its own
+        rows.Select(row => (row.PullRequest, row.InProgress)).Should().Equal((35, true), (36, false));
+    }
+
+    [Fact]
+    public void The_bell_does_not_say_that_a_problem_taken_or_done_is_left_aside()
+    {
+        // Once the fix of an image is merged, the image is no longer written in the code: the row the fleet still reports has no action, and it is not one that Orchestrarr leaves aside
+        static ProblemRow NoAction(string id) => Row(id) with { GoesUpTo = Ceiling.NoAction, Why = CeilingReason.MajorNeedsPlan };
+
+        var rows = new[] { NoAction("row-done") with { RecentlyDone = true }, NoAction("row-taken") with { InProgress = true }, NoAction("row-left") };
+
+        ProblemsEndpoints.LeftOut(rows).Should().ContainSingle().Which.Why.Should().Be(CeilingReason.MajorNeedsPlan);
+    }
+
+    [Fact]
+    public void A_decision_taken_that_failed_stays_taken_for_a_day_and_one_that_waits_for_a_person_stays_taken_until_it_is_dealt_with()
+    {
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(T0.AddDays(10));
+        var store = new InMemoryProblemStore();
+        store.Save(Run("row-recent", ProblemState.Failed, endedAt: T0.AddDays(10).AddHours(-2)));
+        store.Save(Run("row-old", ProblemState.Failed, endedAt: T0.AddDays(10).AddHours(-30)));
+        store.Save(Run("row-waits", ProblemState.Escalated));
+        var services = new ServiceCollection();
+        services.AddSingleton<IProblemStore>(store);
+        services.AddSingleton<TimeProvider>(time);
+        using var provider = services.BuildServiceProvider();
+
+        var rows = ProblemsEndpoints.MarkWorkedOn([Row("row-recent"), Row("row-old"), Row("row-waits")], provider);
+
+        // a failure is taken for a day, then offered again if the fleet still reports it; what waits for the maintainer is taken until he deals with it
+        rows.Select(row => (row.Id, row.InProgress)).Should().Equal(("row-recent", true), ("row-old", false), ("row-waits", true));
     }
 
     [Fact]

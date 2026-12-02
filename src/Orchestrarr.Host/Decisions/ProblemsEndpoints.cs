@@ -25,6 +25,9 @@ internal sealed record TableInputs(WorkItemReport Report, InfrastructureIndex Co
     public static TableInputs Last(WorkItemReport report, InfrastructureCatalog infrastructure) => new(report, infrastructure.Peek().Index, infrastructure.Scope);
 }
 
+/// <summary>A problem that the table leaves out because nothing can act on it: the application, the problem and why (a reason of the table, as the screen names it).</summary>
+public sealed record NotActionable(string Application, string Description, CeilingReason Why);
+
 /// <summary>The state of the code of the scope as the table found it: how many places it reads, what could not be read, and whether it is the last good reading (ADR 0028).</summary>
 public sealed record CodeScopeStatus(bool InScope, int Repositories, int Files, DateTimeOffset? ReadAt, bool Stale, IReadOnlyList<RepositoryProblem> Problems, string? Error = null);
 
@@ -45,7 +48,7 @@ internal static class ProblemsEndpoints
         {
             var report = await catalog.GetAsync(refresh ?? false, ct);
             var code = await infrastructure.GetAsync(refresh ?? false, ct);
-            var all = FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, runners, queue, time, policy);
+            var all = Missions.MissionCeilings.Apply(FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, runners, queue, time, policy), services, applications);
             // A decision done is judged against when the source observed the fleet, not when it was read: Portarr reads on its own beat (ADR 0056)
             var rows = MarkWorkedOn(Visible(all, history, approvals), services, report.ObservedAt ?? report.ReadAt);
             return Results.Ok(new ProblemsReport(report.ReadAt, report.SourceKind, report.Stale, report.Error, applications.Version, rows, all.Count - rows.Count,
@@ -103,6 +106,17 @@ internal static class ProblemsEndpoints
             .Select(row => row.PullRequest is { } number && working.Contains($"{row.Source ?? row.Application}#{number}") ? row with { InProgress = true } : row)];
     }
 
+    /// <summary>
+    /// The rows that nothing can act on (they go to no world), for the bell: the application, the problem and why. The screen of the decisions shows none of them (the maintainer, 2026-11-26: a line that cannot be ticked has
+    /// nothing to do in a table of decisions); the API keeps them, with their reason. A row whose problem was taken or done is not one that Orchestrarr leaves aside: once its fix is merged, the image is no longer written in
+    /// the code, so the row of an image that the fleet still reports has no action, and the bell must not say that what was just done is left aside.
+    /// </summary>
+    internal static IReadOnlyList<NotActionable> LeftOut(IReadOnlyList<ProblemRow> rows) =>
+        [.. rows.Where(row => row.GoesUpTo == Ceiling.NoAction && !row.InProgress && !row.RecentlyDone).Select(row => new NotActionable(row.Application, row.Description, row.Why))];
+
+    // How long a problem that failed or was put aside stays a decision taken before, still reported, it is a decision to take again
+    internal static readonly TimeSpan TakenAfterFailure = TimeSpan.FromDays(1);
+
     // A row that the conductor works on, or that waits in its line, is marked in progress whatever it is (a pull request or not): the table says that it is being done, and what is ticked again is refused as already being worked on
     internal static IReadOnlyList<ProblemRow> MarkWorkedOn(IReadOnlyList<ProblemRow> rows, IServiceProvider services, DateTimeOffset? fleetReadAt = null)
     {
@@ -116,19 +130,49 @@ internal static class ProblemsEndpoints
         {
             working.Add(waiting.Entry.ProblemId);
         }
+        // A problem that has left the line and whose start runs is neither in the line nor in progress yet
+        foreach (var starting in services.GetService<Orchestrarr.Host.Missions.ProblemStarter>()?.Starting() ?? [])
+        {
+            working.Add(starting);
+        }
         // A row validated and being planned is a decision taken (ADR 0056)
         foreach (var planned in services.GetService<Orchestrarr.Host.Missions.ProblemPlanning>()?.All() ?? [])
         {
             working.Add(planned.ProblemId);
         }
+        // A row validated and refused when it was planned or started is a decision taken, put aside with why: it is not offered again (the maintainer, 2026-12-01), for a day, as one put aside in the store is
+        var refusedNow = services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
+        foreach (var refused in services.GetService<Orchestrarr.Host.Missions.ProblemPlanning>()?.Refused(refusedNow - TakenAfterFailure) ?? [])
+        {
+            working.Add(refused.Row.ProblemId);
+        }
         // A decision that was taken and done is not one to take again while the fleet has not been read since it was done (the fleet is read on its own beat, and a read from before the fix still reports what it fixed): it is in the
         // decisions taken (ADR 0056). A read made after it was done that still reports it says the problem is there again: it is a decision to take. What was put aside is shown again, to be ticked again (ADR 0055 point 4)
-        var done = problems.GetMany([.. rows.Select(row => Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id))]).Values
-            .Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended)).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
-        return working.Count == 0 && done.Count == 0 ? rows : [.. rows.Select(row =>
+        var runs = problems.GetMany([.. rows.Select(row => Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id))]).Values.ToList();
+        var done = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended)).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
+        // A decision taken whose problem waits for the maintainer, failed or was put aside stays a decision taken: it is not offered again as one to take, and it is validated again from the decisions taken (the maintainer,
+        // 2026-12-01: a validated row never comes back to the decisions to take)
+        // One that failed or was put aside more than a day ago and is still reported is a decision to take again: the decisions taken show what is recent
+        var now = services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
+        foreach (var run in runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Escalated
+            || (run.State is Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside && (run.EndedAt is not { } ended || now - ended < TakenAfterFailure))))
+        {
+            working.Add(run.ProblemId);
+        }
+        // The pull request that Orchestrarr opened for a problem (a free agent's change, a repair) is carried by that problem, in progress or waiting for a review: it is no decision of its own to take
+        var carried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (problemId, fix) in services.GetService<Orchestrarr.Host.Missions.RepairRegistry>()?.AllFixes() ?? [])
+        {
+            if (problems.Get(problemId) is { Entry.Repositories.Count: 1 } carrier)
+            {
+                _ = carried.Add($"{carrier.Entry.Repositories[0]}#{fix.Number}");
+            }
+        }
+        return working.Count == 0 && done.Count == 0 && carried.Count == 0 ? rows : [.. rows.Select(row =>
         {
             var id = Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id);
-            var marked = !row.InProgress && working.Contains(id) ? row with { InProgress = true } : row;
+            var isCarried = row.PullRequest is { } number && carried.Contains($"{row.Source ?? row.Application}#{number}");
+            var marked = !row.InProgress && (working.Contains(id) || isCarried) ? row with { InProgress = true } : row;
             return done.Contains(id) ? marked with { RecentlyDone = true } : marked;
         })];
     }
@@ -138,9 +182,13 @@ internal static class ProblemsEndpoints
         DecisionTable.Build(inputs.Report.Items, applications, Acceptance(runners), WorkshopResults(queue), inputs.Report.Applications, time.GetUtcNow(), policy, inputs.Code);
 
     // The table as the operator last saw it, from what was read last: every route that checks a row against the table (skip, approve) builds it from the same inputs as the screen
+    // With the services, the rows read how far the missions take them when the missions validate (MissionCeilings): the screen, the bell and the validation read the same table
     internal static IReadOnlyList<ProblemRow> VisibleTable(TableInputs inputs, IApplicationCatalog applications, RunnerRegistry runners, IBatchQueue queue, IProblemHistory history, IApprovalStore approvals, TimeProvider time,
-        RelevancePolicy policy) =>
-        Visible(FullTable(inputs, applications, runners, queue, time, policy), history, approvals);
+        RelevancePolicy policy, IServiceProvider? services = null)
+    {
+        var all = FullTable(inputs, applications, runners, queue, time, policy);
+        return Visible(services is null ? all : Missions.MissionCeilings.Apply(all, services, applications), history, approvals);
+    }
 
     // What the operator approved, photographed: the live row is gone once the pull request is merged. A history that cannot be written does not undo the approval.
     private static void RecordApproved(IProblemHistory history, ILogger logger, IEnumerable<ProblemRow> table, IReadOnlyList<Approval> approvals, DateTimeOffset at, string by)

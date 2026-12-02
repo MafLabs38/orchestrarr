@@ -253,6 +253,7 @@ const whys = {
   severalEnvironments: 'WhySeveralEnvironments',
   pinnedByDigest: 'WhyPinnedByDigest',
   codeNotFullyRead: 'WhyCodeNotFullyRead',
+  mergeMayDeploy: 'WhyMergeMayDeploy',
 } as const satisfies Record<CeilingReason, string>;
 
 // Why a problem stops where it does, from the code of the server
@@ -331,6 +332,7 @@ const whyShorts = {
   severalEnvironments: 'WhyShortSeveralEnvironments',
   pinnedByDigest: 'WhyShortPinnedByDigest',
   codeNotFullyRead: 'WhyShortCodeNotFullyRead',
+  mergeMayDeploy: 'WhyShortMergeMayDeploy',
 } as const satisfies Record<CeilingReason, string>;
 
 export function describeWhyShort(reason: CeilingReason): string {
@@ -477,6 +479,11 @@ const planRefusals = {
   alreadyQueued: 'PlanRefusalAlreadyQueued',
   notAdmitted: 'PlanRefusalNotAdmitted',
   notAdmittedReach: 'PlanRefusalNotAdmittedReach',
+  stopEngaged: 'PlanRefusalStopEngaged',
+  leadUnavailable: 'PlanRefusalLeadUnavailable',
+  leadPlanRefused: 'PlanRefusalLeadPlanRefused',
+  planningFailed: 'PlanRefusalPlanningFailed',
+  noPower: 'PlanRefusalNoPower',
 } as const;
 
 // Why a ticked row was not started, from the code of the server
@@ -484,6 +491,19 @@ export function describePlanRefusal(code: string): string {
   return Object.hasOwn(planRefusals, code)
     ? translate(planRefusals[code as keyof typeof planRefusals])
     : translate('PlanRefusalOther');
+}
+
+// The note of an operation put aside when it was validated: "<code>: <what decided>", the code in words; any other note as it is
+export function describeOutcomeNote(note: string | null): string | null {
+  if (note === null) {
+    return null;
+  }
+  const colon = note.indexOf(': ');
+  const code = colon < 0 ? note : note.slice(0, colon);
+  if (!Object.hasOwn(planRefusals, code)) {
+    return note;
+  }
+  return colon < 0 ? describePlanRefusal(code) : `${describePlanRefusal(code)} (${note.slice(colon + 2)})`;
 }
 
 const flowStates = {

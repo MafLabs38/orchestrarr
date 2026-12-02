@@ -19,9 +19,12 @@ internal sealed class SandboxApprovals : IApprovalSource
     private readonly TimeProvider _time;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SignedApproval> _prepared = new(StringComparer.Ordinal);
 
-    public SandboxApprovals(TimeProvider time)
+    private readonly TimeSpan _lifetime;
+
+    public SandboxApprovals(TimeProvider time, MissionsOptions? options = null)
     {
         _time = time;
+        _lifetime = TimeSpan.FromHours(Math.Max(1, options?.SandboxApprovalHours ?? 24));
         _secrets = new SandboxSecrets(OtpAuthUri.NewSecret());
         _authority = new ApprovalAuthority(new SecondFactorGuard(_secrets, new SandboxUseLedger(), time, _factor), time, () => Guid.NewGuid().ToString("N"));
         Verifier = new ApprovalVerifier(_authority.PublicKey(), time);
@@ -38,7 +41,7 @@ internal sealed class SandboxApprovals : IApprovalSource
             return false;
         }
         var code = Totp.Code(secret, Totp.StepAt(_time.GetUtcNow(), _factor.Totp), _factor.Totp);
-        var request = new ApprovalRequest(CertificateKind.Problem, entry.ProblemId, entry.ApplicationId, entry.Repositories, entry.MaxWorld, entry.Budget, TimeSpan.FromHours(2), PipelineChanges.ForbiddenFor(entry));
+        var request = new ApprovalRequest(CertificateKind.Problem, entry.ProblemId, entry.ApplicationId, entry.Repositories, entry.MaxWorld, entry.Budget, _lifetime, PipelineChanges.ForbiddenFor(entry));
         if (_authority.Propose(request, Subject) is { } proposal && (await _authority.ApproveAsync(proposal.Id, Subject, code, cancellationToken)).Approval is { } approval)
         {
             _prepared[entry.ProblemId] = approval;
@@ -348,6 +351,7 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<IGrantSource>(new SandboxGrants(missions.SandboxMaxWorld, missions.SandboxWorldLimits))
             .AddHostedService(provider => new SandboxNotice(missions.SandboxMaxWorld, provider.GetRequiredService<ILogger<SandboxNotice>>(), missions.SandboxWorldLimits))
             .AddSingleton<IPullRequestFacts>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoPullRequestFacts())
+            .AddSingleton<IReviewDecisions>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoReviewDecisions())
             .AddSingleton<IDefaultBranchSource>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoDefaultBranchSource())
             .AddSingleton<IBranchSource>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoBranchSource())
             .AddSingleton<IPipelineFailures>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoPipelineFailures())

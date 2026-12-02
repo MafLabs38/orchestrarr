@@ -750,7 +750,126 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
-    public async Task Waiting_for_a_review_is_refused_for_a_mission_that_is_already_over_and_changes_nothing()
+    public async Task A_paused_merge_holds_nothing_the_sweep_leaves_it_and_its_time_does_not_run_and_it_goes_on_in_the_git_world()
+    {
+        // CASE-15, the maintainer's answer to Q-14 (2026-12-01)
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        var git = (await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.Grant, ["the change is proved"], null), Ct)).Mission!;
+        await conductor.StartedAsync(git.Id, Ct);
+        var startedAt = _problems.Get("problem-1")!.StartedAt;
+
+        (await conductor.PauseForReviewAsync(git.Id, Ct)).Ok.Should().BeTrue();
+
+        _missions.Get(git.Id)!.State.Should().Be(MissionState.Ended);
+        _mandates.IsRevoked(git.MandateId!).Should().BeTrue("nothing is held while a person reviews");
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress, "the lot of its repository waits");
+        _problems.Get("problem-1")!.Note.Should().Be(ProblemConductor.ReviewRequiredReason);
+        _time.Advance(TimeSpan.FromMinutes(30));
+        (await conductor.SweepAsync(Ct)).Should().Be(0, "a paused merge runs nothing and is not half done, and its time does not run");
+
+        var resumed = await conductor.ResumeAfterReviewAsync("problem-1", Ct);
+
+        resumed.Ok.Should().BeTrue(resumed.Refusal);
+        resumed.Mission!.World.Should().Be(World.Git);
+        _problems.Get("problem-1")!.WaitsForReview.Should().BeFalse();
+        _problems.Get("problem-1")!.StartedAt.Should().Be(startedAt, "the start time stays what it was: the screens and the order of the line show it");
+        _problems.Get("problem-1")!.PausedFor.Should().Be(TimeSpan.FromMinutes(30));
+        _problems.Get("problem-1")!.WorkedFor(_time.GetUtcNow()).Should().BeLessThan(TimeSpan.FromMinutes(1), "the time of the pause is not counted in the time of the problem");
+        (await conductor.ResumeAfterReviewAsync("problem-1", Ct)).Ok.Should().BeFalse("it goes on once");
+    }
+
+    [Fact]
+    public async Task A_paused_merge_is_not_resumed_while_the_global_stop_is_engaged()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        var git = (await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.Grant, ["the change is proved"], null), Ct)).Mission!;
+        await conductor.StartedAsync(git.Id, Ct);
+        await conductor.PauseForReviewAsync(git.Id, Ct);
+        var missionsBefore = _missions.ForProblem("problem-1").Count;
+        _stop.Engaged = true;
+
+        var resumed = await conductor.ResumeAfterReviewAsync("problem-1", Ct);
+
+        resumed.Ok.Should().BeFalse();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _missions.ForProblem("problem-1").Count.Should().Be(missionsBefore, "no power is issued while the stop is engaged");
+    }
+
+    [Fact]
+    public async Task A_paused_merge_whose_approval_expired_is_ended_by_the_sweep_so_that_it_does_not_hold_its_line_for_nothing()
+    {
+        _authority.Lifetime = TimeSpan.FromMinutes(20);
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        var git = (await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.Grant, ["the change is proved"], null), Ct)).Mission!;
+        await conductor.StartedAsync(git.Id, Ct);
+        await conductor.PauseForReviewAsync(git.Id, Ct);
+        (await conductor.SweepAsync(Ct)).Should().Be(0, "within its approval, a paused merge is left alone");
+
+        _time.Advance(TimeSpan.FromMinutes(30));
+
+        (await conductor.SweepAsync(Ct)).Should().Be(1);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "it waits for the maintainer, as a review given too late does");
+        _problems.Get("problem-1")!.Note.Should().Contain("approval expired").And.Contain("validate");
+    }
+
+    [Fact]
+    public async Task A_grant_withdrawn_or_lowered_while_the_merge_waited_for_a_review_ends_the_problem_and_issues_no_power()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        var git = (await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.Grant, ["the change is proved"], null), Ct)).Mission!;
+        await conductor.StartedAsync(git.Id, Ct);
+        await conductor.PauseForReviewAsync(git.Id, Ct);
+        var missionsBefore = _missions.ForProblem("problem-1").Count;
+        // the sweep leaves a paused problem alone: the grant is read when the work would go on
+        _grants.Max = World.Staging;
+
+        var resumed = await conductor.ResumeAfterReviewAsync("problem-1", Ct);
+
+        resumed.Ok.Should().BeFalse();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _problems.Get("problem-1")!.Note.Should().Contain("grant");
+        _missions.ForProblem("problem-1").Count.Should().Be(missionsBefore, "no mandate of the Git world is issued on a grant that is gone");
+    }
+
+    [Fact]
+    public async Task A_review_given_after_the_approval_expired_does_not_resume_and_the_maintainer_is_told_to_validate_again()
+    {
+        _authority.Lifetime = TimeSpan.FromMinutes(20);
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        var git = (await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.Grant, ["the change is proved"], null), Ct)).Mission!;
+        await conductor.StartedAsync(git.Id, Ct);
+        await conductor.PauseForReviewAsync(git.Id, Ct);
+        _time.Advance(TimeSpan.FromMinutes(30));
+
+        var resumed = await conductor.ResumeAfterReviewAsync("problem-1", Ct);
+
+        resumed.Ok.Should().BeFalse();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
+        _problems.Get("problem-1")!.Note.Should().StartWith("the review was given after the approval of the problem expired");
+    }
+
+    [Fact]
+    public async Task A_pause_for_a_review_is_refused_for_a_mission_that_is_already_over_and_changes_nothing()
     {
         var conductor = Conductor();
         var staging = await StartStaged(conductor);
@@ -759,7 +878,7 @@ public sealed class ProblemConductorTests : IDisposable
         await conductor.HandOverAsync(id, DossierFor(id), Ct);
         await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.End, ["the frame was not kept"], null), Ct);
 
-        var waiting = await conductor.WaitForReviewAsync(id, Ct);
+        var waiting = await conductor.PauseForReviewAsync(id, Ct);
 
         waiting.Ok.Should().BeFalse();
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed, "the end the controller decided stays");

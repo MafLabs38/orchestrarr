@@ -85,6 +85,9 @@ public enum CeilingReason
     /// <summary>The image runs in several environments: a change is made for one at a time, qualified and then promoted, so none is proposed for all at once.</summary>
     SeveralEnvironments,
 
+    /// <summary>The description of the repository does not declare that a merge into it does not deploy: a GitOps controller may watch the branch, so nothing of it is merged (ADR 0063).</summary>
+    MergeMayDeploy,
+
 }
 
 /// <summary>What the workshop last said about this very commit of a pull request, for the column that sits beside the forge's checks.</summary>
@@ -149,7 +152,11 @@ public sealed record ProblemRow(
     IReadOnlyList<RepositoryProblem>? Warnings = null,
     string? ParsedChange = null,
     ProblemNature Nature = ProblemNature.Other,
-    bool RecentlyDone = false);
+    bool RecentlyDone = false)
+{
+    /// <summary>The problem this row is once it is validated: the screens join a row and what became of it by it.</summary>
+    public string ProblemId => Missions.PlanEntryFactory.ProblemIdOf(Id);
+}
 
 /// <summary>
 /// What a connected runner accepts, as it reported it. The table never promises more than they would run: with none connected, nothing can be run, and every row says so. <c>FreeAgent</c>: it has a free agent for a problem that has

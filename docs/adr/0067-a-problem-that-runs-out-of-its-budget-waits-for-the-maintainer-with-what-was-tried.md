@@ -1,6 +1,6 @@
 # 0067: A problem that runs out of its budget waits for the maintainer with what was tried
 
-- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Status**: accepted
 - **Date**: 2026-12-01
 - **Spec**: D-122 ([SPEC.md](../SPEC.md)), FR-MIS-4 of [FUNCTIONAL.md](../FUNCTIONAL.md), CASE-14 of [USE-CASES.md](../USE-CASES.md). Builds on [ADR 0036](0036-loops-are-bounded-and-a-failure-is-told.md) point 4 (a mission that cannot finish in its budget stops cleanly, the branch and the notes kept, with a report of what was tried).
 
@@ -33,11 +33,13 @@ Three things stood in the way:
 
 ## Consequences
 
-- CASE-14 is played by `lab/scenarios/CASE-14b.json` on `ledger-worker-e`, a copy whose description gives its missions one minute:
+- CASE-14 is played by `lab/scenarios/CASE-14b.json` on `ledger-worker-e`, a copy whose description gives its missions one minute for the replay:
   1. The history of the project adds a test that takes a minute and a half.
   2. A bump of `requests` is validated.
   3. The staging mission is stopped when its mandate expires.
   4. Nothing is merged, and the problem waits for the maintainer with a note that says the budget is used up and what was tried.
+
+  The copy keeps a normal budget in a shared sandbox (it is a repository like the others there): the replay gives it `budget: { minutes: 1 }` in the sandbox description for its duration, then takes the line out.
 
   Every escalation carries the report, the one of CASE-14 (an advisory that no version fixes, escalated by the controller) included; only `CASE-14b` checks the note.
 - The default budget of a mission goes from 30 minutes and 3 attempts to 120 minutes and 4 attempts. The mandate's own lifetime in the sandbox is 120 minutes, so nothing that passed before is cut now.

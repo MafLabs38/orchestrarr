@@ -6,6 +6,7 @@ import {
   describeCeiling,
   describeError,
   describeEvent,
+  describeOutcomeNote,
   describeProblem,
   describeProblemKind,
   describeStepKind,
@@ -46,6 +47,7 @@ describe('the words of the table', () => {
     'noRollbackDescribed',
     'noCheckAfterDeployDescribed',
     'updateClassStopsBeforeProduction',
+    'mergeMayDeploy',
   ])('has a sentence for the reason %s', (reason) => {
     expect(describeWhy(reason).length).toBeGreaterThan(10);
   });
@@ -99,5 +101,13 @@ describe('the other words', () => {
     expect(describeApprovalError(null)).toBe('The approval was refused.');
     expect(describeApprovalError('constructor')).toBe('The approval was refused.');
     expect(describeEvent('toString')).toBe('toString');
+  });
+
+  it.each([
+    ['stopEngaged', 'the global stop was engaged before it started: validate it again to do it'],
+    ['notAdmitted: the description declares nothing', 'the description declares nothing'],
+    ['a note of its own', 'a note of its own'],
+  ])('words the note of a decision put aside: %s', (note, expected) => {
+    expect(describeOutcomeNote(note)).toContain(expected);
   });
 });

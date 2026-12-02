@@ -6,9 +6,12 @@ namespace Orchestrarr.Host.Missions;
 /// </summary>
 internal static class OperationStates
 {
+    /// <summary>Validated, the lead plans it: it is not placed yet.</summary>
+    internal const string Planning = "planning";
+
     internal static string Of(FlowProblem problem) => problem.State switch
     {
-        "queued" => problem.Activity?.Waiting?.Code switch { "bot" => "waitingBot", "held" => "held", "planning" => "planning", _ => "waitingTurn" },
+        "queued" => problem.Activity?.Waiting?.Code switch { "bot" => "waitingBot", "held" => "held", "planning" => Planning, _ => "waitingTurn" },
         "inProgress" => InProgress(problem.Activity),
         "closed" => "done",
         "escalated" => "escalated",
@@ -27,6 +30,8 @@ internal static class OperationStates
         { Waiting.Code: "busy" } => "waitingLane",
         { Waiting.Code: "turn" } => "waitingTurn",
         { Waiting.Code: "bot" } => "waitingBot",
+        // The merge waits for the maintainer's review that the repository requires (CASE-15): a person's action, said as such
+        { Waiting.Code: "review" } => "waitingReview",
         { Waiting.Code: "runner" } => "waitingRunner",
         _ => "waitingPickup",
     };

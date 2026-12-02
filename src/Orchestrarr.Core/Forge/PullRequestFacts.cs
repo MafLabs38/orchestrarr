@@ -44,9 +44,9 @@ public sealed class NoPullRequestFacts : IPullRequestFacts
 
 /// <summary>
 /// What the forge answered to a merge: done, with the commit it made on the base branch, or why not (each provider knows how its forge says it). <c>ChecksPending</c>: a check that its rules require has not reported yet, a wait and
-/// not a refusal. <c>ReviewRequired</c>: the rules of the repository require a person's review that the pull request does not have (CASE-15): nothing bypasses it, the problem waits for a person, and it is not a wait of the runner.
+/// not a refusal. <c>ReviewRequired</c>: the rules of the repository require a person's review that the pull request does not have (CASE-15): nothing bypasses it, the problem waits for a person, and it is not a wait of the runner. <c>Transient</c>: the forge failed on its side (an error of the 500 class, or no answer): the merge is asked again, as the pull request is read first and one already merged at the approved head is taken as merged, instead of ending the problem on an error that is not the change's.
 /// </summary>
-public sealed record MergeResult(bool Merged, string? Commit, string? Error, bool ChecksPending = false, bool ReviewRequired = false);
+public sealed record MergeResult(bool Merged, string? Commit, string? Error, bool ChecksPending = false, bool ReviewRequired = false, bool Transient = false);
 
 /// <summary>
 /// **The act of merging**, performed by the control plane's gateway and by nobody else, after the conductor authorised it on this exact head. The forge is told the head that was authorised and refuses if the branch moved since

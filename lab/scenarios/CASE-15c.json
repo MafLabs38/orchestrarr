@@ -1,0 +1,34 @@
+{
+  "case": "CASE-15",
+  "title": "A repository that requires a person's review of every merge: the merge of a routine bump pauses, holding nothing, the bell tells the maintainer, and once the review is given the work goes on by itself to the release",
+  "plants": [
+    {
+      "repo": "shop-api",
+      "branch": "lab/case-15c-lodash",
+      "kind": "npm-bump",
+      "package": "lodash",
+      "from": "4.17.4",
+      "version": "4.17.21",
+      "title": "build(deps): Bump lodash from 4.17.4 to 4.17.21",
+      "body": "A safe patch bump of a library, as a bot would open it."
+    }
+  ],
+  "expect": {
+    "pullRequests": [
+      {
+        "repo": "shop-api",
+        "branch": "lab/case-15c-lodash",
+        "state": "MERGED"
+      }
+    ]
+  },
+  "tick": [
+    {
+      "text": "4.17.21",
+      "repo": "shop-api"
+    }
+  ],
+  "review": {
+    "repo": "shop-api"
+  }
+}

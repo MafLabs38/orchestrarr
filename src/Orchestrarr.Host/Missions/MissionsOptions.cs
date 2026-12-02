@@ -35,6 +35,17 @@ public sealed class MissionsOptions
 
     public int MandateMinutes { get; set; } = (int)ConductorOptions.Default.MandateLifetime.TotalMinutes;
 
+    /// <summary>
+    /// How long a validated problem may wait in the line of its repository before it is put aside, with why, in the decisions taken (the maintainer validates it again). The wait for a turn is not work: a list of a hundred rows
+    /// takes hours, and only the priority and the resources pace it (the maintainer, 2026-12-01), so the bound is a day, not the two hours of an approval that is made when the work starts.
+    /// </summary>
+    public int QueuedLifetimeHours { get; set; } = 24;
+
+    internal TimeSpan QueuedLifetime => TimeSpan.FromHours(Math.Max(1, QueuedLifetimeHours));
+
+    /// <summary>With <see cref="Sandbox"/>: how long the approval that the test bed makes for a problem lasts, from the start of the problem. It covers the wait for a machine and the work: a day by default.</summary>
+    public int SandboxApprovalHours { get; set; } = 24;
+
     public int MaxSendBacksPerMission { get; set; } = LoopPolicy.Default.MaxSendBacksPerMission;
 
     public int MaxMandatesPerProblem { get; set; } = LoopPolicy.Default.MaxMandatesPerProblem;
@@ -103,7 +114,7 @@ public sealed class MissionsOptions
     /// <summary>How many times the bot is asked to rebase one pull request in one wait.</summary>
     public int BotRebaseRequests { get; set; } = 2;
 
-    /// <summary>How many times, in all, the bot of one pull request is asked to rebase it (each wait after another operation of its lot moved the base may ask again, never past this).</summary>
+    /// <summary>How many times, in all, the bot of one pull request is asked to rebase it without answering (each wait after another operation of its lot moved the base may ask again, never past this; a new head from the bot is its answer, and the count starts again from it).</summary>
     public int BotRebaseRequestsInAll { get; set; } = 4;
 
     /// <summary>

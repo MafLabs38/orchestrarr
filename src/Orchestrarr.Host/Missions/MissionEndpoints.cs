@@ -24,9 +24,22 @@ internal static class MissionEndpoints
 
     // The flow of the problems, as the Missions and Flow screens read it: the recent missions, the line, the machines, the runners, the last news of each mission and the bots that are waited for
     internal static IReadOnlyList<FlowProblem> FlowOf(IServiceProvider services, IReadOnlyList<Mission> recent, IMandateLedger mandates, IProblemStore problems, MissionProgress progress, RunnerRegistry runners) =>
-        FlowView.Build(recent, problems, services.GetService<ProblemQueue>()?.Waiting() ?? [], services.GetService<MachinePool>()?.All() ?? [], runners.Snapshot().Any(runner => runner.Connected), progress.LastNews,
+        FlowView.Build(WithEscalated(recent, services.GetService<IMissionStore>(), problems), problems, services.GetService<ProblemQueue>()?.Waiting() ?? [], services.GetService<MachinePool>()?.All() ?? [], runners.Snapshot().Any(runner => runner.Connected), progress.LastNews,
             mission => mission.MandateId is { } id && mandates.Get(id) is { } signed ? signed.Mandate.IssuedAt : null, mission => mission.State == MissionState.Running && mission.SendBacks > 0 && !progress.WasOffered(mission.Id, mission.SendBacks),
-            runners.LanesOf, id => services.GetService<ProblemParking>()?.Get(id)?.Reason, id => services.GetService<ProblemHolds>()?.Get(id), services.GetService<ProblemPlanning>()?.All());
+            runners.LanesOf, id => services.GetService<ProblemParking>()?.Get(id)?.Reason, id => services.GetService<ProblemHolds>()?.Get(id), services.GetService<ProblemPlanning>()?.All(), services.GetService<ProblemPlanning>()?.Refused((services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow) - Decisions.ProblemsEndpoints.TakenAfterFailure));
+
+    // A problem that waits for the maintainer is always shown, however long ago its missions ran: its decision is taken and waits for a person, and it is validated again from there (the maintainer, 2026-12-01). So is a problem
+    // that is in progress: its mission was made when it started and may be older than the newest ones, a long wait for a machine behind it
+    private static IReadOnlyList<Mission> WithEscalated(IReadOnlyList<Mission> recent, IMissionStore? missions, IProblemStore problems)
+    {
+        if (missions is null)
+        {
+            return recent;
+        }
+        var shown = recent.Select(mission => mission.ProblemId).ToHashSet(StringComparer.Ordinal);
+        var older = problems.Escalated().Concat(problems.InProgress()).Where(run => shown.Add(run.ProblemId)).SelectMany(run => missions.ForProblem(run.ProblemId)).ToList();
+        return older.Count == 0 ? recent : [.. recent, .. older];
+    }
 
     public static void MapMissionEndpoints(this RouteGroupBuilder api)
     {
@@ -40,7 +53,10 @@ internal static class MissionEndpoints
         api.MapGet("/flow/board", (IServiceProvider services, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, MissionProgress progress, RunnerRegistry runners) =>
             WhenReadable(() =>
             {
-                var recent = missions.Recent(MaxPageSize);
+                // The machine of a running mission is found among the missions: the ones that are not over too, however old (a long wait for a machine put them behind the newest)
+                var newest = missions.Recent(MaxPageSize);
+                var known = newest.Select(mission => mission.Id).ToHashSet(StringComparer.Ordinal);
+                IReadOnlyList<Mission> recent = [.. newest, .. missions.Open().Where(mission => !known.Contains(mission.Id))];
                 var machines = services.GetService<MachinePool>()?.All() ?? [];
                 return Results.Ok(FlowBoard.Build(FlowOf(services, recent, mandates, problems, progress, runners), machines, recent, runners.LanesOf));
             }))
