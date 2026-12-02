@@ -84,6 +84,12 @@ public interface IMissionStore
 
     /// <summary>The newest missions first, for the screens.</summary>
     IReadOnlyList<Mission> Recent(int limit);
+
+    /// <summary>
+    /// The missions that are not over (proposed, mandated, running or handing over), however old they are: what the control plane works on. A mission is created when its problem starts and may wait hours for a machine, so it is
+    /// never looked for among the newest ones: the controller is asked about the ones that handed over, and a runner is offered the ones that wait for it, whatever the length of the list.
+    /// </summary>
+    IReadOnlyList<Mission> Open();
 }
 
 public interface IMandateLedger

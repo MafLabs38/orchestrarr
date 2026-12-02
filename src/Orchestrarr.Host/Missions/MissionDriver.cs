@@ -65,7 +65,8 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             nudged.Add(repository);
         }
         await ReviewsAsync(nudged, cancellationToken);
-        var waiting = missions.Recent(100).Where(candidate => candidate.State == MissionState.HandingOver).ToList();
+        // Among the missions that are not over, never among the newest: a mission is created when its problem starts and may hand over hours later, behind a hundred newer ones
+        var waiting = missions.Open().Where(candidate => candidate.State == MissionState.HandingOver).ToList();
         // What is kept of a mission goes when it no longer waits
         _controllerFailed.IntersectWith(waiting.Select(mission => mission.Id));
         foreach (var mission in waiting)

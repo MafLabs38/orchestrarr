@@ -22,6 +22,8 @@ public sealed class InMemoryMissionStore : IMissionStore
 
     public IReadOnlyList<Mission> Recent(int limit) => [.. _order.Reverse().Take(Math.Max(limit, 0)).Select(id => _missions[id])];
 
+    public IReadOnlyList<Mission> Open() => [.. _order.Select(id => _missions[id]).Where(mission => !mission.IsOver)];
+
     public IReadOnlyList<Mission> ForProblem(string problemId) => [.. _order.Select(id => _missions[id]).Where(mission => mission.ProblemId == problemId)];
 }
 

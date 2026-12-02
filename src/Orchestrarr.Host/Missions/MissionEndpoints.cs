@@ -28,7 +28,8 @@ internal static class MissionEndpoints
             mission => mission.MandateId is { } id && mandates.Get(id) is { } signed ? signed.Mandate.IssuedAt : null, mission => mission.State == MissionState.Running && mission.SendBacks > 0 && !progress.WasOffered(mission.Id, mission.SendBacks),
             runners.LanesOf, id => services.GetService<ProblemParking>()?.Get(id)?.Reason, id => services.GetService<ProblemHolds>()?.Get(id), services.GetService<ProblemPlanning>()?.All(), services.GetService<ProblemPlanning>()?.Refused());
 
-    // A problem that waits for the maintainer is always shown, however long ago its missions ran: its decision is taken and waits for a person, and it is validated again from there (the maintainer, 2026-12-01)
+    // A problem that waits for the maintainer is always shown, however long ago its missions ran: its decision is taken and waits for a person, and it is validated again from there (the maintainer, 2026-12-01). So is a problem
+    // that is in progress: its mission was made when it started and may be older than the newest ones, a long wait for a machine behind it
     private static IReadOnlyList<Mission> WithEscalated(IReadOnlyList<Mission> recent, IMissionStore? missions, IProblemStore problems)
     {
         if (missions is null)
@@ -36,7 +37,7 @@ internal static class MissionEndpoints
             return recent;
         }
         var shown = recent.Select(mission => mission.ProblemId).ToHashSet(StringComparer.Ordinal);
-        var older = problems.Escalated().Where(run => !shown.Contains(run.ProblemId)).SelectMany(run => missions.ForProblem(run.ProblemId)).ToList();
+        var older = problems.Escalated().Concat(problems.InProgress()).Where(run => shown.Add(run.ProblemId)).SelectMany(run => missions.ForProblem(run.ProblemId)).ToList();
         return older.Count == 0 ? recent : [.. recent, .. older];
     }
 

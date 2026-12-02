@@ -48,6 +48,24 @@ public sealed class SqliteMissionStoresTests : IDisposable
     }
 
     [Fact]
+    public void The_missions_that_are_not_over_are_listed_however_old_they_are_and_the_ones_that_are_over_are_not()
+    {
+        var store = new SqliteMissionStore(_file.Open());
+        store.Save(Mission("old-waiting") with { State = MissionState.Mandated });
+        store.Save(Mission("old-handing") with { State = MissionState.HandingOver });
+        store.Save(Mission("done-1") with { State = MissionState.Accepted });
+        store.Save(Mission("done-2") with { State = MissionState.Ended });
+        for (var index = 0; index < 150; index++)
+        {
+            store.Save(Mission($"newer-{index}") with { State = MissionState.Ended });
+        }
+
+        // a mission made when its problem started may hand over hours later, behind a hundred newer ones: it is not looked for among the newest
+        store.Recent(100).Select(mission => mission.Id).Should().NotContain(["old-waiting", "old-handing"]);
+        store.Open().Select(mission => mission.Id).Should().Equal("old-waiting", "old-handing");
+    }
+
+    [Fact]
     public void A_mandate_keeps_its_signature_and_its_certificate_across_a_restart_and_still_verifies()
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero));

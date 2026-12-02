@@ -232,6 +232,29 @@ public sealed class MissionRunnerApiTests
     }
 
     [Fact]
+    public async Task A_mission_that_hands_over_behind_a_hundred_newer_ones_is_still_read_by_the_controller()
+    {
+        // A long list: the mission was made when its problem started, waited hours for a machine, and hands over when a hundred newer missions exist (the controller never read it, and the problem stood still)
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
+        var dossier = new { claim = "c", whatChangedAndWhy = "w", evidenceDigests = new[] { "d" }, openPoints = Array.Empty<string>(), complex = false, commit = Head };
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover", dossier, Ct)).EnsureSuccessStatusCode();
+        var store = factory.Services.GetRequiredService<IMissionStore>();
+        for (var index = 0; index < 150; index++)
+        {
+            store.Save(new Mission($"newer-{index}", $"p-newer-{index}", "shop", World.Staging, "o", new MissionFrame(["example/shop"], [], ""), new MissionBudget(1, 1, 1), MissionState.Ended));
+        }
+        store.Recent(100).Select(mission => mission.Id).Should().NotContain(missionId);
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+
+        await driver.PassAsync(Ct);
+
+        factory.Services.GetRequiredService<MissionProgress>().Lines(missionId).Should().Contain(line => line.Contains("reads the dossier", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task A_grant_that_the_facts_do_not_support_ends_the_mission_and_the_controller_is_not_asked_again()
     {
         using var factory = new SandboxFactory { ControllerSays = """{"decision":"grant","reasons":["fine"],"remarks":""}""", ForgeReadable = false };
