@@ -264,6 +264,10 @@ cmd_create_bare() {
   gh api "repos/$ORG/$repo" >/dev/null 2>&1 && { echo "refused: $ORG/$repo exists and is not pinned" >&2; return 1; }
   tmp=$(mktemp -d)
   cp -a "$from"/. "$tmp"/
+  # The lock file is made here, not kept in this repository: a seed holds old dependencies on purpose, and a lock file of them in this repository would be a vulnerability that its own scan reports
+  if [ -f "$tmp/package.json" ] && [ ! -f "$tmp/package-lock.json" ]; then
+    (cd "$tmp" && env -i PATH="$PATH" HOME="$WORK/.npm-home" npm install --package-lock-only --ignore-scripts --no-audit --no-fund >/dev/null)
+  fi
   git -C "$tmp" init -q -b "$BASE"
   git -C "$tmp" add -A
   lab_commit "$tmp" "chore(lab): the seed of $repo"

@@ -11,7 +11,7 @@ lab/sandbox.sh mark-seed <repo> <ref> # the commit that is the seed of a reposit
 lab/sandbox.sh reset <repo...>|--all  # back to the seed
 lab/sandbox.sh plant <scenario.json>  # plant the faults of a scenario: a branch and a pull request for each (merged into the base once its checks pass, for a plant with "merge": true)
 lab/sandbox.sh rebase <scenario.json> # what a dependency bot does when the base moved: the open pull requests of a scenario are made again on the base as it is now
-lab/sandbox.sh create-bare <repo> <dir> <rules-from> # a new repository from a directory with no .github folder (CASE-17), with the rules and merge settings of <rules-from> minus its required checks, workflows read-only, pinned with `"noPipeline": true`
+lab/sandbox.sh create-bare <repo> <dir> <rules-from> # a new repository from a directory with no .github folder (CASE-17), with the rules and merge settings of <rules-from> minus its required checks, workflows read-only, pinned with `"noPipeline": true`; the lock file of the seed is made at creation (`npm install --package-lock-only`), not kept in this repository, so that the dependencies that a seed holds on purpose are not reported by its own scan
 lab/sandbox.sh copy <repo> <copy>     # a copy of a test-bed repository for the rehearsal: a new repository of the organisation at the same seed, with the same rules, pinned
 ```
 
