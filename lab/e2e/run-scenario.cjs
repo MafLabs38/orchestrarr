@@ -140,7 +140,7 @@ function pathInDir(want) {
     names = JSON.parse(execFileSync('gh', ['api', `repos/${org}/${want.repo}/contents/${want.inDir}`, '-q', '[.[]|select(.type=="file")|.path]'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
   } catch { return `${want.inDir}/(none)`; }
   const pattern = new RegExp(want.matches, 'm');
-  return names.find((name) => pattern.test(fileOnForge(want.repo, name) ?? '')) ?? names[0] ?? `${want.inDir}/(none)`;
+  return names.find((name) => pattern.test(fileOnForge(want.repo, name) ?? '')) ?? `${want.inDir}/(no file matching ${want.matches})`;
 }
 
 function checkFile(want) {
