@@ -49,6 +49,15 @@ internal static class MissionCeilings
         {
             return Ceilinged(row, Ceiling.MergeIntoDevelop, CeilingReason.NewCredentialToPlace, false);
         }
+        // A pipeline that is created is merged, never released; and a repository that has none is merged and never deployed until it has one (the maintainer, 2026-12-02, CASE-17)
+        if (row.Kind == ProblemKind.NoPipeline)
+        {
+            return Ceilinged(row, Ceiling.MergeIntoDevelop, CeilingReason.NothingToRelease, false);
+        }
+        if (row.NothingVerifies)
+        {
+            return Ceilinged(row, Ceiling.MergeIntoDevelop, CeilingReason.NothingVerifies, false);
+        }
         return granted >= World.Release ? Ceilinged(row, Ceiling.Production, CeilingReason.None, true) : Ceilinged(row, Ceiling.MergeIntoDevelop, CeilingReason.NotGranted, false);
     }
 

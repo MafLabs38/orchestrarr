@@ -35,9 +35,9 @@ public static partial class ChangePolicy
     /// Why what a branch holds cannot become a pull request, or null when it can. **The forge's own reading**, never a runner's: how many files, where (this policy and the paths that the frame of the mission forbids), what happened to each,
     /// how big, and whether it is text (the forge gives no patch for a binary file or a very large one: a generated file may have none, anything else without a patch is refused). <paramref name="before"/> and <paramref name="after"/> are the
     /// texts of the workflows that the change touches, at the merge base and at the commit (ADR 0057): a workflow is then read as YAML and compared; a text that could not be read is null, and a workflow
-    /// that is new has no text before.
+    /// that is new has no text before. <paramref name="pipelineCreation"/>: the change creates the pipeline of a repository that has none, and carries only added workflow and linter-configuration files.
     /// </summary>
-    public static string? Refusal(BranchChange change, IEnumerable<string>? forbidden = null, IReadOnlyDictionary<string, string?>? before = null, IReadOnlyDictionary<string, string?>? after = null)
+    public static string? Refusal(BranchChange change, IEnumerable<string>? forbidden = null, IReadOnlyDictionary<string, string?>? before = null, IReadOnlyDictionary<string, string?>? after = null, bool pipelineCreation = false)
     {
         ArgumentNullException.ThrowIfNull(change);
         if (change.Files.Count is 0 or > MaxFiles || !change.FilesComplete)
@@ -64,6 +64,11 @@ public static partial class ChangePolicy
             if (forbidden is not null && PathPatterns.AnyMatches(forbidden, [file.Path]))
             {
                 return $"the path '{file.Path}' is forbidden by the frame of the mission";
+            }
+            // The creation of a pipeline (CASE-17) carries new files only, and only where a pipeline lives: nothing that exists is touched, no code, no test, no dependency
+            if (pipelineCreation && (!string.Equals(file.Status, "added", StringComparison.Ordinal) || !PathPatterns.AnyMatches(PipelineChanges.NewPipelinePaths, [file.Path])))
+            {
+                return $"creating a pipeline carries new files only, a workflow and the configuration of a linter: '{file.Path}' ({file.Status}) is not one";
             }
             if (IsProtected(file.Path))
             {

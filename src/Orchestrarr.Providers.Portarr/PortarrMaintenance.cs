@@ -20,7 +20,8 @@ internal sealed record PortarrRepository(
     PortarrCiRun? Ci = null,
     IReadOnlyList<string>? AppIds = null,
     IReadOnlyList<string>? Images = null,
-    DateTimeOffset? PushedAt = null);
+    DateTimeOffset? PushedAt = null,
+    bool? HasPipeline = null);
 
 internal sealed record PortarrImageUser(string EnvironmentId, string EnvironmentName, string Name, string? Namespace = null, IReadOnlyList<string>? AppIds = null);
 

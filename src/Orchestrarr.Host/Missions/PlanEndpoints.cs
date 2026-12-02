@@ -292,7 +292,8 @@ internal static class PlanEndpoints
             return Refused("notActionable");
         }
         // An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061)
-        var ceiling = row.Kind == ProblemKind.ExposedSecret ? World.Git : CeilingOf(chosen, row.GoesUpTo, earlier);
+        // An exposed secret stops at the merge (ADR 0061), and so does a pipeline that is created (CASE-17): a workflow is merged, never released
+        var ceiling = row.Kind is ProblemKind.ExposedSecret or ProblemKind.NoPipeline ? World.Git : CeilingOf(chosen, row.GoesUpTo, earlier);
         var entry = PlanEntryFactory.From(row, approver, time.GetUtcNow(), ceiling, BudgetOf(row, applications));
         if (entry is null)
         {
@@ -318,6 +319,11 @@ internal static class PlanEndpoints
         {
             var red = await sources.Pipelines.ReadAsync(entry.Repositories[0], cancellationToken);
             brief = brief with { Details = red.Count > 0 ? red : ["the forge says the pipeline of the default branch fails, and which workflow could not be read: run them all and repair the ones that fail"] };
+        }
+        // A repository with no pipeline: what the control plane knows goes to the lead as data (nothing else is known of it before the agent looks)
+        if (row.Kind == ProblemKind.NoPipeline)
+        {
+            brief = brief with { Details = ["the repository has no pipeline: no workflow is committed on its default branch, so nothing verifies a change to it"] };
         }
         // An exposed secret is about the places where a credential is written: the kind and the place go to the lead, as data, never the value (CASE-13, ADR 0061)
         if (row.Kind == ProblemKind.ExposedSecret && entry.Repositories.Count == 1)

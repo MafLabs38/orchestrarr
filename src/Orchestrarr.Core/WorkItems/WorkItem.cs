@@ -24,6 +24,9 @@ public enum FindingKind
 
     /// <summary>The dependency alert scan is off or unreadable: the repository is not known to be clean.</summary>
     DependencyScanUnavailable,
+
+    /// <summary>The repository has no pipeline at all: nothing verifies a change to it (CASE-17).</summary>
+    NoPipeline,
 }
 
 /// <summary>The outdated image behind an <see cref="FindingKind.OutdatedImage"/> finding.</summary>

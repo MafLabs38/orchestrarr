@@ -254,6 +254,8 @@ const whys = {
   pinnedByDigest: 'WhyPinnedByDigest',
   codeNotFullyRead: 'WhyCodeNotFullyRead',
   mergeMayDeploy: 'WhyMergeMayDeploy',
+  nothingVerifies: 'WhyNothingVerifies',
+  nothingToRelease: 'WhyNothingToRelease',
 } as const satisfies Record<CeilingReason, string>;
 
 // Why a problem stops where it does, from the code of the server
@@ -272,6 +274,7 @@ const problemKinds = {
   pullRequestsNotRead: 'KindPullRequestsNotRead',
   floatingImage: 'KindFloatingImage',
   dormantRepository: 'KindDormantRepository',
+  noPipeline: 'KindNoPipeline',
 } as const satisfies Record<ProblemKind, string>;
 
 export function describeProblemKind(kind: ProblemKind): string {
@@ -291,6 +294,8 @@ export function describeProblem(row: ProblemRow): string {
       return translate('ProblemPullRequestsWaiting', { count });
     case 'failingCi':
       return translate('ProblemFailingCi');
+    case 'noPipeline':
+      return translate('ProblemNoPipeline');
     case 'dependencyScanUnavailable':
       return translate('ProblemScanUnavailable');
     case 'dormantRepository':
@@ -333,6 +338,8 @@ const whyShorts = {
   pinnedByDigest: 'WhyShortPinnedByDigest',
   codeNotFullyRead: 'WhyShortCodeNotFullyRead',
   mergeMayDeploy: 'WhyShortMergeMayDeploy',
+  nothingVerifies: 'WhyShortNothingVerifies',
+  nothingToRelease: 'WhyShortNothingToRelease',
 } as const satisfies Record<CeilingReason, string>;
 
 export function describeWhyShort(reason: CeilingReason): string {
@@ -350,6 +357,7 @@ const problemKindShorts = {
   pullRequestsNotRead: 'KindShortPullRequestsNotRead',
   floatingImage: 'KindShortFloatingImage',
   dormantRepository: 'KindShortDormantRepository',
+  noPipeline: 'KindShortNoPipeline',
 } as const satisfies Record<ProblemKind, string>;
 
 export function describeProblemKindShort(kind: ProblemKind): string {
@@ -369,6 +377,7 @@ const natureWords = {
   imageBehind: ['NatureImageBehind', 'NatureImageBehindShort', 'NatureImageBehindExplained'],
   floatingImage: ['NatureFloatingImage', 'NatureFloatingImageShort', 'NatureFloatingImageExplained'],
   failingPipeline: ['NatureFailingPipeline', 'NatureFailingPipelineShort', 'NatureFailingPipelineExplained'],
+  missingPipeline: ['NatureMissingPipeline', 'NatureMissingPipelineShort', 'NatureMissingPipelineExplained'],
 } as const;
 
 // What a row really is, in a word or two, and a few words under it: nothing for a row whose kind says it all

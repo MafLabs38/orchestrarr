@@ -12,6 +12,7 @@ public sealed class PipelineChangesTests
 
     [Theory]
     [InlineData("FailingCi", null, true)]
+    [InlineData("NoPipeline", "MissingPipeline", true)]
     [InlineData("DependencyUpdate", "PipelineToolUpdate", true)]
     [InlineData("ImageUpdate", "BaseImageUpdate", true)]
     [InlineData("DependencyUpdate", "LibraryUpdate", false)]
@@ -142,4 +143,10 @@ public sealed class PipelineChangesTests
         PipelineChanges.Unjustified([".github/workflows/ci.yml"], "p1 failed on the removed set-output command; the step now writes to GITHUB_OUTPUT").Should().BeNull("then the controller checks what it says");
         PipelineChanges.Unjustified(["package.json"], null).Should().BeNull("a change that touches no pipeline needs no justification");
     }
+
+    [Theory]
+    [InlineData("NoPipeline", true)]
+    [InlineData("FailingCi", false)]
+    [InlineData("DependencyUpdate", false)]
+    public void Only_the_problem_of_a_missing_pipeline_creates_one(string kind, bool creates) => PipelineChanges.CreatesPipeline(Entry(kind)).Should().Be(creates);
 }

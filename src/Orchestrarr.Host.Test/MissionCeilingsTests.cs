@@ -34,6 +34,9 @@ public sealed class MissionCeilingsTests
         MissionCeilings.Of(Row("o/shop"), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Production && row.Why == CeilingReason.None && row.CanStopBeforeProduction);
         MissionCeilings.Of(Row("o/stack"), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.MergeIntoDevelop && row.Why == CeilingReason.NotGranted && !row.CanStopBeforeProduction);
         MissionCeilings.Of(Row("o/staged"), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.NotGranted && !row.CanStopBeforeProduction, "an application granted only to staging is not offered a merge");
+        // CASE-17: a pipeline that is created is merged, never released; a repository that has none is merged and never deployed
+        MissionCeilings.Of(Row("o/shop", ProblemKind.NoPipeline), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.MergeIntoDevelop && row.Why == CeilingReason.NothingToRelease && !row.CanStopBeforeProduction);
+        MissionCeilings.Of(Row("o/shop") with { NothingVerifies = true }, Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.MergeIntoDevelop && row.Why == CeilingReason.NothingVerifies && !row.CanStopBeforeProduction);
         MissionCeilings.Of(Row("o/shop", ProblemKind.ExposedSecret), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.MergeIntoDevelop && row.Why == CeilingReason.NewCredentialToPlace);
     }
 

@@ -20,6 +20,24 @@ public sealed class DecisionTableTests
             [new DependencyChange("lodash", "1.0.0", "1.1.0", kind)], At, head.Length == 0 ? Head : head);
 
     [Fact]
+    public void A_repository_with_no_pipeline_gets_a_row_that_creates_one_and_every_other_row_of_it_stops_at_the_merge()
+    {
+        // CASE-17 (the maintainer, 2026-12-02): nothing verifies a change to such a repository, so it is merged and never deployed; and the answer is to create the pipeline
+        var withPipeline = Table(Item([Pull(1)], [new Finding(FindingKind.OpenDependencyPullRequests, Severity.Info, 1)])).Single(row => row.PullRequest == 1);
+        var rows = Table(Item([Pull(1)], [new Finding(FindingKind.OpenDependencyPullRequests, Severity.Info, 1), new Finding(FindingKind.NoPipeline, Severity.Warning, 1)]));
+
+        var create = rows.Single(row => row.Kind == ProblemKind.NoPipeline);
+        create.Nature.Should().Be(ProblemNature.MissingPipeline);
+        var bump = rows.Single(row => row.PullRequest == 1);
+        withPipeline.GoesUpTo.Should().Be(Ceiling.Production, "the same bump goes all the way where a pipeline verifies it");
+        bump.GoesUpTo.Should().Be(Ceiling.MergeIntoDevelop);
+        bump.Why.Should().Be(CeilingReason.NothingVerifies);
+        bump.NothingVerifies.Should().BeTrue();
+        bump.CanStopBeforeProduction.Should().BeFalse();
+        create.NothingVerifies.Should().BeFalse("the pipeline to create is what mends it");
+    }
+
+    [Fact]
     public void A_row_says_what_it_really_is_whatever_its_kind()
     {
         var item = Item([Pull(1) with { HeadBranch = "dependabot/github_actions/actions/checkout-7" }, Pull(2)], [new Finding(FindingKind.OpenDependencyPullRequests, Severity.Info, 2), new Finding(FindingKind.FailingCi, Severity.Warning, 1)]);

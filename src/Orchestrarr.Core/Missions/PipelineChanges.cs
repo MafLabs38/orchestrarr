@@ -24,8 +24,26 @@ public static partial class PipelineChanges
     public static bool MayChange(PlanEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
-        return entry.Brief is { Kind: nameof(ProblemKind.FailingCi) } or { Nature: nameof(ProblemNature.PipelineToolUpdate) or nameof(ProblemNature.BaseImageUpdate) };
+        return entry.Brief is { Kind: nameof(ProblemKind.FailingCi) or nameof(ProblemKind.NoPipeline) } or { Nature: nameof(ProblemNature.PipelineToolUpdate) or nameof(ProblemNature.BaseImageUpdate) };
     }
+
+    /// <summary>Whether this operation creates the pipeline of a repository that has none (CASE-17): its change is new files only, a workflow and the configuration of a linter, and nothing else.</summary>
+    public static bool CreatesPipeline(PlanEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return entry.Brief is { Kind: nameof(ProblemKind.NoPipeline) };
+    }
+
+    /// <summary>
+    /// The only files that the creation of a pipeline may carry: a workflow of the forge, and the configuration that a linter needs so that its default rules apply (a file that does not exist yet: the change is added files, see
+    /// <see cref="ChangePolicy.Refusal"/>). The agent chooses the content; the policy chooses where it may write.
+    /// </summary>
+    public static readonly IReadOnlyList<string> NewPipelinePaths =
+    [
+        ".github/workflows/*.yml", ".github/workflows/*.yaml",
+        ".eslintrc", ".eslintrc.json", ".eslintrc.js", ".eslintrc.cjs", ".eslintrc.yml", "eslint.config.js", "eslint.config.mjs", "eslint.config.cjs",
+        ".flake8", "ruff.toml", ".ruff.toml", ".golangci.yml", ".golangci.yaml", ".rubocop.yml",
+    ];
 
     /// <summary>The paths that the frame of this operation's missions forbids beyond the floor: the pipelines, unless the operation is about them.</summary>
     public static IReadOnlyList<string> ForbiddenFor(PlanEntry entry) => MayChange(entry) ? [] : Paths;

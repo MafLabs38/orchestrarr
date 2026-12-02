@@ -32,7 +32,8 @@ internal static class PortarrFleetMapper
             Ci: MapCi(repository.Ci),
             AppIds: repository.AppIds ?? [],
             ImageReferences: repository.Images ?? [],
-            LastPushAt: repository.PushedAt);
+            LastPushAt: repository.PushedAt,
+            HasPipeline: repository.HasPipeline);
     }
 
     // "Other" alerts have no severity: they are not counted, as Portarr does not rank them either. A scan that is off or unknown

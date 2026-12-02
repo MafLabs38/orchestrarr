@@ -82,6 +82,12 @@ public sealed class FlowViewTests
     }
 
     [Fact]
+    public void A_problem_of_a_missing_pipeline_is_named_as_what_it_is()
+    {
+        FlowView.TitleOf(nameof(Orchestrarr.Core.Decisions.ProblemKind.NoPipeline), "1", "Solve the problem").Should().Be("no pipeline");
+    }
+
+    [Fact]
     public void A_problem_that_is_over_and_never_had_a_mission_is_shown_with_what_became_of_it()
     {
         // Done by another operation (its bot closed the pull request), or put aside before it started: no mission was made, and the decision is taken all the same

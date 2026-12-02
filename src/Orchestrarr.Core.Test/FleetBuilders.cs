@@ -17,10 +17,11 @@ internal static class FleetBuilders
         int secrets = 0,
         int pullRequests = 0,
         CiState ci = CiState.Passing,
-        string[]? images = null)
+        string[]? images = null,
+        bool? hasPipeline = null)
     {
         return new RepositoryState(fullName, null, archived, fork, new AlertScan(dependencyScan, dependencyAlerts ?? AlertCounts.None),
-            AlertScan.Of(codeScanning ?? AlertCounts.None), secrets, pullRequests, ci, [], images ?? []);
+            AlertScan.Of(codeScanning ?? AlertCounts.None), secrets, pullRequests, ci, [], images ?? [], HasPipeline: hasPipeline);
     }
 
     public static ImageState Image(

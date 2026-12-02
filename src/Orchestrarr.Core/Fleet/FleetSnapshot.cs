@@ -66,7 +66,8 @@ public sealed record RepositoryState(
     CiState Ci,
     IReadOnlyList<string> AppIds,
     IReadOnlyList<string> ImageReferences,
-    DateTimeOffset? LastPushAt = null);
+    DateTimeOffset? LastPushAt = null,
+    bool? HasPipeline = null);
 
 /// <summary>A running image compared with its registry.</summary>
 public sealed record ImageState(
