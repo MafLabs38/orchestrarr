@@ -21,7 +21,7 @@ Until now the staging proof of a pull request built and tested the merge result 
 ## What this does not do
 
 - *(Built on 2026-11-29: point 6.)*
-- The baseline mission of a staging with dependencies (FR-STG-5) is not built: no application of the test bed declares one. Nothing remembers that a repository's base fails on its staging, so each pull request of that repository is escalated on its own until a person makes it whole.
+- The baseline mission of a staging with dependencies (FR-STG-5) is not built as a mission of its own: the run of the unchanged base that opens every proof plays its part, for a blank machine and, since 2026-12-02, for a whole stack (CASE-20b: a service of the base that does not stay up on the staging machine fails the base, and the change with it). Nothing remembers that a repository's base fails on its staging, so each pull request of that repository is escalated on its own until a person makes it whole; whether a mission that proves the staging once and remembers it is wanted is a choice for the maintainer.
 - The comparison of the base's tests with the new tree's (FR-MAN-7) is not built; the escalation of point 4 stands in for it.
 - Every pull request on a base that fails in staging is escalated on its own: nothing parks them or remembers the staging as broken (FR-STG-3; where that verdict lives is an open point of FUNCTIONAL §11).
 
@@ -29,8 +29,9 @@ Until now the staging proof of a pull request built and tested the merge result 
 
 - Every proof of a pull request runs the checks twice (the base, then the change): about twice the time and the disk of the staging step.
 - CASE-20 is played by the lab: a test that needs a Redis cache, planted on the base of `ledger-worker` (the pipeline runs the cache, the staging does not), then a dependency bump; the problem is escalated in about a minute, nothing is repaired or merged.
+- CASE-20b plays it for a whole stack on `edge-stack` (2026-12-02): a worker service of the base needs a queue address that the staging does not have and stops there, so the stack of the base does not stay up, a bump of another service fails too, and the problem is escalated; nothing is repaired or merged.
 
 ## Where
 
 - `StagingProof` (the runner); `ChangeProof.RunBeforeAsync` (the free agent's run before it works); `MissionEvidence.BaselineStep`, `BaselineCommit`, `BaselineHeld`, `FailedWithBase`; the fact and the rule of `ControllerAgent`; the override in `ProblemConductor.DecideAsync`.
-- `lab/sandbox.sh` (a plant merged into the base), `lab/scenarios/CASE-20.json`.
+- `lab/sandbox.sh` (a plant merged into the base), `lab/scenarios/CASE-20.json`, `lab/scenarios/CASE-20b.json` (with its two patches), `StagingProof.Stack` (the state of the services comes last in the output of the step).

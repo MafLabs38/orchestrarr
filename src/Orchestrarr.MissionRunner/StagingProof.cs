@@ -227,7 +227,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         };
     }
 
-    // The stack runs under a project of its own (the clone's directory: the base and the change never share containers or volumes) and is always brought down; its state and the last lines of its logs are what the dossier shows
+    // The stack runs under a project of its own (the clone's directory: the base and the change never share containers or volumes) and is always brought down; the last lines of its logs and then the state of its services are what the dossier shows (the state last, as the dossier keeps the end of the output: it says which service stopped)
     private static string Stack(string compose, int waitSeconds)
     {
         var dc = $"docker compose -p \"staging-$(basename \"$PWD\")\" -f {compose}";
@@ -238,7 +238,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             + $"{dc} up -d --build --wait --wait-timeout {waitSeconds} || rc=$?; "
             + $"if [ $rc -eq 0 ]; then sleep {StackSettleSeconds}; bad=$({dc} ps -a --format '{{{{.Service}}}} {{{{.State}}}} {{{{.ExitCode}}}}' | awk '{StoppedFilter}'); "
             + "if [ -n \"$bad\" ]; then echo \"stopped on an error: $bad\"; rc=1; fi; fi; "
-            + $"{dc} ps -a || true; {dc} logs --no-color --tail 15 || true; {dc} down -v --remove-orphans -t 5 >/dev/null 2>&1 || true; echo \"stack exit $rc\"; exit $rc)";
+            + $"{dc} logs --no-color --tail 15 || true; {dc} ps -a || true; {dc} down -v --remove-orphans -t 5 >/dev/null 2>&1 || true; echo \"stack exit $rc\"; exit $rc)";
     }
 
     private Task<ShellResult> OnMachineAsync(string machine, string script, TimeSpan timeout, CancellationToken cancellationToken) =>

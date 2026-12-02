@@ -1,0 +1,13 @@
+diff --git a/docker-compose.yml b/docker-compose.yml
+index c361d22..0d16332 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -12,7 +12,7 @@ services:
+     command: ["-text=hello from the edge stack", "-listen=:5678"]
+     privileged: true
+   cache:
+-    image: redis:4.0
++    image: redis:5.0
+     ports:
+       - "6379:6379"
+   db:
