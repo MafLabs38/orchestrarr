@@ -77,5 +77,8 @@ What the long end-to-end runs showed, each a behaviour of the code that the deci
 
 ## Not decided here, not built
 
+- **How a deployment's approval covers the wait in the line.** On the test bed the host signs the approval of a problem itself, when the work starts, so a wait of up to `Missions:QueuedLifetimeHours` costs nothing. In a deployment the maintainer's certificate (ADR 0001) is signed with his code at validation and cannot be signed again at the start without him: its lifetime, or a second confirmation at the start, must be decided by the maintainer before the missions leave the test bed.
+- Known limits, to build next: the line, the rows being planned and the refused rows are in memory (a restart sends them back); `missions` and `problems` have no indexed `state` or end time (the queries are cheap at the size of the test bed, 0.3 ms for 100 missions); the status endpoint builds the table; and the ceiling of a row is coded in the Host for the screen and in the Core for the conductor.
+
 - Leaving aside, from the decisions taken, a problem that waits for the maintainer (escalated), without validating it again.
 - A row of a bot's pull request and a row of an image that make the same change on one repository (a runtime raised by both): the second finds the change already made and the controller escalates it. Merging the two rows is left open.

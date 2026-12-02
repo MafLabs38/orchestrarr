@@ -26,7 +26,7 @@ internal static class MissionEndpoints
     internal static IReadOnlyList<FlowProblem> FlowOf(IServiceProvider services, IReadOnlyList<Mission> recent, IMandateLedger mandates, IProblemStore problems, MissionProgress progress, RunnerRegistry runners) =>
         FlowView.Build(WithEscalated(recent, services.GetService<IMissionStore>(), problems), problems, services.GetService<ProblemQueue>()?.Waiting() ?? [], services.GetService<MachinePool>()?.All() ?? [], runners.Snapshot().Any(runner => runner.Connected), progress.LastNews,
             mission => mission.MandateId is { } id && mandates.Get(id) is { } signed ? signed.Mandate.IssuedAt : null, mission => mission.State == MissionState.Running && mission.SendBacks > 0 && !progress.WasOffered(mission.Id, mission.SendBacks),
-            runners.LanesOf, id => services.GetService<ProblemParking>()?.Get(id)?.Reason, id => services.GetService<ProblemHolds>()?.Get(id), services.GetService<ProblemPlanning>()?.All(), services.GetService<ProblemPlanning>()?.Refused());
+            runners.LanesOf, id => services.GetService<ProblemParking>()?.Get(id)?.Reason, id => services.GetService<ProblemHolds>()?.Get(id), services.GetService<ProblemPlanning>()?.All(), services.GetService<ProblemPlanning>()?.Refused((services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow) - Decisions.ProblemsEndpoints.TakenAfterFailure));
 
     // A problem that waits for the maintainer is always shown, however long ago its missions ran: its decision is taken and waits for a person, and it is validated again from there (the maintainer, 2026-12-01). So is a problem
     // that is in progress: its mission was made when it started and may be older than the newest ones, a long wait for a machine behind it

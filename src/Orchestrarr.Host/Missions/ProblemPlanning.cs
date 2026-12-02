@@ -36,6 +36,19 @@ public sealed class ProblemPlanning
     /// <summary>The validated rows that were refused, the newest first.</summary>
     public IReadOnlyList<RefusedRow> Refused() => [.. _refused.Values.OrderByDescending(refused => refused.At)];
 
+    /// <summary>
+    /// The rows refused since <paramref name="notBefore"/>, the newest first, the older ones let go: what the screens show as put aside and what the table does not offer again is the same list, for the same time (a day, as a
+    /// problem put aside in the store).
+    /// </summary>
+    public IReadOnlyList<RefusedRow> Refused(DateTimeOffset notBefore)
+    {
+        foreach (var old in _refused.Where(pair => pair.Value.At < notBefore).ToList())
+        {
+            _ = _refused.TryRemove(old);
+        }
+        return Refused();
+    }
+
     // A row validated again is planned again: what was refused of it before is forgotten
     public void Add(PlannedRow row)
     {

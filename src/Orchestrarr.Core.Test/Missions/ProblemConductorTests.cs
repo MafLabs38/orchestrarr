@@ -797,7 +797,7 @@ public sealed class ProblemConductorTests : IDisposable
         _time.Advance(TimeSpan.FromMinutes(30));
 
         (await conductor.SweepAsync(Ct)).Should().Be(1);
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "it waits for the maintainer, as a review given too late does");
         _problems.Get("problem-1")!.Note.Should().Contain("approval expired").And.Contain("validate");
     }
 
