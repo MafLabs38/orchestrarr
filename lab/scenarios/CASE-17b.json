@@ -1,0 +1,37 @@
+{
+  "case": "CASE-17",
+  "title": "A bump on a repository with no pipeline is not offered: no check can be known green there, so nothing is merged until a pipeline exists; the bell says why and the pull request stays open",
+  "repos": [
+    "tiny-app"
+  ],
+  "plants": [
+    {
+      "repo": "tiny-app",
+      "branch": "lab/case-17b-lodash",
+      "kind": "npm-bump",
+      "package": "lodash",
+      "from": "4.17.4",
+      "version": "4.17.21",
+      "title": "build(deps): Bump lodash from 4.17.4 to 4.17.21",
+      "body": "A safe patch bump of a library, as a bot would open it, on a repository that has no pipeline."
+    }
+  ],
+  "tick": [
+    {
+      "text": "4.17.21",
+      "repo": "tiny-app"
+    }
+  ],
+  "expect": {
+    "leftAside": [
+      "no pipeline, so no check can be known green"
+    ],
+    "pullRequests": [
+      {
+        "repo": "tiny-app",
+        "branch": "lab/case-17b-lodash",
+        "state": "OPEN"
+      }
+    ]
+  }
+}

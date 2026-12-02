@@ -425,7 +425,7 @@ public sealed class ChangeProofTests : IDisposable
 
         dossier.PipelineJustification.Should().Contain("removed set-output command").And.NotContain("the-git-token");
         silent.PipelineJustification.Should().BeNull("no file, nothing said");
-        machine.Prompt.Should().Contain("/out/pipeline-changes.md").And.Contain("checked against your lines");
+        machine.Prompt.Should().Contain("/out/pipeline-changes.md").And.Contain("checked against your lines").And.Contain("a pipeline you create because the repository has none");
         machine.Scripts.Single(script => script.Contains("claude -p", StringComparison.Ordinal)).Should().Contain("-v ~/agentout:/out", "the only place the agent writes outside its clone");
     }
 

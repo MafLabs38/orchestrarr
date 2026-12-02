@@ -6,6 +6,7 @@
 #   lab/sandbox.sh reset <repo...>|--all    close the open pull requests, delete the work branches, restore the seed tree
 #   lab/sandbox.sh plant <scenario.json>    plant the faults of a scenario: a branch and a pull request for each (lab/scenarios/)
 #   lab/sandbox.sh rebase <scenario.json>   what a dependency bot does when the base moved: the open pull requests of a scenario are made again on the base as it is now
+#   lab/sandbox.sh create-bare <repo> <dir> <rules-from>   a new repository of the test bed from the files of a directory of this repository (lab/seeds/<repo>), with the rules and merge settings of <rules-from> minus the required checks (it has no pipeline: nothing would ever report), its seed pinned as "noPipeline" (CASE-17)
 #   lab/sandbox.sh copy <repo> <copy>       a copy of a test-bed repository for the rehearsal: a new repository of the organisation at the same seed, with the same rules, pinned
 #
 # A development tool, not part of the product: it writes to the test-bed organisation only, with the token it is given.
@@ -73,6 +74,8 @@ SEEDS_FILE="${LAB_SEEDS_FILE:-$HERE/seeds.json}"
 pinned_seed() { jq -r --arg r "$1" '.[] | select(.repository == $r) | .seed' "$SEEDS_FILE"; }
 pinned_repositories() { jq -r '.[].repository' "$SEEDS_FILE"; }
 pinned_red() { jq -r --arg r "$1" '.[] | select(.repository == $r) | (.red // false)' "$SEEDS_FILE"; }
+# A seed with no pipeline at all (CASE-17): no check will ever report on its restore, so the restore is merged pinned to the head that was pushed and does not wait for one
+pinned_no_pipeline() { jq -r --arg r "$1" '.[] | select(.repository == $r) | (.noPipeline // false)' "$SEEDS_FILE"; }
 
 # The pipelines of a red seed, run on the base: each workflow that can be started by hand
 run_pipelines() {
@@ -206,7 +209,7 @@ reset_one() {
   # the seed without them (it is pinned, and checked against its tag above)
   # The forge can still list a required check as queued when the rollup already shows the earlier ones as passed: a merge it refuses for that is asked for again after the checks are waited for again
   # A red seed is restored with its red pipelines: its checks fail by design, so the merge is pinned to the head that was pushed and does not wait for them
-  if [ "$(pinned_red "$repo")" = true ]; then
+  if [ "$(pinned_red "$repo")" = true ] || [ "$(pinned_no_pipeline "$repo")" = true ]; then
     local head; head=$(gh pr view "$pr" -R "$ORG/$repo" --json headRefOid --jq .headRefOid)
     gh pr merge "$pr" -R "$ORG/$repo" --squash --admin --match-head-commit "$head" >/dev/null || return 1
   else
@@ -249,6 +252,37 @@ cmd_copy() {
   jq --arg r "$copy" --arg s "$seed" --argjson red "${red:-false}" '. + [if $red then {repository: $r, seed: $s, red: true} else {repository: $r, seed: $s} end]' "$SEEDS_FILE" > "$tmp" && cat "$tmp" > "$SEEDS_FILE" && rm -f "$tmp"
   echo "$copy: a copy of $src at ${seed:0:7}, with its rules, pinned in $SEEDS_FILE (commit that file)"
   run_pipelines "$copy"
+}
+
+# A new repository with no pipeline, for CASE-17: the files of a directory, one commit, its seed pinned with "noPipeline": true. The rules are those of another repository of the test bed, except the required status checks:
+# a repository with no pipeline has no check that could ever report. A repository that already exists is left as it is.
+cmd_create_bare() {
+  local repo="$1" from="$2" rules="$3" tmp id
+  valid_name "$repo"; valid_name "$rules"
+  [ -d "$from" ] && [ -z "$(find "$from" -path '*/.github' -prune -print -quit)" ] || { echo "refused: $from is not a directory, or holds a .github folder: a repository with no pipeline has none" >&2; return 1; }
+  [ -z "$(pinned_seed "$repo")" ] || { echo "$repo: already pinned, nothing to create"; return 0; }
+  gh api "repos/$ORG/$repo" >/dev/null 2>&1 && { echo "refused: $ORG/$repo exists and is not pinned" >&2; return 1; }
+  tmp=$(mktemp -d)
+  cp -a "$from"/. "$tmp"/
+  git -C "$tmp" init -q -b "$BASE"
+  git -C "$tmp" add -A
+  lab_commit "$tmp" "chore(lab): the seed of $repo"
+  gh repo create "$ORG/$repo" --public --description "A tiny application of the lab with a test, no pipeline and no staging (test bed, not a real project)" >/dev/null
+  # The branch is pushed before the rules exist: the rules forbid what a new repository needs once (a push to develop)
+  git -C "$tmp" tag lab-seed
+  git -C "$tmp" push -q "https://github.com/$ORG/$repo.git" "$BASE:refs/heads/$BASE" "refs/tags/lab-seed:refs/tags/lab-seed"
+  gh api -X PATCH "repos/$ORG/$repo" -f default_branch="$BASE" \
+    -F allow_merge_commit="$(gh api "repos/$ORG/$rules" --jq .allow_merge_commit)" -F allow_squash_merge="$(gh api "repos/$ORG/$rules" --jq .allow_squash_merge)" \
+    -F allow_rebase_merge="$(gh api "repos/$ORG/$rules" --jq .allow_rebase_merge)" -F delete_branch_on_merge="$(gh api "repos/$ORG/$rules" --jq .delete_branch_on_merge)" >/dev/null
+  for id in $(gh api "repos/$ORG/$rules/rulesets" --jq '.[] | select(.source_type == "Repository") | .id'); do
+    gh api "repos/$ORG/$rules/rulesets/$id" | jq '{name, target, enforcement, conditions, rules: [.rules[] | select(.type != "required_status_checks")], bypass_actors}' | gh api -X POST "repos/$ORG/$repo/rulesets" --input - >/dev/null
+  done
+  gh api -X PUT "repos/$ORG/$repo/actions/permissions/workflow" -f default_workflow_permissions=read -F can_approve_pull_request_reviews=false >/dev/null
+  local seed; seed=$(git -C "$tmp" rev-parse HEAD)
+  local seeds; seeds=$(mktemp)
+  jq --arg r "$repo" --arg s "$seed" '. + [{repository: $r, seed: $s, noPipeline: true}]' "$SEEDS_FILE" > "$seeds" && cat "$seeds" > "$SEEDS_FILE"; rm -f "$seeds"
+  rm -rf "$tmp"
+  echo "$repo: created at ${seed:0:7} with the rules of $rules (no required check), pinned in $SEEDS_FILE (commit that file)"
 }
 
 cmd_reset() {
@@ -374,5 +408,6 @@ case "${1:-}" in
   rebase) shift; [ $# -eq 1 ] || { echo "usage: rebase <scenario.json>" >&2; exit 2; }; cmd_rebase "$1" ;;
   plant) shift; [ $# -eq 1 ] || { echo "usage: plant <scenario.json>" >&2; exit 2; }; cmd_plant "$1" ;;
   copy) shift; [ $# -eq 2 ] || { echo "usage: copy <repo> <copy>" >&2; exit 2; }; cmd_copy "$1" "$2" ;;
+  create-bare) shift; [ $# -eq 3 ] || { echo "usage: create-bare <repo> <dir> <rules-from>" >&2; exit 2; }; cmd_create_bare "$1" "$2" "$3" ;;
   *) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

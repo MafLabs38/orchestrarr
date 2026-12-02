@@ -60,5 +60,10 @@
   {
     "repository": "ledger-worker-e",
     "seed": "d2bfa8f4960099ce23e9e7bbec953bbab652c3c3"
+  },
+  {
+    "repository": "tiny-app",
+    "seed": "584e97d1f6e706c9eed5e640e5d105737bc2c17c",
+    "noPipeline": true
   }
 ]

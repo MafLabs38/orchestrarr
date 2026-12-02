@@ -250,7 +250,7 @@ async function leftAside(page, ticks, reasons) {
   }
   const bell = page.getByRole('button', { name: /Notifications/ });
   await bell.click();
-  const told = ((await page.getByRole('dialog').innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+  const told = ((await page.getByRole('region', { name: /Notifications/ }).first().innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
   for (const text of reasons) expect(told.includes(text), `the bell says why: "${text}"`);
   await page.keyboard.press('Escape').catch(() => {});
 }
@@ -437,6 +437,8 @@ async function followMissions(page, known, round = scenario) {
       plantedLines = [...output.matchAll(/^(\S+): planted #(\d+) \((.*)\)$/gm)].map((m) => ({ repo: m[1], number: Number(m[2]), title: m[3] }));
     }
     else if (scenario.findings) fs.writeFileSync(findingsFile, JSON.stringify(Object.fromEntries(Object.entries(scenario.findings).map(([repo, list]) => [`${org}/${repo}`, list]))));
+    // A fleet that is a file is observed when the file was written: a problem that a previous run closed (a repository with no pipeline, CASE-17) comes back only if the file is newer than its end, as a real fleet is read again
+    if (scenario.observeAgain && process.env.LAB_FLEET_FILE) { const now = new Date(); fs.utimesSync(process.env.LAB_FLEET_FILE, now, now); }
 
     browser = await chromium.launch({ headless: true });
     const page = await (await browser.newContext({ viewport: { width: 1700, height: 1000 } })).newPage();
