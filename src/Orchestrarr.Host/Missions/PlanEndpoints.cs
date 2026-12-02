@@ -212,6 +212,17 @@ internal static class PlanEndpoints
         return earlier is { } before && before < world ? before : world;
     }
 
+    /// <summary>
+    /// The ceiling of the entry of a row. An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061). A pipeline that is created (CASE-17, ADR 0071) is merged,
+    /// never released, and goes no further than the row showed (a grant that stops at staging narrows it).
+    /// </summary>
+    internal static World PlanCeilingOf(ProblemRow row, ValidatedRow chosen, World? earlier = null) => row.Kind switch
+    {
+        ProblemKind.ExposedSecret => World.Git,
+        ProblemKind.NoPipeline => CeilingOf(chosen, row.GoesUpTo == Ceiling.Qualification ? Ceiling.Qualification : Ceiling.MergeIntoDevelop, earlier),
+        _ => CeilingOf(chosen, row.GoesUpTo, earlier),
+    };
+
     // What a person reads of a row being planned: the same name as the flow gives it once it is placed
     private static string PlannedTitle(ProblemRow row) => FlowView.TitleOf(row.Kind.ToString(), row.Description, row.ParsedChange ?? row.Description ?? string.Empty);
 
@@ -291,9 +302,7 @@ internal static class PlanEndpoints
         {
             return Refused("notActionable");
         }
-        // An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061)
-        // An exposed secret stops at the merge (ADR 0061), and so does a pipeline that is created (CASE-17): a workflow is merged, never released
-        var ceiling = row.Kind is ProblemKind.ExposedSecret or ProblemKind.NoPipeline ? World.Git : CeilingOf(chosen, row.GoesUpTo, earlier);
+        var ceiling = PlanCeilingOf(row, chosen, earlier);
         var entry = PlanEntryFactory.From(row, approver, time.GetUtcNow(), ceiling, BudgetOf(row, applications));
         if (entry is null)
         {

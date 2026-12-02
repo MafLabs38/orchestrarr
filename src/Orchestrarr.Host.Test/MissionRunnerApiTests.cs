@@ -353,6 +353,19 @@ public sealed class MissionRunnerApiTests
         attempt.Should().Throw<InvalidOperationException>().WithMessage("*development host only*");
     }
 
+    [Theory]
+    [InlineData(Orchestrarr.Core.Decisions.Ceiling.Production, Orchestrarr.Core.Decisions.ProblemKind.NoPipeline, World.Git)]
+    [InlineData(Orchestrarr.Core.Decisions.Ceiling.MergeIntoDevelop, Orchestrarr.Core.Decisions.ProblemKind.NoPipeline, World.Git)]
+    [InlineData(Orchestrarr.Core.Decisions.Ceiling.Qualification, Orchestrarr.Core.Decisions.ProblemKind.NoPipeline, World.Staging)]
+    [InlineData(Orchestrarr.Core.Decisions.Ceiling.Production, Orchestrarr.Core.Decisions.ProblemKind.ExposedSecret, World.Git)]
+    [InlineData(Orchestrarr.Core.Decisions.Ceiling.Production, Orchestrarr.Core.Decisions.ProblemKind.DependencyAlert, World.Release)]
+    public void A_pipeline_that_is_created_and_an_exposed_secret_never_reach_the_release_in_the_plan_and_a_narrower_row_narrows_it(Orchestrarr.Core.Decisions.Ceiling shown, Orchestrarr.Core.Decisions.ProblemKind kind, World expected)
+    {
+        var row = new Orchestrarr.Core.Decisions.ProblemRow("id", "work", "shop", kind, "d", null, null, null, null, null, null, null, shown, Orchestrarr.Core.Decisions.CeilingReason.None, false);
+
+        PlanEndpoints.PlanCeilingOf(row, new ValidatedRow("id", Head)).Should().Be(expected);
+    }
+
     [Fact]
     public void A_stop_before_production_that_the_operator_ticked_narrows_what_the_row_asks_for()
     {

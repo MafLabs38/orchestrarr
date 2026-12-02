@@ -355,6 +355,8 @@ public static class WorkflowStructure
     {
         YamlScalarNode { Value: "write-all" } => new(StringComparer.Ordinal) { ["*"] = "write" },
         YamlScalarNode { Value: "read-all" } => new(StringComparer.Ordinal) { ["*"] = "read" },
+        // A word that is neither of the two is not a way of reading only: it counts as what it says (a typo or `write`), so that a check of a created workflow does not take it for a token that is stated
+        YamlScalarNode { Value: { Length: > 0 } other } => new(StringComparer.Ordinal) { ["*"] = other },
         YamlScalarNode => new(StringComparer.Ordinal),
         YamlMappingNode map => map.Children.Where(pair => pair.Key is YamlScalarNode && pair.Value is YamlScalarNode)
             .ToDictionary(pair => ((YamlScalarNode)pair.Key).Value ?? string.Empty, pair => ((YamlScalarNode)pair.Value).Value ?? string.Empty, StringComparer.Ordinal),

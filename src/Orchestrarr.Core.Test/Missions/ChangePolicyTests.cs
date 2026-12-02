@@ -23,7 +23,10 @@ public sealed class ChangePolicyTests
     {
         var workflow = "@@ -0,0 +1,9 @@\n+name: ci\n+on:\n+  pull_request:\n+  push:\n+    branches: [develop]\n+permissions:\n+  contents: read\n+jobs:\n+  check:\n+    runs-on: ubuntu-24.04";
 
-        ChangePolicy.Refusal(Change(File(path, "added", patch: workflow)), newFilesOnly: PipelineChanges.NewPipelinePaths).Should().BeNull();
+        var text = "name: ci\non:\n  pull_request:\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n";
+        var after = new Dictionary<string, string?> { [path] = text };
+
+        ChangePolicy.Refusal(Change(File(path, "added", patch: workflow)), before: new Dictionary<string, string?>(), after: after, newFilesOnly: PipelineChanges.NewPipelinePaths).Should().BeNull();
     }
 
     [Theory]
@@ -45,7 +48,16 @@ public sealed class ChangePolicyTests
     {
         var workflow = "@@ -0,0 +1,3 @@\n+name: ci\n+permissions:\n+  contents: read";
 
-        ChangePolicy.Refusal(Change(File(NewWorkflow, "added", patch: workflow), File("greeting.js")), newFilesOnly: PipelineChanges.NewPipelinePaths).Should().Contain("greeting.js");
+        var text = "name: ci\non:\n  pull_request:\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n";
+        var after = new Dictionary<string, string?> { [NewWorkflow] = text };
+
+        ChangePolicy.Refusal(Change(File(NewWorkflow, "added", patch: workflow), File("greeting.js")), before: new Dictionary<string, string?>(), after: after, newFilesOnly: PipelineChanges.NewPipelinePaths).Should().Contain("greeting.js");
+    }
+
+    [Fact]
+    public void A_pipeline_that_is_created_and_was_not_read_after_the_change_is_refused_at_once()
+    {
+        ChangePolicy.Refusal(Change(File(NewWorkflow, "added", patch: "@@ -0,0 +1 @@\n+name: ci")), before: new Dictionary<string, string?>(), after: new Dictionary<string, string?>(), newFilesOnly: PipelineChanges.NewPipelinePaths).Should().Contain("was not read");
     }
 
     [Theory]
@@ -54,6 +66,10 @@ public sealed class ChangePolicyTests
     [InlineData("name: ci\non:\n  pull_request:\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    permissions:\n      id-token: write\n    steps:\n      - run: npm test\n", "more than reading")]
     [InlineData("name: ci\non:\n  issues:\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n", "pull requests and pushes only")]
     [InlineData("name: ci\non:\n  schedule:\n    - cron: '0 3 * * *'\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n", "pull requests and pushes only")]
+    [InlineData("name: ci\non:\n  pull_request:\npermissions: write-all\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n", "more than reading")]
+    [InlineData("name: ci\non:\n  pull_request:\npermissions: write\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n", "more than reading")]
+    [InlineData("name: ci\non:\n  pull_request_target:\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n", "pull requests and pushes only")]
+    [InlineData("name: ci\non:\n  workflow_run:\n    workflows: [other]\npermissions:\n  contents: read\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: npm test\n", "pull requests and pushes only")]
     public void A_pipeline_that_is_created_says_that_its_token_reads_only_and_runs_on_pull_requests_and_pushes_only(string text, string reason)
     {
         var after = new Dictionary<string, string?> { [NewWorkflow] = text };

@@ -77,7 +77,12 @@ public static partial class ChangePolicy
                 {
                     return $"creating a pipeline carries new files only, a workflow and the declarative configuration of a linter: '{file.Path}' is not a workflow the forge reads";
                 }
-                if (Text(after, file.Path) is { } created && WorkflowStructure.CreationRefusal(file.Path, created) is { } creation)
+                // A workflow that was not read cannot be judged: it is refused here, not left to a later check
+                if (Text(after, file.Path) is not { } created)
+                {
+                    return $"the pipeline '{file.Path}' was not read after the change: what cannot be read cannot be judged";
+                }
+                if (WorkflowStructure.CreationRefusal(file.Path, created) is { } creation)
                 {
                     return creation;
                 }
