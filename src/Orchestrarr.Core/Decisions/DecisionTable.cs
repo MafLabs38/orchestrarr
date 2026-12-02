@@ -88,7 +88,7 @@ public enum CeilingReason
     /// <summary>The description of the repository does not declare that a merge into it does not deploy: a GitOps controller may watch the branch, so nothing of it is merged (ADR 0063).</summary>
     MergeMayDeploy,
 
-    /// <summary>The repository has no pipeline: nothing verifies a change to it, so it is merged and not deployed until one exists (the maintainer, 2026-12-02, CASE-17).</summary>
+    /// <summary>The repository has no pipeline: no check can be known green on a commit, so nothing is merged there until a pipeline exists (the maintainer, 2026-12-02, CASE-17). The row that creates it is the one offered.</summary>
     NothingVerifies,
 
     /// <summary>A pipeline that is created is merged and not released: there is nothing to deploy in a workflow.</summary>
@@ -160,8 +160,7 @@ public sealed record ProblemRow(
     IReadOnlyList<RepositoryProblem>? Warnings = null,
     string? ParsedChange = null,
     ProblemNature Nature = ProblemNature.Other,
-    bool RecentlyDone = false,
-    bool NothingVerifies = false)
+    bool RecentlyDone = false)
 {
     /// <summary>The problem this row is once it is validated: the screens join a row and what became of it by it.</summary>
     public string ProblemId => Missions.PlanEntryFactory.ProblemIdOf(Id);
@@ -231,8 +230,8 @@ public static class DecisionTable
         return days > policy.DormantAfterDays ? days : null;
     }
 
-    // A repository with no pipeline has nothing that verifies a change to it: what Orchestrarr does there is merged and never deployed, until the pipeline exists (the maintainer, 2026-12-02, CASE-17). The rows are marked, and
-    // what would go further than the merge stops there, with the reason
+    // A repository with no pipeline has no check that can be known green on a commit, and a merge needs it: nothing is merged there until a pipeline exists (the maintainer, 2026-12-02, CASE-17: it is not deployed, and the answer
+    // is to create the pipeline). The other rows of it have no action, with the reason, so that the table offers nothing that the conductor would refuse; the row that creates the pipeline is the one offered
     private static void MarkNothingVerifies(List<ProblemRow> rows, int from, WorkItem item)
     {
         if (!item.Findings.Any(finding => finding.Kind == FindingKind.NoPipeline))
@@ -241,14 +240,9 @@ public static class DecisionTable
         }
         for (var index = from; index < rows.Count; index++)
         {
-            if (rows[index].Kind == ProblemKind.NoPipeline)
+            if (rows[index].Kind != ProblemKind.NoPipeline && rows[index].GoesUpTo != Ceiling.NoAction)
             {
-                continue;
-            }
-            rows[index] = rows[index] with { NothingVerifies = true };
-            if (rows[index].GoesUpTo > Ceiling.MergeIntoDevelop && rows[index].GoesUpTo != Ceiling.Repair)
-            {
-                rows[index] = rows[index] with { GoesUpTo = Ceiling.MergeIntoDevelop, Why = CeilingReason.NothingVerifies, CanStopBeforeProduction = false };
+                rows[index] = rows[index] with { GoesUpTo = Ceiling.NoAction, Why = CeilingReason.NothingVerifies, CanStopBeforeProduction = false };
             }
         }
     }
