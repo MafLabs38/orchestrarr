@@ -24,7 +24,7 @@
     "files": [
       {
         "repo": "tiny-app",
-        "path": ".github/workflows/ci.yml",
+        "inDir": ".github/workflows",
         "matches": "contents: read"
       },
       {

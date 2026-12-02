@@ -133,7 +133,18 @@ const versionAtLeast = (found, wanted) => {
 };
 
 // A check of the final content of the application: a dependency of package.json at least at a version, or a dependency that is gone; for any other file, a captured version or a pattern
+// `inDir`: the name of a file that the agent chooses (a workflow is `ci.yml` by the lead's instruction, but the name is a convention, not a rule): the first file of the directory that holds the pattern
+function pathInDir(want) {
+  let names = [];
+  try {
+    names = JSON.parse(execFileSync('gh', ['api', `repos/${org}/${want.repo}/contents/${want.inDir}`, '-q', '[.[]|select(.type=="file")|.path]'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+  } catch { return `${want.inDir}/(none)`; }
+  const pattern = new RegExp(want.matches, 'm');
+  return names.find((name) => pattern.test(fileOnForge(want.repo, name) ?? '')) ?? names[0] ?? `${want.inDir}/(none)`;
+}
+
 function checkFile(want) {
+  if (want.inDir) want = { ...want, path: pathInDir(want) };
   const content = fileOnForge(want.repo, want.path);
   if (content === null) { expect(false, `${want.repo}/${want.path} exists`); return; }
   // A file that is not JSON (a compose file, a Dockerfile): a number captured by a pattern is at least a version, or a pattern is present (matches) or absent (notMatches)
