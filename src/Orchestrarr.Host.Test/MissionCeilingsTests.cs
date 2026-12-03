@@ -40,6 +40,17 @@ public sealed class MissionCeilingsTests
         MissionCeilings.Of(Row("o/shop", ProblemKind.ExposedSecret), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.MergeIntoDevelop && row.Why == CeilingReason.NewCredentialToPlace);
     }
 
+    [Theory]
+    [InlineData(ProblemKind.ExposedSecret)]
+    [InlineData(ProblemKind.NoPipeline)]
+    public void A_secret_or_a_pipeline_to_create_reaches_the_plan_as_a_merge_even_for_an_application_granted_to_production(ProblemKind kind)
+    {
+        // The cap is written once, here, and the plan follows what the row showed: this is the whole link, and the person ticked nothing
+        var row = MissionCeilings.Of(Row("o/shop", kind), Granted, Declared);
+
+        PlanEndpoints.CeilingOf(new ValidatedRow(row.Id, null), row.GoesUpTo).Should().Be(World.Git);
+    }
+
     [Fact]
     public void A_row_the_conductor_would_refuse_is_not_offered_and_one_with_no_action_keeps_its_reason()
     {
