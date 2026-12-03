@@ -241,9 +241,7 @@ function Problems({ report: all }: Readonly<{ report: ProblemsReport }>) {
       {/* Last, as it sticks to the bottom of the page; kept when nothing is left to decide, so the answer to the validation that emptied the table stays in view */}
       <SelectionBar
         chosen={chosen}
-        descriptionsVersion={report.descriptionsVersion}
         stops={stops}
-        requiresSecondFactor={status?.approvals.requiresSecondFactor ?? true}
         isOperator={status?.approvals.isOperator ?? false}
         onDone={() => setChosenAt({})}
       />

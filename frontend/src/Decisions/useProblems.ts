@@ -3,12 +3,10 @@ import { type QueryClient, useInfiniteQuery, useMutation, useQueryClient } from 
 import sendJson from 'Helpers/Hooks/sendJson';
 import useApiQuery, { getJson, refreshIntervalMs } from 'Helpers/Hooks/useApiQuery';
 import { systemStatusPath } from 'System/useSystemStatus';
-import type { Approval, Ceiling, HistoryReport, HistoryState, ProblemRow, ProblemsReport } from 'typings/api';
+import type { HistoryReport, HistoryState, ProblemRow, ProblemsReport } from 'typings/api';
 
 export const problemsPath = '/api/v1/problems';
 export const historyPath = '/api/v1/problems/history';
-const approvalsPath = '/api/v1/approvals';
-const auditPath = '/api/v1/audit';
 
 // While the pull requests of some application are still being read, read again soon to get them
 const pendingIntervalMs = 3000;
@@ -36,31 +34,6 @@ export function useRefreshProblems() {
       queryClient.setQueryData([problemsPath], report);
       return queryClient.invalidateQueries({ queryKey: [systemStatusPath] });
     },
-  });
-}
-
-// What the operator saw: the commit and how far the row went. The server refuses the selection when either has moved since.
-export interface SelectedRow {
-  id: string;
-  headSha: string;
-  goesUpTo: Ceiling;
-  stopBeforeProduction: boolean;
-}
-
-// Approves the selection with one code. The client says which rows it selected, at which commit, and the switches; the server computes the
-// plan again from the current table, so nothing sent here can widen what a row may do.
-export function useApproveProblems() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (request: { rows: SelectedRow[]; secondFactorCode?: string; descriptionsVersion: string }) =>
-      sendJson<{ approvals: Approval[] }>('POST', `${problemsPath}/approve`, request),
-    onSettled: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: [problemsPath] }),
-        queryClient.invalidateQueries({ queryKey: [approvalsPath] }),
-        queryClient.invalidateQueries({ queryKey: [auditPath] }),
-        queryClient.invalidateQueries({ queryKey: [systemStatusPath] }),
-      ]),
   });
 }
 

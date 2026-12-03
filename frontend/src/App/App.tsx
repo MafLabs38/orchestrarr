@@ -12,8 +12,6 @@ import QueuePage from 'Flow/QueuePage';
 import LiveUpdates from 'Live/LiveUpdates';
 import Missions from 'Missions/Missions';
 import Options from 'Options/Options';
-import RunDetail from 'Runs/RunDetail';
-import Runs from 'Runs/Runs';
 import Status from 'System/Status';
 
 import queryClient from './queryClient';
@@ -30,8 +28,6 @@ export default function App() {
             <Route path="/queue" element={<QueuePage />} />
             <Route path="/flow" element={<FlowPage />} />
             <Route path="/missions" element={<Missions />} />
-            <Route path="/runs" element={<Runs />} />
-            <Route path="/runs/:id" element={<RunDetail />} />
             <Route path="/system/status" element={<Status />} />
             <Route path="/system/activity" element={<Activity />} />
             <Route path="/system/accounts" element={<Accounts />} />
