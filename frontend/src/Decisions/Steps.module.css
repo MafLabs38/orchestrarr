@@ -8,21 +8,13 @@
   white-space: nowrap;
 }
 
-.step,
-.ai {
+.step {
   display: inline-flex;
   gap: 4px;
   align-items: center;
 }
 
-/* The only step that calls an agent has the accent colour, and a mark */
-.ai {
-  font-weight: 700;
-  color: var(--accentText);
-}
-
-.step + .step::before,
-.step + .ai::before {
+.step + .step::before {
   margin-right: 2px;
   color: var(--inkMuted);
   content: '›';
@@ -39,10 +31,6 @@
   color: var(--inkOnAccent);
   background: var(--inkMuted);
   border-radius: var(--radiusPill);
-}
-
-.ai .number {
-  background: var(--accent);
 }
 
 .none {

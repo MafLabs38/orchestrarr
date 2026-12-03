@@ -25,7 +25,6 @@ describe('the words of the table', () => {
   it.each<[Ceiling, string]>([
     ['noAction', 'No action'],
     ['qualification', 'Validate only'],
-    ['repair', 'Validate, then AI repair'],
     ['mergeIntoDevelop', 'Validate, then merge'],
     ['production', 'Validate, merge, production'],
   ])('words how far a problem goes: %s', (ceiling, expected) => {
@@ -39,13 +38,6 @@ describe('the words of the table', () => {
     'pullRequestsNotCurrent',
     'notGranted',
     'noRunner',
-    'qualificationNotDescribed',
-    'checksFailing',
-    'checksNotPassing',
-    'cannotBeMergedNow',
-    'noRollbackDescribed',
-    'noCheckAfterDeployDescribed',
-    'updateClassStopsBeforeProduction',
     'mergeMayDeploy',
     'nothingVerifies',
     'nothingToRelease',

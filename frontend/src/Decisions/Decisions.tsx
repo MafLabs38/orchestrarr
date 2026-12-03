@@ -11,7 +11,7 @@ import * as icons from 'Helpers/Props/icons';
 import { kinds } from 'Helpers/Props/kinds';
 import { iconSizes } from 'Helpers/Props/sizes';
 import useSystemStatus from 'System/useSystemStatus';
-import type { Ceiling, ProblemRow, ProblemsReport, WorkshopVerdict } from 'typings/api';
+import type { Ceiling, ProblemRow, ProblemsReport } from 'typings/api';
 import {
   describeCeiling,
   describeError,
@@ -20,7 +20,6 @@ import {
   describeProblemKind,
   describeProblemKindShort,
   describeWhyShort,
-  describeWorkshop,
 } from 'Utilities/describe';
 import formatTime from 'Utilities/formatTime';
 import translate from 'Utilities/translate';
@@ -34,8 +33,7 @@ import TakenDecisions from './TakenDecisions';
 import useProblems, { isToTake, useRefreshProblems, useSkipProblems } from './useProblems';
 
 // What a row of the decisions can reach: a row that reaches nothing is never one of them (it is told in the bell)
-const ceilingOrder: Ceiling[] = ['production', 'mergeIntoDevelop', 'repair', 'qualification'];
-const workshopOrder: WorkshopVerdict[] = ['fails', 'passes', 'repaired', 'unknown'];
+const ceilingOrder: Ceiling[] = ['production', 'mergeIntoDevelop', 'qualification'];
 export default function Decisions() {
   const { data: report, error, isPending } = useProblems();
   const refresh = useRefreshProblems();
@@ -62,18 +60,16 @@ interface Filters {
   application: string;
   type: string;
   goesUp: string;
-  workshop: string;
   text: string;
 }
 
-const noFilters: Filters = { application: '', type: '', goesUp: '', workshop: '', text: '' };
+const noFilters: Filters = { application: '', type: '', goesUp: '', text: '' };
 
 function matches(row: ProblemRow, filters: Filters): boolean {
   return (
     (!filters.application || row.application === filters.application) &&
     (!filters.type || row.kind === filters.type) &&
     (!filters.goesUp || row.goesUpTo === filters.goesUp) &&
-    (!filters.workshop || row.workshop === filters.workshop) &&
     (!filters.text || `${row.application} ${describeProblem(row)}`.toLowerCase().includes(filters.text.toLowerCase()))
   );
 }
@@ -170,17 +166,6 @@ function Problems({ report: all }: Readonly<{ report: ProblemsReport }>) {
                 {types.map((type) => (
                   <option key={type} value={type}>
                     {describeProblemKind(type)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className={styles.filter}>
-              {translate('FilterWorkshop')}
-              <select value={filters.workshop} onChange={(event) => set({ workshop: event.target.value })}>
-                <option value="">{translate('FilterAnyWorkshop')}</option>
-                {workshopOrder.map((verdict) => (
-                  <option key={verdict} value={verdict}>
-                    {describeWorkshop(verdict)}
                   </option>
                 ))}
               </select>

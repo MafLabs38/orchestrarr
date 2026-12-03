@@ -2,12 +2,11 @@ using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Fleet;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Infrastructure;
-using Orchestrarr.Core.Tasks;
 using Orchestrarr.Core.WorkItems;
 
 namespace Orchestrarr.Core.Decisions;
 
-/// <summary>How far a problem can go by itself (ADR 0019): the lowest of what the description allows, what the runners accept and the state of the problem.</summary>
+/// <summary>How far a problem can go (ADR 0019). The table says only whether a row can be acted on at all; how far the missions take it is said by what reads their grants (<c>MissionCeilings</c>).</summary>
 public enum Ceiling
 {
     /// <summary>Nothing is defined for this problem: it is shown, and cannot be selected.</summary>
@@ -17,9 +16,6 @@ public enum Ceiling
     Qualification,
     MergeIntoDevelop,
     Production,
-
-    /// <summary>The pull request fails (on the forge, or when the workshop ran it): the next thing is to repair it. An agent tries, and the patch is shown; nothing is pushed.</summary>
-    Repair,
 }
 
 /// <summary>Why a problem stops where it does. The interface words each one.</summary>
@@ -32,28 +28,11 @@ public enum CeilingReason
     PullRequestsNotCurrent,
     NotGranted,
     NoRunner,
-    QualificationNotDescribed,
-    ChecksFailing,
-    ChecksNotPassing,
-    CannotBeMergedNow,
-    NoRollbackDescribed,
-    NoCheckAfterDeployDescribed,
-    UpdateClassStopsBeforeProduction,
 
-    /// <summary>The workshop ran this commit and the build or the tests failed.</summary>
-    QualificationFailed,
 
-    /// <summary>An agent tried to repair this commit and did not succeed: it can be tried again.</summary>
-    RepairFailed,
 
-    /// <summary>An agent repaired this commit and a patch is in the trace of its run. Applying it is a write power that is not built yet.</summary>
-    PatchReady,
 
-    /// <summary>The workshop passes this commit while the forge's checks fail: the pipeline of the repository is what to look at.</summary>
-    PassesHereChecksFailing,
 
-    /// <summary>The checks could not run for a bot's pull request (they need secrets): the Runner's validation is what counts.</summary>
-    ChecksNotRun,
 
     /// <summary>A version of Node that is not a long-term release: it is not proposed.</summary>
     NotLongTermSupport,
@@ -93,20 +72,6 @@ public enum CeilingReason
 
     /// <summary>A pipeline that is created is merged and not released: there is nothing to deploy in a workflow.</summary>
     NothingToRelease,
-}
-
-/// <summary>What the workshop last said about this very commit of a pull request, for the column that sits beside the forge's checks.</summary>
-public enum WorkshopVerdict
-{
-    /// <summary>The workshop never ran this commit.</summary>
-    Unknown,
-
-    Passes,
-
-    Fails,
-
-    /// <summary>An agent repaired it: the patch is in the trace of its run.</summary>
-    Repaired,
 }
 
 /// <summary>The kinds of problem the table shows (one row each).</summary>
@@ -151,7 +116,6 @@ public sealed record ProblemRow(
     Ceiling GoesUpTo,
     CeilingReason Why,
     bool CanStopBeforeProduction,
-    WorkshopVerdict Workshop = WorkshopVerdict.Unknown,
     bool InProgress = false,
     string? ApplicationId = null,
     string? Icon = null,
@@ -166,26 +130,16 @@ public sealed record ProblemRow(
     public string ProblemId => Missions.PlanEntryFactory.ProblemIdOf(Id);
 }
 
-/// <summary>
-/// What a connected runner accepts, as it reported it. The table never promises more than they would run: with none connected, nothing can be run, and every row says so. <c>FreeAgent</c>: it has a free agent for a problem that has
-/// no pull request (ADR 0048), which no kind of task says (an interim on the typed-task hello: mission capabilities will be announced on the mission claim).
-/// </summary>
-public sealed record RunnerAcceptance(IReadOnlyList<TaskKind> Kinds, IReadOnlyList<string> Repositories, bool FreeAgent = false)
-{
-    public bool Accepts(TaskKind kind, string repository) => Kinds.Contains(kind) && Repositories.Any(pattern => RepositoryPattern.Matches(pattern, repository));
-}
-
-/// <summary>Builds the rows of the table from the work items, the descriptions and the runners. A pure function: the same input gives the same table.</summary>
+/// <summary>Builds the rows of the table from the work items and the descriptions. A pure function: the same input gives the same table.</summary>
 public static class DecisionTable
 {
     public static IReadOnlyList<ProblemRow> Build(
-        IReadOnlyList<WorkItem> items, IApplicationCatalog applications, IReadOnlyList<RunnerAcceptance> runners, IReadOnlyList<TaskResultRow>? results = null,
+        IReadOnlyList<WorkItem> items, IApplicationCatalog applications,
         IReadOnlyList<ApplicationInfo>? applicationNames = null, DateTimeOffset? now = null, RelevancePolicy? policy = null, InfrastructureIndex? infrastructure = null)
     {
         policy ??= RelevancePolicy.Default;
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(applications);
-        ArgumentNullException.ThrowIfNull(runners);
         var rows = new List<ProblemRow>();
         foreach (var item in items)
         {
@@ -202,11 +156,11 @@ public static class DecisionTable
                 NameNature(rows, before);
                 continue;
             }
-            AddDependencyUpdates(rows, item, applications, runners, results ?? [], policy);
+            AddDependencyUpdates(rows, item, applications, policy);
             AddOtherProblems(rows, item, policy, infrastructure);
             if (policy.ActOnProblems)
             {
-                ActOnProblemsWithNoPullRequest(rows, before, item, applications, runners);
+                ActOnProblemsWithNoPullRequest(rows, before, item, applications);
             }
             MarkNothingVerifies(rows, before, item);
             NameApplication(rows, before, item, applicationNames ?? []);
@@ -294,16 +248,7 @@ public static class DecisionTable
         }
     }
 
-    // The steps a ceiling stands for: the runner validates, and merges from the merge ceiling up. Production is a decision recorded with the approval.
-    public static IReadOnlyList<StepKind> StepsOf(Ceiling ceiling) => ceiling switch
-    {
-        Ceiling.Qualification => [StepKind.Validate],
-        Ceiling.MergeIntoDevelop or Ceiling.Production => [StepKind.Validate, StepKind.MergePullRequests],
-        Ceiling.Repair => [StepKind.Repair],
-        _ => [],
-    };
-
-    private static void AddDependencyUpdates(List<ProblemRow> rows, WorkItem item, IApplicationCatalog applications, IReadOnlyList<RunnerAcceptance> runners, IReadOnlyList<TaskResultRow> results, RelevancePolicy policy)
+    private static void AddDependencyUpdates(List<ProblemRow> rows, WorkItem item, IApplicationCatalog applications, RelevancePolicy policy)
     {
         if (item.RepositoryFullName is null)
         {
@@ -318,151 +263,35 @@ public static class DecisionTable
         }
         foreach (var pullRequest in reads.Items.Where(pullRequest => !pullRequest.Draft))
         {
-            var (ceiling, why, canStop) = CeilingOf(item, pullRequest, applications, runners);
+            var (ceiling, why, canStop) = CeilingOf(item, pullRequest, applications);
             if (IsNotLongTerm(pullRequest, policy))
             {
                 (ceiling, why, canStop) = (Ceiling.NoAction, CeilingReason.NotLongTermSupport, false);
             }
-            var mine = results.Where(row => string.Equals(row.Repository, item.RepositoryFullName, StringComparison.OrdinalIgnoreCase) && row.PullRequest == pullRequest.Number && string.Equals(row.HeadSha, pullRequest.HeadSha, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(row => row.At).ToList();
-            (ceiling, why, canStop) = WorkshopWord(item, pullRequest, ceiling, why, canStop, runners, mine);
             var change = pullRequest.Changes.Count == 1 ? pullRequest.Changes[0] : null;
             // What the control plane read from the title (package, from, to), apart from the title itself: only this is a statement of its own
             var parsedChange = change is { From: not null, To: not null } ? $"{change.Package} {change.From} → {change.To}" : null;
             var description = parsedChange ?? pullRequest.Title;
             rows.Add(new ProblemRow(
                 $"{PullRequestRowPrefix}{item.RepositoryFullName}#{pullRequest.Number}", item.Id, item.RepositoryFullName, ProblemKind.DependencyUpdate, description,
-                null, null, change?.Kind ?? UpdateKind.Unknown, pullRequest.Checks, pullRequest.Url, pullRequest.Number, pullRequest.HeadSha, ceiling, why, canStop, VerdictOf(mine), ParsedChange: parsedChange, Nature: ProblemNatures.OfPullRequest(pullRequest)));
+                null, null, change?.Kind ?? UpdateKind.Unknown, pullRequest.Checks, pullRequest.Url, pullRequest.Number, pullRequest.HeadSha, ceiling, why, canStop, ParsedChange: parsedChange, Nature: ProblemNatures.OfPullRequest(pullRequest)));
         }
     }
-
-    // The next thing for a pull request is not always the next level: when it fails, on the forge or in the workshop, it is to repair it. The workshop's
-    // latest word on this very commit counts (a new commit starts again): a failure makes the row a repair, a repair that worked leaves a patch to apply.
-    private static (Ceiling Ceiling, CeilingReason Why, bool CanStop) WorkshopWord(
-        WorkItem item, PullRequestInfo pullRequest, Ceiling ceiling, CeilingReason why, bool canStop, IReadOnlyList<RunnerAcceptance> runners, IReadOnlyList<TaskResultRow> mine)
-    {
-        if (ceiling == Ceiling.NoAction)
-        {
-            return (ceiling, why, canStop);
-        }
-        var repository = item.RepositoryFullName!;
-        var canRepair = item.Plan.FirstOrDefault(step => step.Kind == StepKind.Repair && step.EnvironmentId is null) is { Available: true, Granted: true }
-            && runners.Any(runner => runner.Accepts(TaskKind.RepairPullRequest, repository));
-        var latest = LatestWord(mine);
-        if (latest is { Result: TaskResult.Repaired })
-        {
-            return (Ceiling.NoAction, CeilingReason.PatchReady, false);
-        }
-        if (latest is { Result: TaskResult.Failed })
-        {
-            var reason = latest.Kind == TaskKind.RepairPullRequest ? CeilingReason.RepairFailed : CeilingReason.QualificationFailed;
-            return canRepair ? (Ceiling.Repair, reason, false) : (Ceiling.Qualification, reason, false);
-        }
-        if (pullRequest.Checks == ChecksState.Failing)
-        {
-            if (latest is { Result: TaskResult.Passed })
-            {
-                return (Ceiling.Qualification, CeilingReason.PassesHereChecksFailing, false);
-            }
-            if (canRepair)
-            {
-                return (Ceiling.Repair, CeilingReason.ChecksFailing, false);
-            }
-        }
-        return (ceiling, why, canStop);
-    }
-
-    // The workshop's latest word on the commit (newest first in <paramref name="mine"/>): the last validation or repair that ended with a verdict. A task that was
-    // refused or skipped said nothing about the code, so an older failure still counts.
-    private static TaskResultRow? LatestWord(IReadOnlyList<TaskResultRow> mine) =>
-        mine.FirstOrDefault(row => row.Kind is TaskKind.ValidatePullRequest or TaskKind.RepairPullRequest && row.Result is TaskResult.Passed or TaskResult.Failed or TaskResult.Repaired);
-
-    private static WorkshopVerdict VerdictOf(IReadOnlyList<TaskResultRow> mine) => LatestWord(mine)?.Result switch
-    {
-        TaskResult.Repaired => WorkshopVerdict.Repaired,
-        TaskResult.Passed => WorkshopVerdict.Passes,
-        TaskResult.Failed => WorkshopVerdict.Fails,
-        _ => WorkshopVerdict.Unknown,
-    };
 
     // A package that is moved only to an even major version (Node: the odd ones are never long-term releases, 23, 25…) is not moved to an odd one
     private static bool IsNotLongTerm(PullRequestInfo pullRequest, RelevancePolicy policy) =>
         pullRequest.Changes is [{ To: { } to } change] && policy.EvenMajorOnlyPackages.Contains(change.Package, StringComparer.OrdinalIgnoreCase)
         && int.TryParse(to.TrimStart('v', 'V').Split('-')[0].Split('.')[0], System.Globalization.CultureInfo.InvariantCulture, out var major) && major % 2 == 1;
 
-    private static (Ceiling Ceiling, CeilingReason Why, bool CanStop) CeilingOf(WorkItem item, PullRequestInfo? pullRequest, IApplicationCatalog applications, IReadOnlyList<RunnerAcceptance> runners)
+    // What the table can tell of a row: whether it can be acted on at all (the pull requests are read and current, the application is described). How far the missions take it is said by what reads their
+    // grants (MissionCeilings), the same for a pull request and for a problem with no pull request (a dependency alert, ADR 0048): so the table says "as far as there is" and the missions narrow it
+    private static (Ceiling Ceiling, CeilingReason Why, bool CanStop) CeilingOf(WorkItem item, PullRequestInfo? pullRequest, IApplicationCatalog applications)
     {
-        // One chain of gates for a pull request and for a problem with no pull request (a dependency alert, ADR 0048): the second has no pull request, so no checks, no merge state and no class of update,
-        // and what its change will be is not known before the agent has made it, so it is taken for a major one
-        var repository = item.RepositoryFullName!;
         if (pullRequest is not null && (item.PullRequests.Stale || item.PullRequests.Status != PullRequestsStatus.Read || string.IsNullOrEmpty(pullRequest.HeadSha)))
         {
             return (Ceiling.NoAction, CeilingReason.PullRequestsNotCurrent, false);
         }
-        var validate = item.Plan.FirstOrDefault(step => step.Kind == StepKind.Validate && step.EnvironmentId is null);
-        if (validate is not { Available: true, Granted: true })
-        {
-            return (Ceiling.NoAction, CeilingReason.NotGranted, false);
-        }
-        if (applications.Find(item.Id) is not { } description)
-        {
-            return (Ceiling.NoAction, CeilingReason.NoDescription, false);
-        }
-        if (!runners.Any(runner => runner.Accepts(TaskKind.ValidatePullRequest, repository)))
-        {
-            return (Ceiling.NoAction, CeilingReason.NoRunner, false);
-        }
-
-        // From here the problem can be qualified; each next level has a reason when it is not reached
-        if (description.Qualify is QualifyMode.Unknown or QualifyMode.None)
-        {
-            return (Ceiling.Qualification, CeilingReason.QualificationNotDescribed, false);
-        }
-        var merge = item.Plan.FirstOrDefault(step => step.Kind == StepKind.MergePullRequests && step.EnvironmentId is null);
-        if (merge is not { Available: true, Granted: true })
-        {
-            return (Ceiling.Qualification, CeilingReason.NotGranted, false);
-        }
-        if (!runners.Any(runner => runner.Accepts(TaskKind.MergePullRequest, repository)))
-        {
-            return (Ceiling.Qualification, CeilingReason.NoRunner, false);
-        }
-        if (pullRequest is not null)
-        {
-            if (pullRequest.Checks == ChecksState.Failing)
-            {
-                return (Ceiling.Qualification, CeilingReason.ChecksFailing, false);
-            }
-            if (pullRequest.Checks == ChecksState.NotRun)
-            {
-                return (Ceiling.Qualification, CeilingReason.ChecksNotRun, false);
-            }
-            if (pullRequest.Checks != ChecksState.Passing)
-            {
-                return (Ceiling.Qualification, CeilingReason.ChecksNotPassing, false);
-            }
-            if (pullRequest.Merge != MergeState.Clean)
-            {
-                return (Ceiling.Qualification, CeilingReason.CannotBeMergedNow, false);
-            }
-        }
-
-        var kind = UpdateKind.Major;
-        if (pullRequest is not null)
-        {
-            kind = pullRequest.Changes.Count == 1 ? pullRequest.Changes[0].Kind : UpdateKind.Unknown;
-        }
-        if (!description.CanRollBack)
-        {
-            return (Ceiling.MergeIntoDevelop, CeilingReason.NoRollbackDescribed, false);
-        }
-        if (!description.HasCheckAfterDeploy)
-        {
-            return (Ceiling.MergeIntoDevelop, CeilingReason.NoCheckAfterDeployDescribed, false);
-        }
-        return description.PromotesAutomatically.Contains(kind)
-            ? (Ceiling.Production, CeilingReason.None, true)
-            : (Ceiling.MergeIntoDevelop, CeilingReason.UpdateClassStopsBeforeProduction, false);
+        return applications.Find(item.Id) is null ? (Ceiling.NoAction, CeilingReason.NoDescription, false) : (Ceiling.Production, CeilingReason.None, true);
     }
 
     // The problems that have no pull request and that a worker agent solves in staging (ADR 0048, ADR 0051, ADR 0055, ADR 0061): a dependency alert, an image that has a newer version, an image run under a tag that moves, a pipeline that is red on the main branch, a credential committed in
@@ -472,9 +301,9 @@ public static class DecisionTable
 
     private static readonly CeilingReason[] LeavesAnAgentWork = [CeilingReason.NoActionDefined, CeilingReason.MajorNeedsPlan];
 
-    // Such a row goes as far as the chain of the application goes, by the same gates as a pull request's (granted, described, a runner that accepts the repository, a way back, a check after the deploy), without what only
-    // a pull request has (its checks and its merge state). Other kinds still have no action defined.
-    private static void ActOnProblemsWithNoPullRequest(List<ProblemRow> rows, int from, WorkItem item, IApplicationCatalog applications, IReadOnlyList<RunnerAcceptance> runners)
+    // Such a row is acted on or not by the same gates as a pull request's (described, the place where it is written), without what only
+    // a pull request has (its checks and its merge state); how far it goes is said by the missions. Other kinds still have no action defined.
+    private static void ActOnProblemsWithNoPullRequest(List<ProblemRow> rows, int from, WorkItem item, IApplicationCatalog applications)
     {
         for (var index = from; index < rows.Count; index++)
         {
@@ -488,13 +317,7 @@ public static class DecisionTable
             {
                 continue;
             }
-            // A problem that has no pull request needs a runner that has a free agent: a row that no runner could solve is not offered
-            if (!runners.Any(runner => runner.FreeAgent && runner.Accepts(TaskKind.ValidatePullRequest, item.RepositoryFullName)))
-            {
-                rows[index] = rows[index] with { Why = CeilingReason.NoRunner };
-                continue;
-            }
-            var (ceiling, why, canStop) = CeilingOf(item, null, applications, runners);
+            var (ceiling, why, canStop) = CeilingOf(item, null, applications);
             // An exposed secret stops at the merge: the code then reads a credential that only the maintainer can rotate and place (ADR 0061)
             if (rows[index].Kind == ProblemKind.ExposedSecret && ceiling > Ceiling.MergeIntoDevelop)
             {

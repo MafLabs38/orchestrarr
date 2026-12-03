@@ -39,11 +39,11 @@ internal static class ProblemsEndpoints
 {
     public static void MapProblemsEndpoints(this RouteGroupBuilder api)
     {
-        api.MapGet("/problems", async (WorkItemCatalog catalog, IApplicationCatalog applications, RunnerRegistry runners, IProblemHistory history, TimeProvider time, RelevancePolicy policy, InfrastructureCatalog infrastructure, IServiceProvider services, bool? refresh, CancellationToken ct) =>
+        api.MapGet("/problems", async (WorkItemCatalog catalog, IApplicationCatalog applications, IProblemHistory history, TimeProvider time, RelevancePolicy policy, InfrastructureCatalog infrastructure, IServiceProvider services, bool? refresh, CancellationToken ct) =>
         {
             var report = await catalog.GetAsync(refresh ?? false, ct);
             var code = await infrastructure.GetAsync(refresh ?? false, ct);
-            var all = Missions.MissionCeilings.Apply(FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, runners, time, policy), services, applications);
+            var all = Missions.MissionCeilings.Apply(FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, time, policy), services, applications);
             // A decision done is judged against when the source observed the fleet, not when it was read: Portarr reads on its own beat (ADR 0056)
             var rows = MarkWorkedOn(Visible(all, history), services, report.ObservedAt ?? report.ReadAt);
             return Results.Ok(new ProblemsReport(report.ReadAt, report.SourceKind, report.Stale, report.Error, applications.Version, rows, all.Count - rows.Count,
@@ -141,19 +141,15 @@ internal static class ProblemsEndpoints
     }
 
     // Every row there is, before the skips are applied
-    internal static IReadOnlyList<ProblemRow> FullTable(TableInputs inputs, IApplicationCatalog applications, RunnerRegistry runners, TimeProvider time, RelevancePolicy policy) =>
-        DecisionTable.Build(inputs.Report.Items, applications, Acceptance(runners), [], inputs.Report.Applications, time.GetUtcNow(), policy, inputs.Code);
+    internal static IReadOnlyList<ProblemRow> FullTable(TableInputs inputs, IApplicationCatalog applications, TimeProvider time, RelevancePolicy policy) =>
+        DecisionTable.Build(inputs.Report.Items, applications, inputs.Report.Applications, time.GetUtcNow(), policy, inputs.Code);
 
     // The table as the operator last saw it, from what was read last: every route that checks a row against the table (skip, validate) builds it from the same inputs as the screen
     // With the services, the rows read how far the missions take them when the missions validate (MissionCeilings): the screen, the bell and the validation read the same table
-    internal static IReadOnlyList<ProblemRow> VisibleTable(TableInputs inputs, IApplicationCatalog applications, RunnerRegistry runners, IProblemHistory history, TimeProvider time,
+    internal static IReadOnlyList<ProblemRow> VisibleTable(TableInputs inputs, IApplicationCatalog applications, IProblemHistory history, TimeProvider time,
         RelevancePolicy policy, IServiceProvider? services = null)
     {
-        var all = FullTable(inputs, applications, runners, time, policy);
+        var all = FullTable(inputs, applications, time, policy);
         return Visible(services is null ? all : Missions.MissionCeilings.Apply(all, services, applications), history);
     }
-
-    // Only the runners that asked for work lately: one that is gone promises nothing
-    internal static List<RunnerAcceptance> Acceptance(RunnerRegistry runners) =>
-        [.. runners.Snapshot().Where(runner => runner.Connected).Select(runner => new RunnerAcceptance(runner.Kinds, runner.Repositories, runner.FreeAgent))];
 }

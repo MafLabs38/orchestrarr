@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Missions;
@@ -23,7 +24,7 @@ public sealed class MissionCeilingsTests
 
     private static readonly Grants Granted = new(new Dictionary<string, World>(StringComparer.Ordinal) { ["shop"] = World.Release, ["stack"] = World.Git, ["watched"] = World.Release, ["staged"] = World.Staging });
 
-    // As the table of the first design gives it with no runner of typed tasks: a proof only
+    // A row as the table gives it before the missions say how far it goes: a proof only
     private static ProblemRow Row(string repository, ProblemKind kind = ProblemKind.DependencyUpdate, Ceiling ceiling = Ceiling.Qualification, CeilingReason why = CeilingReason.NoRunner) =>
         new($"pr:{repository}#1", $"repository:{repository}", repository, kind, "express 4 → 5", Severity.Info, 1, null, null, null, null, null, ceiling, why, false);
 
@@ -46,5 +47,17 @@ public sealed class MissionCeilingsTests
         MissionCeilings.Of(Row("o/watched"), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.MergeMayDeploy);
         MissionCeilings.Of(Row("o/other"), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.NotGranted);
         MissionCeilings.Of(Row("o/shop", ProblemKind.ImageUpdate, Ceiling.NoAction, CeilingReason.MajorNeedsPlan), Granted, Declared).Why.Should().Be(CeilingReason.MajorNeedsPlan);
+    }
+
+    [Fact]
+    public void Where_the_missions_are_off_every_row_that_could_be_acted_on_says_that_nothing_can_and_keeps_the_reason_of_the_others()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var rows = new[] { Row("o/shop", ceiling: Ceiling.Production, why: CeilingReason.None), Row("o/shop", ProblemKind.ImageUpdate, Ceiling.NoAction, CeilingReason.MajorNeedsPlan) };
+
+        var answer = MissionCeilings.Apply(rows, services, Declared);
+
+        answer[0].Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.NoRunner && !row.CanStopBeforeProduction);
+        answer[1].Why.Should().Be(CeilingReason.MajorNeedsPlan);
     }
 }

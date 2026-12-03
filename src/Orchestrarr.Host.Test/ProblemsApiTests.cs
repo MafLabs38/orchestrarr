@@ -14,22 +14,10 @@ namespace Orchestrarr.Host.Test;
 /// <summary>The host with the sample fleet, the sample pull requests, the sample descriptions of the applications and the powers to validate and merge.</summary>
 public class TableApiFactory : AccountsApiFactory
 {
-    public static readonly string RunnerToken = new('t', 48);
-
-    /// <summary>The runner says what it accepts, as the real one does when it asks for work: the table promises nothing more.</summary>
-    public Task ConnectRunnerAsync(params TaskKind[] kinds)
-    {
-        var hello = new RunnerHello("runner-1", "1.0", kinds.Length == 0 ? [TaskKind.ValidatePullRequest, TaskKind.MergePullRequest] : kinds, ["example/*"], []);
-        Services.GetRequiredService<RunnerRegistry>().Seen("runner-1", hello);
-        return Task.CompletedTask;
-    }
-
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
         builder.UseSetting("Forge:SamplePullRequestsFile", Path.Combine(AppContext.BaseDirectory, "github-pull-requests.sample.json"));
-        builder.UseSetting("Tasks:Runners:0:Name", "runner-1");
-        builder.UseSetting("Tasks:Runners:0:Token", RunnerToken);
         builder.UseSetting("Applications:File", Path.Combine(AppContext.BaseDirectory, "applications.sample.json"));
         // Outside Development a grant on every repository may only validate: the repositories are named
         string[] repositories = ["example/shop", "example/web-portal", "example/reporting"];
@@ -98,25 +86,18 @@ public sealed class ProblemsApiTests
     private static JsonElement Row(JsonElement table, string id) => table.GetProperty("rows").EnumerateArray().Single(row => row.GetProperty("id").GetString() == id);
 
     [Fact]
-    public async Task The_table_says_how_far_each_problem_goes_and_why_it_stops()
+    public async Task Where_the_missions_are_off_the_table_says_that_nothing_can_act_and_why()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var reader = await SignedIn(factory, "Reader");
 
         var table = await Table(reader);
 
         table.GetProperty("descriptionsVersion").GetString().Should().HaveLength(12);
-        Row(table, "pr:example/shop#2").GetProperty("goesUpTo").GetString().Should().Be("production");
-        Row(table, "pr:example/shop#2").GetProperty("canStopBeforeProduction").GetBoolean().Should().BeTrue();
-        var failing = Row(table, "pr:example/shop#1");
-        failing.GetProperty("goesUpTo").GetString().Should().Be("qualification");
-        failing.GetProperty("why").GetString().Should().Be("checksFailing");
-        var major = Row(table, "pr:example/shop#3");
-        major.GetProperty("goesUpTo").GetString().Should().Be("mergeIntoDevelop");
-        major.GetProperty("why").GetString().Should().Be("updateClassStopsBeforeProduction");
-        Row(table, "pr:example/reporting#3").GetProperty("why").GetString().Should().Be("noDescription");
-        table.GetProperty("rows").EnumerateArray().Where(row => row.GetProperty("kind").GetString() == "exposedSecret").Should().OnlyContain(row => row.GetProperty("goesUpTo").GetString() == "noAction");
+        Row(table, "pr:example/shop#2").GetProperty("goesUpTo").GetString().Should().Be("noAction");
+        Row(table, "pr:example/shop#2").GetProperty("why").GetString().Should().Be("noRunner");
+        Row(table, "pr:example/reporting#3").GetProperty("why").GetString().Should().Be("noDescription", "a row that nothing can act on keeps its own reason");
+        table.GetProperty("rows").EnumerateArray().Should().OnlyContain(row => row.GetProperty("goesUpTo").GetString() == "noAction");
     }
 
     private static object Skipped(JsonElement table, string id) => new { id, description = Row(table, id).GetProperty("description").GetString() };
@@ -125,7 +106,6 @@ public sealed class ProblemsApiTests
     public async Task A_row_set_aside_leaves_the_table_and_the_history_keeps_it_until_it_is_taken_back()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         var table = await Table(operatorClient);
 
@@ -155,7 +135,6 @@ public sealed class ProblemsApiTests
     public async Task A_skip_of_too_many_rows_or_with_too_long_a_reason_is_refused_and_sets_nothing_aside()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         var table = await Table(operatorClient);
         var row = Skipped(table, "pr:example/shop#3");
@@ -172,7 +151,6 @@ public sealed class ProblemsApiTests
     public async Task A_skip_is_for_what_the_operator_saw_and_only_an_operator_can_make_it()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         using var reader = await SignedIn(factory, "Reader");
         var table = await Table(operatorClient);
@@ -189,7 +167,6 @@ public sealed class ProblemsApiTests
     public async Task A_danger_is_not_set_aside_and_the_same_row_twice_is_one_skip()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         var table = await Table(operatorClient);
         var rows = table.GetProperty("rows").EnumerateArray().ToList();
@@ -209,7 +186,6 @@ public sealed class ProblemsApiTests
     public async Task A_skip_that_cannot_be_traced_is_not_made()
     {
         using var factory = new UnwritableTrailTableFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         var table = await Table(operatorClient);
 
@@ -225,7 +201,6 @@ public sealed class ProblemsApiTests
     public async Task A_skip_and_taking_it_back_are_written_to_the_trail()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         var table = await Table(operatorClient);
         (await operatorClient.PostAsJsonAsync("/api/v1/problems/skip", new { rows = new[] { Skipped(table, "pr:example/shop#3") } }, Ct)).EnsureSuccessStatusCode();
@@ -244,7 +219,6 @@ public sealed class ProblemsApiTests
     public async Task Nobody_signed_out_reads_the_history_or_sets_a_row_aside_and_a_reader_cannot_take_a_skip_back()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var anonymous = factory.CreateClient();
         anonymous.DefaultRequestHeaders.Add("X-Orchestrarr-Request", "test");
         using var reader = await SignedIn(factory, "Reader");
@@ -261,7 +235,6 @@ public sealed class ProblemsApiTests
     public async Task A_state_that_is_not_one_of_the_two_is_refused_and_the_page_size_is_bounded(string query)
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var reader = await SignedIn(factory, "Reader");
 
         (await reader.GetAsync($"/api/v1/problems/history?{query}", Ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
@@ -286,18 +259,4 @@ public sealed class ProblemsApiTests
         var status = await (await reader.GetAsync("/api/v1/system/status", TestContext.Current.CancellationToken)).Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
         status.GetProperty("notActionable").EnumerateArray().Select(left => left.GetProperty("why").GetString()).Should().Contain("noRunner");
     }
-
-    [Fact]
-    public async Task A_runner_that_only_validates_keeps_every_row_at_the_qualification()
-    {
-        using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync(TaskKind.ValidatePullRequest);
-        using var reader = await SignedIn(factory, "Reader");
-
-        var table = await Table(reader);
-
-        Row(table, "pr:example/shop#2").GetProperty("goesUpTo").GetString().Should().Be("qualification");
-        Row(table, "pr:example/shop#2").GetProperty("why").GetString().Should().Be("noRunner");
-    }
-
 }
