@@ -95,6 +95,14 @@ public sealed class ControllerAgentTests
         prompt.Should().Contain("SAME image").And.Contain("replaced by another image").And.Contain("maintainer's decision: escalate");
     }
 
+    [Fact]
+    public void The_controller_holds_the_rule_of_where_the_dependencies_come_from_since_no_code_reads_the_manifests()
+    {
+        var prompt = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1)).Build(Input()).SystemPrompt;
+
+        prompt.Should().Contain("registry of their ecosystem").And.Contain("never made unable to fail");
+    }
+
     [Theory]
     [InlineData("baseline:exit=1:sha256=00", "on the staging machine: FAILED")]
     [InlineData("baseline:exit=0:sha256=00", "on the staging machine: passed")]
