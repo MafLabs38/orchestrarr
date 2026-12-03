@@ -70,7 +70,6 @@ public sealed class HistoryConcluderTests
     public async Task A_skip_ends_when_its_problem_is_gone_so_that_one_that_comes_back_is_seen_and_the_line_stays_in_the_history()
     {
         using var factory = new ClockedTableFactory();
-        await factory.ConnectRunnerAsync();
         using var client = await SignedIn(factory);
         var table = await WholeTable(client);
         var history = factory.Services.GetRequiredService<IProblemHistory>();

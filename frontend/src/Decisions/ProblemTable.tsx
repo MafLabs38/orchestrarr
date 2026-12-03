@@ -143,7 +143,6 @@ export default function ProblemTable({
           ))}
         </tbody>
       </table>
-      <p className={styles.legend}>{translate('PlanLegend')}</p>
     </div>
   );
 }
@@ -251,7 +250,6 @@ function ProblemTableRow({
       <td className={styles.narrow}>
         <Checks state={row.checks} />
       </td>
-      <td></td>
       <td>
         <Steps row={row} stops={stops} />
       </td>

@@ -16,14 +16,6 @@ public class TableApiFactory : AccountsApiFactory
 {
     public static readonly string RunnerToken = new('t', 48);
 
-    /// <summary>The runner says what it accepts, as the real one does when it asks for work: the table promises nothing more.</summary>
-    public Task ConnectRunnerAsync(params TaskKind[] kinds)
-    {
-        var hello = new RunnerHello("runner-1", "1.0", kinds.Length == 0 ? [TaskKind.ValidatePullRequest, TaskKind.MergePullRequest] : kinds, ["example/*"], []);
-        Services.GetRequiredService<RunnerRegistry>().Seen("runner-1", hello);
-        return Task.CompletedTask;
-    }
-
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
@@ -118,7 +110,6 @@ public sealed class ProblemsApiTests
     public async Task A_row_set_aside_leaves_the_table_and_the_history_keeps_it_until_it_is_taken_back()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         var table = await Table(operatorClient);
 
@@ -148,7 +139,6 @@ public sealed class ProblemsApiTests
     public async Task A_skip_of_too_many_rows_or_with_too_long_a_reason_is_refused_and_sets_nothing_aside()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         var table = await Table(operatorClient);
         var row = Skipped(table, "pr:example/shop#3");
@@ -165,7 +155,6 @@ public sealed class ProblemsApiTests
     public async Task A_skip_is_for_what_the_operator_saw_and_only_an_operator_can_make_it()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         using var reader = await SignedIn(factory, "Reader");
         var table = await Table(operatorClient);
@@ -182,7 +171,6 @@ public sealed class ProblemsApiTests
     public async Task A_danger_is_not_set_aside_and_the_same_row_twice_is_one_skip()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         var table = await Table(operatorClient);
         var rows = table.GetProperty("rows").EnumerateArray().ToList();
@@ -202,7 +190,6 @@ public sealed class ProblemsApiTests
     public async Task A_skip_that_cannot_be_traced_is_not_made()
     {
         using var factory = new UnwritableTrailTableFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         var table = await Table(operatorClient);
 
@@ -218,7 +205,6 @@ public sealed class ProblemsApiTests
     public async Task A_skip_and_taking_it_back_are_written_to_the_trail()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var operatorClient = await SignedIn(factory, "Operator");
         var table = await Table(operatorClient);
         (await operatorClient.PostAsJsonAsync("/api/v1/problems/skip", new { rows = new[] { Skipped(table, "pr:example/shop#3") } }, Ct)).EnsureSuccessStatusCode();
@@ -237,7 +223,6 @@ public sealed class ProblemsApiTests
     public async Task Nobody_signed_out_reads_the_history_or_sets_a_row_aside_and_a_reader_cannot_take_a_skip_back()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var anonymous = factory.CreateClient();
         anonymous.DefaultRequestHeaders.Add("X-Orchestrarr-Request", "test");
         using var reader = await SignedIn(factory, "Reader");
@@ -254,7 +239,6 @@ public sealed class ProblemsApiTests
     public async Task A_state_that_is_not_one_of_the_two_is_refused_and_the_page_size_is_bounded(string query)
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var reader = await SignedIn(factory, "Reader");
 
         (await reader.GetAsync($"/api/v1/problems/history?{query}", Ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);

@@ -301,8 +301,8 @@ public static class DecisionTable
 
     private static readonly CeilingReason[] LeavesAnAgentWork = [CeilingReason.NoActionDefined, CeilingReason.MajorNeedsPlan];
 
-    // Such a row goes as far as the chain of the application goes, by the same gates as a pull request's (granted, described, a runner that accepts the repository, a way back, a check after the deploy), without what only
-    // a pull request has (its checks and its merge state). Other kinds still have no action defined.
+    // Such a row is acted on or not by the same gates as a pull request's (described, the place where it is written), without what only
+    // a pull request has (its checks and its merge state); how far it goes is said by the missions. Other kinds still have no action defined.
     private static void ActOnProblemsWithNoPullRequest(List<ProblemRow> rows, int from, WorkItem item, IApplicationCatalog applications)
     {
         for (var index = from; index < rows.Count; index++)

@@ -135,6 +135,11 @@ describe('Decisions', () => {
     expect(await screen.findByText('express 4.16.0 → 4.21.2')).toBeInTheDocument();
     const lines = within(screen.getByRole('table')).getAllByRole('row').slice(1);
     expect(lines).toHaveLength(3);
+    // Each line has a cell under each header: a column removed from one and not from the other would shift the rest
+    const headers = within(screen.getByRole('table')).getAllByRole('columnheader');
+    expect(within(lines[0]).getAllByRole('cell').length + within(lines[0]).queryAllByRole('rowheader').length).toBe(
+      headers.length,
+    );
     expect(lines[0]).toHaveTextContent(/^1.*shop.*Update.*express 4.16.0 → 4.21.2.*1Validate2Merge3Prod.*Whole chain/);
     expect(lines[1]).toHaveTextContent(/^2.*lodash 4.17.4 → 4.17.21.*1Validate.*Whole chain/);
     expect(lines[2]).toHaveTextContent(/^3.*web-portal.*react 17.0.2 → 18.3.1.*1Validate2Merge.*Not granted/);
