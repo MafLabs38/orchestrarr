@@ -20,7 +20,7 @@ public static partial class ChangePolicy
     [
         ".git/**", "**/.git/**", "**/.gitmodules", "**/.gitattributes",
         // Where the dependencies come from: a registry that a change points elsewhere is a change of what is installed, not of what is asked for
-        "**/.npmrc", "**/.yarnrc", "**/.yarnrc.yml", "**/pip.conf", "**/.pypirc", "**/.netrc",
+        "**/.npmrc", "**/.yarnrc*", "**/pip.conf", "**/.pypirc", "**/.netrc",
         "**/.claude/**", "**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md", "**/.cursorrules", "**/.cursor/**", "**/.mcp.json",
         "**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/id_rsa*", "**/id_ed25519*", "**/*.enc.yaml", "**/*.enc.yml", "**/*.enc.json", "**/secrets/**", "**/credentials*",
     ];
@@ -95,6 +95,11 @@ public static partial class ChangePolicy
             if (PipelineChanges.IsPipeline(file.Path) && PipelineGuard(file, before, after) is { } weakened)
             {
                 return weakened;
+            }
+            // A manifest or a container file takes its dependencies from a registry (ADR 0055): read on the lines that the change adds
+            if ((DependencySources.Foreign(file.Path, AddedLines(file.Patch)) ?? DependencySources.ScriptWeakening(file.Path, AddedLines(file.Patch))) is { } foreignDependency)
+            {
+                return foreignDependency;
             }
             if (!CarriedStatuses.Contains(file.Status, StringComparer.Ordinal))
             {

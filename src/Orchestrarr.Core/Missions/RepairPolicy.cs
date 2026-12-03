@@ -39,8 +39,8 @@ public static partial class RepairPolicy
     [GeneratedRegex(@"^[A-Za-z0-9_./@+-]+$", RegexOptions.None, 250)]
     private static partial Regex PlainPath();
 
-    /// <summary>Whether the guards read this file line by line (a pipeline or a lock file): its text at the head that is repaired is worth reading, so that only what the repair adds is judged.</summary>
-    public static bool ReadsLines(string path) => PipelineChanges.IsPipeline(path) || ChangePolicy.IsGenerated(path);
+    /// <summary>Whether the guards read this file line by line (a pipeline, a manifest, a container file or a lock file): its text at the head that is repaired is worth reading, so that only what the repair adds is judged.</summary>
+    public static bool ReadsLines(string path) => PipelineChanges.IsPipeline(path) || DependencySources.Reads(path) || ChangePolicy.IsGenerated(path);
 
     /// <summary>
     /// Why a set of files cannot be a repair, or null when it can. <paramref name="before"/> holds the text of the files at the head that is repaired: no entry for a file that the head does not hold (it is new and judged whole), null for one
@@ -87,6 +87,10 @@ public static partial class RepairPolicy
             if (PipelineChanges.IsPipeline(file.Path) && PipelineGuard(file, added, before) is { } weakened)
             {
                 return weakened;
+            }
+            if ((DependencySources.Foreign(file.Path, added) ?? DependencySources.ScriptWeakening(file.Path, added)) is { } foreignDependency)
+            {
+                return foreignDependency;
             }
             // A lock file takes its packages from a registry too (the same rule as for a free agent's change)
             if (ChangePolicy.IsGenerated(file.Path) && ChangePolicy.ForeignHost(file.Path, added) is { } host)

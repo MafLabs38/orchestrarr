@@ -21,6 +21,9 @@ public sealed class RepairPolicyTests
     [InlineData("deploy/server.pem")]
     [InlineData("AGENTS.md")]
     [InlineData(".pypirc")]
+    [InlineData(".npmrc")]
+    [InlineData("frontend/.yarnrc.yml")]
+    [InlineData("pip.conf")]
     public void What_decides_whether_it_passes_what_it_depends_on_and_how_it_is_built_are_not_the_agents(string path) =>
         RepairPolicy.IsProtected(path).Should().BeTrue();
 
