@@ -14,14 +14,10 @@ namespace Orchestrarr.Host.Test;
 /// <summary>The host with the sample fleet, the sample pull requests, the sample descriptions of the applications and the powers to validate and merge.</summary>
 public class TableApiFactory : AccountsApiFactory
 {
-    public static readonly string RunnerToken = new('t', 48);
-
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
         builder.UseSetting("Forge:SamplePullRequestsFile", Path.Combine(AppContext.BaseDirectory, "github-pull-requests.sample.json"));
-        builder.UseSetting("Tasks:Runners:0:Name", "runner-1");
-        builder.UseSetting("Tasks:Runners:0:Token", RunnerToken);
         builder.UseSetting("Applications:File", Path.Combine(AppContext.BaseDirectory, "applications.sample.json"));
         // Outside Development a grant on every repository may only validate: the repositories are named
         string[] repositories = ["example/shop", "example/web-portal", "example/reporting"];

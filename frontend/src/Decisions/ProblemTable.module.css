@@ -117,16 +117,7 @@
   background: var(--warningColor);
 }
 
-.ai {
-  font-weight: 700;
-  color: var(--accentText);
-}
 
-.legend {
-  margin: 6px 0 0;
-  font-size: var(--fontSizeMeta);
-  color: var(--inkMuted);
-}
 
 .skip {
   padding: 0 8px;

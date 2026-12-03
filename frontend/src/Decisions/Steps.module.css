@@ -8,11 +8,17 @@
   white-space: nowrap;
 }
 
-.step,
+.step {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
 
-/* The only step that calls an agent has the accent colour, and a mark */
-
-.step + .step::before,
+.step + .step::before {
+  margin-right: 2px;
+  color: var(--inkMuted);
+  content: '›';
+}
 
 .number {
   display: inline-flex;
