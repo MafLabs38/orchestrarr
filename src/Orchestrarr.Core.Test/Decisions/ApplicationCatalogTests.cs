@@ -33,6 +33,14 @@ public sealed class ApplicationCatalogTests
         a.MergeDoesNotDeploy.Should().BeFalse("a merge is known not to deploy only when the description says so");
     }
 
+    [Fact]
+    public void A_description_that_still_writes_the_fields_nothing_reads_any_more_loads_and_says_the_rest()
+    {
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "example/a", "qualify": { "mode": "magic" }, "promote": { "rollback": "tag", "check": "/health", "mergeDeploys": false }, "update": { "promote": ["patch"] } } ] }""");
+
+        catalog.Find("repository:example/a")!.MergeDoesNotDeploy.Should().BeTrue("what is still read is read from the same block");
+    }
+
     [Theory]
     [InlineData("false", true)]
     [InlineData("\"false\"", true)]
