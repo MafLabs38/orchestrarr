@@ -39,96 +39,78 @@ public sealed class PipelineChangesTests
     public void The_pipeline_files_of_every_forge_are_known(string path) =>
         PipelineChanges.IsPipeline(path).Should().BeTrue();
 
+    private const string Workflow = "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n";
+
+    private const string WorkflowPath = ".github/workflows/ci.yml";
+
+    // The one text net: what only the text of a step says. The structure (a step that cannot fail, a job switched off, a wider token, a trigger with the base's credentials, a step taken out) is the YAML comparison's, tested in WorkflowStructureTests
     [Theory]
-    [InlineData("        continue-on-error: true")]
-    [InlineData("    if: false")]
     [InlineData("      - run: npm test || true")]
     [InlineData("      - run: exit 0")]
-    [InlineData("  pull_request_target:")]
-    [InlineData("  workflow_run:")]
-    [InlineData("permissions: write-all")]
-    [InlineData("  contents: write")]
     [InlineData("          TOKEN: ${{ secrets.DEPLOY_TOKEN }}")]
-    [InlineData("  allow_failure: true")]
-    [InlineData("        continue-on-error: ${{ true }}")]
-    [InlineData("    if: ${{ false }}")]
-    [InlineData("  contents: 'write' # needed")]
-    [InlineData("    permissions: { contents: write }")]
     [InlineData("    secrets: inherit")]
     [InlineData("          ALL: ${{ toJSON(secrets) }}")]
     [InlineData("          X: ${{ secrets['DEPLOY'] }}")]
     [InlineData("          set +e")]
-    [InlineData("  issue_comment:")]
-    public void A_line_that_weakens_a_pipeline_is_refused(string line) =>
-        PipelineChanges.Weakening(".github/workflows/ci.yml", [line]).Should().NotBeNull().And.Contain("weakens the pipeline");
+    public void A_line_that_only_the_text_of_a_step_says_weakens_a_pipeline_and_is_refused(string line) =>
+        PipelineChanges.Guard(WorkflowPath, Workflow, Workflow, [line]).Should().NotBeNull().And.Contain("weakens the pipeline");
 
     [Theory]
     [InlineData("        node-version: 22")]
     [InlineData("      - uses: actions/setup-node@v5")]
     [InlineData("      - run: npm ci && npm test")]
-    [InlineData("  contents: read")]
-    [InlineData("    if: github.event_name == 'push'")]
-    [InlineData("        continue-on-error: false")]
     public void A_line_that_maintains_a_pipeline_passes(string line) =>
-        PipelineChanges.Weakening(".github/workflows/ci.yml", [line]).Should().BeNull();
+        PipelineChanges.Guard(WorkflowPath, Workflow, Workflow, [line]).Should().BeNull();
+
+    [Theory]
+    [InlineData(".gitlab-ci.yml")]
+    [InlineData("Jenkinsfile")]
+    [InlineData(".circleci/config.yml")]
+    [InlineData("services/api/.github/workflows/ci.yml")]
+    public void A_pipeline_file_that_is_not_a_github_workflow_is_never_changed_by_either_policy(string path)
+    {
+        var change = new BranchChange("c0ffee", 0, 1, [new BranchFile(path, "modified", 2, "@@ -1,1 +1,1 @@\n-a\n+b")], FilesComplete: true);
+
+        ChangePolicy.Refusal(change).Should().Contain("not a GitHub workflow");
+        RepairPolicy.Refusal([new PatchedFile(path, "b\n")], before: new Dictionary<string, string?> { [path] = "a\n" }).Should().Contain("not a GitHub workflow");
+    }
 
     [Fact]
-    public void A_change_of_the_free_agent_is_read_on_the_lines_it_adds_to_a_pipeline()
+    public void A_change_of_the_free_agent_is_read_as_a_workflow_before_and_after_and_one_that_was_not_read_is_refused()
     {
-        static BranchChange Change(string patch) => new("c0ffee", 0, 1, [new BranchFile(".github/workflows/ci.yml", "modified", 2, patch)], FilesComplete: true);
+        static BranchChange Change(string now) => new("c0ffee", 0, 1, [new BranchFile(WorkflowPath, "modified", 2, $"@@ -5,1 +5,1 @@\n-      - run: npm test\n+      - run: {now}")], FilesComplete: true);
+        static Dictionary<string, string?> Text(string now) => new() { [WorkflowPath] = Workflow.Replace("npm test", now, StringComparison.Ordinal) };
+        var before = new Dictionary<string, string?> { [WorkflowPath] = Workflow };
 
-        ChangePolicy.Refusal(Change("@@ -5,1 +5,1 @@\n-      - run: npm test\n+      - run: npm test || true")).Should().Contain("weakens the pipeline");
-        ChangePolicy.Refusal(Change("@@ -5,1 +5,1 @@\n-        continue-on-error: true\n+        node-version: 22")).Should().BeNull("removing a weakening is not one");
+        ChangePolicy.Refusal(Change("npm test || true"), before: before, after: Text("npm test || true")).Should().Contain("weakens the pipeline");
+        ChangePolicy.Refusal(Change("npm test -- --seed 1"), before: before, after: Text("npm test -- --seed 1")).Should().BeNull();
+        ChangePolicy.Refusal(Change("npm test -- --seed 1"), before: before).Should().Contain("could not be read at the commit");
+        ChangePolicy.Refusal(Change("npm test -- --seed 1"), before: before, after: new Dictionary<string, string?> { [WorkflowPath] = null }).Should().Contain("could not be read at the commit");
     }
 
     [Fact]
     public void A_change_that_touches_a_pipeline_outside_its_frame_is_refused_even_when_it_does_not_weaken_it()
     {
-        var change = new BranchChange("c0ffee", 0, 1, [new BranchFile(".github/workflows/ci.yml", "modified", 2, "@@ -5,1 +5,1 @@\n-        node-version: 20\n+        node-version: 22")], FilesComplete: true);
+        var change = new BranchChange("c0ffee", 0, 1, [new BranchFile(WorkflowPath, "modified", 2, "@@ -5,1 +5,1 @@\n-        node-version: 20\n+        node-version: 22")], FilesComplete: true);
+        var texts = new Dictionary<string, string?> { [WorkflowPath] = Workflow };
 
-        ChangePolicy.Refusal(change, PipelineChanges.ForbiddenFor(Entry("DependencyUpdate", "LibraryUpdate"))).Should().Contain("forbidden by the frame");
-        ChangePolicy.Refusal(change, PipelineChanges.ForbiddenFor(Entry("FailingCi"))).Should().BeNull();
+        ChangePolicy.Refusal(change, PipelineChanges.ForbiddenFor(Entry("DependencyUpdate", "LibraryUpdate")), texts, texts).Should().Contain("forbidden by the frame");
+        ChangePolicy.Refusal(change, PipelineChanges.ForbiddenFor(Entry("FailingCi")), texts, texts).Should().BeNull();
     }
 
     [Fact]
     public void A_repair_is_read_on_the_whole_pipeline_file_it_carries() =>
-        RepairPolicy.Refusal([new PatchedFile(".github/workflows/ci.yml", "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    continue-on-error: true\n")]).Should().Contain("weakens the pipeline");
+        RepairPolicy.Refusal([new PatchedFile(WorkflowPath, "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    continue-on-error: true\n    steps:\n      - run: npm test\n")]).Should().Contain("job 'test'");
 
     [Fact]
-    public void A_change_that_takes_a_step_out_of_a_pipeline_is_refused_and_one_that_replaces_a_step_is_not()
+    public void A_repair_is_judged_against_the_pipeline_file_of_the_repaired_head()
     {
-        static BranchChange Change(string patch) => new("c0ffee", 0, 1, [new BranchFile(".github/workflows/ci.yml", "modified", 2, patch)], FilesComplete: true);
+        const string Head = "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n        env:\n          TOKEN: ${{ secrets.GITHUB_TOKEN }}\n";
+        var before = new Dictionary<string, string?> { [WorkflowPath] = Head };
 
-        ChangePolicy.Refusal(Change("@@ -5,2 +5,1 @@\n       - run: npm ci\n-      - run: npm test")).Should().Contain("removes 1 step");
-        ChangePolicy.Refusal(Change("@@ -5,1 +5,1 @@\n-      - run: npm test\n+      - run: npm test -- --seed 1")).Should().BeNull();
-    }
-
-    [Fact]
-    public void A_repair_is_judged_on_what_it_adds_to_the_pipeline_file_of_the_repaired_head()
-    {
-        const string Head = "on: push\njobs:\n  test:\n    steps:\n      - run: npm test\n        env:\n          TOKEN: ${{ secrets.GITHUB_TOKEN }}\n";
-        var before = new Dictionary<string, string?> { [".github/workflows/ci.yml"] = Head };
-
-        RepairPolicy.Refusal([new PatchedFile(".github/workflows/ci.yml", Head.Replace("npm test", "npm test -- --seed 1", StringComparison.Ordinal))], before: before).Should().BeNull("the secret was already read by the pull request that is repaired");
-        RepairPolicy.Refusal([new PatchedFile(".github/workflows/ci.yml", Head.Replace("      - run: npm test\n", string.Empty, StringComparison.Ordinal))], before: before).Should().Contain("removes 1 step");
-        RepairPolicy.Refusal([new PatchedFile(".github/workflows/ci.yml", Head + "      - run: npm audit || true\n")], before: before).Should().Contain("weakens the pipeline");
-    }
-
-    [Fact]
-    public void A_change_that_takes_a_restriction_of_the_token_out_is_refused()
-    {
-        static BranchChange Change(string patch) => new("c0ffee", 0, 1, [new BranchFile(".github/workflows/ci.yml", "modified", 2, patch)], FilesComplete: true);
-
-        ChangePolicy.Refusal(Change("@@ -1,3 +1,1 @@\n on: push\n-permissions:\n-  contents: read")).Should().Contain("restriction of the token");
-    }
-
-    [Fact]
-    public void A_repair_that_copies_a_weakening_line_the_head_already_holds_into_another_job_is_refused()
-    {
-        const string Head = "jobs:\n  lint:\n    continue-on-error: true\n    steps:\n      - run: npm run lint\n  test:\n    steps:\n      - run: npm test\n";
-        var copied = Head.Replace("  test:\n", "  test:\n    continue-on-error: true\n", StringComparison.Ordinal);
-
-        RepairPolicy.Refusal([new PatchedFile(".github/workflows/ci.yml", copied)], before: new Dictionary<string, string?> { [".github/workflows/ci.yml"] = Head }).Should().Contain("weakens the pipeline");
+        RepairPolicy.Refusal([new PatchedFile(WorkflowPath, Head.Replace("npm test", "npm test -- --seed 1", StringComparison.Ordinal))], before: before).Should().BeNull("the secret was already read by the pull request that is repaired");
+        RepairPolicy.Refusal([new PatchedFile(WorkflowPath, Head.Replace("      - run: npm test\n        env:\n          TOKEN: ${{ secrets.GITHUB_TOKEN }}\n", string.Empty, StringComparison.Ordinal))], before: before).Should().Contain("removes 1 step");
+        RepairPolicy.Refusal([new PatchedFile(WorkflowPath, Head + "      - run: npm audit || true\n")], before: before).Should().Contain("weakens the pipeline");
     }
 
     [Fact]

@@ -130,9 +130,13 @@ public static partial class RepairPolicy
         return [.. added];
     }
 
-    // A pipeline file against the file at the repaired head: a workflow read as YAML and compared, any other one on its lines; a file at the head that could not be read fails closed, and a new file has nothing to compare with
+    // A pipeline file against the file at the repaired head: a workflow read as YAML and compared (a file at the head that could not be read fails closed, and a new file has nothing to compare with); any other pipeline file is a person's
     private static string? PipelineGuard(PatchedFile file, string[] added, IReadOnlyDictionary<string, string?>? before)
     {
+        if (PipelineChanges.NotAWorkflow(file.Path) is { } other)
+        {
+            return other;
+        }
         string? old = null;
         if (before is not null && before.TryGetValue(file.Path, out var held))
         {
@@ -142,11 +146,6 @@ public static partial class RepairPolicy
             }
             old = held;
         }
-        if (WorkflowStructure.IsWorkflow(file.Path))
-        {
-            return PipelineChanges.Guard(file.Path, old, file.Content, added, []);
-        }
-        // Any other pipeline file: what the repair adds, and the steps of the whole file before and after it
-        return PipelineChanges.Weakening(file.Path, added) ?? (old is null ? null : PipelineChanges.Removal(file.Path, old.Split('\n'), file.Content.Split('\n')));
+        return PipelineChanges.Guard(file.Path, old, file.Content, added);
     }
 }
