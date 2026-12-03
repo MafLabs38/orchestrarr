@@ -318,16 +318,6 @@ public static class DecisionTable
                 continue;
             }
             var (ceiling, why, canStop) = CeilingOf(item, null, applications);
-            // An exposed secret stops at the merge: the code then reads a credential that only the maintainer can rotate and place (ADR 0061)
-            if (rows[index].Kind == ProblemKind.ExposedSecret && ceiling > Ceiling.MergeIntoDevelop)
-            {
-                (ceiling, why, canStop) = (Ceiling.MergeIntoDevelop, CeilingReason.NewCredentialToPlace, false);
-            }
-            // A pipeline that is created is merged, never released: there is nothing to deploy in a workflow (CASE-17)
-            if (rows[index].Kind == ProblemKind.NoPipeline && ceiling > Ceiling.MergeIntoDevelop)
-            {
-                (ceiling, why, canStop) = (Ceiling.MergeIntoDevelop, CeilingReason.NothingToRelease, false);
-            }
             rows[index] = rows[index] with { GoesUpTo = ceiling, Why = why, CanStopBeforeProduction = canStop, UpdateClass = null };
         }
     }

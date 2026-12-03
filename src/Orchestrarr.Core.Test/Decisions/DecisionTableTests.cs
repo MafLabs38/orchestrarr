@@ -32,7 +32,7 @@ public sealed class DecisionTableTests
         withPipeline.GoesUpTo.Should().Be(Ceiling.Production, "the same bump goes all the way where a pipeline verifies it");
         bump.GoesUpTo.Should().Be(Ceiling.NoAction, "the conductor refuses a merge it cannot know green: it is not offered");
         bump.Why.Should().Be(CeilingReason.NothingVerifies);
-        create.GoesUpTo.Should().Be(Ceiling.MergeIntoDevelop, "the pipeline to create is the row that is offered, up to the merge and never to a release");
+        create.GoesUpTo.Should().NotBe(Ceiling.NoAction, "the pipeline to create is the row that is offered (its cap at the merge is the missions', MissionCeilings)");
     }
 
     [Fact]
@@ -289,7 +289,6 @@ public sealed class DecisionTableTests
         row.Kind.Should().Be(ProblemKind.ExposedSecret);
         row.GoesUpTo.Should().NotBe(Ceiling.NoAction, "a free agent takes the credential out of the code in staging (ADR 0061); its rotation stays the maintainer's");
         alert.GoesUpTo.Should().Be(Ceiling.Production, "the same gates let a dependency alert go to production");
-        (row.GoesUpTo, row.Why, row.CanStopBeforeProduction).Should().Be((Ceiling.MergeIntoDevelop, CeilingReason.NewCredentialToPlace, false), "the release waits for the maintainer's new credential (ADR 0061)");
     }
 
     [Fact]
