@@ -1,6 +1,6 @@
 # 0023 — Options that lower security exist for development, only where the host allows it, and the executor keeps its own say
 
-- **Status**: proposed (asked for by the maintainer on 2026-11-10; accepted when the pull request that builds it is merged). *Amended on 2026-11-11: point 5 now allows a validation or a repair that changes nothing outside its sandbox, see [ADR 0024](0024-a-pull-request-is-validated-for-real-and-an-agent-may-try-to-repair-it-on-paper.md).*
+- **Status**: superseded on 2026-12-03 (the approval by code, the batch queue and the runs were removed, [ADR 0038](0038-what-the-first-design-built-and-this-supersedes.md)); was: proposed (asked for by the maintainer on 2026-11-10; accepted when the pull request that builds it is merged). *Amended on 2026-11-11: point 5 now allows a validation or a repair that changes nothing outside its sandbox, see [ADR 0024](0024-a-pull-request-is-validated-for-real-and-an-agent-may-try-to-repair-it-on-paper.md).*
 - **Date**: 2026-11-10
 - **Spec**: D-71 (refines D-65 and ADR 0017 for development)
 - **Naming**: since [ADR 0026](0026-the-process-that-takes-approved-tasks-is-the-orchestrarr-runner.md) the "executor" of this decision is the Orchestrarr Runner.
