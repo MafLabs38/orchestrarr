@@ -56,7 +56,7 @@ internal static class PlanEndpoints
     {
         // Whether the validation goes through the missions here: the screen sends the selection to the plan when it does, and says so
         api.MapGet("/plan", (IServiceProvider services) => Results.Ok(new PlanStatus(services.GetService<ProblemStarter>() is not null))).RequireAuthorization(Permissions.FleetRead);
-        api.MapPost("/plan/validate", async (ValidatePlanRequest request, HttpContext context, IApproverAccessor accessor, WorkItemCatalog catalog, IApplicationCatalog applications, RunnerRegistry runners,
+        api.MapPost("/plan/validate", async (ValidatePlanRequest request, HttpContext context, IApproverAccessor accessor, WorkItemCatalog catalog, IApplicationCatalog applications,
             IProblemHistory history, TimeProvider time, RelevancePolicy policy, InfrastructureCatalog infrastructure, ProblemConductor conductor, IServiceProvider services,
             LeadPlanner lead, IDependencyFindings findings, IPipelineFailures pipelines, IExposedSecrets secrets, AgentsOptions agents, IMissionAudit audit, IStopSignal stop, ILiveNotifier live, CancellationToken ct) =>
         {
@@ -75,7 +75,7 @@ internal static class PlanEndpoints
                 return Results.Json(new ErrorResponse(ApiErrors.NotAnOperator), statusCode: StatusCodes.Status403Forbidden);
             }
             var report = await catalog.GetAsync(refresh: false, ct);
-            var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, history, time, policy, services).ToDictionary(row => row.Id, StringComparer.Ordinal);
+            var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, history, time, policy, services).ToDictionary(row => row.Id, StringComparer.Ordinal);
             // The lead thinks about each problem first (two at a time), then the problems are started one after the other: nothing is started that the lead did not plan, and no approval is used for a problem that has no plan.
             // A row is asked once, and the global stop is read again before each question: every question is a run of the subscription. Every row that was ticked is asked (the maintainer, 2026-12-01: what is validated goes),
             // Agents:LeadMaxConcurrent at a time: a large selection takes longer to plan, it is never cut

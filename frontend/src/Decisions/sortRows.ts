@@ -1,7 +1,6 @@
-import type { ChecksState, ProblemRow, WorkshopVerdict } from 'typings/api';
+import type { ChecksState, ProblemRow } from 'typings/api';
 
-export type SortColumn =
-  'number' | 'application' | 'type' | 'nature' | 'problem' | 'checks' | 'workshop' | 'plan' | 'why';
+export type SortColumn = 'number' | 'application' | 'type' | 'nature' | 'problem' | 'checks' | 'plan' | 'why';
 export interface Sort {
   column: SortColumn;
   descending: boolean;
@@ -18,12 +17,10 @@ export function nextSort(current: Sort | null, column: SortColumn): Sort | null 
 const planRank: Record<ProblemRow['goesUpTo'], number> = {
   noAction: 0,
   qualification: 1,
-  repair: 2,
-  mergeIntoDevelop: 3,
-  production: 4,
+  mergeIntoDevelop: 2,
+  production: 3,
 };
 const checksRank: Record<ChecksState, number> = { failing: 0, pending: 1, notRun: 2, unknown: 3, passing: 4 };
-const workshopRank: Record<WorkshopVerdict, number> = { fails: 0, unknown: 1, repaired: 2, passes: 3 };
 
 function compareText(a: string, b: string): number {
   return a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
@@ -55,8 +52,6 @@ export function sortRows(
         return compareText(textOf(a).problem, textOf(b).problem);
       case 'checks':
         return checksRank[a.checks ?? 'unknown'] - checksRank[b.checks ?? 'unknown'];
-      case 'workshop':
-        return workshopRank[a.workshop] - workshopRank[b.workshop];
       case 'plan':
         return planRank[a.goesUpTo] - planRank[b.goesUpTo];
       default:

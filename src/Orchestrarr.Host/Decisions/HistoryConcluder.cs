@@ -15,7 +15,7 @@ namespace Orchestrarr.Host.Decisions;
 /// <summary>
 /// Ends the skips of the problems that are gone, on a timer, so that one that comes back is seen again. A read of the history writes nothing (ADR 0027).
 /// </summary>
-public sealed class HistoryConcluder(IProblemHistory history, WorkItemCatalog catalog, IApplicationCatalog applications, RunnerRegistry runners,
+public sealed class HistoryConcluder(IProblemHistory history, WorkItemCatalog catalog, IApplicationCatalog applications,
     RelevancePolicy policy, InfrastructureCatalog infrastructure, IAuditSink audit, ILiveNotifier live, TimeProvider time, ILogger<HistoryConcluder> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(15);
@@ -69,7 +69,7 @@ public sealed class HistoryConcluder(IProblemHistory history, WorkItemCatalog ca
         }
         // One reading of the code for the table and for the guard: a reading that ends in between would give the two different inputs
         var code = infrastructure.Peek();
-        var table = ProblemsEndpoints.FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, runners, time, policy);
+        var table = ProblemsEndpoints.FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, time, policy);
         if (table.Any(row => row.Kind == ProblemKind.PullRequestsNotRead))
         {
             return 0;

@@ -98,25 +98,18 @@ public sealed class ProblemsApiTests
     private static JsonElement Row(JsonElement table, string id) => table.GetProperty("rows").EnumerateArray().Single(row => row.GetProperty("id").GetString() == id);
 
     [Fact]
-    public async Task The_table_says_how_far_each_problem_goes_and_why_it_stops()
+    public async Task Where_the_missions_are_off_the_table_says_that_nothing_can_act_and_why()
     {
         using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
         using var reader = await SignedIn(factory, "Reader");
 
         var table = await Table(reader);
 
         table.GetProperty("descriptionsVersion").GetString().Should().HaveLength(12);
-        Row(table, "pr:example/shop#2").GetProperty("goesUpTo").GetString().Should().Be("production");
-        Row(table, "pr:example/shop#2").GetProperty("canStopBeforeProduction").GetBoolean().Should().BeTrue();
-        var failing = Row(table, "pr:example/shop#1");
-        failing.GetProperty("goesUpTo").GetString().Should().Be("qualification");
-        failing.GetProperty("why").GetString().Should().Be("checksFailing");
-        var major = Row(table, "pr:example/shop#3");
-        major.GetProperty("goesUpTo").GetString().Should().Be("mergeIntoDevelop");
-        major.GetProperty("why").GetString().Should().Be("updateClassStopsBeforeProduction");
-        Row(table, "pr:example/reporting#3").GetProperty("why").GetString().Should().Be("noDescription");
-        table.GetProperty("rows").EnumerateArray().Where(row => row.GetProperty("kind").GetString() == "exposedSecret").Should().OnlyContain(row => row.GetProperty("goesUpTo").GetString() == "noAction");
+        Row(table, "pr:example/shop#2").GetProperty("goesUpTo").GetString().Should().Be("noAction");
+        Row(table, "pr:example/shop#2").GetProperty("why").GetString().Should().Be("noRunner");
+        Row(table, "pr:example/reporting#3").GetProperty("why").GetString().Should().Be("noDescription", "a row that nothing can act on keeps its own reason");
+        table.GetProperty("rows").EnumerateArray().Should().OnlyContain(row => row.GetProperty("goesUpTo").GetString() == "noAction");
     }
 
     private static object Skipped(JsonElement table, string id) => new { id, description = Row(table, id).GetProperty("description").GetString() };
@@ -286,18 +279,4 @@ public sealed class ProblemsApiTests
         var status = await (await reader.GetAsync("/api/v1/system/status", TestContext.Current.CancellationToken)).Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
         status.GetProperty("notActionable").EnumerateArray().Select(left => left.GetProperty("why").GetString()).Should().Contain("noRunner");
     }
-
-    [Fact]
-    public async Task A_runner_that_only_validates_keeps_every_row_at_the_qualification()
-    {
-        using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync(TaskKind.ValidatePullRequest);
-        using var reader = await SignedIn(factory, "Reader");
-
-        var table = await Table(reader);
-
-        Row(table, "pr:example/shop#2").GetProperty("goesUpTo").GetString().Should().Be("qualification");
-        Row(table, "pr:example/shop#2").GetProperty("why").GetString().Should().Be("noRunner");
-    }
-
 }

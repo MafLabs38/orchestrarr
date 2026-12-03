@@ -55,7 +55,6 @@ export function problem(overrides: Partial<ProblemRow> = {}): ProblemRow {
     goesUpTo: 'production',
     why: 'none',
     canStopBeforeProduction: true,
-    workshop: 'unknown',
     inProgress: false,
     applicationId: null,
     icon: null,

@@ -15,7 +15,7 @@ const rows: ProblemRow[] = [
     updateClass: 'patch',
     checks: 'failing',
     goesUpTo: 'qualification',
-    why: 'checksFailing',
+    why: 'none',
     canStopBeforeProduction: false,
     pullRequest: 1,
     headSha: head('b'),
@@ -27,7 +27,7 @@ const rows: ProblemRow[] = [
     description: 'react 17.0.2 → 18.3.1',
     updateClass: 'major',
     goesUpTo: 'mergeIntoDevelop',
-    why: 'updateClassStopsBeforeProduction',
+    why: 'notGranted',
     canStopBeforeProduction: false,
     pullRequest: 4,
     headSha: head('c'),
@@ -127,7 +127,7 @@ describe('Decisions', () => {
     expect(screen.getByRole('columnheader', { name: /What it is/ })).toBeInTheDocument();
   });
 
-  it('shows one numbered line per problem: what it is, the forge and the workshop, the plan step by step and why in a few words', async () => {
+  it('shows one numbered line per problem: what it is, the forge, the plan step by step and why in a few words', async () => {
     stub(problemsReport(rows));
 
     renderWithProviders(<Decisions />);
@@ -136,12 +136,12 @@ describe('Decisions', () => {
     const lines = within(screen.getByRole('table')).getAllByRole('row').slice(1);
     expect(lines).toHaveLength(3);
     expect(lines[0]).toHaveTextContent(/^1.*shop.*Update.*express 4.16.0 → 4.21.2.*1Validate2Merge3Prod.*Whole chain/);
-    expect(lines[1]).toHaveTextContent(/^2.*lodash 4.17.4 → 4.17.21.*1Validate.*CI red/);
-    expect(lines[2]).toHaveTextContent(/^3.*web-portal.*react 17.0.2 → 18.3.1.*1Validate2Merge.*Stops at develop/);
+    expect(lines[1]).toHaveTextContent(/^2.*lodash 4.17.4 → 4.17.21.*1Validate.*Whole chain/);
+    expect(lines[2]).toHaveTextContent(/^3.*web-portal.*react 17.0.2 → 18.3.1.*1Validate2Merge.*Not granted/);
     expect(screen.queryByText(/example\/api/)).not.toBeInTheDocument();
   });
 
-  it('names the severity of an alert for a screen reader, not by colour alone, and a repair row offers no merge', async () => {
+  it('names the severity of an alert for a screen reader, not by colour alone, and a row that goes up to the validation offers no merge', async () => {
     const alert = problem({
       id: 'finding:x',
       kind: 'dependencyAlert',
@@ -160,9 +160,8 @@ describe('Decisions', () => {
       description: 'express 4 → 5',
       pullRequest: 9,
       headSha: head('d'),
-      goesUpTo: 'repair',
-      why: 'qualificationFailed',
-      workshop: 'fails',
+      goesUpTo: 'qualification',
+      why: 'none',
       canStopBeforeProduction: false,
     });
     stub(problemsReport([alert, failing]));
@@ -173,7 +172,7 @@ describe('Decisions', () => {
     const line = within(screen.getByRole('table'))
       .getAllByRole('row')
       .find((row) => row.textContent?.includes('express 4 → 5'));
-    expect(line).toHaveTextContent(/1Validate2Repair/);
+    expect(line).toHaveTextContent(/1Validate/);
     expect(line).not.toHaveTextContent(/Merge/);
   });
 
@@ -181,11 +180,11 @@ describe('Decisions', () => {
     stub();
     renderWithProviders(<Decisions />);
     await screen.findByText('express 4.16.0 → 4.21.2');
-    expect(screen.queryByText(/The checks fail on the forge/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Orchestrarr is not granted this step/)).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole('button', { name: /Why: example\/shop lodash/ }));
+    await userEvent.click(screen.getByRole('button', { name: /Why: example\/web-portal react/ }));
 
-    expect(screen.getByRole('note')).toHaveTextContent(/The CI of this pull request fails/);
+    expect(screen.getByRole('note')).toHaveTextContent(/Orchestrarr is not granted this step on this application/);
   });
 
   it('leaves out a problem that nothing can act on: a line that cannot be ticked is not a decision, the bell tells it', async () => {
@@ -387,7 +386,7 @@ describe('Decisions', () => {
       pullRequest: null,
       headSha: null,
       goesUpTo: 'qualification',
-      why: 'qualificationNotDescribed',
+      why: 'none',
     });
     const base = stub(problemsReport([alert]), { requiresSecondFactor: false });
     const answer = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
@@ -943,40 +942,6 @@ describe('Decisions', () => {
     expect(screen.getByText('not now')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: /Take back the skip of example\/shop express 3/ }));
     await waitFor(() => expect(posted(fetchMock)).toMatchObject({ id: 3 }));
-  });
-
-  it('shows what the Runner said of the commit and filters on it', async () => {
-    const failed = problem({
-      id: 'pr:example/shop#9',
-      description: 'express 4.16.0 → 5.3.0',
-      pullRequest: 9,
-      headSha: head('d'),
-      workshop: 'fails',
-      goesUpTo: 'repair',
-      why: 'qualificationFailed',
-      canStopBeforeProduction: false,
-    });
-    const passed = problem({
-      id: 'pr:example/shop#8',
-      description: 'mocha 8 → 12',
-      pullRequest: 8,
-      headSha: head('e'),
-      workshop: 'passes',
-      goesUpTo: 'qualification',
-      why: 'passesHereChecksFailing',
-      canStopBeforeProduction: false,
-    });
-    stub(problemsReport([failed, passed]), { requiresSecondFactor: false });
-    renderWithProviders(<Decisions />);
-    await screen.findByText('express 4.16.0 → 5.3.0');
-    const table = within(screen.getByRole('table'));
-    expect(table.getByText('fails')).toBeInTheDocument();
-    expect(table.getByText('passes')).toBeInTheDocument();
-
-    await userEvent.selectOptions(screen.getByLabelText('Runner'), 'fails');
-
-    expect(screen.queryByText('mocha 8 → 12')).not.toBeInTheDocument();
-    expect(screen.getByText('express 4.16.0 → 5.3.0')).toBeInTheDocument();
   });
 
   it('selects every problem shown that can be done, and none of the others', async () => {

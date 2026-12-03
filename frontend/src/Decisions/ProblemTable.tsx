@@ -3,7 +3,7 @@ import classNames from 'classnames';
 import InfoPopover from 'Components/InfoPopover';
 import * as icons from 'Helpers/Props/icons';
 import { iconSizes } from 'Helpers/Props/sizes';
-import type { ChecksState, ProblemRow, Severity, WorkshopVerdict } from 'typings/api';
+import type { ChecksState, ProblemRow, Severity } from 'typings/api';
 import {
   describeChecks,
   describeNature,
@@ -13,7 +13,6 @@ import {
   describeSeverity,
   describeWhy,
   describeWhyShort,
-  describeWorkshop,
   explainNature,
 } from 'Utilities/describe';
 import translate from 'Utilities/translate';
@@ -49,7 +48,6 @@ const columns: { column: SortColumn; label: Parameters<typeof translate>[0]; cla
   { column: 'nature', label: 'ColumnNature' },
   { column: 'problem', label: 'ColumnProblem' },
   { column: 'checks', label: 'ColumnForge', className: styles.narrow },
-  { column: 'workshop', label: 'ColumnWorkshop' },
   { column: 'plan', label: 'ColumnPlan' },
   { column: 'why', label: 'ColumnWhy' },
 ];
@@ -177,22 +175,6 @@ function Checks({ state }: Readonly<{ state: ChecksState | null }>) {
   );
 }
 
-const verdictTones: Record<WorkshopVerdict, string> = {
-  unknown: styles.none,
-  passes: styles.good,
-  fails: styles.bad,
-  repaired: styles.ai,
-};
-
-function Workshop({ verdict }: Readonly<{ verdict: WorkshopVerdict }>) {
-  return (
-    <span className={verdictTones[verdict]}>
-      {verdict === 'repaired' ? '✦ ' : ''}
-      {describeWorkshop(verdict)}
-    </span>
-  );
-}
-
 const severityTones: Record<Severity, string> = { danger: styles.bad, warning: styles.wait, info: styles.info };
 
 function ProblemTableRow({
@@ -269,9 +251,7 @@ function ProblemTableRow({
       <td className={styles.narrow}>
         <Checks state={row.checks} />
       </td>
-      <td>
-        <Workshop verdict={row.workshop} />
-      </td>
+      <td></td>
       <td>
         <Steps row={row} stops={stops} />
       </td>

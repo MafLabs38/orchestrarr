@@ -14,7 +14,6 @@ import type {
   StepKind,
   TaskKind,
   TaskResult,
-  WorkshopVerdict,
 } from 'typings/api';
 
 import translate from './translate';
@@ -186,7 +185,6 @@ const ceilings = {
   qualification: 'GoesUpQualification',
   mergeIntoDevelop: 'GoesUpMergeIntoDevelop',
   production: 'GoesUpProduction',
-  repair: 'GoesUpRepair',
 } as const satisfies Record<Ceiling, string>;
 
 export function describeCeiling(ceiling: Ceiling): string {
@@ -200,18 +198,6 @@ const whys = {
   pullRequestsNotCurrent: 'WhyPullRequestsNotCurrent',
   notGranted: 'WhyNotGranted',
   noRunner: 'WhyNoRunner',
-  qualificationNotDescribed: 'WhyQualificationNotDescribed',
-  checksFailing: 'WhyChecksFailing',
-  checksNotPassing: 'WhyChecksNotPassing',
-  cannotBeMergedNow: 'WhyCannotBeMergedNow',
-  noRollbackDescribed: 'WhyNoRollbackDescribed',
-  noCheckAfterDeployDescribed: 'WhyNoCheckAfterDeployDescribed',
-  updateClassStopsBeforeProduction: 'WhyUpdateClassStopsBeforeProduction',
-  qualificationFailed: 'WhyQualificationFailed',
-  repairFailed: 'WhyRepairFailed',
-  patchReady: 'WhyPatchReady',
-  passesHereChecksFailing: 'WhyPassesHereChecksFailing',
-  checksNotRun: 'WhyChecksNotRun',
   notLongTermSupport: 'WhyNotLongTermSupport',
   managedByPlatform: 'WhyManagedByPlatform',
   majorNeedsPlan: 'WhyMajorNeedsPlan',
@@ -284,18 +270,6 @@ const whyShorts = {
   pullRequestsNotCurrent: 'WhyShortPullRequestsNotCurrent',
   notGranted: 'WhyShortNotGranted',
   noRunner: 'WhyShortNoRunner',
-  qualificationNotDescribed: 'WhyShortQualificationNotDescribed',
-  checksFailing: 'WhyShortChecksFailing',
-  checksNotPassing: 'WhyShortChecksNotPassing',
-  cannotBeMergedNow: 'WhyShortCannotBeMergedNow',
-  noRollbackDescribed: 'WhyShortNoRollbackDescribed',
-  noCheckAfterDeployDescribed: 'WhyShortNoCheckAfterDeployDescribed',
-  updateClassStopsBeforeProduction: 'WhyShortUpdateClassStopsBeforeProduction',
-  qualificationFailed: 'WhyShortQualificationFailed',
-  repairFailed: 'WhyShortRepairFailed',
-  patchReady: 'WhyShortPatchReady',
-  passesHereChecksFailing: 'WhyShortPassesHereChecksFailing',
-  checksNotRun: 'WhyShortChecksNotRun',
   notLongTermSupport: 'WhyShortNotLongTermSupport',
   managedByPlatform: 'WhyShortManagedByPlatform',
   majorNeedsPlan: 'WhyShortMajorNeedsPlan',
@@ -375,17 +349,6 @@ export function explainNature(row: Pick<ProblemRow, 'nature' | 'description'>): 
   return Object.hasOwn(pipelineTools, tool)
     ? `${general} ${translate(pipelineTools[tool as keyof typeof pipelineTools])}`
     : general;
-}
-
-const workshops = {
-  unknown: 'WorkshopUnknown',
-  passes: 'WorkshopPasses',
-  fails: 'WorkshopFails',
-  repaired: 'WorkshopRepaired',
-} as const satisfies Record<WorkshopVerdict, string>;
-
-export function describeWorkshop(verdict: WorkshopVerdict): string {
-  return translate(workshops[verdict]);
 }
 
 const historyOutcomes = {

@@ -160,7 +160,7 @@ export interface OptionState {
 
 // How far a problem can go by itself, and why it stops there (ADR 0019): computed by the server from the description of the application,
 // what the connected runners accept and the state of the problem.
-export type Ceiling = 'noAction' | 'qualification' | 'mergeIntoDevelop' | 'production' | 'repair';
+export type Ceiling = 'noAction' | 'qualification' | 'mergeIntoDevelop' | 'production';
 
 export type CeilingReason =
   | 'none'
@@ -169,18 +169,6 @@ export type CeilingReason =
   | 'pullRequestsNotCurrent'
   | 'notGranted'
   | 'noRunner'
-  | 'qualificationNotDescribed'
-  | 'checksFailing'
-  | 'checksNotPassing'
-  | 'cannotBeMergedNow'
-  | 'noRollbackDescribed'
-  | 'noCheckAfterDeployDescribed'
-  | 'updateClassStopsBeforeProduction'
-  | 'qualificationFailed'
-  | 'repairFailed'
-  | 'patchReady'
-  | 'passesHereChecksFailing'
-  | 'checksNotRun'
   | 'notLongTermSupport'
   | 'managedByPlatform'
   | 'majorNeedsPlan'
@@ -194,9 +182,6 @@ export type CeilingReason =
   | 'mergeMayDeploy'
   | 'nothingVerifies'
   | 'nothingToRelease';
-
-// What the workshop last said about this very commit: the column beside the forge's checks
-export type WorkshopVerdict = 'unknown' | 'passes' | 'fails' | 'repaired';
 
 export type ProblemKind =
   | 'dependencyUpdate'
@@ -244,7 +229,6 @@ export interface ProblemRow {
   goesUpTo: Ceiling;
   why: CeilingReason;
   canStopBeforeProduction: boolean;
-  workshop: WorkshopVerdict;
   inProgress: boolean;
   // Done lately: a decision taken, not one to take, while the fleet still reports what it fixed (ADR 0056)
   recentlyDone?: boolean;

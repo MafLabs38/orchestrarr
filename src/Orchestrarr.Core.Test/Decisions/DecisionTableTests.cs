@@ -73,23 +73,19 @@ public sealed class DecisionTableTests
     // A host that can start a problem with no pull request (the test bed): a dependency alert has an action there
     private static readonly RelevancePolicy Acting = RelevancePolicy.Default with { ActOnProblems = true };
 
-    private static IReadOnlyList<ProblemRow> Table(WorkItem item, IApplicationCatalog? applications = null, IReadOnlyList<RunnerAcceptance>? runners = null, IReadOnlyList<TaskResultRow>? results = null, InfrastructureIndex? infrastructure = null) =>
-        DecisionTable.Build([item], applications ?? Described(), runners ?? [Everything], results, policy: Acting, infrastructure: infrastructure);
+    private static IReadOnlyList<ProblemRow> Table(WorkItem item, IApplicationCatalog? applications = null, InfrastructureIndex? infrastructure = null) =>
+        DecisionTable.Build([item], applications ?? Described(), policy: Acting, infrastructure: infrastructure);
 
     // The code of the scope: one file of a repository, as the description would have it read
     private static InfrastructureIndex Written(string repository, string line = "image: nginx:1.14", string kind = "compose") =>
         InfrastructureIndex.Build(new InfrastructureSnapshot(DateTimeOffset.UnixEpoch, [new InfrastructureFile(repository, "docker-compose.yml", kind, $"services:\n  web:\n    {line}\n")], []));
-
-    private static readonly RunnerAcceptance Everything = new([TaskKind.ValidatePullRequest, TaskKind.MergePullRequest], ["example/*"], FreeAgent: true);
-
-    private static readonly RunnerAcceptance Repairing = new([TaskKind.ValidatePullRequest, TaskKind.MergePullRequest, TaskKind.RepairPullRequest], ["example/*"]);
 
     [Fact]
     public void A_repository_that_is_one_application_of_the_source_takes_its_name_and_its_icon_and_keeps_the_repository_as_the_source()
     {
         var item = Item() with { AppIds = ["shop"] };
 
-        var row = DecisionTable.Build([item], Described(), [Everything], null, [new ApplicationInfo("shop", "Shop", "shop-icon"), new ApplicationInfo("other", "Other", null)]).Single();
+        var row = DecisionTable.Build([item], Described(), [new ApplicationInfo("shop", "Shop", "shop-icon"), new ApplicationInfo("other", "Other", null)]).Single();
 
         row.Application.Should().Be("Shop");
         row.ApplicationId.Should().Be("shop");
@@ -102,9 +98,9 @@ public sealed class DecisionTableTests
     {
         var names = new[] { new ApplicationInfo("a", "A", "a"), new ApplicationInfo("b", "B", "b") };
 
-        var several = DecisionTable.Build([Item() with { AppIds = ["a", "b"] }], Described(), [Everything], null, names).Single();
-        var none = DecisionTable.Build([Item() with { AppIds = ["unknown"] }], Described(), [Everything], null, names).Single();
-        var unnamed = DecisionTable.Build([Item()], Described(), [Everything]).Single();
+        var several = DecisionTable.Build([Item() with { AppIds = ["a", "b"] }], Described(), names).Single();
+        var none = DecisionTable.Build([Item() with { AppIds = ["unknown"] }], Described(), names).Single();
+        var unnamed = DecisionTable.Build([Item()], Described()).Single();
 
         new[] { several, none, unnamed }.Should().OnlyContain(row => row.Application == "example/shop" && row.Icon == null && row.ApplicationId == null && row.Source == "example/shop");
     }
@@ -115,20 +111,11 @@ public sealed class DecisionTableTests
         var finding = new Finding(FindingKind.OutdatedImage, Severity.Info, 1, Image: new ImageUpdate("postgres:15-alpine", "15", "18", Orchestrarr.Core.Fleet.ImageChange.Major));
         var image = new WorkItem("image:postgres:15-alpine", "postgres:15-alpine", null, ["db"], Severity.Info, [finding], [], [], PullRequestsRead.NotNeeded);
 
-        var row = DecisionTable.Build([image], Described(), [Everything], null, [new ApplicationInfo("db", "Database", "postgres")]).Single();
+        var row = DecisionTable.Build([image], Described(), [new ApplicationInfo("db", "Database", "postgres")]).Single();
 
         row.Application.Should().Be("Database");
         row.Source.Should().Be("postgres:15-alpine");
         row.Description.Should().Contain("postgres:15-alpine");
-    }
-
-    [Fact]
-    public void Checks_that_could_not_run_for_a_bot_stop_at_the_validation_with_their_own_reason_and_are_not_a_repair()
-    {
-        var row = Only(TableWith(Item([Pull(checks: ChecksState.NotRun)])));
-
-        row.GoesUpTo.Should().Be(Ceiling.Qualification);
-        row.Why.Should().Be(CeilingReason.ChecksNotRun);
     }
 
     [Theory]
@@ -157,7 +144,7 @@ public sealed class DecisionTableTests
     {
         var now = At.AddDays(200);
 
-        var rows = DecisionTable.Build([Dormant(At)], Described(), [Everything], null, null, now);
+        var rows = DecisionTable.Build([Dormant(At)], Described(), null, now);
 
         var row = rows.Should().ContainSingle().Which;
         row.Kind.Should().Be(ProblemKind.DormantRepository);
@@ -169,7 +156,7 @@ public sealed class DecisionTableTests
     {
         var item = Dormant(At) with { Findings = [.. Dormant(At).Findings, new Finding(FindingKind.SecretScanningAlerts, Severity.Danger, 1), new Finding(FindingKind.DependencyAlerts, Severity.Warning, 3)] };
 
-        var rows = DecisionTable.Build([item], Described(), [Everything], null, null, At.AddDays(200));
+        var rows = DecisionTable.Build([item], Described(), null, At.AddDays(200));
 
         rows.Select(row => row.Kind).Should().BeEquivalentTo([ProblemKind.DormantRepository, ProblemKind.ExposedSecret, ProblemKind.DependencyAlert]);
     }
@@ -177,8 +164,8 @@ public sealed class DecisionTableTests
     [Fact]
     public void The_text_of_a_dormant_row_does_not_change_from_one_day_to_the_next_so_that_a_skip_holds()
     {
-        var first = DecisionTable.Build([Dormant(At)], Described(), [Everything], null, null, At.AddDays(200)).Single();
-        var later = DecisionTable.Build([Dormant(At)], Described(), [Everything], null, null, At.AddDays(230)).Single();
+        var first = DecisionTable.Build([Dormant(At)], Described(), null, At.AddDays(200)).Single();
+        var later = DecisionTable.Build([Dormant(At)], Described(), null, At.AddDays(230)).Single();
 
         later.Description.Should().Be(first.Description);
         later.Count.Should().Be(230, "the number of days is the count, not part of the text a skip is bound to");
@@ -189,7 +176,7 @@ public sealed class DecisionTableTests
     {
         var policy = RelevancePolicy.Default with { DormantAfterDays = 365 };
 
-        DecisionTable.Build([Dormant(At)], Described(), [Everything], null, null, At.AddDays(200), policy).Should().HaveCountGreaterThan(1);
+        DecisionTable.Build([Dormant(At)], Described(), null, At.AddDays(200), policy).Should().HaveCountGreaterThan(1);
     }
 
     [Theory]
@@ -199,8 +186,8 @@ public sealed class DecisionTableTests
     {
         var now = At.AddDays(days);
 
-        DecisionTable.Build([Dormant(At, failingCi)], Described(), [Everything], null, null, now).Should().HaveCountGreaterThan(1, "it is not dormant, so its rows stay");
-        DecisionTable.Build([Dormant(At, failingCi: true)], Described(), [Everything], null, null, null).Should().HaveCountGreaterThan(1, "without a clock nothing is called dormant");
+        DecisionTable.Build([Dormant(At, failingCi)], Described(), null, now).Should().HaveCountGreaterThan(1, "it is not dormant, so its rows stay");
+        DecisionTable.Build([Dormant(At, failingCi: true)], Described(), null, null).Should().HaveCountGreaterThan(1, "without a clock nothing is called dormant");
     }
 
     private static WorkItem ImageItem(string reference, Orchestrarr.Core.Fleet.ImageChange change, params string?[] namespaces) =>
@@ -210,10 +197,10 @@ public sealed class DecisionTableTests
     [Fact]
     public void An_image_of_the_platform_is_updated_with_it_and_a_major_image_is_a_change_to_plan_and_neither_is_a_tag_to_bump()
     {
-        var platform = DecisionTable.Build([ImageItem("rancher/coredns:1", Orchestrarr.Core.Fleet.ImageChange.Minor, "kube-system")], Described(), [Everything]).Single();
-        var major = DecisionTable.Build([ImageItem("postgres:15", Orchestrarr.Core.Fleet.ImageChange.Major, "apps")], Described(), [Everything]).Single();
-        var minor = DecisionTable.Build([ImageItem("influxdb:2.7", Orchestrarr.Core.Fleet.ImageChange.Minor, "apps")], Described(), [Everything]).Single();
-        var mixed = DecisionTable.Build([ImageItem("shared:1", Orchestrarr.Core.Fleet.ImageChange.Minor, "kube-system", "apps")], Described(), [Everything]).Single();
+        var platform = DecisionTable.Build([ImageItem("rancher/coredns:1", Orchestrarr.Core.Fleet.ImageChange.Minor, "kube-system")], Described()).Single();
+        var major = DecisionTable.Build([ImageItem("postgres:15", Orchestrarr.Core.Fleet.ImageChange.Major, "apps")], Described()).Single();
+        var minor = DecisionTable.Build([ImageItem("influxdb:2.7", Orchestrarr.Core.Fleet.ImageChange.Minor, "apps")], Described()).Single();
+        var mixed = DecisionTable.Build([ImageItem("shared:1", Orchestrarr.Core.Fleet.ImageChange.Minor, "kube-system", "apps")], Described()).Single();
 
         platform.Why.Should().Be(CeilingReason.ManagedByPlatform);
         major.Why.Should().Be(CeilingReason.MajorNeedsPlan);
@@ -227,7 +214,7 @@ public sealed class DecisionTableTests
         var finding = new Finding(FindingKind.FloatingImage, Severity.Info, 1, Image: new ImageUpdate("adminer:latest", null, null, Orchestrarr.Core.Fleet.ImageChange.None));
         var item = new WorkItem("image:adminer:latest", "adminer:latest", null, [], Severity.Info, [finding], [], [], PullRequestsRead.NotNeeded);
 
-        var row = DecisionTable.Build([item], Described(), [Everything]).Single();
+        var row = DecisionTable.Build([item], Described()).Single();
 
         row.Kind.Should().Be(ProblemKind.FloatingImage);
         row.Description.Should().Be("adminer:latest");
@@ -236,222 +223,12 @@ public sealed class DecisionTableTests
     private static ProblemRow Only(IReadOnlyList<ProblemRow> rows) => rows.Single(row => row.Kind == ProblemKind.DependencyUpdate);
 
     [Fact]
-    public void A_passing_update_of_a_class_that_may_go_by_itself_goes_up_to_production_and_can_be_stopped()
-    {
-        var row = Only(Table(Item()));
-
-        row.GoesUpTo.Should().Be(Ceiling.Production);
-        row.Why.Should().Be(CeilingReason.None);
-        row.CanStopBeforeProduction.Should().BeTrue();
-        row.Id.Should().Be("pr:example/shop#1");
-        row.Description.Should().Be("lodash 1.0.0 → 1.1.0");
-        row.PullRequest.Should().Be(1);
-        row.HeadSha.Should().Be(Head);
-        row.UpdateClass.Should().Be(UpdateKind.Minor);
-    }
-
-    [Fact]
-    public void A_class_of_update_that_is_not_promoted_by_itself_stops_at_the_merge()
-    {
-        var row = Only(Table(Item([Pull(kind: UpdateKind.Major)])));
-
-        row.GoesUpTo.Should().Be(Ceiling.MergeIntoDevelop);
-        row.Why.Should().Be(CeilingReason.UpdateClassStopsBeforeProduction);
-        row.CanStopBeforeProduction.Should().BeFalse("it already stops before production");
-    }
-
-    [Fact]
-    public void Production_needs_a_rollback_and_a_check_after_the_deployment_to_be_described()
-    {
-        var noRollback = Only(Table(Item(), Described(rollback: false)));
-        noRollback.GoesUpTo.Should().Be(Ceiling.MergeIntoDevelop);
-        noRollback.Why.Should().Be(CeilingReason.NoRollbackDescribed);
-
-        var noCheck = Only(Table(Item(), Described(check: false)));
-        noCheck.GoesUpTo.Should().Be(Ceiling.MergeIntoDevelop);
-        noCheck.Why.Should().Be(CeilingReason.NoCheckAfterDeployDescribed);
-    }
-
-    [Theory]
-    [InlineData("none")]
-    [InlineData("unknown")]
-    public void An_application_that_cannot_say_how_to_know_it_works_is_qualified_but_never_merged(string mode)
-    {
-        var row = Only(Table(Item(), Described(mode)));
-
-        row.GoesUpTo.Should().Be(Ceiling.Qualification);
-        row.Why.Should().Be(CeilingReason.QualificationNotDescribed);
-    }
-
-    private static TaskResultRow Said(TaskKind kind, TaskResult result, string? reason = null, int minutes = 0, string? head = null) =>
-        new("example/shop", 1, head ?? Head, kind, result, reason, At.AddMinutes(minutes));
-
-    private static IReadOnlyList<ProblemRow> TableWith(WorkItem item, params TaskResultRow[] results) =>
-        DecisionTable.Build([item], Described(), [Repairing], results);
-
-    [Fact]
-    public void A_pull_request_whose_checks_fail_on_the_forge_goes_up_to_the_repair_where_one_can_be_tried()
-    {
-        var row = Only(TableWith(Item([Pull(checks: ChecksState.Failing)])));
-
-        row.GoesUpTo.Should().Be(Ceiling.Repair);
-        row.Why.Should().Be(CeilingReason.ChecksFailing);
-        DecisionTable.StepsOf(row.GoesUpTo).Should().Equal(StepKind.Repair);
-    }
-
-    [Fact]
-    public void Where_no_repair_can_be_tried_a_failing_pull_request_stays_at_the_qualification()
-    {
-        Only(Table(Item([Pull(checks: ChecksState.Failing)]), runners: [Everything])).GoesUpTo.Should().Be(Ceiling.Qualification, "no runner accepts the repair");
-        Only(TableWith(Item([Pull(checks: ChecksState.Failing)], grantRepair: false))).GoesUpTo.Should().Be(Ceiling.Qualification, "the repair is not granted");
-    }
-
-    [Fact]
-    public void A_pull_request_that_passes_on_the_forge_but_failed_in_the_workshop_becomes_a_repair()
-    {
-        var row = Only(TableWith(Item(), Said(TaskKind.ValidatePullRequest, TaskResult.Failed, "npm test failed (exit 1)")));
-
-        row.GoesUpTo.Should().Be(Ceiling.Repair);
-        row.Why.Should().Be(CeilingReason.QualificationFailed);
-        row.Workshop.Should().Be(WorkshopVerdict.Fails);
-    }
-
-    [Fact]
-    public void The_latest_word_of_the_workshop_on_the_commit_counts_and_a_new_commit_starts_again()
-    {
-        var failedThenPassed = TableWith(Item(), Said(TaskKind.ValidatePullRequest, TaskResult.Failed, minutes: 0), Said(TaskKind.ValidatePullRequest, TaskResult.Passed, minutes: 5));
-        var other = TableWith(Item(), Said(TaskKind.ValidatePullRequest, TaskResult.Failed, head: new string('f', 40)));
-
-        Only(failedThenPassed).GoesUpTo.Should().Be(Ceiling.Production, "it passed since");
-        Only(other).GoesUpTo.Should().Be(Ceiling.Production, "the failure was on another commit");
-    }
-
-    [Fact]
-    public void A_repair_that_did_not_work_can_be_tried_again()
-    {
-        var row = Only(TableWith(Item([Pull(checks: ChecksState.Failing)]), Said(TaskKind.RepairPullRequest, TaskResult.Failed, "the agent made no change")));
-
-        row.GoesUpTo.Should().Be(Ceiling.Repair);
-        row.Why.Should().Be(CeilingReason.RepairFailed);
-    }
-
-    [Fact]
-    public void A_repair_that_worked_leaves_a_patch_and_nothing_to_select_because_applying_it_is_not_built()
-    {
-        var row = Only(TableWith(Item([Pull(checks: ChecksState.Failing)]), Said(TaskKind.RepairPullRequest, TaskResult.Repaired, "repaired: 1 file(s) changed")));
-
-        row.GoesUpTo.Should().Be(Ceiling.NoAction);
-        row.Why.Should().Be(CeilingReason.PatchReady);
-        row.Workshop.Should().Be(WorkshopVerdict.Repaired);
-    }
-
-    [Fact]
-    public void A_task_that_was_refused_or_only_dry_run_after_a_failure_says_nothing_about_the_code_so_the_failure_still_counts()
-    {
-        var row = Only(TableWith(Item(), Said(TaskKind.ValidatePullRequest, TaskResult.Failed, minutes: 0), Said(TaskKind.ValidatePullRequest, TaskResult.Refused, minutes: 5), Said(TaskKind.MergePullRequest, TaskResult.DryRun, minutes: 6)));
-
-        row.Workshop.Should().Be(WorkshopVerdict.Fails);
-        row.GoesUpTo.Should().Be(Ceiling.Repair);
-    }
-
-    [Fact]
-    public void When_the_workshop_failed_and_no_repair_can_be_tried_the_pull_request_stays_at_the_qualification()
-    {
-        var row = Only(Table(Item(grantRepair: false), runners: [Repairing], results: [Said(TaskKind.ValidatePullRequest, TaskResult.Failed)]));
-
-        row.GoesUpTo.Should().Be(Ceiling.Qualification);
-        row.Why.Should().Be(CeilingReason.QualificationFailed);
-    }
-
-    [Fact]
-    public void A_newer_validation_that_passes_after_a_repair_is_the_latest_word()
-    {
-        var row = Only(TableWith(Item(), Said(TaskKind.RepairPullRequest, TaskResult.Repaired, "repaired: 1 file(s) changed", minutes: 0), Said(TaskKind.ValidatePullRequest, TaskResult.Passed, minutes: 5)));
-
-        row.Workshop.Should().Be(WorkshopVerdict.Passes);
-        row.Why.Should().NotBe(CeilingReason.PatchReady);
-    }
-
-    [Fact]
-    public void A_pull_request_that_passes_in_the_workshop_while_the_forge_fails_points_at_the_pipeline_not_at_a_repair()
-    {
-        var row = Only(TableWith(Item([Pull(checks: ChecksState.Failing)]), Said(TaskKind.RepairPullRequest, TaskResult.Passed, "nothing to repair: the validation passes")));
-
-        row.GoesUpTo.Should().Be(Ceiling.Qualification);
-        row.Why.Should().Be(CeilingReason.PassesHereChecksFailing);
-        row.Workshop.Should().Be(WorkshopVerdict.Passes);
-    }
-
-    [Fact]
-    public void A_commit_the_workshop_never_ran_has_no_verdict()
-    {
-        Only(TableWith(Item())).Workshop.Should().Be(WorkshopVerdict.Unknown);
-    }
-
-    [Theory]
-    [InlineData(ChecksState.Failing, CeilingReason.ChecksFailing)]
-    [InlineData(ChecksState.Pending, CeilingReason.ChecksNotPassing)]
-    [InlineData(ChecksState.Unknown, CeilingReason.ChecksNotPassing)]
-    public void Checks_that_do_not_pass_keep_the_update_at_the_qualification(ChecksState checks, CeilingReason why)
-    {
-        var row = Only(Table(Item([Pull(checks: checks)])));
-
-        row.GoesUpTo.Should().Be(Ceiling.Qualification);
-        row.Why.Should().Be(why);
-    }
-
-    [Theory]
-    [InlineData(MergeState.Conflicting)]
-    [InlineData(MergeState.Behind)]
-    [InlineData(MergeState.Blocked)]
-    [InlineData(MergeState.Unstable)]
-    public void A_pull_request_the_forge_will_not_merge_as_it_stands_stays_at_the_qualification(MergeState merge)
-    {
-        var row = Only(Table(Item([Pull(merge: merge)])));
-
-        row.GoesUpTo.Should().Be(Ceiling.Qualification);
-        row.Why.Should().Be(CeilingReason.CannotBeMergedNow);
-    }
-
-    [Fact]
     public void An_application_with_no_description_has_no_action_and_the_row_says_why()
     {
         var row = Only(Table(Item(), new EmptyApplicationCatalog()));
 
         row.GoesUpTo.Should().Be(Ceiling.NoAction);
         row.Why.Should().Be(CeilingReason.NoDescription);
-    }
-
-    [Fact]
-    public void The_powers_granted_to_orchestrarr_bound_the_row()
-    {
-        var noValidate = Only(Table(Item(grantValidate: false)));
-        noValidate.GoesUpTo.Should().Be(Ceiling.NoAction);
-        noValidate.Why.Should().Be(CeilingReason.NotGranted);
-
-        var noMerge = Only(Table(Item(grantMerge: false)));
-        noMerge.GoesUpTo.Should().Be(Ceiling.Qualification);
-        noMerge.Why.Should().Be(CeilingReason.NotGranted);
-    }
-
-    [Fact]
-    public void The_runners_that_are_connected_bound_the_row_to_what_they_accept()
-    {
-        var all = new RunnerAcceptance([TaskKind.ValidatePullRequest, TaskKind.MergePullRequest], ["example/*"]);
-        var validateOnly = new RunnerAcceptance([TaskKind.ValidatePullRequest], ["example/shop"]);
-        var elsewhere = new RunnerAcceptance([TaskKind.ValidatePullRequest, TaskKind.MergePullRequest], ["other/*"]);
-
-        Only(Table(Item(), runners: [all])).GoesUpTo.Should().Be(Ceiling.Production);
-        var nobody = Only(Table(Item(), runners: []));
-        nobody.GoesUpTo.Should().Be(Ceiling.NoAction, "with no runner connected nothing can be run, and the row says so");
-        nobody.Why.Should().Be(CeilingReason.NoRunner);
-        var capped = Only(Table(Item(), runners: [validateOnly]));
-        capped.GoesUpTo.Should().Be(Ceiling.Qualification);
-        capped.Why.Should().Be(CeilingReason.NoRunner);
-        var none = Only(Table(Item(), runners: [elsewhere]));
-        none.GoesUpTo.Should().Be(Ceiling.NoAction);
-        none.Why.Should().Be(CeilingReason.NoRunner);
-        Only(Table(Item(), runners: [validateOnly, all])).GoesUpTo.Should().Be(Ceiling.Production, "it is enough that one runner accepts");
     }
 
     [Fact]
@@ -509,21 +286,18 @@ public sealed class DecisionTableTests
     {
         var item = Item(pulls: [], findings: [new Finding(FindingKind.SecretScanningAlerts, Severity.Danger, 1)], read: PullRequestsRead.NotNeeded);
 
-        var row = Table(item, Described(promote: "\"patch\", \"minor\", \"major\""), [Everything]).Single();
-        var alert = Table(Item(pulls: [], findings: [new Finding(FindingKind.DependencyAlerts, Severity.Danger, 1)], read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\""), [Everything]).Single();
+        var row = Table(item, Described(promote: "\"patch\", \"minor\", \"major\"")).Single();
+        var alert = Table(Item(pulls: [], findings: [new Finding(FindingKind.DependencyAlerts, Severity.Danger, 1)], read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\"")).Single();
         row.Kind.Should().Be(ProblemKind.ExposedSecret);
         row.GoesUpTo.Should().NotBe(Ceiling.NoAction, "a free agent takes the credential out of the code in staging (ADR 0061); its rotation stays the maintainer's");
         alert.GoesUpTo.Should().Be(Ceiling.Production, "the same gates let a dependency alert go to production");
         (row.GoesUpTo, row.Why, row.CanStopBeforeProduction).Should().Be((Ceiling.MergeIntoDevelop, CeilingReason.NewCredentialToPlace, false), "the release waits for the maintainer's new credential (ADR 0061)");
-
-        Table(item, Described(promote: "\"patch\", \"minor\", \"major\""), [new RunnerAcceptance([TaskKind.ValidatePullRequest], ["example/*"], FreeAgent: false)]).Single()
-            .Should().Match<ProblemRow>(unsolved => unsolved.GoesUpTo == Ceiling.NoAction && unsolved.Why == CeilingReason.NoRunner, "no runner has a free agent");
     }
 
     [Fact]
     public void A_red_pipeline_is_a_row_that_can_be_chosen_and_goes_as_far_as_the_chain_of_its_application_goes()
     {
-        var row = Table(Item(pulls: [], findings: [new Finding(FindingKind.FailingCi, Severity.Warning, 1)], read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\""), [Everything]).Single();
+        var row = Table(Item(pulls: [], findings: [new Finding(FindingKind.FailingCi, Severity.Warning, 1)], read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\"")).Single();
 
         row.Kind.Should().Be(ProblemKind.FailingCi);
         row.GoesUpTo.Should().NotBe(Ceiling.NoAction, "a free agent repairs a red pipeline in staging (ADR 0055)");
@@ -535,7 +309,7 @@ public sealed class DecisionTableTests
     [Fact]
     public void A_dependency_alert_has_no_pull_request_and_goes_as_far_as_the_chain_of_its_application_goes()
     {
-        var row = Table(Item(pulls: [], findings: Alerts, read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\""), [Everything]).Single(candidate => candidate.Kind == ProblemKind.DependencyAlert);
+        var row = Table(Item(pulls: [], findings: Alerts, read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\"")).Single(candidate => candidate.Kind == ProblemKind.DependencyAlert);
 
         row.GoesUpTo.Should().Be(Ceiling.Production);
         row.Why.Should().Be(CeilingReason.None);
@@ -556,22 +330,11 @@ public sealed class DecisionTableTests
     {
         var found = ImageFindings(Orchestrarr.Core.Fleet.ImageChange.Major);
         var code = Written("example/shop", "image: nginx:1.14");
-        var rows = Table(Item(pulls: [], findings: [found[0]], read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\""), [Everything], infrastructure: code);
+        var rows = Table(Item(pulls: [], findings: [found[0]], read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\""), infrastructure: code);
 
         rows.Single(row => row.Kind == ProblemKind.ImageUpdate).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Production && row.Why == CeilingReason.None && row.PullRequest == null, "a major image is a change that the lead plans, not a row that waits");
-        Table(Item(pulls: [], findings: [found[1]], read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\""), [Everything], infrastructure: Written("example/shop", "image: app:latest"))
+        Table(Item(pulls: [], findings: [found[1]], read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\", \"major\""), infrastructure: Written("example/shop", "image: app:latest"))
             .Single(row => row.Kind == ProblemKind.FloatingImage).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Production && row.Why == CeilingReason.None);
-    }
-
-    [Fact]
-    public void An_image_has_the_gates_of_a_pull_request_too()
-    {
-        var item = Item(pulls: [], findings: [ImageFindings(Orchestrarr.Core.Fleet.ImageChange.Minor)[0]], read: PullRequestsRead.NotNeeded);
-        var code = Written("example/shop");
-
-        Table(item with { Plan = [] }, infrastructure: code).Single(row => row.Kind == ProblemKind.ImageUpdate).Why.Should().Be(CeilingReason.NotGranted);
-        Table(item, runners: [], infrastructure: code).Single(row => row.Kind == ProblemKind.ImageUpdate).Why.Should().Be(CeilingReason.NoRunner);
-        Table(item, Described(rollback: false), infrastructure: code).Single(row => row.Kind == ProblemKind.ImageUpdate).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.MergeIntoDevelop && row.Why == CeilingReason.NoRollbackDescribed);
     }
 
     [Fact]
@@ -582,15 +345,6 @@ public sealed class DecisionTableTests
         Table(item).Single(row => row.Kind == ProblemKind.FloatingImage).GoesUpTo.Should().Be(Ceiling.NoAction, "no code was read");
         Table(item, infrastructure: Written("example/infra", "image: app:latest")).Single(row => row.Kind == ProblemKind.FloatingImage).GoesUpTo.Should().Be(Ceiling.NoAction, "written in another repository");
         Table(item, infrastructure: Written("Example/Shop", "image: app:latest")).Single(row => row.Kind == ProblemKind.FloatingImage).GoesUpTo.Should().NotBe(Ceiling.NoAction, "the repository is told whatever its case");
-    }
-
-    [Fact]
-    public void A_major_image_of_an_application_that_does_not_promote_a_major_change_stops_before_production()
-    {
-        var item = Item(pulls: [], findings: [ImageFindings(Orchestrarr.Core.Fleet.ImageChange.Major)[0]], read: PullRequestsRead.NotNeeded);
-
-        Table(item, Described(), infrastructure: Written("example/shop")).Single(row => row.Kind == ProblemKind.ImageUpdate)
-            .Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.MergeIntoDevelop && row.Why == CeilingReason.UpdateClassStopsBeforeProduction);
     }
 
     [Fact]
@@ -609,7 +363,7 @@ public sealed class DecisionTableTests
     {
         var item = Item(pulls: [], findings: ImageFindings(Orchestrarr.Core.Fleet.ImageChange.Minor), read: PullRequestsRead.NotNeeded);
 
-        DecisionTable.Build([item], Described(), [Everything]).Where(row => row.Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage).Should().OnlyContain(row => row.GoesUpTo == Ceiling.NoAction);
+        DecisionTable.Build([item], Described()).Where(row => row.Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage).Should().OnlyContain(row => row.GoesUpTo == Ceiling.NoAction);
         Table(item with { Placements = [new Placement("k3s", "K3s", "kube-system", "pod")] }, infrastructure: Written("example/shop")).Single(row => row.Kind == ProblemKind.ImageUpdate)
             .Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.ManagedByPlatform, "an image of the platform is updated with the platform");
         var floating = Item(pulls: [], findings: [ImageFindings(Orchestrarr.Core.Fleet.ImageChange.Minor)[1]], read: PullRequestsRead.NotNeeded) with { Placements = [new Placement("k3s", "K3s", "kube-system", "pod")] };
@@ -619,34 +373,9 @@ public sealed class DecisionTableTests
     [Fact]
     public void A_dependency_alert_has_no_action_on_a_host_that_cannot_start_a_problem_with_no_pull_request()
     {
-        var rows = DecisionTable.Build([Item(pulls: [], findings: Alerts, read: PullRequestsRead.NotNeeded)], Described(), [Everything]);
+        var rows = DecisionTable.Build([Item(pulls: [], findings: Alerts, read: PullRequestsRead.NotNeeded)], Described());
 
         rows.Single(row => row.Kind == ProblemKind.DependencyAlert).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.NoActionDefined);
-    }
-
-    [Fact]
-    public void A_dependency_alert_stops_at_the_qualification_or_the_merge_where_a_step_cannot_be_done()
-    {
-        Row(Described(mode: "none")).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.QualificationNotDescribed);
-        Row(Described(check: false)).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.MergeIntoDevelop && row.Why == CeilingReason.NoCheckAfterDeployDescribed);
-        Row(Described(), [new RunnerAcceptance([TaskKind.ValidatePullRequest], ["example/*"], FreeAgent: true)]).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.NoRunner);
-        Row(Described(), [new RunnerAcceptance([TaskKind.ValidatePullRequest, TaskKind.MergePullRequest], ["example/*"])]).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.NoRunner, "a runner with no free agent cannot solve a problem with no pull request");
-        Row(Described(), [Everything], withRepository: false).GoesUpTo.Should().Be(Ceiling.NoAction, "a row with no repository cannot be solved");
-
-        static ProblemRow Row(IApplicationCatalog applications, IReadOnlyList<RunnerAcceptance>? runners = null, bool withRepository = true) =>
-            Table(Item(pulls: [], findings: Alerts, read: PullRequestsRead.NotNeeded) with { RepositoryFullName = withRepository ? "example/shop" : null }, applications, runners ?? [Everything]).Single(row => row.Kind == ProblemKind.DependencyAlert);
-    }
-
-    [Fact]
-    public void A_dependency_alert_stops_where_the_chain_of_a_pull_request_would_stop_for_the_same_reason()
-    {
-        Table(Item(pulls: [], findings: Alerts, read: PullRequestsRead.NotNeeded, grantValidate: false), Described(), [Everything]).Single(row => row.Kind == ProblemKind.DependencyAlert).Why.Should().Be(CeilingReason.NotGranted);
-        Table(Item(pulls: [], findings: Alerts, read: PullRequestsRead.NotNeeded, id: "example/other"), Described(), [Everything]).Single(row => row.Kind == ProblemKind.DependencyAlert).Why.Should().Be(CeilingReason.NoDescription);
-        Table(Item(pulls: [], findings: Alerts, read: PullRequestsRead.NotNeeded), Described(), []).Single(row => row.Kind == ProblemKind.DependencyAlert).Why.Should().Be(CeilingReason.NoRunner);
-        Table(Item(pulls: [], findings: Alerts, read: PullRequestsRead.NotNeeded), Described(rollback: false), [Everything]).Single(row => row.Kind == ProblemKind.DependencyAlert)
-            .Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.MergeIntoDevelop && row.Why == CeilingReason.NoRollbackDescribed);
-        Table(Item(pulls: [], findings: Alerts, read: PullRequestsRead.NotNeeded), Described(promote: "\"patch\", \"minor\""), [Everything]).Single(row => row.Kind == ProblemKind.DependencyAlert)
-            .Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.MergeIntoDevelop && row.Why == CeilingReason.UpdateClassStopsBeforeProduction, "what the agent will write may be as large as a major change, so only an application that promotes those goes to production by itself");
     }
 
     [Fact]
@@ -658,13 +387,4 @@ public sealed class DecisionTableTests
         Table(Item()).Should().OnlyContain(row => row.Kind == ProblemKind.DependencyUpdate);
     }
 
-    [Theory]
-    [InlineData(Ceiling.NoAction, new StepKind[0])]
-    [InlineData(Ceiling.Qualification, new[] { StepKind.Validate })]
-    [InlineData(Ceiling.MergeIntoDevelop, new[] { StepKind.Validate, StepKind.MergePullRequests })]
-    [InlineData(Ceiling.Production, new[] { StepKind.Validate, StepKind.MergePullRequests })]
-    public void The_steps_a_ceiling_stands_for(Ceiling ceiling, StepKind[] steps)
-    {
-        DecisionTable.StepsOf(ceiling).Should().Equal(steps);
-    }
 }

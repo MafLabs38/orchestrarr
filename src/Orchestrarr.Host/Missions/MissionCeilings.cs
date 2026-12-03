@@ -5,7 +5,7 @@ using Orchestrarr.Core.Missions;
 namespace Orchestrarr.Host.Missions;
 
 /// <summary>
-/// How far a row goes when the missions validate it, said on the table that the screen shows and that the validation reads again. The table of the first design counts the runners of typed tasks, which the missions do not use:
+/// How far a row goes when the missions validate it, said on the table that the screen shows and that the validation reads again. The table says only whether a row can be acted on at all:
 /// with the missions on, a row reads what the missions will do, so that the screen never says that nothing is merged when a merge and a release follow, and never offers a row that the conductor would refuse.
 /// </summary>
 /// <remarks>
@@ -17,9 +17,10 @@ internal static class MissionCeilings
 {
     public static IReadOnlyList<ProblemRow> Apply(IReadOnlyList<ProblemRow> rows, IServiceProvider services, IApplicationCatalog applications)
     {
+        // Where the missions are not turned on (a deployment: they are for a test bed only), nothing can act on a row, and it says so
         if (services.GetService<ProblemStarter>() is null || services.GetService<IGrantSource>() is not { } grants)
         {
-            return rows;
+            return [.. rows.Select(row => row.GoesUpTo == Ceiling.NoAction ? row : Ceilinged(row, Ceiling.NoAction, CeilingReason.NoRunner, false))];
         }
         return [.. rows.Select(row => Of(row, grants, applications))];
     }

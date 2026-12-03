@@ -21,13 +21,7 @@ interface SelectionBarProps {
 function planLines(chosen: ProblemRow[], stops: Readonly<Record<string, boolean>>): string[] {
   const apps = [...new Set(chosen.map((row) => row.application))];
   return apps.flatMap((app) => {
-    const all = chosen.filter((row) => row.application === app);
-    const repairing = all.filter((row) => row.goesUpTo === 'repair');
-    const rows = all.filter((row) => row.goesUpTo !== 'repair');
-    const lines = repairing.length > 0 ? [translate('PlanRepair', { app, count: repairing.length })] : [];
-    if (rows.length === 0) {
-      return lines;
-    }
+    const rows = chosen.filter((row) => row.application === app);
     const promotes = rows.some((row) => row.goesUpTo === 'production' && !stops[row.id]);
     const merges = rows.some((row) => row.goesUpTo === 'mergeIntoDevelop' || row.goesUpTo === 'production');
     let key: 'PlanQualifyOnly' | 'PlanMerge' | 'PlanPromote' = 'PlanQualifyOnly';
@@ -36,7 +30,7 @@ function planLines(chosen: ProblemRow[], stops: Readonly<Record<string, boolean>
     } else if (merges) {
       key = 'PlanMerge';
     }
-    return [...lines, translate(key, { app, count: rows.length })];
+    return [translate(key, { app, count: rows.length })];
   });
 }
 

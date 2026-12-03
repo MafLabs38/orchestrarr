@@ -63,7 +63,7 @@ public sealed class HistoryConcluderTests
     }
 
     private static HistoryConcluder Concluder(TableApiFactory factory) => new(
-        factory.Services.GetRequiredService<IProblemHistory>(), factory.Services.GetRequiredService<WorkItemCatalog>(), factory.Services.GetRequiredService<IApplicationCatalog>(), factory.Services.GetRequiredService<RunnerRegistry>(),
+        factory.Services.GetRequiredService<IProblemHistory>(), factory.Services.GetRequiredService<WorkItemCatalog>(), factory.Services.GetRequiredService<IApplicationCatalog>(),
         factory.Services.GetRequiredService<RelevancePolicy>(), factory.Services.GetRequiredService<InfrastructureCatalog>(), factory.Services.GetRequiredService<IAuditSink>(), factory.Services.GetRequiredService<ILiveNotifier>(), factory.Services.GetRequiredService<TimeProvider>(), NullLogger<HistoryConcluder>.Instance);
 
     [Fact]
