@@ -48,7 +48,7 @@ A scenario may also carry: `observeAgain` (the fleet file of the sandbox, `LAB_F
 A plant may carry `"merge": true`: its pull request is merged into the base once its checks pass, as the history of the project, and the plants after it start from that base (`CASE-20`: a fault of the base, which the reset at the end takes away like any other).
 `LAB_KEEP=1` leaves what the run made, `LAB_SKIP_SETUP=1` plays on what is there, `LAB_MAX_SECONDS` bounds the wait.
 
-After the control plane of the test bed is restarted, check that its mission runner still claims (the table says `missionsOff` when it does not) and restart it if it does not.
+After the control plane of the test bed is restarted, check that its mission runner still claims (the Status screen lists it as connected) and restart it if it does not.
 
 ## The rehearsal
 

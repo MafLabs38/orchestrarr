@@ -52,7 +52,7 @@ public sealed class RunnerRegistry(TimeProvider time)
         }
     }
 
-    // What a person sees of a runner: its version, what it accepts and whether it asks for the code. A list is compared by its values.
+    // What a person sees of a runner: its version, the repositories it serves, whether it has a free agent and its lanes. A list is compared by its values.
     private static bool Same(RunnerHello before, RunnerHello now) =>
         before.Version == now.Version
         && before.FreeAgent == now.FreeAgent

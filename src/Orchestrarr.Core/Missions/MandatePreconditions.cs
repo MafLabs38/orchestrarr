@@ -32,7 +32,7 @@ public enum PreconditionFailure
     ClaimDoesNotMatchFacts,
     LoopLimitReached,
 
-    /// <summary>The merge of the Git world may deploy (or is not known not to): a merge that deploys is a release-world act, never performed under a Git-world mandate whatever the approval reaches; it goes through the release checks (the way back, the proof of the staging, the files the pipeline executes).</summary>
+    /// <summary>The merge of the Git world may deploy (or is not known not to): a merge that deploys is a release-world act, never performed under a Git-world mandate whatever the approval reaches; merging it under a release mandate is not built.</summary>
     MergeMayDeployUnderGitMandate,
 
     /// <summary>The certificate of the approval already backed as many mandates as it says: no mandate can be issued under it (this is not the loop bound of the problem).</summary>

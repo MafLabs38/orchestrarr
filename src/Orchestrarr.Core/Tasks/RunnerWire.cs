@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace Orchestrarr.Core.Tasks;
 
-/// <summary>What a runner tells the control plane each time it asks for work: who it is, and what it is willing to do. For the screen of its state. <c>Lanes</c>: for a runner of missions, how many missions it works on at once in each world (the capacity of its workshops).</summary>
+/// <summary>What a runner tells the control plane each time it asks for work: who it is, the repositories it serves and its lanes. For the screen of its state. <c>Lanes</c>: for a runner of missions, how many missions it works on at once in each world (the capacity of its workshops).</summary>
 public sealed record RunnerHello(string Name, string Version, IReadOnlyList<string> Repositories, bool FreeAgent = false, IReadOnlyDictionary<string, int>? Lanes = null);
 
 public sealed record ClaimRequest(RunnerHello Hello);
