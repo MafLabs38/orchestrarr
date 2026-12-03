@@ -261,34 +261,6 @@ describe('Decisions', () => {
     expect(screen.getByText(/example\/shop: .*merge into develop → stops before production/)).toBeInTheDocument();
   });
 
-  it('shows a pull request that fails as a repair, says what it will do and sends the ceiling it saw', async () => {
-    const failing = problem({
-      id: 'pr:example/shop#9',
-      description: 'express 4.16.0 → 5.3.0',
-      updateClass: 'major',
-      checks: 'failing',
-      goesUpTo: 'repair',
-      why: 'qualificationFailed',
-      canStopBeforeProduction: false,
-      pullRequest: 9,
-      headSha: head('d'),
-    });
-    const fetchMock = stub(problemsReport([failing]), { requiresSecondFactor: false });
-    renderWithProviders(<Decisions />);
-
-    await userEvent.click(await screen.findByLabelText(/Select example\/shop express/));
-
-    const line = within(screen.getByRole('table')).getAllByRole('row')[1];
-    expect(line).toHaveTextContent(/1Validate2Repair.*Fails here/);
-    expect(
-      screen.getByText(/example\/shop: an agent tries to repair 1 in the Orchestrarr Runner.*nothing is pushed/),
-    ).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Try to repair/)).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Validate the selection' }));
-    await waitFor(() => expect(posted(fetchMock)).toBeDefined());
-    expect(posted(fetchMock)).toMatchObject({ rows: [{ id: 'pr:example/shop#9', goesUpTo: 'repair' }] });
-  });
-
   it('sends the selection to the plan, with the commit that was seen, when the host validates through the missions', async () => {
     const failing = problem({
       id: 'pr:example/shop#9',
@@ -1015,68 +987,6 @@ describe('Decisions', () => {
 
     expect(screen.getByText(/3 problems in 2 applications/)).toBeInTheDocument();
     expect(screen.queryByLabelText(/Select example\/api/)).not.toBeInTheDocument();
-  });
-
-  it('validates the selection with one code, sends the commit that was shown and the switches, then clears it', async () => {
-    const fetchMock = stub();
-    renderWithProviders(<Decisions />);
-    await userEvent.click(await screen.findByLabelText(/Select example\/shop express/));
-    await userEvent.click(screen.getByLabelText(/Select example\/web-portal react/));
-    await userEvent.click(screen.getByLabelText(/Stop before production: example\/shop/));
-    const validate = screen.getByRole('button', { name: 'Validate the selection' });
-    expect(validate).toBeDisabled();
-
-    await userEvent.type(screen.getByLabelText('Authenticator code'), '123 456');
-    await userEvent.click(validate);
-
-    await waitFor(() => expect(posted(fetchMock)).toBeDefined());
-    expect(posted(fetchMock)).toEqual({
-      rows: [
-        {
-          id: 'pr:example/shop#2',
-          headSha: head('a'),
-          goesUpTo: 'production',
-          stopBeforeProduction: true,
-        },
-        {
-          id: 'pr:example/web-portal#4',
-          headSha: head('c'),
-          goesUpTo: 'mergeIntoDevelop',
-          stopBeforeProduction: false,
-        },
-      ],
-      secondFactorCode: '123 456',
-      descriptionsVersion: 'abc123',
-    });
-    expect(await screen.findByText(/Approved: 2 pull requests in one batch/)).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('Select problems to validate them together.')).toBeInTheDocument());
-  });
-
-  it('asks for no code when the option is off, and sends none', async () => {
-    const fetchMock = stub(problemsReport(rows), { requiresSecondFactor: false });
-    renderWithProviders(<Decisions />);
-    await userEvent.click(await screen.findByLabelText(/Select example\/shop express/));
-
-    expect(screen.queryByLabelText('Authenticator code')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Validate the selection' }));
-
-    await waitFor(() => expect(posted(fetchMock)).toBeDefined());
-    expect(posted(fetchMock)?.secondFactorCode).toBeUndefined();
-  });
-
-  it('says why when the server refuses, and keeps the selection', async () => {
-    stub(
-      problemsReport(rows),
-      { requiresSecondFactor: false },
-      new Response(JSON.stringify({ error: 'planChanged' }), { status: 409 }),
-    );
-    renderWithProviders(<Decisions />);
-    await userEvent.click(await screen.findByLabelText(/Select example\/shop express/));
-
-    await userEvent.click(screen.getByRole('button', { name: 'Validate the selection' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent(/changed since you looked at them/);
-    expect(screen.getByLabelText(/Select example\/shop express/)).toBeChecked();
   });
 
   it('lets only an operator validate', async () => {

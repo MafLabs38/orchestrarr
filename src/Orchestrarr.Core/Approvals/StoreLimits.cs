@@ -6,8 +6,6 @@ namespace Orchestrarr.Core.Approvals;
 /// </summary>
 public static class StoreLimits
 {
-    public const int MemoryQueue = 500;
     public const int MemoryAudit = 2_000;
-    public const int FileQueue = 10_000;
     public const int FileAudit = 200_000;
 }

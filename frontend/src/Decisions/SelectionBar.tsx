@@ -1,23 +1,18 @@
-import { type FormEvent, useState } from 'react';
+import type { FormEvent } from 'react';
 
 import Alert from 'Components/Alert';
 import Button from 'Components/Button';
-import form from 'Components/Form/Form.module.css';
-import { ApiRefusal } from 'Helpers/Hooks/sendJson';
 import { kinds } from 'Helpers/Props/kinds';
 import { usePlanStatus, useValidatePlan } from 'Missions/useMissions';
 import type { ProblemRow, ValidatedProblem } from 'typings/api';
-import { describeApprovalError, describePlanRefusal } from 'Utilities/describe';
+import { describePlanRefusal } from 'Utilities/describe';
 import translate from 'Utilities/translate';
 
 import styles from './SelectionBar.module.css';
-import { type SelectedRow, useApproveProblems } from './useProblems';
 
 interface SelectionBarProps {
   chosen: ProblemRow[];
-  descriptionsVersion: string;
   stops: Readonly<Record<string, boolean>>;
-  requiresSecondFactor: boolean;
   isOperator: boolean;
   onDone: () => void;
 }
@@ -90,51 +85,18 @@ function summary(problems: number, apps: number): string {
 }
 
 // The selection and the one code that validates it: the server computes the plan again, this only says what was chosen.
-export default function SelectionBar({
-  chosen,
-  descriptionsVersion,
-  stops,
-  requiresSecondFactor,
-  isOperator,
-  onDone,
-}: Readonly<SelectionBarProps>) {
-  const approve = useApproveProblems();
+export default function SelectionBar({ chosen, stops, isOperator, onDone }: Readonly<SelectionBarProps>) {
   const plan = useValidatePlan();
   const planStatus = usePlanStatus();
   const viaMissions = planStatus.data?.available === true;
-  const [code, setCode] = useState('');
   const apps = new Set(chosen.map((row) => row.application)).size;
-  const canSubmit =
-    isOperator &&
-    chosen.length > 0 &&
-    !approve.isPending &&
-    !plan.isPending &&
-    !planStatus.isPending &&
-    (viaMissions || !requiresSecondFactor || code.replaceAll(' ', '').length === 6);
+  const canSubmit = isOperator && chosen.length > 0 && !plan.isPending && viaMissions;
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (viaMissions) {
-      plan.mutate(
-        chosen.map((row) => ({ id: row.id, headSha: row.headSha ?? '', stopBeforeProduction: stops[row.id] ?? false })),
-        { onSuccess: onDone },
-      );
-      return;
-    }
-    const rows: SelectedRow[] = chosen.map((row) => ({
-      id: row.id,
-      headSha: row.headSha ?? '',
-      goesUpTo: row.goesUpTo,
-      stopBeforeProduction: stops[row.id] ?? false,
-    }));
-    approve.mutate(
-      { rows, secondFactorCode: requiresSecondFactor ? code : undefined, descriptionsVersion },
-      {
-        onSuccess: () => {
-          setCode('');
-          onDone();
-        },
-      },
+    plan.mutate(
+      chosen.map((row) => ({ id: row.id, headSha: row.headSha ?? '', stopBeforeProduction: stops[row.id] ?? false })),
+      { onSuccess: onDone },
     );
   }
 
@@ -154,31 +116,9 @@ export default function SelectionBar({
           </>
         )}
         {isOperator ? null : <div className={styles.muted}>{translate('OnlyOperatorsValidate')}</div>}
-        {approve.isSuccess ? (
-          <Alert kind={kinds.SUCCESS}>{translate('SelectionApproved', { count: approve.data.approvals.length })}</Alert>
-        ) : null}
         {plan.isSuccess ? <PlanResult problems={plan.data.problems} /> : null}
         {plan.isError ? <Alert kind={kinds.DANGER}>{translate('PlanNotValidated')}</Alert> : null}
-        {approve.isError ? (
-          <Alert kind={kinds.DANGER}>
-            {describeApprovalError(approve.error instanceof ApiRefusal ? approve.error.code : null)}
-          </Alert>
-        ) : null}
       </div>
-      {requiresSecondFactor && !viaMissions ? (
-        <label className={styles.code}>
-          <span className={form.label}>{translate('AuthenticatorCode')}</span>
-          <input
-            className={form.input}
-            value={code}
-            onChange={(event) => setCode(event.target.value)}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            maxLength={7}
-            disabled={chosen.length === 0 || !isOperator}
-          />
-        </label>
-      ) : null}
       <Button type="submit" kind={kinds.PRIMARY} disabled={!canSubmit}>
         {plan.isPending ? translate('PlanPlanning', { count: chosen.length }) : translate('ValidateSelection')}
       </Button>

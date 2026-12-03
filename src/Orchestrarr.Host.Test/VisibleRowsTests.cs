@@ -1,4 +1,3 @@
-using Orchestrarr.Core.Approvals;
 using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.WorkItems;
 using Orchestrarr.Host.Decisions;
@@ -18,7 +17,7 @@ public sealed class VisibleRowsTests
         var history = new InMemoryProblemHistory();
         history.Record(new HistoryEntry(0, "finding:repository:example/api:DependencyAlerts", "3", HistoryState.Skipped, "example/api", ProblemKind.DependencyAlert, "3", null, null, null, null, null, DateTimeOffset.UnixEpoch, "alice", null));
 
-        ProblemsEndpoints.Visible([Alert(Severity.Warning)], history, new InMemoryApprovalStore()).Should().BeEmpty("the skip holds while the row is as serious as it was");
-        ProblemsEndpoints.Visible([Alert(Severity.Danger)], history, new InMemoryApprovalStore()).Should().ContainSingle("a danger is never hidden");
+        ProblemsEndpoints.Visible([Alert(Severity.Warning)], history).Should().BeEmpty("the skip holds while the row is as serious as it was");
+        ProblemsEndpoints.Visible([Alert(Severity.Danger)], history).Should().ContainSingle("a danger is never hidden");
     }
 }

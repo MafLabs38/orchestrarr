@@ -73,12 +73,8 @@ var grants = (builder.Configuration.GetSection(PowersOptions.SectionName).Get<Po
 var auth = (builder.Configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new AuthOptions()).Validate();
 // Where the approvals, the trail and the global stop are kept: checked now, so that a file that cannot be used stops the host
 var storage = (builder.Configuration.GetSection(StorageOptions.SectionName).Get<StorageOptions>() ?? new StorageOptions()).Validate(builder.Environment.ContentRootPath, builder.Environment.IsDevelopment(), approving: true);
-if (TasksOptions.RenamedSettingsRefusal(builder.Configuration) is { } renamed)
-{
-    throw new InvalidOperationException(renamed);
-}
 // The tasks and the runners (ADR 0017): the code of the second factor, how long an approval waits, the tokens of the runners. Checked now.
-var tasks = (builder.Configuration.GetSection(TasksOptions.SectionName).Get<TasksOptions>() ?? new TasksOptions()).Validate(approvals, storage, builder.Environment.ContentRootPath);
+var tasks = (builder.Configuration.GetSection(TasksOptions.SectionName).Get<TasksOptions>() ?? new TasksOptions()).Validate();
 if (builder.Environment.IsProduction() && !tasks.Options.RequireSecondFactor)
 {
     throw new InvalidOperationException("Tasks:RequireSecondFactor=false is for tests: in production the approvals carry the code of the authenticator.");
@@ -182,7 +178,6 @@ api.MapApprovalEndpoints();
 // The WebSocket of the screens: for whoever may read the fleet
 app.MapHub<LiveHub>(LiveHub.Path, options => options.CloseOnAuthenticationExpiration = true).RequireAuthorization(Permissions.FleetRead);
 api.MapProblemsEndpoints();
-api.MapRunEndpoints();
 api.MapMissionEndpoints();
 api.MapFlowEndpoints();
 api.MapPlanEndpoints();
@@ -201,7 +196,7 @@ api.MapGet("/forge/usage", (ForgeTransport forge, IServiceProvider services) => 
 app.MapForgeEvents();
 
 api.MapGet("/system/status", (WorkItemCatalog catalog, InfrastructureCatalog infrastructure, IApproverAccessor accessor, IKillSwitchControl killSwitch, ISecondFactorPolicy secondFactor, RunnerRegistry runners, HttpContext context, IServiceProvider services,
-    IApplicationCatalog applications, IBatchQueue queue, IProblemHistory history, IApprovalStore approvals, TimeProvider time, RelevancePolicy policy) =>
+    IApplicationCatalog applications, IProblemHistory history, TimeProvider time, RelevancePolicy policy) =>
 {
     // The status never reads the fleet: it says what the last read found, and nothing before the first one
     var report = catalog.Peek();
@@ -209,7 +204,7 @@ api.MapGet("/system/status", (WorkItemCatalog catalog, InfrastructureCatalog inf
     return Results.Ok(new SystemStatus("Orchestrarr", version, new SourceStatus(catalog.SourceKind, catalog.SourceConfigured, report?.ReadAt, report?.Error, report?.Stale ?? false), new ForgeStatus(catalog.ForgeKind, catalog.ForgeConfigured), ApprovalEndpoints.StatusOf(accessor, context, killSwitch, secondFactor.Required), new StorageStatus(storage.Kind), runners.Snapshot(), CodeStatusReader.Of(infrastructure, report), ExposedSecretsStatus.Of(report),
         SuspectedExposures.Of(services.GetService<IProblemStore>()),
         ReviewsWaiting.Of(services.GetService<IProblemStore>(), run => services.GetService<RepairRegistry>()?.Effective(run.ProblemId, run.Entry)?.Number ?? run.Entry.PullRequest),
-        report is null ? [] : ProblemsEndpoints.LeftOut(ProblemsEndpoints.MarkWorkedOn(ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, queue, history, approvals, time, policy, services), services))));
+        report is null ? [] : ProblemsEndpoints.LeftOut(ProblemsEndpoints.MarkWorkedOn(ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, history, time, policy, services), services))));
 }).RequireAuthorization(Permissions.FleetRead);
 
 // An unknown route of the API is a 404 for a person who signed in (a 401 for anybody else: the fallback policy), never the page of the interface

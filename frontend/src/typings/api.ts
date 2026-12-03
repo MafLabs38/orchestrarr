@@ -139,51 +139,6 @@ export type RunRefusal =
   | 'journalMismatch'
   | 'malformed';
 
-export interface RunSummary {
-  batchId: string;
-  workItemId: string;
-  approverSubject: string;
-  createdAt: string;
-  state: BatchState;
-  refusal: RunRefusal | null;
-  taskCount: number;
-  endedAt: string | null;
-  runner: string | null;
-}
-
-export interface TaskSpec {
-  id: string;
-  sequence: number;
-  kind: TaskKind;
-  repository: string;
-  pullRequest: number;
-  headSha: string;
-  approvalId: string;
-}
-
-export interface RunTask {
-  spec: TaskSpec;
-  result: TaskResult | null;
-  reason: string | null;
-}
-
-// One line of the trace of a run, chained to the one before it: a line that was changed or removed afterwards breaks the chain.
-export interface RunEvent {
-  sequence: number;
-  at: string;
-  type: string;
-  taskId: string | null;
-  detail: string | null;
-  previousHash: string;
-  hash: string;
-}
-
-export interface RunDetail {
-  summary: RunSummary;
-  tasks: RunTask[];
-  events: RunEvent[];
-}
-
 export interface ActivityEntry {
   id: number;
   at: string;
@@ -192,29 +147,6 @@ export interface ActivityEntry {
   reference: string | null;
   detail: string | null;
 }
-
-// Why an approval was refused: a code, which the interface words (Utilities/describe.ts).
-export type ApprovalError =
-  | 'notSignedIn'
-  | 'notAnOperator'
-  | 'notAPerson'
-  | 'killSwitchEngaged'
-  | 'unknownWorkItem'
-  | 'pullRequestsNotRead'
-  | 'nothingTicked'
-  | 'planChanged'
-  | 'stepNotOffered'
-  | 'stepNotGranted'
-  | 'stepNotSupported'
-  | 'mergeNeedsValidation'
-  | 'noPullRequests'
-  | 'alreadyApproved'
-  | 'tooManyPullRequests'
-  | 'tooManyRepairs'
-  | 'secondFactorRequired'
-  | 'storeFull'
-  | 'auditUnavailable'
-  | 'tooManyRequests';
 
 // An option of the product (GET /options). "lockedReason" says why it cannot be turned off: the host was not started to allow it, or the configuration fixes it.
 export interface OptionState {

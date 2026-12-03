@@ -1,16 +1,9 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 
 import sendJson from 'Helpers/Hooks/sendJson';
-import useApiQuery, { refreshIntervalMs } from 'Helpers/Hooks/useApiQuery';
 import { systemStatusPath } from 'System/useSystemStatus';
-import type { Approval } from 'typings/api';
 
-export const approvalsPath = '/api/v1/approvals';
 export const auditPath = '/api/v1/audit';
-
-export function useApprovals() {
-  return useApiQuery<Approval[]>(approvalsPath, { refetchInterval: refreshIntervalMs });
-}
 
 export function useKillSwitch() {
   const queryClient = useQueryClient();

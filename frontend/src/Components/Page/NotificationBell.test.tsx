@@ -51,6 +51,18 @@ describe('NotificationBell', () => {
     expect(screen.getByLabelText('Important')).toBeInTheDocument();
   });
 
+  it('says that the missions are off, without an exclamation mark, when the host cannot validate through the plan', async () => {
+    stubApi({ '/api/v1/system/status': statusWith(), '/api/v1/plan': { available: false } });
+    renderWithProviders(<NotificationBell />);
+
+    const bell = await screen.findByRole('button', { name: 'Notifications (1)' });
+    expect(bell).not.toHaveTextContent('!');
+    await userEvent.click(bell);
+
+    expect(screen.getByText('The missions are off')).toBeInTheDocument();
+    expect(screen.getByText(/Nothing can act on this installation yet/)).toBeInTheDocument();
+  });
+
   it('counts what does not stop the work without an exclamation mark and closes on Escape', async () => {
     stubApi({ '/api/v1/system/status': statusWith({}, []) });
     renderWithProviders(<NotificationBell />);

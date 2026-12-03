@@ -36,7 +36,7 @@ internal static class ProblemHistoryEndpoints
 
     public static void MapProblemHistoryEndpoints(this RouteGroupBuilder api)
     {
-        api.MapGet("/problems/history", (IProblemHistory history, IApprovalStore approvals, IBatchQueue queue, string? state, int? limit, long? before) =>
+        api.MapGet("/problems/history", (IProblemHistory history, string? state, int? limit, long? before) =>
         {
             if (state is not null && !(Enum.TryParse<HistoryState>(state, ignoreCase: true, out var asked) && Enum.IsDefined(asked)))
             {
@@ -46,8 +46,7 @@ internal static class ProblemHistoryEndpoints
             {
                 var size = Math.Clamp(limit ?? DefaultPage, 1, MaxPage);
                 var page = history.ReadPage(state is null ? null : Enum.Parse<HistoryState>(state, ignoreCase: true), size, before);
-                var byApproval = approvals.List(ProblemsEndpoints.ApprovalsLookedAt).ToDictionary(approval => approval.Id);
-                var lines = page.Lines.Select(entry => Line(entry, byApproval, queue)).ToList();
+                var lines = page.Lines.Select(Line).ToList();
                 return Results.Ok(new HistoryReport(lines, page.Cursor));
             }
             catch (StorageUnavailableException)
@@ -57,7 +56,7 @@ internal static class ProblemHistoryEndpoints
         }).RequireAuthorization(Permissions.FleetRead);
 
         api.MapPost("/problems/skip", async (SkipRequest request, HttpContext context, IApproverAccessor accessor, WorkItemCatalog catalog, Orchestrarr.Core.Applications.IApplicationCatalog applications,
-            RunnerRegistry runners, IBatchQueue queue, IProblemHistory history, IApprovalStore approvals, IAuditSink audit, TimeProvider time, RelevancePolicy policy, InfrastructureCatalog infrastructure, CancellationToken ct) =>
+            RunnerRegistry runners, IProblemHistory history, IAuditSink audit, TimeProvider time, RelevancePolicy policy, InfrastructureCatalog infrastructure, CancellationToken ct) =>
         {
             var (approver, refusal) = ApprovalEndpoints.Authorize(accessor, context);
             if (approver is null)
@@ -71,7 +70,7 @@ internal static class ProblemHistoryEndpoints
             }
 
             var report = await catalog.GetAsync(refresh: false, ct);
-            var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, queue, history, approvals, time, policy).ToDictionary(row => row.Id, StringComparer.Ordinal);
+            var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, runners, history, time, policy).ToDictionary(row => row.Id, StringComparer.Ordinal);
             var rows = new List<ProblemRow>();
             // The same row twice is one row
             foreach (var one in chosen.DistinctBy(candidate => candidate.Id, StringComparer.Ordinal))
@@ -146,10 +145,10 @@ internal static class ProblemHistoryEndpoints
     // The identifier of a row can be long: the trail keeps the start, which names the problem
     private static string Short(string id) => id.Length > 120 ? id[..120] : id;
 
-    // What became of an approved line: the outcome kept once it is known (HistoryConcluder writes it down when the run ends), otherwise read from the approval and the run now
-    private static HistoryLine Line(HistoryEntry entry, IReadOnlyDictionary<Guid, Approval> approvals, IBatchQueue queue)
+    // A line of the history: an approved line of the first design keeps the outcome that was written down for it, one that has none is over; a set-aside problem is skipped
+    private static HistoryLine Line(HistoryEntry entry)
     {
-        var outcome = entry.State == HistoryState.Approved ? entry.Outcome ?? HistoryOutcomeReader.Resolve(entry, approvals, queue) : entry.Outcome ?? HistoryOutcome.Skipped;
+        var outcome = entry.State == HistoryState.Approved ? entry.Outcome ?? HistoryOutcome.Ended : entry.Outcome ?? HistoryOutcome.Skipped;
         return new HistoryLine(entry.Id, entry.State, outcome, entry.Application, entry.Kind, entry.Description, entry.Repository, entry.PullRequest, entry.HeadSha, entry.BatchId, entry.At, entry.By, entry.Reason);
     }
 }

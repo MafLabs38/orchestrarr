@@ -10,18 +10,15 @@ public sealed class ApprovalsOptions
     /// <summary>The window of that limit, in minutes.</summary>
     public int ApprovalsWindowMinutes { get; set; } = 1;
 
-    /// <summary>How many approvals the queue holds before it refuses (it never forgets one to make room). Unset: the default of where things are kept (<see cref="Orchestrarr.Core.Approvals.StoreLimits"/>).</summary>
-    public int? QueueCapacity { get; set; }
-
     /// <summary>How many entries the audit trail holds (in memory or in the file) before it refuses. Unset: the default of where things are kept.</summary>
     public int? AuditCapacity { get; set; }
 
     /// <summary>Checked when the host starts: a capacity of zero or less would refuse every approval, or every entry of the trail, and a trail of one place is the stop's alone.</summary>
     public void Validate()
     {
-        if (QueueCapacity <= 0 || AuditCapacity <= 0)
+        if (AuditCapacity <= 0)
         {
-            throw new InvalidOperationException("Approvals:QueueCapacity and Approvals:AuditCapacity must be greater than zero.");
+            throw new InvalidOperationException("Approvals:AuditCapacity must be greater than zero.");
         }
         if (ApprovalsLimit <= 0 || ApprovalsWindowMinutes <= 0)
         {

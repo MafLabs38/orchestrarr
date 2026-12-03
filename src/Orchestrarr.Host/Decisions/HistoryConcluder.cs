@@ -13,14 +13,11 @@ using Orchestrarr.Storage;
 namespace Orchestrarr.Host.Decisions;
 
 /// <summary>
-/// Writes down what became of the approved lines of the history once it is known, on a timer: the approval and the run are trimmed after a while, the history is not.
-/// It also ends the skips of the problems that are gone, so that one that comes back is seen again. A read of the history writes nothing (ADR 0027).
+/// Ends the skips of the problems that are gone, on a timer, so that one that comes back is seen again. A read of the history writes nothing (ADR 0027).
 /// </summary>
-public sealed class HistoryConcluder(IProblemHistory history, IApprovalStore approvals, IBatchQueue queue, WorkItemCatalog catalog, IApplicationCatalog applications, RunnerRegistry runners,
+public sealed class HistoryConcluder(IProblemHistory history, WorkItemCatalog catalog, IApplicationCatalog applications, RunnerRegistry runners,
     RelevancePolicy policy, InfrastructureCatalog infrastructure, IAuditSink audit, ILiveNotifier live, TimeProvider time, ILogger<HistoryConcluder> logger) : BackgroundService
 {
-    private const int LinesPerPass = 200;
-    private const int MaxPagesPerPass = 25;
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(15);
 
     // The skips whose problem was not in the table the first time it was missed, with the reading that missed it: a problem is gone only if two readings agree
@@ -35,7 +32,7 @@ public sealed class HistoryConcluder(IProblemHistory history, IApprovalStore app
             {
                 try
                 {
-                    var changed = ConcludeOnce() + await LapseSkipsOfGoneProblemsAsync(stoppingToken);
+                    var changed = await LapseSkipsOfGoneProblemsAsync(stoppingToken);
                     if (changed > 0)
                     {
                         live.Publish(LiveTopics.Problems);
@@ -72,7 +69,7 @@ public sealed class HistoryConcluder(IProblemHistory history, IApprovalStore app
         }
         // One reading of the code for the table and for the guard: a reading that ends in between would give the two different inputs
         var code = infrastructure.Peek();
-        var table = ProblemsEndpoints.FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, runners, queue, time, policy);
+        var table = ProblemsEndpoints.FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, runners, time, policy);
         if (table.Any(row => row.Kind == ProblemKind.PullRequestsNotRead))
         {
             return 0;
@@ -112,42 +109,5 @@ public sealed class HistoryConcluder(IProblemHistory history, IApprovalStore app
         var pullRequestsWhole = items.All(item => item.PullRequests is { Status: PullRequestsStatus.Read or PullRequestsStatus.NotNeeded, Truncated: false });
         return [.. skips.Where(skip => !present.Contains((skip.RowId, skip.Target))
             && (pullRequestsWhole || !skip.RowId.StartsWith(DecisionTable.PullRequestRowPrefix, StringComparison.Ordinal))).Distinct()];
-    }
-
-    /// <summary>One pass over the approved lines without an outcome; returns how many were concluded.</summary>
-    public int ConcludeOnce()
-    {
-        try
-        {
-            var byApproval = approvals.List(ProblemsEndpoints.ApprovalsLookedAt).ToDictionary(approval => approval.Id);
-            var concluded = 0;
-            // Page by page from the oldest: lines still in progress do not hold back the ones behind them
-            long after = 0;
-            for (var pages = 0; pages < MaxPagesPerPass; pages++)
-            {
-                var scan = history.ReadUnconcluded(LinesPerPass, after);
-                foreach (var entry in scan.Lines)
-                {
-                    var outcome = HistoryOutcomeReader.Resolve(entry, byApproval, queue);
-                    if (outcome != HistoryOutcome.InProgress)
-                    {
-                        history.Conclude(entry.Id, outcome);
-                        concluded++;
-                    }
-                }
-                // Where the read stopped, a line that could not be read included
-                if (scan.Cursor is not { } next)
-                {
-                    break;
-                }
-                after = next;
-            }
-            return concluded;
-        }
-        catch (StorageUnavailableException failure)
-        {
-            logger.LogWarning(failure, "The outcomes of the history could not be written down; the next pass will try again");
-            return 0;
-        }
     }
 }

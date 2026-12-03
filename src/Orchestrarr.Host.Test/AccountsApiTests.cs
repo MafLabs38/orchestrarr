@@ -110,9 +110,7 @@ public sealed class AccountsApiTests : IClassFixture<AccountsApiFactory>
     [Theory]
     [InlineData("/api/v1/work-items")]
     [InlineData("/api/v1/system/status")]
-    [InlineData("/api/v1/approvals")]
     [InlineData("/api/v1/audit")]
-    [InlineData("/api/v1/runs")]
     [InlineData("/api/v1/accounts")]
     [InlineData("/api/v1/auth/me")]
     [InlineData("/api/v1/nothing-here")]
@@ -255,7 +253,6 @@ public sealed class AccountsApiTests : IClassFixture<AccountsApiFactory>
         (await reader.GetAsync("/api/v1/work-items", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await reader.GetAsync("/api/v1/audit", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await reader.GetAsync("/api/v1/system/status", Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await reader.PostAsJsonAsync("/api/v1/approvals", new { workItemId = "repository:example/shop" }, Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await reader.PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = true }, Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await reader.GetAsync("/api/v1/accounts", Ct)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
@@ -364,7 +361,6 @@ public sealed class AccountsApiTests : IClassFixture<AccountsApiFactory>
     // --- the header, with a session behind it
 
     [Theory]
-    [InlineData("POST", "/api/v1/approvals")]
     [InlineData("PUT", "/api/v1/safety/kill-switch")]
     [InlineData("POST", "/api/v1/accounts")]
     [InlineData("PUT", "/api/v1/accounts/6f1d2a52-0d0f-4f4e-9a52-6d2d0c9a3f10")]
@@ -387,17 +383,13 @@ public sealed class AccountsApiTests : IClassFixture<AccountsApiFactory>
     // --- who may do what
 
     [Theory]
-    [InlineData(Roles.Reader, "POST", "/api/v1/approvals", HttpStatusCode.Forbidden)]
     [InlineData(Roles.Reader, "PUT", "/api/v1/safety/kill-switch", HttpStatusCode.Forbidden)]
-    [InlineData(Roles.Reader, "GET", "/api/v1/runs", HttpStatusCode.OK)]
-    [InlineData(Roles.Reader, "GET", "/api/v1/approvals", HttpStatusCode.OK)]
     [InlineData(Roles.Reader, "GET", "/api/v1/audit", HttpStatusCode.OK)]
     [InlineData(Roles.Reader, "GET", "/api/v1/accounts", HttpStatusCode.Forbidden)]
     [InlineData(Roles.Reader, "GET", "/api/v1/roles", HttpStatusCode.Forbidden)]
     [InlineData(Roles.Reader, "POST", "/api/v1/flow/p-1/hold", HttpStatusCode.Forbidden)]
     [InlineData(Roles.Reader, "POST", "/api/v1/flow/p-1/release", HttpStatusCode.Forbidden)]
     [InlineData(Roles.Reader, "POST", "/api/v1/flow/p-1/priority", HttpStatusCode.Forbidden)]
-    [InlineData(Roles.Operator, "GET", "/api/v1/runs", HttpStatusCode.OK)]
     [InlineData(Roles.Operator, "GET", "/api/v1/roles", HttpStatusCode.Forbidden)]
     [InlineData(Roles.Operator, "POST", "/api/v1/accounts", HttpStatusCode.Forbidden)]
     [InlineData(Roles.Operator, "PUT", "/api/v1/accounts/6f1d2a52-0d0f-4f4e-9a52-6d2d0c9a3f10", HttpStatusCode.Forbidden)]

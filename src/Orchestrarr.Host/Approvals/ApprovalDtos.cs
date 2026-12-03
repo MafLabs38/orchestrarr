@@ -1,17 +1,4 @@
-using Orchestrarr.Core.Approvals;
-using Orchestrarr.Core.WorkItems;
-
 namespace Orchestrarr.Host.Approvals;
-
-/// <summary>
-/// What the client sends to approve: the work item, the steps it ticked and the pull requests (number and commit) it displayed. The
-/// server decides the rest, and refuses when what was displayed is not what is there now.
-/// </summary>
-public sealed record ApproveRequest(string WorkItemId, IReadOnlyList<StepKind> Steps, IReadOnlyList<SeenPullRequest> PullRequests, string? SecondFactorCode = null);
-
-public sealed record ApprovalDto(Guid Id, string WorkItemId, string Repository, int PullRequest, string HeadSha, IReadOnlyList<StepKind> Steps, string Approver, DateTimeOffset ApprovedAt, string State, Guid? BatchId, DateTimeOffset? EndedAt);
-
-public sealed record ApproveResponse(IReadOnlyList<ApprovalDto> Approvals);
 
 public sealed record ErrorResponse(string Error);
 
