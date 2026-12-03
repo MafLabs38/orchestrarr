@@ -15,18 +15,6 @@ using Orchestrarr.Host.Approvals;
 
 namespace Orchestrarr.Host.Test;
 
-/// <summary>The sample fleet in the Testing environment: no grant, which is what a production host starts as.</summary>
-public sealed class NoGrantApiFactory : WebApplicationFactory<Program>
-{
-    protected override void ConfigureWebHost(IWebHostBuilder builder)
-    {
-        builder.UseEnvironment("Testing");
-        builder.UseSetting("Storage:Provider", "Memory");
-        builder.UseSetting(FleetSourceFactory.SampleFileKey, Path.Combine(AppContext.BaseDirectory, "portarr-maintenance.sample.json"));
-        builder.ConfigureTestServices(services => services.AddTestSignIn());
-    }
-}
-
 /// <summary>An identity chosen by the caller of the test, through a header: several people at once.</summary>
 internal sealed class HeaderApprover : IApproverAccessor
 {
@@ -123,8 +111,6 @@ public sealed class ApprovalsApiTests
         (await Json(response)).GetProperty("killSwitchEngaged").GetBoolean().Should().BeTrue();
         (await Json(await client.GetAsync("/api/v1/audit", Ct))).EnumerateArray().Should().BeEmpty();
     }
-
-    // --- the powers
 
     [Fact]
     public async Task The_trail_numbers_its_entries_from_the_oldest_and_the_numbers_do_not_move()
