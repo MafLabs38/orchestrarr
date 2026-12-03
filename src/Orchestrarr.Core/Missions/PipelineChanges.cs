@@ -52,32 +52,25 @@ public static partial class PipelineChanges
     public static bool IsPipeline(string path) => PathPatterns.AnyMatches(Paths, [path]);
 
     /// <summary>
-    /// Why a change of a pipeline file weakens it, or null (ADR 0055, ADR 0057). A workflow of the forge whose text after the change is known is **read as YAML and compared with the file before it** (<see cref="WorkflowStructure"/>),
-    /// and the lines it adds are read for what only text says (a shell command made to succeed, a secret read); any other pipeline file is read on its lines (<see cref="Weakening"/>, <see cref="Removal"/>).
+    /// Why a change of a pipeline file weakens it, or null (ADR 0055, ADR 0057). **One guard for one risk**: a GitHub workflow is **read as YAML and compared with the file before it** (<see cref="WorkflowStructure"/>), and the
+    /// lines it adds are read for the one thing that only text says (a shell command made to succeed, a secret read). A pipeline file of another forge is not read here and is never changed by the control plane: it is a person's.
     /// </summary>
-    public static string? Guard(string path, string? before, string? after, IReadOnlyList<string> addedLines, IReadOnlyList<string> removedLines)
+    public static string? Guard(string path, string? before, string after, IReadOnlyList<string> addedLines)
     {
+        ArgumentNullException.ThrowIfNull(after);
         ArgumentNullException.ThrowIfNull(addedLines);
-        ArgumentNullException.ThrowIfNull(removedLines);
-        if (WorkflowStructure.IsWorkflow(path) && after is not null)
-        {
-            return WorkflowStructure.Weakening(path, before, after) ?? Matched(path, addedLines, ShellWeakens());
-        }
-        return Weakening(path, addedLines) ?? Removal(path, removedLines, addedLines);
+        return NotAWorkflow(path) ?? WorkflowStructure.Weakening(path, before, after) ?? Matched(path, addedLines);
     }
 
-    /// <summary>Why these lines, added to a pipeline file, weaken it; null when they do not. Read on the lines that the change adds (a patch), or on a whole file when there is no base to compare with.</summary>
-    public static string? Weakening(string path, IEnumerable<string> addedLines)
-    {
-        ArgumentNullException.ThrowIfNull(addedLines);
-        return Matched(path, addedLines, Weakens());
-    }
+    /// <summary>Why a pipeline file that is not a GitHub workflow is not changed, or null when it is one: only a workflow is read as what it is, the others are a person's decision.</summary>
+    public static string? NotAWorkflow(string path) =>
+        WorkflowStructure.IsWorkflow(path) ? null : $"the pipeline file '{path}' is not a GitHub workflow: the control plane changes workflows only, read as YAML; any other pipeline file is a person's decision";
 
-    private static string? Matched(string path, IEnumerable<string> addedLines, Regex net)
+    private static string? Matched(string path, IEnumerable<string> addedLines)
     {
         foreach (var line in addedLines)
         {
-            if (net.Match(line) is { Success: true } found)
+            if (ShellWeakens().Match(line) is { Success: true } found)
             {
                 return $"the change weakens the pipeline '{path}' ({found.Value.Trim()}): a pipeline is what judges a change, so a step that cannot fail, a job switched off, a wider token, a trigger with the base's credentials or a new secret is a person's decision";
             }
@@ -85,43 +78,9 @@ public static partial class PipelineChanges
         return null;
     }
 
-    /// <summary>
-    /// Why a change of a pipeline file removes what it checks, or null: more steps (a <c>run</c>, a <c>uses</c>, a <c>script</c>, a <c>needs</c>) leave the file than come into it. Removing a step is the commonest way to make a red
-    /// pipeline green; a change that replaces a step by another keeps the count. A net, not a proof: the controller reads the lines too.
-    /// </summary>
-    public static string? Removal(string path, IEnumerable<string> removedLines, IEnumerable<string> addedLines)
-    {
-        ArgumentNullException.ThrowIfNull(removedLines);
-        ArgumentNullException.ThrowIfNull(addedLines);
-        var removedList = removedLines.ToList();
-        var addedList = addedLines.ToList();
-        var removed = removedList.Count(line => Step().IsMatch(line));
-        var added = addedList.Count(line => Step().IsMatch(line));
-        if (removed > added)
-        {
-            return $"the change removes {removed - added} step(s) of the pipeline '{path}': what a pipeline checks is not taken out of it to make it pass, that is a person's decision";
-        }
-        // A token is widened by taking out what narrows it, too: a permissions block or a read-only scope
-        return removedList.Count(line => Narrowing().IsMatch(line)) > addedList.Count(line => Narrowing().IsMatch(line))
-            ? $"the change takes a restriction of the token out of the pipeline '{path}': a wider token is a person's decision"
-            : null;
-    }
-
-    [GeneratedRegex(@"^\s*-?\s*(run|uses|script|needs)\s*:", RegexOptions.IgnoreCase, 250)]
-    private static partial Regex Step();
-
-    [GeneratedRegex(@"^\s*permissions\s*:|^\s*[a-z-]+\s*:\s*['""]?(read|none)['""]?\s*(#.*)?$|read-all", RegexOptions.IgnoreCase, 250)]
-    private static partial Regex Narrowing();
-
-    // What only the text of a step says: a command made to succeed whatever happens, the errors of a shell switched off, a secret that a job reads. One fragment, used by both nets, so that they never drift apart
+    // What only the text of a step says: a command made to succeed whatever happens, the errors of a shell switched off, a secret that a job reads. The only text net of a pipeline
     private const string ShellNet = @"\|\|\s*(true|:|exit\s+0)\b|^\s*-?\s*run:\s*(true|:|exit\s+0)\s*$|\bset\s+\+e\b|\bsecrets\s*[.\[]|toJSON\(\s*secrets|secrets:\s*inherit";
-
-    // What the configuration of a pipeline says, for a forge whose files are not read as YAML here: a step or a job that cannot fail or never runs, a token with write rights, a trigger that runs with the credentials of the base branch
-    private const string ConfigurationNet = @"continue-on-error:\s*(\$\{\{\s*)?['""]?true|^\s*if:\s*(\$\{\{\s*)?(always\(\)\s*&&\s*)?['""]?false\b|pull_request_target|workflow_run|issue_comment|write-all|^\s*[a-z-]+:\s*['""]?write['""]?\s*(#.*)?$|\{[^}]*:\s*write\b|allow_failure:\s*true|failure:\s*ignore";
 
     [GeneratedRegex(ShellNet, RegexOptions.IgnoreCase | RegexOptions.Multiline, 250)]
     private static partial Regex ShellWeakens();
-
-    [GeneratedRegex(ShellNet + "|" + ConfigurationNet, RegexOptions.IgnoreCase | RegexOptions.Multiline, 250)]
-    private static partial Regex Weakens();
 }

@@ -79,8 +79,8 @@ public sealed class WorkflowStructureTests
     [Fact]
     public void The_text_of_a_step_is_still_read_for_what_only_text_says()
     {
-        PipelineChanges.Guard(Path, Base, Base.Replace("run: npm test", "run: npm test || true", StringComparison.Ordinal), ["              - run: npm test || true"], []).Should().Contain("|| true");
-        PipelineChanges.Guard(Path, Base, Base.Replace("run: npm test", "run: echo ${{ secrets.TOKEN }}", StringComparison.Ordinal), ["              - run: echo ${{ secrets.TOKEN }}"], []).Should().Contain("secrets");
+        PipelineChanges.Guard(Path, Base, Base.Replace("run: npm test", "run: npm test || true", StringComparison.Ordinal), ["              - run: npm test || true"]).Should().Contain("|| true");
+        PipelineChanges.Guard(Path, Base, Base.Replace("run: npm test", "run: echo ${{ secrets.TOKEN }}", StringComparison.Ordinal), ["              - run: echo ${{ secrets.TOKEN }}"]).Should().Contain("secrets");
     }
 
     [Fact]
