@@ -410,7 +410,7 @@ public sealed class MissionRunnerWorkerTests
     public void The_lanes_of_a_runner_reach_the_control_plane_in_its_hello_as_it_wrote_them()
     {
         var options = Ready(set => (set.StagingMachines, set.GitLanes) = (["staging-1", "staging-2"], 3));
-        var hello = new Orchestrarr.Core.Tasks.RunnerHello("runner", "1", [], [], [], false, false, options.LanesByWorld());
+        var hello = new Orchestrarr.Core.Tasks.RunnerHello("runner", "1", [], false, options.LanesByWorld());
 
         var wire = System.Text.Json.JsonSerializer.Serialize(hello, Orchestrarr.Core.Tasks.RunnerWire.Json);
         var read = System.Text.Json.JsonSerializer.Deserialize<Orchestrarr.Core.Tasks.RunnerHello>(wire, Orchestrarr.Core.Tasks.RunnerWire.Json);

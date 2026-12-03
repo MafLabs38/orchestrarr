@@ -6,16 +6,6 @@ using Orchestrarr.Core.Forge;
 
 namespace Orchestrarr.Core.Applications;
 
-/// <summary>How an application can be told to work after a change (ADR 0020). Unknown: the description does not say, and nothing is guessed.</summary>
-public enum QualifyMode
-{
-    Unknown,
-    None,
-    Health,
-    Smoke,
-    E2E,
-}
-
 /// <summary>
 /// What may be done to an application, as its description says (ADR 0020): only <c>Id</c>, <c>Kind</c> and <c>Source</c> are required, a missing
 /// field is unknown. The description grants no power: the runner's rights list does (ADR 0017).
@@ -23,10 +13,6 @@ public enum QualifyMode
 /// <param name="Id">The work item it describes, for example <c>repository:example/shop</c>.</param>
 /// <param name="Kind"><c>own</c> or <c>thirdParty</c>.</param>
 /// <param name="Source">Where the new version comes from: a repository, or an image.</param>
-/// <param name="Qualify">How to know that it works after a change.</param>
-/// <param name="CanRollBack">How the previous version is restored is described.</param>
-/// <param name="HasCheckAfterDeploy">A check after the deployment is described.</param>
-/// <param name="PromotesAutomatically">The classes of update that may reach production by themselves; the others stop before.</param>
 /// <param name="MergeDoesNotDeploy">The description declares that a merge into the repository's default branch does not deploy (<c>promote.mergeDeploys: false</c>, ADR 0063): the only way a merge is known not to deploy.</param>
 /// <param name="BudgetMinutes">The minutes a mission of this repository may run (<c>budget.minutes</c>, CASE-14); none: the default of the control plane.</param>
 /// <param name="BudgetAttempts">The attempts a mission of this repository may hand over (<c>budget.attempts</c>, CASE-14); none: the default of the control plane.</param>
@@ -35,10 +21,6 @@ public sealed record ApplicationDescription(
     string Id,
     string Kind,
     string Source,
-    QualifyMode Qualify,
-    bool CanRollBack,
-    bool HasCheckAfterDeploy,
-    IReadOnlyList<UpdateKind> PromotesAutomatically,
     bool MergeDoesNotDeploy = false,
     bool WholeStackInStaging = false,
     int? BudgetMinutes = null,
@@ -124,10 +106,6 @@ public sealed class ApplicationCatalog : IApplicationCatalog
             raw.Id,
             kind,
             source,
-            raw.Qualify?.Mode ?? QualifyMode.Unknown,
-            !string.IsNullOrWhiteSpace(raw.Promote?.Rollback),
-            !string.IsNullOrWhiteSpace(raw.Promote?.Check),
-            [.. (raw.Update?.Promote ?? []).Where(promoted => promoted is UpdateKind.Patch or UpdateKind.Minor or UpdateKind.Major).Distinct()],
             mergeDeploys == false,
             WholeStackOf(raw),
             BudgetOf(raw, raw.Budget?.Minutes, "minutes"),
@@ -192,15 +170,11 @@ public sealed class ApplicationCatalog : IApplicationCatalog
 
     private sealed record FileShape(List<RawApplication>? Applications);
 
-    private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawQualify? Qualify, RawPromote? Promote, RawUpdate? Update, RawStaging? Staging = null, RawBudget? Budget = null);
+    private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawPromote? Promote, RawStaging? Staging = null, RawBudget? Budget = null);
 
     private sealed record RawBudget(int? Minutes, int? Attempts);
 
     private sealed record RawStaging(string? Requirement);
 
-    private sealed record RawQualify(QualifyMode? Mode);
-
-    private sealed record RawPromote(string? Rollback, string? Check, JsonElement? MergeDeploys);
-
-    private sealed record RawUpdate(List<UpdateKind>? Promote);
+    private sealed record RawPromote(JsonElement? MergeDeploys);
 }

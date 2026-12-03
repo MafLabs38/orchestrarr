@@ -20,7 +20,7 @@ internal static class MissionCeilings
         // Where the missions are not turned on (a deployment: they are for a test bed only), nothing can act on a row, and it says so
         if (services.GetService<ProblemStarter>() is null || services.GetService<IGrantSource>() is not { } grants)
         {
-            return [.. rows.Select(row => row.GoesUpTo == Ceiling.NoAction ? row : Ceilinged(row, Ceiling.NoAction, CeilingReason.NoRunner, false))];
+            return [.. rows.Select(row => row.GoesUpTo == Ceiling.NoAction ? row : Ceilinged(row, Ceiling.NoAction, CeilingReason.MissionsOff, false))];
         }
         return [.. rows.Select(row => Of(row, grants, applications))];
     }

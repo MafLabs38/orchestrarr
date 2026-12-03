@@ -71,8 +71,8 @@ internal sealed class SandboxWithdrawals : IApprovalWithdrawals
 
 /// <summary>
 /// **Sandbox only.** The facts of a problem that is a pull request, read from GitHub by the control plane itself: the head and base commits, the checks of the head, the paths that change, and the frame of the merge in
-/// the repository (whether a merge may deploy, whether the agent's branch could reach a write credential: <see cref="FrameReadings"/>, ADR 0063), read on every check. What a source of the facts of a deployment would
-/// read from the rulesets (no tag, the agent's identity confined to its branches) is **declared here to hold**, because the test bed has no agent identity to confine; it is said in the log at start (`SandboxNotice`).
+/// the repository (whether a merge may deploy, whether the agent's branch could reach a write credential: <see cref="FrameReadings"/>, ADR 0063), read on every check. The test bed has no agent identity to confine
+/// with rulesets, so nothing is read or declared about tags and branches the agent could write (ADR 0063 point 7).
 /// </summary>
 internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pulls, IMissionStore missions, IDossierStore dossiers, ISandboxHealth? health = null, RepairRegistry? repairs = null, FrameReadings? frames = null,
     TimeSpan? forgeDeadline = null)
@@ -123,15 +123,11 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
                 // is judged on), and at an act it is not known, which the act of opening a pull request accepts and nothing else does
                 CiGreenOnExactCommit: query.Repository is null ? true : null,
                 ArtifactIsTheOneProvedInStaging: null,
-                WayBackKnown: true,
                 // The dossier names the commit that the agent finished at, and that is the commit that the control plane audited
                 WorkerClaimMatchesFacts: query.Dossier?.Commit is { } stated && string.Equals(stated, branch.Sha, StringComparison.Ordinal),
                 MergeMayDeploy: mayDeploy,
-                ExecutedFilesTouched: branch.Paths.Any(path => path.StartsWith(".github/", StringComparison.Ordinal)),
-                TagCreationBlocked: true,
                 BranchCannotReachWriteCredentials: cannotReach,
                 HeadCommit: branch.Sha,
-                IdentityConfinedToItsBranches: true,
                 ChangedPaths: branch.Paths,
                 Repository: entry.Repositories[0],
                 BaseCommit: change.OriginalHead,
@@ -155,8 +151,8 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             // A problem with no pull request and no change handed over has nothing on the forge to read: that is not a budget that ran out (the other facts are unknown, which fails their checks). At the admission of a pull
             // request the problem is not stored yet: the head that its plan entry names (the conductor's, never a worker's claim) is the change whose workflows are read
             var (mayDeploy, cannotReach, frame) = await FrameAsync(repositories, query.World, entry is null ? query.ChangeHead : read?.HeadSha, cancellationToken);
-            return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WayBackKnown: null, WorkerClaimMatchesFacts: false,
-                MergeMayDeploy: mayDeploy, TagCreationBlocked: true, BranchCannotReachWriteCredentials: cannotReach, IdentityConfinedToItsBranches: true, FrameReasons: frame.Reasons, FrameReachReasons: frame.ReachReasons, FrameNotices: frame.Notices);
+            return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WorkerClaimMatchesFacts: false,
+                MergeMayDeploy: mayDeploy, BranchCannotReachWriteCredentials: cannotReach, FrameReasons: frame.Reasons, FrameReachReasons: frame.ReachReasons, FrameNotices: frame.Notices);
         }
         // Once the pull request is merged, what runs is the commit that the merge made on the base branch: the commit, the checks and the tree that the later worlds are about
         var commit = read.Merged && read.MergeCommit is { } merged ? merged : read.HeadSha;
@@ -170,15 +166,11 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             // A repair that is not in a pull request yet has no commit for a pipeline to have run on: the pipeline of the pull request that will carry it is what the merge checks, and what the staging proved is what the release checks
             CiGreenOnExactCommit: repairWaiting ? true : checks switch { ChecksState.Passing => true, ChecksState.Failing => false, _ => null },
             ArtifactIsTheOneProvedInStaging: ArtifactProvedInStaging(query.ProblemId, read),
-            WayBackKnown: true,
             // The dossier of the staging world names the commit that the repair started from, which is not the head of the pull request that carries the repair
             WorkerClaimMatchesFacts: query.Dossier?.Commit is { } claimed && (string.Equals(claimed, commit, StringComparison.Ordinal) || string.Equals(claimed, repairs?.FixOf(query.ProblemId)?.OriginalHead, StringComparison.Ordinal)),
             MergeMayDeploy: mergeMayDeploy,
-            ExecutedFilesTouched: read.ChangedPaths.Any(path => path.StartsWith(".github/", StringComparison.Ordinal)),
-            TagCreationBlocked: true,
             BranchCannotReachWriteCredentials: branchCannotReach,
             HeadCommit: commit,
-            IdentityConfinedToItsBranches: true,
             ChangedPaths: read.ChangedPaths,
             Repository: entry.Repositories[0],
             BaseCommit: read.BaseSha,
@@ -296,7 +288,7 @@ internal sealed class SandboxNotice(World highest, ILogger<SandboxNotice> logger
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        logger.LogWarning("Missions:Sandbox is on: the approvals are made by an authority in this process with no code to type, every application is granted up to {World}{Limits}, the act gateway MERGES pull requests on the repositories of Missions:SandboxMergeRepositories with Missions:SandboxMergeToken (nothing is merged without both), and the frame is DECLARED to hold, as is the way back (the previous version is read by the runner when it deploys, after the authorisation) (no tag can be created, the identity is confined to its branches; whether a merge may deploy and whether a credential is in reach of the branch are read from the forge, ADR 0063). A deployment never sets it.", highest, limits is { Count: > 0 } ? $" (lowered for {string.Join(", ", limits.Select(limit => $"{limit.Key}: {limit.Value}"))})" : string.Empty);
+        logger.LogWarning("Missions:Sandbox is on: the approvals are made by an authority in this process with no code to type, every application is granted up to {World}{Limits}, the act gateway MERGES pull requests on the repositories of Missions:SandboxMergeRepositories with Missions:SandboxMergeToken (nothing is merged without both); whether a merge may deploy and whether a credential is in reach of the branch are read from the forge (ADR 0063), and the tags and branches that the agent's identity could write are not checked (the test bed has no identity to confine). A deployment never sets it.", highest, limits is { Count: > 0 } ? $" (lowered for {string.Join(", ", limits.Select(limit => $"{limit.Key}: {limit.Value}"))})" : string.Empty);
         return Task.CompletedTask;
     }
 

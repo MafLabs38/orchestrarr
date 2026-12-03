@@ -87,7 +87,7 @@ public sealed class ProblemsApiTests
 
         table.GetProperty("descriptionsVersion").GetString().Should().HaveLength(12);
         Row(table, "pr:example/shop#2").GetProperty("goesUpTo").GetString().Should().Be("noAction");
-        Row(table, "pr:example/shop#2").GetProperty("why").GetString().Should().Be("noRunner");
+        Row(table, "pr:example/shop#2").GetProperty("why").GetString().Should().Be("missionsOff");
         Row(table, "pr:example/reporting#3").GetProperty("why").GetString().Should().Be("noDescription", "a row that nothing can act on keeps its own reason");
         table.GetProperty("rows").EnumerateArray().Should().OnlyContain(row => row.GetProperty("goesUpTo").GetString() == "noAction");
     }
@@ -245,10 +245,10 @@ public sealed class ProblemsApiTests
         foreach (var id in new[] { "pr:example/shop#2", "pr:example/web-portal#1" })
         {
             Row(table, id).GetProperty("goesUpTo").GetString().Should().Be("noAction");
-            Row(table, id).GetProperty("why").GetString().Should().Be("noRunner");
+            Row(table, id).GetProperty("why").GetString().Should().Be("missionsOff");
         }
         // The screen of the decisions shows none of them: the bell tells them, with why (the maintainer, 2026-11-26)
         var status = await (await reader.GetAsync("/api/v1/system/status", TestContext.Current.CancellationToken)).Content.ReadFromJsonAsync<JsonElement>(TestContext.Current.CancellationToken);
-        status.GetProperty("notActionable").EnumerateArray().Select(left => left.GetProperty("why").GetString()).Should().Contain("noRunner");
+        status.GetProperty("notActionable").EnumerateArray().Select(left => left.GetProperty("why").GetString()).Should().Contain("missionsOff");
     }
 }

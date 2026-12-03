@@ -1,6 +1,4 @@
 import type {
-  ApprovalState,
-  BatchState,
   Ceiling,
   CeilingReason,
   ChecksState,
@@ -8,11 +6,8 @@ import type {
   ProblemKind,
   ProblemNature,
   ProblemRow,
-  RunRefusal,
   Severity,
   SourceError,
-  TaskKind,
-  TaskResult,
 } from 'typings/api';
 
 import translate from './translate';
@@ -73,98 +68,6 @@ export function describeChecks(state: ChecksState): string {
   return translate(checks[state]);
 }
 
-const approvalStates = {
-  waiting: 'ApprovalStateWaiting',
-  taken: 'ApprovalStateTaken',
-  ended: 'ApprovalStateEnded',
-  refused: 'ApprovalStateRefused',
-  expired: 'ApprovalStateExpired',
-} as const satisfies Record<ApprovalState, string>;
-
-export function describeApprovalState(state: ApprovalState): string {
-  return translate(approvalStates[state]);
-}
-
-const batchStates = {
-  waiting: 'BatchWaiting',
-  delivered: 'BatchDelivered',
-  done: 'BatchDone',
-  refused: 'BatchRefused',
-  expired: 'BatchExpired',
-} as const satisfies Record<BatchState, string>;
-
-export function describeBatchState(state: BatchState): string {
-  return translate(batchStates[state]);
-}
-
-const refusals = {
-  stopped: 'RefusalStopped',
-  expired: 'RefusalExpired',
-  replayed: 'RefusalReplayed',
-  secondFactor: 'RefusalSecondFactor',
-  delegationInvalid: 'RefusalDelegationInvalid',
-  kindNotAllowed: 'RefusalKindNotAllowed',
-  repositoryNotAllowed: 'RefusalRepositoryNotAllowed',
-  journalMismatch: 'RefusalJournalMismatch',
-  malformed: 'RefusalMalformed',
-} as const satisfies Record<RunRefusal, string>;
-
-// Why the runner refused a batch, from its code; a code the interface does not know is shown as the server names it.
-export function describeRunRefusal(refusal: string): string {
-  return translate('RunRefusedBecause', {
-    reason: Object.hasOwn(refusals, refusal) ? translate(refusals[refusal as RunRefusal]) : refusal,
-  });
-}
-
-const taskKinds = {
-  validatePullRequest: 'TaskKindValidatePullRequest',
-  mergePullRequest: 'TaskKindMergePullRequest',
-  repairPullRequest: 'TaskKindRepairPullRequest',
-} as const satisfies Record<TaskKind, string>;
-
-export function describeTaskKind(kind: TaskKind): string {
-  return translate(taskKinds[kind]);
-}
-
-const taskResults = {
-  dryRun: 'TaskResultDryRun',
-  refused: 'TaskResultRefused',
-  skipped: 'TaskResultSkipped',
-  passed: 'TaskResultPassed',
-  failed: 'TaskResultFailed',
-  repaired: 'TaskResultRepaired',
-} as const satisfies Record<TaskResult, string>;
-
-export function describeTaskResult(result: TaskResult | null): string {
-  return result === null ? translate('TaskNotRunYet') : translate(taskResults[result]);
-}
-
-const runEvents = {
-  'run.claimed': 'RunEventClaimed',
-  'run.stopped': 'RunEventStopped',
-  'run.batch-checked': 'RunEventBatchChecked',
-  'run.second-factor': 'RunEventSecondFactor',
-  'run.delegation': 'RunEventDelegation',
-  'run.rights': 'RunEventRights',
-  'run.double-control': 'RunEventDoubleControl',
-  'task.dry-run': 'RunEventTaskDryRun',
-  'task.started': 'RunEventTaskStarted',
-  'task.step': 'RunEventTaskStep',
-  'task.passed': 'RunEventTaskPassed',
-  'task.patch': 'RunEventTaskPatch',
-  'task.agent': 'RunEventTaskAgent',
-  'task.failed': 'RunEventTaskFailed',
-  'task.refused': 'RunEventTaskRefused',
-  'task.skipped': 'RunEventTaskSkipped',
-  'run.completed': 'RunEventCompleted',
-  'run.refused': 'RunEventRefused',
-} as const;
-
-// The words of a line of the trace of a run; one the interface does not know is shown as the runner names it.
-export function describeRunEvent(type: string): string {
-  return Object.hasOwn(runEvents, type) ? translate(runEvents[type as keyof typeof runEvents]) : type;
-}
-
 const ceilings = {
   noAction: 'GoesUpNoAction',
   qualification: 'GoesUpQualification',
@@ -182,7 +85,7 @@ const whys = {
   noActionDefined: 'WhyNoActionDefined',
   pullRequestsNotCurrent: 'WhyPullRequestsNotCurrent',
   notGranted: 'WhyNotGranted',
-  noRunner: 'WhyNoRunner',
+  missionsOff: 'WhyMissionsOff',
   notLongTermSupport: 'WhyNotLongTermSupport',
   managedByPlatform: 'WhyManagedByPlatform',
   majorNeedsPlan: 'WhyMajorNeedsPlan',
@@ -254,7 +157,7 @@ const whyShorts = {
   noActionDefined: 'WhyShortNoActionDefined',
   pullRequestsNotCurrent: 'WhyShortPullRequestsNotCurrent',
   notGranted: 'WhyShortNotGranted',
-  noRunner: 'WhyShortNoRunner',
+  missionsOff: 'WhyShortMissionsOff',
   notLongTermSupport: 'WhyShortNotLongTermSupport',
   managedByPlatform: 'WhyShortManagedByPlatform',
   majorNeedsPlan: 'WhyShortMajorNeedsPlan',

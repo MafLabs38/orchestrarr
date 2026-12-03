@@ -234,11 +234,6 @@ internal static partial class MissionRunnerEndpoints
                 {
                     refused = again;
                 }
-                // A change to a pipeline file is justified by the agent, then checked by the controller against the lines and the problem (ADR 0057): one that does not say why is not kept
-                else if (PipelineChanges.Unjustified(change.Files.Select(file => file.Path), request.PipelineJustification) is { } unjustified)
-                {
-                    refused = unjustified;
-                }
                 else
                 {
                     // What is shown to the controller is what the forge says, not what the agent or the runner wrote about it

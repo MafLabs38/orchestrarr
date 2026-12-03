@@ -44,7 +44,7 @@ public sealed class DescriptionFileTests : IDisposable
         content.Scope.Environments.Should().ContainSingle().Which.Id.Should().Be("k3s");
         content.Scope.Repositories.Should().ContainSingle().Which.Paths.Should().Equal("apps/**/*.yaml");
         content.Applications.Find("n8n")!.Source.Should().Be("n8nio/n8n");
-        content.Applications.Find("shop")!.PromotesAutomatically.Should().HaveCount(2);
+        content.Applications.Find("shop")!.Kind.Should().Be("own");
         content.Applications.Version.Should().NotBeEmpty();
     }
 

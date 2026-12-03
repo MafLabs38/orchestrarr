@@ -112,7 +112,7 @@ public sealed class LivePublishTests
     }
 
     private static RunnerHello Hello(string version = "1", params string[] repositories) =>
-        new("runner-1", version, [TaskKind.ValidatePullRequest], repositories.Length == 0 ? ["example/*"] : repositories, [], true);
+        new("runner-1", version, repositories.Length == 0 ? ["example/*"] : repositories);
 
     [Fact]
     public void The_registry_announces_a_runner_that_appears_comes_back_or_changes_and_not_every_call_it_makes()

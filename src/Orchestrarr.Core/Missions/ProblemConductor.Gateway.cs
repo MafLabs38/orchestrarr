@@ -40,11 +40,6 @@ public sealed partial class ProblemConductor
             if (failures.Count > 0)
             {
                 await BestEffortAsync(MissionAuditEvents.ActRefused, mission.Id, Text($"{act} on {commit ?? "an unknown commit"}: {string.Join(", ", failures)}"));
-                if (failures.Contains(PreconditionFailure.ExecutedFilesTouchedWhereMergeDeploys))
-                {
-                    // The act is refused at the gateway, not decided by the controller: the mission ends as stopped (the same reason, the same person decides)
-                    _ = await EscalateAsync(run, mission, ExecutedFilesReason, MissionEvent.Stopped);
-                }
                 return ActAuthorisation.Refused("a check of the code failed", failures);
             }
             return await RequiredAsync(MissionAuditEvents.ActAuthorised, mission.Id, Text($"{act} on {commit ?? "no commit"}"), cancellationToken)

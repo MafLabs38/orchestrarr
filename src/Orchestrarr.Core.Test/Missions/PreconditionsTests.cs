@@ -5,7 +5,7 @@ namespace Orchestrarr.Core.Test.Missions;
 public sealed class PreconditionsTests
 {
     private static PreconditionFacts Good(World world) => new(world, PlanCovers: true, BudgetAvailable: true, KillSwitchEngaged: false, Staging: StagingVerdict.Usable,
-        PreviousDossierExists: true, DiffIsClean: true, CiGreenOnExactCommit: true, ArtifactIsTheOneProvedInStaging: true, WorkerClaimMatchesFacts: true, Loop: LoopVerdict.Allowed, WayBackKnown: true, MergeMayDeploy: false, ExecutedFilesTouched: false, TagCreationBlocked: true, BranchCannotReachWriteCredentials: true, IdentityConfinedToItsBranches: true);
+        PreviousDossierExists: true, DiffIsClean: true, CiGreenOnExactCommit: true, ArtifactIsTheOneProvedInStaging: true, WorkerClaimMatchesFacts: true, Loop: LoopVerdict.Allowed, MergeMayDeploy: false, BranchCannotReachWriteCredentials: true);
 
     [Theory]
     [InlineData(World.Staging)]
@@ -42,10 +42,9 @@ public sealed class PreconditionsTests
             ArtifactIsTheOneProvedInStaging = false,
             WorkerClaimMatchesFacts = false,
             Loop = LoopVerdict.TooLong,
-            WayBackKnown = null,
         };
 
-        MandatePreconditions.Check(facts, requiresStagingProof: true).Should().BeEquivalentTo(Enum.GetValues<PreconditionFailure>().Where(failure => failure is not (PreconditionFailure.MergeMayDeployUnderGitMandate or PreconditionFailure.ExecutedFilesTouchedWhereMergeDeploys or PreconditionFailure.AgentCouldCreateTags or PreconditionFailure.AgentBranchCouldReachWriteCredentials or PreconditionFailure.AgentIdentityNotConfined or PreconditionFailure.ApprovalBacksNoMoreMandates or PreconditionFailure.StagingNotUsable or PreconditionFailure.CiResultNotKnown or PreconditionFailure.ReleaseCommitIsNotTheAcceptedOne or PreconditionFailure.IntegrationBranchRedAfterMerge or PreconditionFailure.IntegrationBranchRedBeforeMerge)), "the checks about a merge are for the Git world, the staging is held by the staging world only, and the count of a certificate and a red branch after or before a merge are the conductor's");
+        MandatePreconditions.Check(facts, requiresStagingProof: true).Should().BeEquivalentTo(Enum.GetValues<PreconditionFailure>().Where(failure => failure is not (PreconditionFailure.MergeMayDeployUnderGitMandate or PreconditionFailure.AgentBranchCouldReachWriteCredentials or PreconditionFailure.ApprovalBacksNoMoreMandates or PreconditionFailure.StagingNotUsable or PreconditionFailure.CiResultNotKnown or PreconditionFailure.ReleaseCommitIsNotTheAcceptedOne or PreconditionFailure.IntegrationBranchRedAfterMerge or PreconditionFailure.IntegrationBranchRedBeforeMerge)), "the checks about a merge are for the Git world, the staging is held by the staging world only, and the count of a certificate and a red branch after or before a merge are the conductor's");
     }
 
     [Fact]
@@ -96,37 +95,10 @@ public sealed class PreconditionsTests
     }
 
     [Fact]
-    public void In_the_release_world_a_merge_that_deploys_with_executed_files_touched_or_unknown_is_for_a_person()
-    {
-        var release = Good(World.Release) with { MergeMayDeploy = true };
-
-        MandatePreconditions.Check(release with { ExecutedFilesTouched = true }, false).Should().Equal(PreconditionFailure.ExecutedFilesTouchedWhereMergeDeploys);
-        MandatePreconditions.Check(release with { ExecutedFilesTouched = null }, false).Should().Equal(PreconditionFailure.ExecutedFilesTouchedWhereMergeDeploys);
-        MandatePreconditions.Check(release with { ExecutedFilesTouched = false }, false).Should().BeEmpty();
-        MandatePreconditions.Check(Good(World.Release) with { MergeMayDeploy = false, ExecutedFilesTouched = true }, false).Should().BeEmpty("a deployment that is not a merge has no executed files to fear");
-    }
-
-    [Fact]
-    public void An_agent_identity_that_could_create_a_tag_or_a_release_is_not_admitted_to_the_git_world_and_unknown_counts_as_able()
-    {
-        MandatePreconditions.Check(Good(World.Git) with { TagCreationBlocked = null }, false).Should().Equal(PreconditionFailure.AgentCouldCreateTags);
-        MandatePreconditions.Check(Good(World.Git) with { TagCreationBlocked = false }, false).Should().Equal(PreconditionFailure.AgentCouldCreateTags);
-    }
-
-    [Fact]
     public void A_branch_whose_code_could_run_with_a_secret_is_not_admitted_to_the_git_world_and_unknown_counts_as_reachable()
     {
         MandatePreconditions.Check(Good(World.Git) with { BranchCannotReachWriteCredentials = null }, false).Should().Equal(PreconditionFailure.AgentBranchCouldReachWriteCredentials);
         MandatePreconditions.Check(Good(World.Git) with { BranchCannotReachWriteCredentials = false }, false).Should().Equal(PreconditionFailure.AgentBranchCouldReachWriteCredentials);
         MandatePreconditions.Check(Good(World.Staging) with { BranchCannotReachWriteCredentials = null }, false).Should().BeEmpty("the check is for the Git world");
     }
-
-    [Fact]
-    public void An_identity_that_can_write_to_other_branches_than_its_own_is_not_admitted_to_the_git_world_and_unknown_counts_as_unconfined()
-    {
-        MandatePreconditions.Check(Good(World.Git) with { IdentityConfinedToItsBranches = null }, false).Should().Equal(PreconditionFailure.AgentIdentityNotConfined);
-        MandatePreconditions.Check(Good(World.Git) with { IdentityConfinedToItsBranches = false }, false).Should().Equal(PreconditionFailure.AgentIdentityNotConfined);
-        MandatePreconditions.Check(Good(World.Release) with { IdentityConfinedToItsBranches = null }, false).Should().BeEmpty("the check is for the Git world");
-    }
-
 }

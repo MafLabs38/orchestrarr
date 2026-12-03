@@ -7,8 +7,6 @@ namespace Orchestrarr.Core.Missions;
 /// </summary>
 public sealed partial class ProblemConductor
 {
-    private const string ExecutedFilesReason = "the change touches files that the pipeline executes, and the merge may deploy: a person decides";
-
     private enum Route
     {
         /// <summary>The mission goes back to its worker where it is (the number of send-backs is bounded).</summary>
@@ -35,10 +33,6 @@ public sealed partial class ProblemConductor
     // staging is an anomaly of the pipeline or of the supply chain, that code does not repair (D-90).
     private static (Route Route, string Why) RouteOf(World world, IReadOnlyList<PreconditionFailure> failures, bool controllerJudgedFailed = false, bool underStandingRule = false)
     {
-        if (failures.Contains(PreconditionFailure.ExecutedFilesTouchedWhereMergeDeploys))
-        {
-            return (Route.Escalate, ExecutedFilesReason);
-        }
         // An artifact that is not the one proved is a person's before anything else, a used-up budget included: an anomaly of the pipeline must reach a person and leave its trace
         if (world == World.Release && failures.Contains(PreconditionFailure.ArtifactNotProvedInStaging))
         {

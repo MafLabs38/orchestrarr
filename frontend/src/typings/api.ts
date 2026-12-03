@@ -35,27 +35,12 @@ export interface SystemStatus {
   notActionable: { application: string; description: string; why: CeilingReason }[];
 }
 
-export type TaskKind = 'validatePullRequest' | 'mergePullRequest' | 'repairPullRequest';
-
-export interface DelegationInfo {
-  id: string;
-  subject: string;
-  kind: TaskKind;
-  repository: string;
-  expiresAt: string;
-  dailyQuota: number;
-}
-
 export interface RunnerStatus {
   name: string;
   version: string;
   lastSeen: string;
   connected: boolean;
-  kinds: TaskKind[];
   repositories: string[];
-  delegations: DelegationInfo[];
-  // Whether this runner checks the code of the authenticator (false only in development, while every runner changes nothing outside its sandbox)
-  secondFactorRequired: boolean;
 }
 
 // Where the approvals, the trail and the global stop are kept: "sqlite" survives a restart, "memory" does not.
@@ -103,25 +88,6 @@ export interface Role {
   permissions: string[];
 }
 
-// Where an approval is in its life: a dry run spends it, so a real run needs a new approval.
-export type ApprovalState = 'waiting' | 'taken' | 'ended' | 'refused' | 'expired';
-
-export type BatchState = 'waiting' | 'delivered' | 'done' | 'refused' | 'expired';
-
-export type TaskResult = 'dryRun' | 'refused' | 'skipped' | 'passed' | 'failed' | 'repaired';
-
-// Why the runner refused a batch: a code, which the interface words.
-export type RunRefusal =
-  | 'stopped'
-  | 'expired'
-  | 'replayed'
-  | 'secondFactor'
-  | 'delegationInvalid'
-  | 'kindNotAllowed'
-  | 'repositoryNotAllowed'
-  | 'journalMismatch'
-  | 'malformed';
-
 export interface ActivityEntry {
   id: number;
   at: string;
@@ -151,7 +117,7 @@ export type CeilingReason =
   | 'noActionDefined'
   | 'pullRequestsNotCurrent'
   | 'notGranted'
-  | 'noRunner'
+  | 'missionsOff'
   | 'notLongTermSupport'
   | 'managedByPlatform'
   | 'majorNeedsPlan'

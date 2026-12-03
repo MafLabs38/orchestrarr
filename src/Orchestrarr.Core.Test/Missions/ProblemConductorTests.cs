@@ -60,17 +60,9 @@ public sealed class ProblemConductorTests : IDisposable
             return ChangedPaths ?? (DiffTouchesForbidden ? [".env.production"] : ["src/Orders.cs", "tests/OrdersTests.cs"]);
         }
 
-        public bool? WayBack { get; set; } = true;
-
         public bool? MergeMayDeploy { get; set; } = false;
 
-        public bool? ExecutedFiles { get; set; } = false;
-
-        public bool? TagsBlocked { get; set; } = true;
-
         public bool? BranchSafe { get; set; } = true;
-
-        public bool? Confined { get; set; } = true;
 
         /// <summary>Whether the source reads the pull request as merged (the Git world after the merge).</summary>
         public bool? Merged { get; set; }
@@ -90,7 +82,7 @@ public sealed class ProblemConductorTests : IDisposable
         public ValueTask<ObservedFacts> FactsAsync(FactsQuery query, CancellationToken cancellationToken)
         {
             Last = query;
-            return ValueTask.FromResult(new ObservedFacts(true, DiffSaysClean, CiGreen, ArtifactProved, WayBack, ClaimMatches, MergeMayDeploy, ExecutedFiles, TagsBlocked, BranchSafe, HeadCommit ?? query.Commit, Confined, Paths(), query.Repository, BaseCommit ?? query.BaseCommit, Merged: Merged, BaseWasRedBeforeMerge: BaseWasRed, FrameReasons: FrameReasons, FrameReachReasons: FrameReachReasons));
+            return ValueTask.FromResult(new ObservedFacts(true, DiffSaysClean, CiGreen, ArtifactProved, ClaimMatches, MergeMayDeploy, BranchSafe, HeadCommit ?? query.Commit, Paths(), query.Repository, BaseCommit ?? query.BaseCommit, Merged: Merged, BaseWasRedBeforeMerge: BaseWasRed, FrameReasons: FrameReasons, FrameReachReasons: FrameReachReasons));
         }
     }
 
@@ -927,8 +919,6 @@ public sealed class ProblemConductorTests : IDisposable
     [Theory]
     [InlineData(PreconditionFailure.MergeMayDeployUnderGitMandate)]
     [InlineData(PreconditionFailure.AgentBranchCouldReachWriteCredentials)]
-    [InlineData(PreconditionFailure.AgentCouldCreateTags)]
-    [InlineData(PreconditionFailure.AgentIdentityNotConfined)]
     public async Task A_frame_that_fails_since_the_admission_is_escalated_at_the_crossing_and_never_sent_back(PreconditionFailure failure)
     {
         _authority.Adjust = request => request with { MaxWorld = World.Git };
@@ -988,14 +978,8 @@ public sealed class ProblemConductorTests : IDisposable
             case PreconditionFailure.MergeMayDeployUnderGitMandate:
                 _facts.MergeMayDeploy = true;
                 break;
-            case PreconditionFailure.AgentBranchCouldReachWriteCredentials:
-                _facts.BranchSafe = false;
-                break;
-            case PreconditionFailure.AgentCouldCreateTags:
-                _facts.TagsBlocked = false;
-                break;
             default:
-                _facts.Confined = false;
+                _facts.BranchSafe = false;
                 break;
         }
     }
@@ -1042,7 +1026,6 @@ public sealed class ProblemConductorTests : IDisposable
     {
         _authority.Adjust = request => request with { MaxWorld = World.Staging };
         _facts.MergeMayDeploy = true;
-        _facts.TagsBlocked = false;
 
         (await StartStaged(Conductor(), Entry(max: World.Staging))).Ok.Should().BeTrue("nothing is merged: the frame of the merge does not bound a proof in staging");
 
@@ -1053,24 +1036,6 @@ public sealed class ProblemConductorTests : IDisposable
         refused.Failures.Should().Equal([PreconditionFailure.AgentBranchCouldReachWriteCredentials], "a free agent pushes its branch in the staging world");
         refused.FrameReasons.Should().Equal(["the workflow x.yml runs on the agent's branch (push) with a secret"], "what did not decide is not said");
         refused.Refusal.Should().StartWith("the repository is not admitted:").And.NotContain("Git world", "no merge was judged");
-    }
-
-    [Fact]
-    public async Task A_deployment_that_is_a_merge_with_changes_to_what_the_pipeline_executes_is_escalated_to_the_maintainer_not_sent_back()
-    {
-        var conductor = Conductor();
-        var git = await Through(conductor, await StartStaged(conductor));
-        var id = git.Mission!.Id;
-        await conductor.StartedAsync(id, Ct);
-        await conductor.HandOverAsync(id, DossierFor(id), Ct);
-        _facts.MergeMayDeploy = true;
-        _facts.ExecutedFiles = true;
-
-        var result = await conductor.DecideAsync(id, Grant(), Ct);
-
-        result.Failures.Should().Contain(PreconditionFailure.ExecutedFilesTouchedWhereMergeDeploys);
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
-        _missions.ForProblem("problem-1").Should().HaveCount(2, "no mandate for the release world was issued");
     }
 
     [Fact]
@@ -1172,23 +1137,6 @@ public sealed class ProblemConductorTests : IDisposable
 
         (await conductor.SweepAsync(Ct)).Should().Be(0);
         _missions.Get(id)!.State.Should().Be(MissionState.HandingOver);
-    }
-
-    [Fact]
-    public async Task A_release_without_a_way_back_known_is_sent_back_a_deployment_needs_one_before_it_starts()
-    {
-        var conductor = Conductor();
-        var git = await Through(conductor, await StartStaged(conductor));
-        var release = await Through(conductor, git);
-        var id = release.Mission!.Id;
-        await conductor.StartedAsync(id, Ct);
-        await conductor.HandOverAsync(id, DossierFor(id), Ct);
-        _facts.WayBack = null;
-
-        var result = await conductor.DecideAsync(id, Grant(), Ct);
-
-        result.Failures.Should().Contain(PreconditionFailure.NoWayBackKnown);
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress);
     }
 
     [Fact]
@@ -1879,18 +1827,16 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(null, true)]
-    [InlineData(false, false)]
-    public async Task A_start_in_the_git_world_checks_the_frame_of_the_merge_because_no_crossing_will(bool? mayDeploy, bool tagsBlocked)
+    [InlineData(true)]
+    [InlineData(null)]
+    public async Task A_start_in_the_git_world_checks_the_frame_of_the_merge_because_no_crossing_will(bool? mayDeploy)
     {
         _facts.MergeMayDeploy = mayDeploy;
-        _facts.TagsBlocked = tagsBlocked;
 
         var result = await StartUnstaged(Conductor(), Entry(World.Git));
 
         result.Ok.Should().BeFalse();
-        result.Failures.Should().Contain(mayDeploy == false ? PreconditionFailure.AgentCouldCreateTags : PreconditionFailure.MergeMayDeployUnderGitMandate);
+        result.Failures.Should().Contain(PreconditionFailure.MergeMayDeployUnderGitMandate);
         _missions.ForProblem("problem-1").Should().BeEmpty();
         _problems.Get("problem-1").Should().BeNull();
     }
@@ -1956,22 +1902,6 @@ public sealed class ProblemConductorTests : IDisposable
         deploying.Allowed.Should().BeFalse();
         deploying.Failures.Should().Contain(PreconditionFailure.MergeMayDeployUnderGitMandate, "a merge that deploys is not a Git act");
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress);
-    }
-
-    [Fact]
-    public async Task In_the_release_world_a_deployment_that_is_a_merge_with_executed_files_touched_is_refused_and_escalated()
-    {
-        var conductor = Conductor();
-        var release = await Through(conductor, await Through(conductor, await StartStaged(conductor)));
-        _facts.MergeMayDeploy = true;
-        _facts.ExecutedFiles = true;
-
-        var executed = await conductor.AuthoriseActAsync(release.Mission!.Id, GatedAct.Deploy, "abc123", Ct, repository: "example/shop", baseCommit: "base-1");
-
-        executed.Allowed.Should().BeFalse();
-        executed.Failures.Should().Contain(PreconditionFailure.ExecutedFilesTouchedWhereMergeDeploys);
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
-        _mandates.IsRevoked(release.Mandate!.Mandate.Id).Should().BeTrue("the mission ended, a person decides");
     }
 
     [Fact]
@@ -2280,18 +2210,6 @@ public sealed class ProblemConductorTests : IDisposable
         var next = await conductor.DecideAsync(id, Grant(), Ct);
 
         next.Failures.Should().Equal(PreconditionFailure.ApprovalBacksNoMoreMandates);
-    }
-
-    [Fact]
-    public async Task A_branch_the_identity_of_which_is_not_confined_is_not_admitted()
-    {
-        _facts.Confined = null;
-
-        var refused = await StartStaged(Conductor());
-
-        refused.Ok.Should().BeFalse();
-        refused.Failures.Should().Contain(PreconditionFailure.AgentIdentityNotConfined);
-        _missions.ForProblem("problem-1").Should().BeEmpty();
     }
 
     [Fact]

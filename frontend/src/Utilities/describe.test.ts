@@ -36,7 +36,7 @@ describe('the words of the table', () => {
     'noActionDefined',
     'pullRequestsNotCurrent',
     'notGranted',
-    'noRunner',
+    'missionsOff',
     'mergeMayDeploy',
     'nothingVerifies',
     'nothingToRelease',

@@ -3,46 +3,32 @@
     {
       "id": "repository:example/shop",
       "kind": "own",
-      "source": "example/shop",
-      "qualify": { "mode": "smoke" },
-      "promote": { "rollback": "previous-tag", "check": "/health" },
-      "update": { "promote": ["patch", "minor"] }
+      "source": "example/shop"
     },
     {
       "id": "repository:example/web-portal",
       "kind": "own",
-      "source": "example/web-portal",
-      "qualify": { "mode": "e2e" },
-      "promote": { "rollback": "previous-tag", "check": "/health" },
-      "update": { "promote": ["patch", "minor", "major"] }
+      "source": "example/web-portal"
     },
     {
       "id": "repository:example/notifier",
       "kind": "own",
-      "source": "example/notifier",
-      "qualify": { "mode": "health" },
-      "promote": { "rollback": "previous-tag", "check": "/health" },
-      "update": { "promote": ["patch"] }
+      "source": "example/notifier"
     },
     {
       "id": "repository:example/recipes",
       "kind": "own",
-      "source": "example/recipes",
-      "qualify": { "mode": "health" },
-      "promote": { "rollback": "previous-tag" },
-      "update": { "promote": ["patch", "minor"] }
+      "source": "example/recipes"
     },
     {
       "id": "repository:example/billing-api",
       "kind": "own",
-      "source": "example/billing-api",
-      "qualify": { "mode": "smoke" }
+      "source": "example/billing-api"
     },
     {
       "id": "repository:example/auth-service",
       "kind": "own",
-      "source": "example/auth-service",
-      "qualify": { "mode": "none" }
+      "source": "example/auth-service"
     }
   ]
 }

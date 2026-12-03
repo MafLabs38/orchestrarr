@@ -52,15 +52,12 @@ public sealed class RunnerRegistry(TimeProvider time)
         }
     }
 
-    // What a person sees of a runner: its version, what it accepts and whether it asks for the code. A list is compared by its values.
+    // What a person sees of a runner: its version, the repositories it serves, whether it has a free agent and its lanes. A list is compared by its values.
     private static bool Same(RunnerHello before, RunnerHello now) =>
         before.Version == now.Version
-        && before.SecondFactorRequired == now.SecondFactorRequired
         && before.FreeAgent == now.FreeAgent
         && SameLanes(before.Lanes, now.Lanes)
-        && before.Kinds.SequenceEqual(now.Kinds)
-        && before.Repositories.SequenceEqual(now.Repositories, StringComparer.Ordinal)
-        && before.Delegations.SequenceEqual(now.Delegations);
+        && before.Repositories.SequenceEqual(now.Repositories, StringComparer.Ordinal);
 
     private static bool SameLanes(IReadOnlyDictionary<string, int>? before, IReadOnlyDictionary<string, int>? now)
     {
@@ -85,12 +82,9 @@ public sealed class RunnerRegistry(TimeProvider time)
             pair.Value.Hello.Version,
             pair.Value.At,
             now - pair.Value.At <= ConnectedFor,
-            pair.Value.Hello.Kinds,
             pair.Value.Hello.Repositories,
-            pair.Value.Hello.Delegations,
-            pair.Value.Hello.SecondFactorRequired,
             pair.Value.Hello.FreeAgent))];
     }
 }
 
-public sealed record RunnerStatus(string Name, string Version, DateTimeOffset LastSeen, bool Connected, IReadOnlyList<TaskKind> Kinds, IReadOnlyList<string> Repositories, IReadOnlyList<DelegationInfo> Delegations, bool SecondFactorRequired, bool FreeAgent);
+public sealed record RunnerStatus(string Name, string Version, DateTimeOffset LastSeen, bool Connected, IReadOnlyList<string> Repositories, bool FreeAgent);

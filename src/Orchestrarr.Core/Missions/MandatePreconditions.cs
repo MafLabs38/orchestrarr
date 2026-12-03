@@ -16,12 +16,8 @@ public sealed record PreconditionFacts(
     bool? ArtifactIsTheOneProvedInStaging,
     bool WorkerClaimMatchesFacts,
     LoopVerdict Loop,
-    bool? WayBackKnown = null,
     bool? MergeMayDeploy = null,
-    bool? ExecutedFilesTouched = null,
-    bool? TagCreationBlocked = null,
-    bool? BranchCannotReachWriteCredentials = null,
-    bool? IdentityConfinedToItsBranches = null);
+    bool? BranchCannotReachWriteCredentials = null);
 
 public enum PreconditionFailure
 {
@@ -36,23 +32,11 @@ public enum PreconditionFailure
     ClaimDoesNotMatchFacts,
     LoopLimitReached,
 
-    /// <summary>The previous version is not known, or cannot be restored through the process (FR-WLD-13, D-93): it does not mean that an automatic rollback exists, there is none (ADR 0040). Unknown counts as failing.</summary>
-    NoWayBackKnown,
-
-    /// <summary>The merge of the Git world may deploy (or is not known not to): a merge that deploys is a release-world act, never performed under a Git-world mandate whatever the approval reaches; it goes through the release checks (the way back, the proof of the staging, the files the pipeline executes).</summary>
+    /// <summary>The merge of the Git world may deploy (or is not known not to): a merge that deploys is a release-world act, never performed under a Git-world mandate whatever the approval reaches; merging it under a release mandate is not built.</summary>
     MergeMayDeployUnderGitMandate,
-
-    /// <summary>The merge may deploy and the change touches files that the pipeline executes: the code that reaches the deployment secrets was not proved, so a person decides (the conductor escalates).</summary>
-    ExecutedFilesTouchedWhereMergeDeploys,
-
-    /// <summary>The forge does not block the agent's identity from creating tags and releases (a ruleset), or it is not known: a tag could deploy without the release-world mandate.</summary>
-    AgentCouldCreateTags,
 
     /// <summary>The certificate of the approval already backed as many mandates as it says: no mandate can be issued under it (this is not the loop bound of the problem).</summary>
     ApprovalBacksNoMoreMandates,
-
-    /// <summary>The agent's identity on the forge can write to branches other than its own prefix (no ruleset confines it), or it is not known: a push to a human's or a bot's branch could be merged with no mandate. Not known counts as unconfined.</summary>
-    AgentIdentityNotConfined,
 
     /// <summary>
     /// A job that runs on the agent's branch could obtain a **write credential**, not only a secret: a workflow of the base branch's context (<c>pull_request_target</c>, <c>workflow_run</c>) that runs what the agent pushed, a secret outside an environment that needs
@@ -107,16 +91,8 @@ public static class MandatePreconditions
         // A merge that may deploy is a release act (ADR 0035 point 7): refused under an approval that stops before the release world, unknown counts as deploying
         var mayDeploy = facts.MergeMayDeploy != false;
         Add(failures, facts.World == World.Git && mayDeploy, PreconditionFailure.MergeMayDeployUnderGitMandate);
-        // In the release world, where that merge belongs, a change that touches what the pipeline executes is for a person to decide
-        Add(failures, facts.World == World.Release && mayDeploy && facts.ExecutedFilesTouched != false, PreconditionFailure.ExecutedFilesTouchedWhereMergeDeploys);
-        // A tag or a release can deploy as a merge can: the forge must stop the agent's identity from creating one, as a fact read from the repository's rulesets
-        Add(failures, facts.World == World.Git && facts.TagCreationBlocked != true, PreconditionFailure.AgentCouldCreateTags);
         // What the agent pushes must not run with a write credential of any kind (see the failure): read from the repository and the forge, unknown counts as reachable
         Add(failures, facts.World == World.Git && facts.BranchCannotReachWriteCredentials != true, PreconditionFailure.AgentBranchCouldReachWriteCredentials);
-        // The agent writes only to its own prefix, by a ruleset of the forge: read from the repository, unknown counts as unconfined
-        Add(failures, facts.World == World.Git && facts.IdentityConfinedToItsBranches != true, PreconditionFailure.AgentIdentityNotConfined);
-        // A deployment needs a way back known before it starts (FR-WLD-13, D-93): the previous version is known and can be restored through the process; unknown counts as failing
-        Add(failures, facts.World == World.Release && facts.WayBackKnown != true, PreconditionFailure.NoWayBackKnown);
         return failures;
     }
 
