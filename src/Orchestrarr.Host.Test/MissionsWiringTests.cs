@@ -118,7 +118,6 @@ public sealed class MissionsWiringTests : IDisposable
         facts.DiffIsClean.Should().BeNull();
         facts.CiGreenOnExactCommit.Should().BeNull();
         facts.ArtifactIsTheOneProvedInStaging.Should().BeNull();
-        facts.WayBackKnown.Should().BeNull();
         facts.WorkerClaimMatchesFacts.Should().BeFalse();
         facts.BudgetAvailable.Should().BeFalse();
     }

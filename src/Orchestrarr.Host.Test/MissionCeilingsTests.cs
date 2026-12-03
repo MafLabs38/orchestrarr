@@ -25,7 +25,7 @@ public sealed class MissionCeilingsTests
     private static readonly Grants Granted = new(new Dictionary<string, World>(StringComparer.Ordinal) { ["shop"] = World.Release, ["stack"] = World.Git, ["watched"] = World.Release, ["staged"] = World.Staging });
 
     // A row as the table gives it before the missions say how far it goes: a proof only
-    private static ProblemRow Row(string repository, ProblemKind kind = ProblemKind.DependencyUpdate, Ceiling ceiling = Ceiling.Qualification, CeilingReason why = CeilingReason.NoRunner) =>
+    private static ProblemRow Row(string repository, ProblemKind kind = ProblemKind.DependencyUpdate, Ceiling ceiling = Ceiling.Qualification, CeilingReason why = CeilingReason.MissionsOff) =>
         new($"pr:{repository}#1", $"repository:{repository}", repository, kind, "express 4 → 5", Severity.Info, 1, null, null, null, null, null, ceiling, why, false);
 
     [Fact]
@@ -68,7 +68,7 @@ public sealed class MissionCeilingsTests
 
         var answer = MissionCeilings.Apply(rows, services, Declared);
 
-        answer[0].Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.NoRunner && !row.CanStopBeforeProduction);
+        answer[0].Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.MissionsOff && !row.CanStopBeforeProduction);
         answer[1].Why.Should().Be(CeilingReason.MajorNeedsPlan);
     }
 }

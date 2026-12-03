@@ -27,7 +27,7 @@ public enum CeilingReason
     NoActionDefined,
     PullRequestsNotCurrent,
     NotGranted,
-    NoRunner,
+    MissionsOff,
 
 
 

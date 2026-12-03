@@ -431,15 +431,13 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
 
     /// <summary>A failure that is the repository's frame of the merge (ADR 0063): the agent cannot change it, so a mission is never sent back for it, and a problem is not admitted with it.</summary>
     public static bool IsFrameFailure(PreconditionFailure failure) =>
-        failure is PreconditionFailure.MergeMayDeployUnderGitMandate or PreconditionFailure.AgentCouldCreateTags or PreconditionFailure.AgentBranchCouldReachWriteCredentials or PreconditionFailure.AgentIdentityNotConfined;
+        failure is PreconditionFailure.MergeMayDeployUnderGitMandate or PreconditionFailure.AgentBranchCouldReachWriteCredentials;
 
     // What a failure of the frame means, in words the maintainer reads (the facts source says what it read: the reasons of the repository's frame)
     private static string FrameRefusal(PreconditionFailure failure) => failure switch
     {
         PreconditionFailure.MergeMayDeployUnderGitMandate => "a merge into it may deploy, which is the release world's act (merging it under a release mandate is not built)",
         PreconditionFailure.AgentBranchCouldReachWriteCredentials => "a job that runs on the agent's branch could obtain a write credential",
-        PreconditionFailure.AgentCouldCreateTags => "the agent's identity could create tags or releases",
-        PreconditionFailure.AgentIdentityNotConfined => "the agent's identity could write to other branches than its own",
         _ => failure.ToString(),
     };
 

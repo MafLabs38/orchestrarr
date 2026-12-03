@@ -245,7 +245,7 @@ describe('Status', () => {
     await screen.findByRole('button', { name: 'Release the global stop' });
     expect(screen.queryByText(/do not count on it across a restart/)).not.toBeInTheDocument();
   });
-  it('says when no runner has asked for work, and what it accepts and holds when one has', async () => {
+  it('says when no runner has asked for work, and what it serves when one has', async () => {
     stubApi({ '/api/v1/system/status': status() });
     const { unmount } = renderWithProviders(<Status />);
     expect(await screen.findByText(/No Runner has asked for work yet/)).toBeInTheDocument();
@@ -260,19 +260,7 @@ describe('Status', () => {
             version: '1.2.3',
             lastSeen: '2026-11-09T12:00:00Z',
             connected: true,
-            kinds: ['validatePullRequest', 'mergePullRequest'],
             repositories: ['example/*'],
-            delegations: [
-              {
-                id: 'd1',
-                subject: 'alice',
-                kind: 'mergePullRequest',
-                repository: 'example/*',
-                expiresAt: '2026-12-09T12:00:00Z',
-                dailyQuota: 5,
-              },
-            ],
-            secondFactorRequired: true,
           },
         ],
       },
@@ -281,34 +269,8 @@ describe('Status', () => {
 
     expect(await screen.findByText('runner-1')).toBeInTheDocument();
     expect(screen.getByText('Connected')).toBeInTheDocument();
-    expect(screen.getByText('Accepts: Validate, Merge')).toBeInTheDocument();
     expect(screen.getByText('Repositories: example/*')).toBeInTheDocument();
-    expect(screen.getByText(/Merge on example\/\* until 2026-12-09, 5 a day/)).toBeInTheDocument();
     expect(screen.getByText('A code from your authenticator app, checked by the Runner')).toBeInTheDocument();
-  });
-
-  it('says that a runner does not check the code of the authenticator (development)', async () => {
-    stubApi({
-      '/api/v1/system/status': {
-        ...status(),
-        runners: [
-          {
-            name: 'runner-1',
-            version: '1',
-            lastSeen: '2026-11-09T12:00:00Z',
-            connected: true,
-            kinds: [],
-            repositories: [],
-            delegations: [],
-            secondFactorRequired: false,
-          },
-        ],
-      },
-    });
-
-    renderWithProviders(<Status />);
-
-    expect(await screen.findByText('does not check the code (development)')).toBeInTheDocument();
   });
 
   it('says that a runner not seen for a while is not connected', async () => {
@@ -321,10 +283,7 @@ describe('Status', () => {
             version: '1',
             lastSeen: '2026-11-09T12:00:00Z',
             connected: false,
-            kinds: [],
             repositories: [],
-            delegations: [],
-            secondFactorRequired: true,
           },
         ],
       },
@@ -333,6 +292,6 @@ describe('Status', () => {
     renderWithProviders(<Status />);
 
     expect(await screen.findByText('Not seen for a while')).toBeInTheDocument();
-    expect(screen.getAllByText(/none \(it refuses everything\)/)).toHaveLength(2);
+    expect(screen.getAllByText(/none \(it refuses everything\)/)).toHaveLength(1);
   });
 });

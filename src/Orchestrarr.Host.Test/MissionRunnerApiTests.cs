@@ -460,7 +460,6 @@ public sealed class MissionRunnerApiTests
         var seen = await facts.FactsAsync(new FactsQuery("p-1", "m1", World.Staging, new MissionFrame(["example/shop"], [], "place"), dossier, null), Ct);
 
         seen.CiGreenOnExactCommit.Should().BeTrue();
-        seen.ExecutedFilesTouched.Should().BeTrue("a pipeline file is among the changed paths");
         seen.WorkerClaimMatchesFacts.Should().BeFalse("the dossier names another commit than the head of the pull request");
         seen.HeadCommit.Should().Be(Head);
         seen.MergeMayDeploy.Should().BeNull("the frame of the merge is not read for the staging world");
@@ -573,7 +572,6 @@ public sealed class MissionRunnerApiTests
         (await facts.FactsAsync(query with { Repository = "example/shop" }, Ct)).CiGreenOnExactCommit.Should().BeNull("at an act nothing has run on the change, and that is not declared");
         made.HeadCommit.Should().Be(Head);
         made.ChangedPaths.Should().BeEquivalentTo("package.json", ".github/workflows/ci.yml");
-        made.ExecutedFilesTouched.Should().BeTrue("the facts say what the files are, whatever a policy refused earlier");
         (await facts.FactsAsync(query with { Dossier = new Dossier("m1", "claim", "why", [], [], false, null, new string('a', 40)) }, Ct)).WorkerClaimMatchesFacts.Should().BeFalse();
     }
 
