@@ -1,5 +1,4 @@
 import type {
-  ApprovalError,
   ApprovalState,
   BatchState,
   Ceiling,
@@ -63,36 +62,6 @@ const events = {
 // The words of an event of the audit trail; one the interface does not know is shown as the server names it.
 export function describeEvent(event: string): string {
   return Object.hasOwn(events, event) ? translate(events[event as keyof typeof events]) : event;
-}
-
-const approvalErrors = {
-  notSignedIn: 'ApprovalErrorNotSignedIn',
-  notAnOperator: 'ApprovalErrorNotAnOperator',
-  notAPerson: 'ApprovalErrorNotAPerson',
-  killSwitchEngaged: 'ApprovalErrorKillSwitchEngaged',
-  unknownWorkItem: 'ApprovalErrorUnknownWorkItem',
-  pullRequestsNotRead: 'ApprovalErrorPullRequestsNotRead',
-  nothingTicked: 'ApprovalErrorNothingTicked',
-  planChanged: 'ApprovalErrorPlanChanged',
-  stepNotOffered: 'ApprovalErrorStepNotOffered',
-  stepNotGranted: 'ApprovalErrorStepNotGranted',
-  stepNotSupported: 'ApprovalErrorStepNotSupported',
-  mergeNeedsValidation: 'ApprovalErrorMergeNeedsValidation',
-  noPullRequests: 'ApprovalErrorNoPullRequests',
-  alreadyApproved: 'ApprovalErrorAlreadyApproved',
-  tooManyPullRequests: 'ApprovalErrorTooManyPullRequests',
-  tooManyRepairs: 'ApprovalErrorTooManyRepairs',
-  secondFactorRequired: 'ApprovalErrorSecondFactorRequired',
-  storeFull: 'ApprovalErrorStoreFull',
-  auditUnavailable: 'ApprovalErrorAuditUnavailable',
-  tooManyRequests: 'ApprovalErrorTooManyRequests',
-} as const satisfies Record<ApprovalError, string>;
-
-// Why an approval was refused, from the code of the server; a code the interface does not know still gets a sentence.
-export function describeApprovalError(code: string | null): string {
-  return code !== null && Object.hasOwn(approvalErrors, code)
-    ? translate(approvalErrors[code as ApprovalError])
-    : translate('ApprovalErrorUnknown');
 }
 
 const errors = {

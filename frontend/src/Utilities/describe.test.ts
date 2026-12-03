@@ -2,7 +2,6 @@ import { problem } from 'testUtils';
 import type { Ceiling, CeilingReason, ProblemKind, SourceError } from 'typings/api';
 
 import {
-  describeApprovalError,
   describeCeiling,
   describeError,
   describeEvent,
@@ -91,18 +90,13 @@ describe('the words of the table', () => {
 });
 
 describe('the other words', () => {
-  it('words a kind of step, an event of the trail and a refusal of an approval', () => {
+  it('words a kind of step and an event of the trail', () => {
     expect(describeStepKind('mergePullRequests')).toBe('Merge the pull requests that pass');
     expect(describeEvent('killswitch.engaged')).toBe('Global stop engaged');
     expect(describeEvent('something.new')).toBe('something.new');
-    expect(describeApprovalError('stepNotGranted')).toBe('A ticked step is not granted to Orchestrarr.');
   });
 
-  it('gives a sentence even for a refusal it does not know, or none', () => {
-    expect(describeApprovalError('brandNew')).toBe('The approval was refused.');
-    expect(describeApprovalError('tooManyRequests')).toBe('Too many attempts: wait a minute and try again.');
-    expect(describeApprovalError(null)).toBe('The approval was refused.');
-    expect(describeApprovalError('constructor')).toBe('The approval was refused.');
+  it('gives the name of an event it does not know, whatever the name', () => {
     expect(describeEvent('toString')).toBe('toString');
   });
 

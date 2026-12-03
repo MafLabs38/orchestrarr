@@ -17,11 +17,11 @@ public class TableApiFactory : AccountsApiFactory
     public static readonly string RunnerToken = new('t', 48);
 
     /// <summary>The runner says what it accepts, as the real one does when it asks for work: the table promises nothing more.</summary>
-    public async Task ConnectRunnerAsync(params TaskKind[] kinds)
+    public Task ConnectRunnerAsync(params TaskKind[] kinds)
     {
         var hello = new RunnerHello("runner-1", "1.0", kinds.Length == 0 ? [TaskKind.ValidatePullRequest, TaskKind.MergePullRequest] : kinds, ["example/*"], []);
         Services.GetRequiredService<RunnerRegistry>().Seen("runner-1", hello);
-        await Task.CompletedTask;
+        return Task.CompletedTask;
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -149,6 +149,23 @@ public sealed class ProblemsApiTests
         (await Table(operatorClient)).GetProperty("rows").EnumerateArray().Select(row => row.GetProperty("id").GetString()).Should().Contain("pr:example/shop#3");
         (await Json(await operatorClient.GetAsync("/api/v1/problems/history", Ct))).GetProperty("lines").GetArrayLength().Should().Be(0);
         (await operatorClient.PostAsJsonAsync("/api/v1/problems/unskip", new { id = line.GetProperty("id").GetInt64() }, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task A_skip_of_too_many_rows_or_with_too_long_a_reason_is_refused_and_sets_nothing_aside()
+    {
+        using var factory = new TableApiFactory();
+        await factory.ConnectRunnerAsync();
+        using var operatorClient = await SignedIn(factory, "Operator");
+        var table = await Table(operatorClient);
+        var row = Skipped(table, "pr:example/shop#3");
+
+        var tooMany = await operatorClient.PostAsJsonAsync("/api/v1/problems/skip", new { rows = Enumerable.Repeat(row, 201).ToArray(), reason = "x" }, Ct);
+        var tooLong = await operatorClient.PostAsJsonAsync("/api/v1/problems/skip", new { rows = new[] { row }, reason = new string('x', 301) }, Ct);
+
+        tooMany.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        tooLong.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await Table(operatorClient)).GetProperty("skipped").GetInt32().Should().Be(0);
     }
 
     [Fact]

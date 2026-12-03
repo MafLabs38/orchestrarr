@@ -1,3 +1,4 @@
+import { usePlanStatus } from 'Missions/useMissions';
 import useSystemStatus from 'System/useSystemStatus';
 import { describeWhy } from 'Utilities/describe';
 import translate from 'Utilities/translate';
@@ -10,10 +11,25 @@ export interface Notification {
   text: string;
 }
 
+// Without the missions nothing can be validated: said once, here, and not on every screen
+function missionsOffNotice(available: boolean | undefined): Notification[] {
+  return available === false
+    ? [
+        {
+          id: 'missions-off',
+          important: false,
+          title: translate('NotificationMissionsOffTitle'),
+          text: translate('NotificationMissionsOffText'),
+        },
+      ]
+    : [];
+}
+
 // What the header's bell says, from the status of the host. They are not a log (the Activity screen is): each is a state that holds now and goes
 // away when it stops holding.
 export default function useNotifications(): Notification[] {
   const { data: status } = useSystemStatus();
+  const { data: plan } = usePlanStatus();
   if (!status) {
     return [];
   }
@@ -26,6 +42,7 @@ export default function useNotifications(): Notification[] {
       text: translate('NotificationSecondFactorOffText'),
     });
   }
+  notifications.push(...missionsOffNotice(plan?.available));
   if (status.approvals.killSwitchEngaged) {
     notifications.push({
       id: 'global-stop',

@@ -85,12 +85,7 @@ function summary(problems: number, apps: number): string {
 }
 
 // The selection and the one code that validates it: the server computes the plan again, this only says what was chosen.
-export default function SelectionBar({
-  chosen,
-  stops,
-  isOperator,
-  onDone,
-}: Readonly<SelectionBarProps>) {
+export default function SelectionBar({ chosen, stops, isOperator, onDone }: Readonly<SelectionBarProps>) {
   const plan = useValidatePlan();
   const planStatus = usePlanStatus();
   const viaMissions = planStatus.data?.available === true;
@@ -123,7 +118,6 @@ export default function SelectionBar({
         {isOperator ? null : <div className={styles.muted}>{translate('OnlyOperatorsValidate')}</div>}
         {plan.isSuccess ? <PlanResult problems={plan.data.problems} /> : null}
         {plan.isError ? <Alert kind={kinds.DANGER}>{translate('PlanNotValidated')}</Alert> : null}
-        {planStatus.isSuccess && !viaMissions ? <Alert kind={kinds.WARNING}>{translate('PlanUnavailable')}</Alert> : null}
       </div>
       <Button type="submit" kind={kinds.PRIMARY} disabled={!canSubmit}>
         {plan.isPending ? translate('PlanPlanning', { count: chosen.length }) : translate('ValidateSelection')}

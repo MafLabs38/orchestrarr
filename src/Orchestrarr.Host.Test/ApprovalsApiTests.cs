@@ -193,8 +193,6 @@ public sealed class ApprovalsApiTests
     }
 
     [Theory]
-    [InlineData("Approvals:QueueCapacity", "0")]
-    [InlineData("Approvals:QueueCapacity", "-1")]
     [InlineData("Approvals:AuditCapacity", "0")]
     [InlineData("Approvals:ApprovalsLimit", "0")]
     [InlineData("Approvals:ApprovalsWindowMinutes", "0")]

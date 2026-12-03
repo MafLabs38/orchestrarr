@@ -148,29 +148,6 @@ export interface ActivityEntry {
   detail: string | null;
 }
 
-// Why an approval was refused: a code, which the interface words (Utilities/describe.ts).
-export type ApprovalError =
-  | 'notSignedIn'
-  | 'notAnOperator'
-  | 'notAPerson'
-  | 'killSwitchEngaged'
-  | 'unknownWorkItem'
-  | 'pullRequestsNotRead'
-  | 'nothingTicked'
-  | 'planChanged'
-  | 'stepNotOffered'
-  | 'stepNotGranted'
-  | 'stepNotSupported'
-  | 'mergeNeedsValidation'
-  | 'noPullRequests'
-  | 'alreadyApproved'
-  | 'tooManyPullRequests'
-  | 'tooManyRepairs'
-  | 'secondFactorRequired'
-  | 'storeFull'
-  | 'auditUnavailable'
-  | 'tooManyRequests';
-
 // An option of the product (GET /options). "lockedReason" says why it cannot be turned off: the host was not started to allow it, or the configuration fixes it.
 export interface OptionState {
   id: string;
