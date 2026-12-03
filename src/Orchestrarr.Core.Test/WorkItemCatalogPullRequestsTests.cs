@@ -30,7 +30,7 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
         _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(fleet));
         _forge.Configured.Returns(forgeConfigured);
         _forge.Kind.Returns("fake");
-        _catalog = new WorkItemCatalog(_source, _forge, new NoPowers(), _time, _options, NullLogger<WorkItemCatalog>.Instance);
+        _catalog = new WorkItemCatalog(_source, _forge, _time, _options, NullLogger<WorkItemCatalog>.Instance);
         return _catalog;
     }
 
@@ -288,7 +288,7 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
         });
         _source.Kind.Returns("test");
         _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(Snapshot([.. Enumerable.Range(1, 25).Select(i => Repository($"example/r{i}", pullRequests: 1))])));
-        _catalog = new WorkItemCatalog(_source, forge, new NoPowers(), _time, _options, NullLogger<WorkItemCatalog>.Instance);
+        _catalog = new WorkItemCatalog(_source, forge, _time, _options, NullLogger<WorkItemCatalog>.Instance);
 
         await _catalog.GetAsync(refresh: false, CancellationToken.None);
         await _catalog.EnrichmentIdle;

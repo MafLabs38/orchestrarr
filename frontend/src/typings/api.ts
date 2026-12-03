@@ -3,8 +3,6 @@
 
 export type Severity = 'info' | 'warning' | 'danger';
 
-export type StepKind = 'validate' | 'mergePullRequests' | 'mergeFix' | 'deploy' | 'repair';
-
 // notRun: the checks that fail are the ones that cannot run for a bot's pull request (they need secrets)
 export type ChecksState = 'unknown' | 'pending' | 'passing' | 'failing' | 'notRun';
 
@@ -107,21 +105,6 @@ export interface Role {
 
 // Where an approval is in its life: a dry run spends it, so a real run needs a new approval.
 export type ApprovalState = 'waiting' | 'taken' | 'ended' | 'refused' | 'expired';
-
-// A decision of the operator, recorded: these steps on this pull request at this commit. It makes a batch of tasks that the runner takes.
-export interface Approval {
-  id: string;
-  workItemId: string;
-  repository: string;
-  pullRequest: number;
-  headSha: string;
-  steps: StepKind[];
-  approver: string;
-  approvedAt: string;
-  state: ApprovalState;
-  batchId: string | null;
-  endedAt: string | null;
-}
 
 export type BatchState = 'waiting' | 'delivered' | 'done' | 'refused' | 'expired';
 

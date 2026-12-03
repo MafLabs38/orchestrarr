@@ -46,6 +46,6 @@ internal static class FleetBuilders
 
     public static IReadOnlyList<WorkItem> Build(FleetSnapshot fleet)
     {
-        return WorkItemBuilder.Build(fleet, new NoPowers());
+        return WorkItemBuilder.Build(fleet);
     }
 }

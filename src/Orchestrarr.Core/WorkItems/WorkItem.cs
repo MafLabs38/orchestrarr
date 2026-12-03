@@ -38,41 +38,8 @@ public sealed record ImageUpdate(string Reference, string? Current, string? Late
 /// </summary>
 public sealed record Finding(FindingKind Kind, Severity Severity, int Count, AlertCounts? Alerts = null, ImageUpdate? Image = null);
 
-public enum StepKind
-{
-    Validate,
-    MergePullRequests,
-    MergeFix,
-    Deploy,
-
-    /// <summary>An agent tries to repair a pull request whose checks fail; the patch is shown, nothing is pushed. It stands alone: it validates by itself first.</summary>
-    Repair,
-}
-
-/// <summary>Why a step cannot be done.</summary>
-public enum StepReason
-{
-    /// <summary>The environment description does not say where this runs.</summary>
-    NoPlacement,
-}
-
 /// <summary>
-/// One step of a plan, as a checkbox of the decision card (SPEC D-04). <c>Available</c>: possible, from what the source says.
-/// <c>Granted</c>: allowed by the powers granted to Orchestrarr (SPEC D-10, D-11), which are none yet. <c>Ticked</c>: ticked by default
-/// (SPEC D-16), unless the step cannot be done. <c>Reason</c> says why a step is not available.
-/// </summary>
-public sealed record PlanStep(
-    StepKind Kind,
-    string? EnvironmentId,
-    string? EnvironmentName,
-    bool Ticked,
-    bool Available,
-    bool Granted,
-    StepReason? Reason);
-
-/// <summary>
-/// A unit of maintenance work on one repository or one third-party image: its findings and the plan the operator would approve. An empty
-/// plan means nothing can be done automatically (for example an exposed secret, which only a person can revoke). <c>PullRequests</c>: the
+/// A unit of maintenance work on one repository or one third-party image: its findings. <c>PullRequests</c>: the
 /// open dependency pull requests read from the forge, and the state of that reading.
 /// </summary>
 public sealed record WorkItem(
@@ -82,7 +49,6 @@ public sealed record WorkItem(
     IReadOnlyList<string> AppIds,
     Severity Severity,
     IReadOnlyList<Finding> Findings,
-    IReadOnlyList<PlanStep> Plan,
     IReadOnlyList<Placement> Placements,
     PullRequestsRead PullRequests,
     DateTimeOffset? LastPushAt = null);
@@ -121,16 +87,4 @@ public sealed record PullRequestsRead(
 
     public static PullRequestsRead Failure(SourceError error, PullRequestsRead? previous = null) =>
         new(PullRequestsStatus.Failed, previous?.Items ?? [], previous?.Truncated ?? false, error, Stale: previous is { Items.Count: > 0 });
-}
-
-/// <summary>What Orchestrarr may do (SPEC D-10, D-11). Powers are off until the operator enables them.</summary>
-public interface IPowerPolicy
-{
-    bool IsGranted(StepKind step, string? repositoryFullName, string? environmentId);
-}
-
-/// <summary>No power is granted: the policy of a read-only Orchestrarr.</summary>
-public sealed class NoPowers : IPowerPolicy
-{
-    public bool IsGranted(StepKind step, string? repositoryFullName, string? environmentId) => false;
 }

@@ -78,7 +78,7 @@ public sealed class SqliteStartupTests : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton(TimeProvider.System);
 
-        services.AddApprovals(new ApprovalsOptions(), [], new SqliteStorage(DatabasePath, StartEngagedWhenNew: true), new TasksSettings(new TaskOptions { RequireSecondFactor = false }, []));
+        services.AddApprovals(new ApprovalsOptions(), new SqliteStorage(DatabasePath, StartEngagedWhenNew: true), new TasksSettings(new TaskOptions { RequireSecondFactor = false }, []));
 
         services.Should().Contain(descriptor => descriptor.ImplementationType == typeof(SqliteStartup), "no entry point can forget to open the file");
     }

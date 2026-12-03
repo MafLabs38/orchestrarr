@@ -11,7 +11,7 @@ using Orchestrarr.Host.Tasks;
 
 namespace Orchestrarr.Host.Test;
 
-/// <summary>The host with the sample fleet, the sample pull requests, the sample descriptions of the applications and the powers to validate and merge.</summary>
+/// <summary>The host with the sample fleet, the sample pull requests, the sample descriptions of the applications.</summary>
 public class TableApiFactory : AccountsApiFactory
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
@@ -19,14 +19,6 @@ public class TableApiFactory : AccountsApiFactory
         base.ConfigureWebHost(builder);
         builder.UseSetting("Forge:SamplePullRequestsFile", Path.Combine(AppContext.BaseDirectory, "github-pull-requests.sample.json"));
         builder.UseSetting("Applications:File", Path.Combine(AppContext.BaseDirectory, "applications.sample.json"));
-        // Outside Development a grant on every repository may only validate: the repositories are named
-        string[] repositories = ["example/shop", "example/web-portal", "example/reporting"];
-        for (var i = 0; i < repositories.Length; i++)
-        {
-            builder.UseSetting($"Powers:Grants:{i}:Repository", repositories[i]);
-            builder.UseSetting($"Powers:Grants:{i}:Steps:0", "validate");
-            builder.UseSetting($"Powers:Grants:{i}:Steps:1", "mergePullRequests");
-        }
     }
 }
 

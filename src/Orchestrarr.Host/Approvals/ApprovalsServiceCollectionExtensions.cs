@@ -24,7 +24,7 @@ internal static class ApprovalsServiceCollectionExtensions
     /// Approving a decision card: the grants, the queue, the trail, the global stop and the service, in a SQLite file or in memory. The same
     /// instance answers to each interface it implements, so that the routes and the service see one trail and one stop.
     /// </summary>
-    public static IServiceCollection AddApprovals(this IServiceCollection services, ApprovalsOptions options, IReadOnlyList<PowerGrant> grants, IStorageSettings storage, TasksSettings tasks, OptionsSettings? optionsSettings = null)
+    public static IServiceCollection AddApprovals(this IServiceCollection services, ApprovalsOptions options, IStorageSettings storage, TasksSettings tasks, OptionsSettings? optionsSettings = null)
     {
         services
             .AddApprovingRateLimit(options)
@@ -36,7 +36,6 @@ internal static class ApprovalsServiceCollectionExtensions
             .AddSingleton<OptionsService>()
             .AddSingleton<ISecondFactorPolicy>(provider => provider.GetRequiredService<OptionsService>())
             .AddSingleton<RunnerRegistry>()
-            .AddSingleton<IPowerPolicy>(new ConfiguredPowerPolicy(grants))
             .AddHostedService<Orchestrarr.Host.Decisions.HistoryConcluder>();
 
         // What must survive a restart is in one file, or, in the sandbox, in memory. The capacities default to what suits where it is kept.

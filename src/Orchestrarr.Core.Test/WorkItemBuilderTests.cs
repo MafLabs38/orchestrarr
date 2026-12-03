@@ -56,13 +56,12 @@ public sealed class WorkItemBuilderTests
     }
 
     [Fact]
-    public void An_exposed_secret_is_dangerous_and_has_no_plan_because_only_a_person_can_revoke_it()
+    public void An_exposed_secret_is_dangerous()
     {
         var item = Build(Snapshot([Repository(secrets: 2)])).Should().ContainSingle().Which;
 
         item.Severity.Should().Be(Severity.Danger);
         item.Findings.Should().ContainSingle().Which.Should().Be(new Finding(FindingKind.SecretScanningAlerts, Severity.Danger, 2));
-        item.Plan.Should().BeEmpty();
     }
 
     [Theory]
@@ -74,7 +73,6 @@ public sealed class WorkItemBuilderTests
 
         item.Findings.Should().ContainSingle().Which.Kind.Should().Be(FindingKind.DependencyScanUnavailable);
         item.Severity.Should().Be(Severity.Info);
-        item.Plan.Should().BeEmpty();
     }
 
     [Fact]
@@ -92,76 +90,6 @@ public sealed class WorkItemBuilderTests
 
         item.Findings.Select(f => (f.Kind, f.Count)).Should().BeEquivalentTo([(FindingKind.OpenDependencyPullRequests, 3), (FindingKind.FailingCi, 1)]);
         item.Severity.Should().Be(Severity.Warning);
-    }
-
-    [Fact]
-    public void The_plan_validates_merges_and_deploys_to_each_environment_where_the_image_runs_all_ticked()
-    {
-        var image = Image("ghcr.io/example/app:1.0.0", ImageStatus.Behind, ImageChange.Minor, "example/app", Place("b", "Server B"), Place("a", "Server A"), Place("a", "Server A"));
-
-        var item = Build(Snapshot([Repository(pullRequests: 1)], [image])).Should().ContainSingle().Which;
-
-        item.Plan.Select(s => (s.Kind, s.EnvironmentName, s.Ticked, s.Available)).Should().Equal(
-            (StepKind.Validate, null, true, true),
-            (StepKind.MergePullRequests, null, true, true),
-            (StepKind.Repair, null, false, true),
-            (StepKind.Deploy, "Server A", true, true),
-            (StepKind.Deploy, "Server B", true, true));
-    }
-
-    [Fact]
-    public void A_repository_with_no_open_pull_request_has_no_repair_step()
-    {
-        var item = Build(Snapshot([Repository(pullRequests: 0, dependencyAlerts: new AlertCounts(1, 0, 0, 0))])).Should().ContainSingle().Which;
-
-        item.Plan.Should().NotContain(step => step.Kind == StepKind.Repair);
-    }
-
-    [Fact]
-    public void Without_a_known_placement_the_deploy_step_is_unavailable_and_not_ticked_and_says_why()
-    {
-        var item = Build(Snapshot([Repository(pullRequests: 1)])).Should().ContainSingle().Which;
-
-        var deploy = item.Plan.Should().ContainSingle(s => s.Kind == StepKind.Deploy).Which;
-        deploy.Available.Should().BeFalse();
-        deploy.Ticked.Should().BeFalse();
-        deploy.Reason.Should().Be(StepReason.NoPlacement);
-    }
-
-    [Fact]
-    public void With_no_pull_request_to_merge_the_merge_step_is_the_merge_of_a_fix()
-    {
-        var image = Image(repository: "example/app", placements: Place("a"));
-
-        var item = Build(Snapshot([Repository()], [image])).Should().ContainSingle().Which;
-
-        item.Plan.Select(s => s.Kind).Should().Equal(StepKind.Validate, StepKind.MergeFix, StepKind.Deploy);
-    }
-
-    [Fact]
-    public void No_step_is_granted_while_no_power_is_granted()
-    {
-        var item = Build(Snapshot([Repository(pullRequests: 1)], [Image(repository: "example/app", placements: Place("a"))])).Should().ContainSingle().Which;
-
-        item.Plan.Should().OnlyContain(s => !s.Granted);
-    }
-
-    [Fact]
-    public void A_step_is_granted_when_the_policy_grants_it_for_that_repository_and_environment()
-    {
-        var policy = Substitute.For<IPowerPolicy>();
-        policy.IsGranted(StepKind.Validate, "example/app", null).Returns(true);
-        policy.IsGranted(StepKind.Deploy, "example/app", "a").Returns(true);
-        var image = Image("ghcr.io/example/app:1.0.0", ImageStatus.Behind, ImageChange.Minor, "example/app", Place("a"), Place("b"));
-
-        var item = WorkItemBuilder.Build(Snapshot([Repository(pullRequests: 1)], [image]), policy).Should().ContainSingle().Which;
-
-        item.Plan.Select(s => (s.Kind, s.EnvironmentId, s.Granted)).Should().Equal(
-            (StepKind.Validate, null, true),
-            (StepKind.MergePullRequests, null, false),
-            (StepKind.Repair, null, false),
-            (StepKind.Deploy, "a", true),
-            (StepKind.Deploy, "b", false));
     }
 
     [Fact]
@@ -193,18 +121,17 @@ public sealed class WorkItemBuilderTests
     }
 
     [Fact]
-    public void The_image_of_an_ignored_repository_becomes_a_third_party_work_item_with_only_deploy_steps()
+    public void The_image_of_an_ignored_repository_becomes_a_third_party_work_item()
     {
         var image = Image("ghcr.io/example/old:1.0.0", repository: "example/old", placements: Place("a", "Cluster"));
 
         var item = Build(Snapshot([Repository("example/old", archived: true)], [image])).Should().ContainSingle().Which;
 
         item.Id.Should().Be("image:ghcr.io/example/old:1.0.0");
-        item.Plan.Should().ContainSingle().Which.Kind.Should().Be(StepKind.Deploy);
     }
 
     [Fact]
-    public void A_third_party_image_makes_a_work_item_with_only_deploy_steps()
+    public void A_third_party_image_makes_a_work_item()
     {
         var image = Image("grafana/grafana:11.2.0", placements: Place("a", "Cluster"));
 
@@ -212,7 +139,6 @@ public sealed class WorkItemBuilderTests
 
         item.Id.Should().Be("image:grafana/grafana:11.2.0");
         item.RepositoryFullName.Should().BeNull();
-        item.Plan.Should().ContainSingle().Which.Should().Match<PlanStep>(s => s.Kind == StepKind.Deploy && s.EnvironmentName == "Cluster");
     }
 
     [Fact]
