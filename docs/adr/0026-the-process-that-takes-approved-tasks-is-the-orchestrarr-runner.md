@@ -1,6 +1,6 @@
 # 0026 — The process that takes approved tasks is the Orchestrarr Runner
 
-- **Status**: proposed (asked for by the maintainer on 2026-11-12; accepted when the pull request that carries it is merged)
+- **Status**: superseded: the Runner was deleted on 2026-12-03 (plan of simplification, [ADR 0038](0038-what-the-first-design-built-and-this-supersedes.md)). Was: proposed (asked for by the maintainer on 2026-11-12; accepted when the pull request that carries it is merged)
 - **Date**: 2026-11-12
 - **Spec**: D-74 (renames the "executor" of D-65 and ADR 0017)
 
