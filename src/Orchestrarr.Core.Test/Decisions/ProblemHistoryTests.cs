@@ -36,26 +36,4 @@ public sealed class ProblemHistoryTests
         history.UndoSkip(first, Noon).Should().BeFalse();
         history.ActiveSkips().Should().ContainSingle().Which.RowId.Should().Be("b");
     }
-
-    [Theory]
-    [InlineData(ApprovalState.Waiting, HistoryOutcome.InProgress)]
-    [InlineData(ApprovalState.Taken, HistoryOutcome.InProgress)]
-    [InlineData(ApprovalState.Refused, HistoryOutcome.Refused)]
-    [InlineData(ApprovalState.Expired, HistoryOutcome.Expired)]
-    public void An_approval_that_has_not_ended_or_did_not_run_says_so(ApprovalState state, HistoryOutcome expected)
-    {
-        HistoryOutcomes.Of(state, []).Should().Be(expected);
-    }
-
-    [Fact]
-    public void An_approval_that_ended_is_a_repair_before_a_failure_before_a_pass_and_otherwise_just_ended()
-    {
-        HistoryOutcomes.Of(ApprovalState.DryRunDone, [TaskResult.Failed, TaskResult.Repaired]).Should().Be(HistoryOutcome.Repaired);
-        HistoryOutcomes.Of(ApprovalState.DryRunDone, [TaskResult.Passed, TaskResult.Failed]).Should().Be(HistoryOutcome.Failed);
-        HistoryOutcomes.Of(ApprovalState.DryRunDone, [TaskResult.Passed, TaskResult.DryRun]).Should().Be(HistoryOutcome.Passed);
-        HistoryOutcomes.Of(ApprovalState.DryRunDone, [TaskResult.Passed, TaskResult.Refused]).Should().Be(HistoryOutcome.Refused);
-        HistoryOutcomes.Of(ApprovalState.DryRunDone, [TaskResult.DryRun]).Should().Be(HistoryOutcome.Ended);
-        HistoryOutcomes.Of(ApprovalState.DryRunDone, []).Should().Be(HistoryOutcome.Ended);
-        HistoryOutcomes.Of(null, []).Should().Be(HistoryOutcome.InProgress);
-    }
 }

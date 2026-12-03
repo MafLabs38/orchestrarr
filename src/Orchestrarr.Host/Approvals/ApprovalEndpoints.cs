@@ -28,23 +28,6 @@ internal static class ApprovalEndpoints
 
     public static void MapApprovalEndpoints(this RouteGroupBuilder api)
     {
-        api.MapGet("/approvals", (IApprovalStore store, int? limit) => WhenReadable(() => Results.Ok(store.List(PageSize(limit)).Select(ToDto).ToList()))).RequireAuthorization(Permissions.FleetRead);
-
-        // Ids of work items contain a slash, so the work item travels in the body.
-        api.MapPost("/approvals", async (ApproveRequest request, HttpContext context, IApproverAccessor accessor, ApprovalService service, CancellationToken ct) =>
-        {
-            var (approver, refusal) = Authorize(accessor, context);
-            if (approver is null)
-            {
-                return refusal!;
-            }
-
-            var result = await service.ApproveAsync(approver, request.WorkItemId ?? string.Empty, request.Steps ?? [], request.PullRequests ?? [], request.SecondFactorCode, ct);
-            return result.Refusal is { } code
-                ? Error(JsonCode(code), Statuses.GetValueOrDefault(code, StatusCodes.Status422UnprocessableEntity))
-                : Results.Json(new ApproveResponse([.. result.Approvals.Select(ToDto)]), statusCode: StatusCodes.Status201Created);
-        }).RequireAuthorization(Permissions.ApprovalsCreate).RequireRateLimiting(ApprovalsServiceCollectionExtensions.ApprovingPolicy);
-
         // Named "audit", not "activity" (the screen keeps its name): content blockers in browsers refuse a request to a path called "activity", and
         // the screen then shows "Failed to fetch" while the server never sees the request.
         api.MapGet("/audit", (IAuditLog audit, int? limit) => WhenReadable(() =>
@@ -126,18 +109,4 @@ internal static class ApprovalEndpoints
 
     // The wire code of a refusal: its name in camelCase, as the interface expects it
     private static string JsonCode(ApprovalRefusal refusal) => JsonNamingPolicy.CamelCase.ConvertName(refusal.ToString());
-
-    internal static ApprovalDto ToDto(Approval approval) =>
-        new(approval.Id, approval.WorkItemId, approval.Repository, approval.PullRequest, approval.HeadSha, approval.Steps, approval.ApproverSubject, approval.ApprovedAt, StateWord(approval.State), approval.BatchId, approval.EndedAt);
-
-    // What the API says of a state: the words of D-22. A run that has ended is "ended", whatever its result (it is in the run); the stored name of that state is older.
-    private static string StateWord(ApprovalState state) => state switch
-    {
-        ApprovalState.Waiting => "waiting",
-        ApprovalState.Taken => "taken",
-        ApprovalState.DryRunDone => "ended",
-        ApprovalState.Refused => "refused",
-        ApprovalState.Expired => "expired",
-        _ => "waiting",
-    };
 }

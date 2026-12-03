@@ -36,9 +36,7 @@ internal static class ApprovalsServiceCollectionExtensions
             .AddSingleton<OptionsService>()
             .AddSingleton<ISecondFactorPolicy>(provider => provider.GetRequiredService<OptionsService>())
             .AddSingleton<RunnerRegistry>()
-            .AddSingleton<IApprovalJournal>(_ => tasks.JournalPath is { } journal ? new FileApprovalJournal(journal) : new NullApprovalJournal())
             .AddSingleton<IPowerPolicy>(new ConfiguredPowerPolicy(grants))
-            .AddHostedService<BatchExpirySweeper>()
             .AddHostedService<Orchestrarr.Host.Decisions.HistoryConcluder>();
 
         // What must survive a restart is in one file, or, in the sandbox, in memory. The capacities default to what suits where it is kept.
@@ -54,16 +52,7 @@ internal static class ApprovalsServiceCollectionExtensions
             services.AddMemoryStorage(storage.StartsEngaged, capacities);
         }
 
-        return services.AddSingleton(provider => new ApprovalService(
-            provider.GetRequiredService<WorkItemCatalog>(),
-            provider.GetRequiredService<IApprovalStore>(),
-            provider.GetRequiredService<IKillSwitch>(),
-            provider.GetRequiredService<IAuditSink>(),
-            provider.GetRequiredService<TimeProvider>(),
-            provider.GetRequiredService<IApprovalLedger>(),
-            provider.GetRequiredService<IApprovalJournal>(),
-            provider.GetRequiredService<TaskOptions>(),
-            provider.GetRequiredService<ISecondFactorPolicy>()));
+        return services;
     }
 
     private static IServiceCollection AddApprovingRateLimit(this IServiceCollection services, ApprovalsOptions options) =>
@@ -79,14 +68,11 @@ internal static class ApprovalsServiceCollectionExtensions
     // The stop, the trail and the queue each answer to every interface they implement: one instance, so that the routes and the service see one of each
     private static void AddSqliteStorage(this IServiceCollection services, SqliteStorage file, Capacities capacities)
     {
-        var (queueCapacity, auditCapacity) = capacities;
+        var auditCapacity = capacities.Audit;
         services
             // The one writer: the lock is taken before the file is created, migrated or written, and held for the life of the host
             .AddSingleton(provider => SqliteDatabase.OpenAsSoleWriter(file.Path, file.StartEngagedWhenNew, provider.GetRequiredService<TimeProvider>()))
             .AddHostedService<SqliteStartup>()
-            .AddSingleton<IApprovalStore>(provider => new SqliteApprovalStore(provider.GetRequiredService<SqliteDatabase>(), queueCapacity))
-            .AddSingleton<IBatchQueue>(provider => new SqliteBatchQueue(provider.GetRequiredService<SqliteDatabase>(), provider.GetRequiredService<IKillSwitch>(), provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<TaskOptions>(), auditCapacity))
-            .AddSingleton<IApprovalLedger>(provider => new SqliteApprovalLedger(provider.GetRequiredService<SqliteDatabase>(), provider.GetRequiredService<IKillSwitchControl>(), queueCapacity, auditCapacity, provider.GetService<ILogger<SqliteApprovalLedger>>()))
             .AddSingleton(provider => new SqliteKillSwitch(provider.GetRequiredService<SqliteDatabase>(), auditCapacity, provider.GetService<ILogger<SqliteKillSwitch>>()))
             .AddSingleton<IKillSwitchControl>(provider => provider.GetRequiredService<SqliteKillSwitch>())
             .AddSingleton<IKillSwitch>(provider => provider.GetRequiredService<SqliteKillSwitch>())
@@ -99,11 +85,6 @@ internal static class ApprovalsServiceCollectionExtensions
 
     private static void AddMemoryStorage(this IServiceCollection services, bool startEngaged, Capacities capacities) =>
         services
-            .AddSingleton(_ => new InMemoryApprovalStore(capacities.Queue))
-            .AddSingleton<IApprovalStore>(provider => provider.GetRequiredService<InMemoryApprovalStore>())
-            .AddSingleton<IApprovalLedger>(provider => new InMemoryApprovalLedger(provider.GetRequiredService<InMemoryApprovalStore>(), provider.GetRequiredService<IAuditSink>(), provider.GetRequiredService<InMemoryKillSwitch>(), provider.GetRequiredService<InMemoryBatchQueue>()))
-            .AddSingleton(provider => new InMemoryBatchQueue(provider.GetRequiredService<InMemoryApprovalStore>(), provider.GetRequiredService<IAuditSink>(), provider.GetRequiredService<IKillSwitch>(), provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<TaskOptions>()))
-            .AddSingleton<IBatchQueue>(provider => provider.GetRequiredService<InMemoryBatchQueue>())
             // A store that starts engaged is a new store, as far as anyone can tell: the trail says so, with the time of the host
             .AddSingleton(provider => new InMemoryAuditLog(
                 capacities.Audit,

@@ -34,13 +34,10 @@ public sealed class ClockedTableFactory : TableApiFactory
     }
 }
 
-/// <summary>The outcome of an approved line is written down by the concluding pass, never by a read of the history.</summary>
+/// <summary>The concluding pass ends the skips of the problems that are gone, and a read of the history writes nothing.</summary>
 public sealed class HistoryConcluderTests
 {
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
-
-    private static HistoryEntry Approved(Guid? approval) =>
-        new(0, "pr:example/shop#2", "express 4.16.0 → 4.21.2", HistoryState.Approved, "example/shop", ProblemKind.DependencyUpdate, "express 4.16.0 → 4.21.2", "example/shop", 2, "abc", approval, null, DateTimeOffset.UnixEpoch, "alice", null);
 
     private static async Task<HttpClient> SignedIn(TableApiFactory factory)
     {
@@ -65,51 +62,9 @@ public sealed class HistoryConcluderTests
         throw new TimeoutException("The pull requests of the table were not read.");
     }
 
-    private static async Task<string?> OutcomeOf(HttpClient client)
-    {
-        var lines = (await client.GetFromJsonAsync<JsonElement>("/api/v1/problems/history?state=approved", Ct)).GetProperty("lines");
-        return lines.EnumerateArray().Single().GetProperty("outcome").GetString();
-    }
-
     private static HistoryConcluder Concluder(TableApiFactory factory) => new(
-        factory.Services.GetRequiredService<IProblemHistory>(), factory.Services.GetRequiredService<IApprovalStore>(), factory.Services.GetRequiredService<IBatchQueue>(),
-        factory.Services.GetRequiredService<WorkItemCatalog>(), factory.Services.GetRequiredService<IApplicationCatalog>(), factory.Services.GetRequiredService<RunnerRegistry>(),
+        factory.Services.GetRequiredService<IProblemHistory>(), factory.Services.GetRequiredService<WorkItemCatalog>(), factory.Services.GetRequiredService<IApplicationCatalog>(), factory.Services.GetRequiredService<RunnerRegistry>(),
         factory.Services.GetRequiredService<RelevancePolicy>(), factory.Services.GetRequiredService<InfrastructureCatalog>(), factory.Services.GetRequiredService<IAuditSink>(), factory.Services.GetRequiredService<ILiveNotifier>(), factory.Services.GetRequiredService<TimeProvider>(), NullLogger<HistoryConcluder>.Instance);
-
-    [Fact]
-    public async Task A_line_whose_approval_and_run_are_gone_is_ended_once_the_pass_has_run_and_a_read_writes_nothing()
-    {
-        using var factory = new TableApiFactory();
-        using var client = await SignedIn(factory);
-        var history = factory.Services.GetRequiredService<IProblemHistory>();
-        history.Record(Approved(Guid.NewGuid()));
-
-        (await OutcomeOf(client)).Should().Be("ended");
-        history.Unconcluded(10).Should().ContainSingle("reading the history did not write the outcome");
-
-        Concluder(factory).ConcludeOnce().Should().Be(1);
-
-        history.Unconcluded(10).Should().BeEmpty();
-        (await OutcomeOf(client)).Should().Be("ended");
-        Concluder(factory).ConcludeOnce().Should().Be(0, "a line is concluded once");
-    }
-
-    [Fact]
-    public async Task A_line_whose_approval_is_still_working_is_left_open_for_the_next_pass()
-    {
-        using var factory = new TableApiFactory();
-        await factory.ConnectRunnerAsync();
-        using var client = await SignedIn(factory);
-        var table = await WholeTable(client);
-        var row = table.GetProperty("rows").EnumerateArray().First(candidate => candidate.GetProperty("id").GetString() == "pr:example/shop#2");
-        var chosen = new { id = "pr:example/shop#2", headSha = row.GetProperty("headSha").GetString(), goesUpTo = row.GetProperty("goesUpTo").GetString(), stopBeforeProduction = false };
-        (await client.PostAsJsonAsync("/api/v1/problems/approve", new { rows = new[] { chosen }, secondFactorCode = "123456", descriptionsVersion = table.GetProperty("descriptionsVersion").GetString() }, Ct)).EnsureSuccessStatusCode();
-
-        Concluder(factory).ConcludeOnce().Should().Be(0, "a run that is not over is not an outcome");
-
-        factory.Services.GetRequiredService<IProblemHistory>().Unconcluded(10).Should().ContainSingle();
-        (await OutcomeOf(client)).Should().Be("inProgress");
-    }
 
     [Fact]
     public async Task A_skip_ends_when_its_problem_is_gone_so_that_one_that_comes_back_is_seen_and_the_line_stays_in_the_history()

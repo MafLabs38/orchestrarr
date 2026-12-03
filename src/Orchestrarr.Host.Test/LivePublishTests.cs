@@ -58,7 +58,6 @@ public sealed class LivePublishTests
 
     [Theory]
     [InlineData("PUT", "/api/v1/safety/kill-switch", 200, 4)]
-    [InlineData("POST", "/api/v1/approvals", 201, 4)]
     [InlineData("POST", "/api/v1/accounts/", 201, 5)]
     [InlineData("PUT", "/api/v1/options/x", 200, 4 + 1)]
     [InlineData("POST", "/api/v1/problems/skip", 200, 4 + 1)]
@@ -69,14 +68,8 @@ public sealed class LivePublishTests
     }
 
     [Theory]
-    [InlineData("GET", "/api/v1/runs", 200)]
-    [InlineData("HEAD", "/api/v1/runs", 200)]
-    [InlineData("OPTIONS", "/api/v1/runs", 204)]
-    [InlineData("POST", "/api/v1/approvals", 409)]
-    [InlineData("POST", "/api/v1/approvals", 403)]
     [InlineData("POST", "/api/v1/auth/login", 200)]
     [InlineData("POST", "/api/v1/auth/logout", 204)]
-    [InlineData("POST", "/api/v1/runner/claim", 200)]
     [InlineData("POST", "/api/v1/live/negotiate", 200)]
     [InlineData("POST", "/health", 200)]
     public async Task A_read_a_refused_write_the_sign_in_the_runners_and_the_channel_itself_announce_nothing(string method, string path, int status)
@@ -116,20 +109,6 @@ public sealed class LivePublishTests
         await recorder.Told(LiveTopics.Status, Ct);
 
         recorder.Topics.Should().Contain([LiveTopics.Problems, LiveTopics.Status], "the status carries the exposed secrets of the last reading (ADR 0061)");
-    }
-
-    [Fact]
-    public async Task The_table_is_still_served_from_the_forge_alone_when_the_results_of_the_workshop_cannot_be_read()
-    {
-        var queue = Substitute.For<IBatchQueue>();
-        queue.TaskResults(Arg.Any<int>()).Returns(_ => throw new StorageUnavailableException("the file cannot be read", new IOException()));
-        using var factory = new ForgeApiFactory { ServiceOverrides = services => { services.RemoveAll<IBatchQueue>(); services.AddSingleton(queue); } };
-
-        var response = await factory.CreateClient().GetAsync("/api/v1/problems", Ct);
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var rows = (await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>(Ct)).GetProperty("rows").EnumerateArray().ToList();
-        rows.Should().NotBeEmpty().And.OnlyContain(row => row.GetProperty("workshop").GetString() == "unknown", "with no result, the workshop has said nothing of any commit");
     }
 
     private static RunnerHello Hello(string version = "1", params string[] repositories) =>

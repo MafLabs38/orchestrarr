@@ -14,7 +14,6 @@ namespace Orchestrarr.Host.Test;
 public sealed class StorageApiTests : IDisposable
 {
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
-    private static readonly string Head = new('c', 40);
 
     private readonly string _folder = Directory.CreateTempSubdirectory("orchestrarr-host-").FullName;
 
@@ -32,33 +31,26 @@ public sealed class StorageApiTests : IDisposable
         ServiceOverrides = overrides,
     };
 
-    private static Task<HttpResponseMessage> Approve(HttpClient client, string repository = "example/shop") =>
-        client.PostAsJsonAsync("/api/v1/approvals", new { workItemId = $"repository:{repository}", steps = new[] { "validate" }, pullRequests = new[] { new { number = 7, headSha = Head } } }, Ct);
-
     private static async Task<JsonElement> Json(HttpResponseMessage response) => await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
 
     [Fact]
-    public async Task An_approval_and_its_trace_survive_a_restart_of_the_host()
+    public async Task The_trail_survives_a_restart_of_the_host()
     {
         using (var first = Sqlite())
         {
-            (await Approve(first.CreateClient())).StatusCode.Should().Be(HttpStatusCode.Created);
+            (await first.CreateClient().PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = true }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
         }
 
         using var second = Sqlite();
         var client = second.CreateClient();
 
         (await Json(await client.GetAsync("/api/v1/system/status", Ct))).GetProperty("storage").GetProperty("kind").GetString().Should().Be("sqlite");
-        var approvals = await Json(await client.GetAsync("/api/v1/approvals", Ct));
         var activity = await Json(await client.GetAsync("/api/v1/audit", Ct));
-        approvals.EnumerateArray().Should().ContainSingle().Which.GetProperty("headSha").GetString().Should().Be(Head);
-        activity.EnumerateArray().Select(entry => entry.GetProperty("event").GetString()).Should().BeEquivalentTo("approval.recorded", "batch.queued");
-        (await Json(await client.GetAsync("/api/v1/runs", Ct))).EnumerateArray().Should().ContainSingle().Which.GetProperty("state").GetString().Should().Be("waiting");
-        (await Approve(client)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        activity.EnumerateArray().Select(entry => entry.GetProperty("event").GetString()).Should().Contain("killswitch.engaged");
     }
 
     [Fact]
-    public async Task The_global_stop_stays_engaged_after_a_restart_and_nothing_is_approved()
+    public async Task The_global_stop_stays_engaged_after_a_restart()
     {
         using (var first = Sqlite())
         {
@@ -69,13 +61,12 @@ public sealed class StorageApiTests : IDisposable
         var client = second.CreateClient();
 
         (await Json(await client.GetAsync("/api/v1/safety", Ct))).GetProperty("killSwitchEngaged").GetBoolean().Should().BeTrue();
-        (await Approve(client)).StatusCode.Should().Be(HttpStatusCode.Locked);
         (await client.PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = false }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await Json(await client.GetAsync("/api/v1/safety", Ct))).GetProperty("killSwitchEngaged").GetBoolean().Should().BeFalse();
     }
 
     [Fact]
-    public async Task When_the_file_becomes_unreadable_nothing_is_approved_and_the_stop_counts_as_engaged()
+    public async Task When_the_file_becomes_unreadable_the_stop_counts_as_engaged()
     {
         using var factory = Sqlite();
         var client = factory.CreateClient();
@@ -87,16 +78,12 @@ public sealed class StorageApiTests : IDisposable
         }
         await File.WriteAllTextAsync(DatabasePath, "this is not a database", Ct);
 
-        var approve = await Approve(client);
         var safety = await Json(await client.GetAsync("/api/v1/safety", Ct));
 
-        approve.StatusCode.Should().Be(HttpStatusCode.Locked);
         safety.GetProperty("killSwitchEngaged").GetBoolean().Should().BeTrue();
-        var queue = await client.GetAsync("/api/v1/approvals", Ct);
         var trail = await client.GetAsync("/api/v1/audit", Ct);
-        queue.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "an unreadable queue is an error, never an empty list");
         trail.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable, "an unreadable trail is an error, never an empty list");
-        (await Json(queue)).GetProperty("error").GetString().Should().Be("storageUnavailable");
+        (await Json(trail)).GetProperty("error").GetString().Should().Be("storageUnavailable");
         (await client.GetAsync("/api/v1/system/status", Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the status still answers, and says the stop is engaged");
 
         var release = await client.PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = false }, Ct);
@@ -235,25 +222,6 @@ public sealed class StorageApiTests : IDisposable
     }
 
     [Fact]
-    public async Task Approving_is_limited_per_person_so_that_a_loop_of_refusals_cannot_fill_the_trail_and_the_stop_never_is()
-    {
-        using var factory = Sqlite(settings: new() { ["Approvals:ApprovalsLimit"] = "2", ["Approvals:ApprovalsWindowMinutes"] = "600" });
-        var client = factory.CreateClient();
-
-        var first = await Approve(client);
-        var second = await Approve(client);
-        var third = await Approve(client);
-        var engage = await client.PutAsJsonAsync("/api/v1/safety/kill-switch", new { engaged = true }, Ct);
-
-        first.StatusCode.Should().Be(HttpStatusCode.Created);
-        second.StatusCode.Should().Be(HttpStatusCode.Conflict, "the same decision again is refused, and traced");
-        third.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
-        (await Json(third)).GetProperty("error").GetString().Should().Be("tooManyRequests");
-        engage.StatusCode.Should().Be(HttpStatusCode.OK, "the global stop is never limited");
-        (await Json(await client.GetAsync("/api/v1/audit", Ct))).EnumerateArray().Should().HaveCount(4, "the third attempt left nothing in the trail: the approval and its batch for the first, the refusal for the second, the stop");
-    }
-
-    [Fact]
     public async Task An_in_memory_store_outside_development_starts_with_the_stop_engaged_and_says_why()
     {
         using var factory = new ForgeApiFactory { EnvironmentName = "Testing", Settings = new Dictionary<string, string?> { ["Storage:MemoryStartsEngaged"] = "true" } };
@@ -274,21 +242,6 @@ public sealed class StorageApiTests : IDisposable
     public void A_list_is_never_longer_than_the_maximum_whatever_is_asked(int? asked, int answered)
     {
         ApprovalEndpoints.PageSize(asked).Should().Be(answered);
-    }
-
-    [Fact]
-    public async Task The_approvals_are_listed_newest_first_and_bounded_by_the_limit()
-    {
-        using var factory = Sqlite();
-        var client = factory.CreateClient();
-        (await Approve(client, "example/shop")).StatusCode.Should().Be(HttpStatusCode.Created);
-        (await Approve(client, "example/billing-api")).StatusCode.Should().Be(HttpStatusCode.Created);
-
-        var newest = (await Json(await client.GetAsync("/api/v1/approvals?limit=1", Ct))).EnumerateArray().ToList();
-        var all = (await Json(await client.GetAsync("/api/v1/approvals", Ct))).EnumerateArray().ToList();
-
-        newest.Should().ContainSingle().Which.GetProperty("repository").GetString().Should().Be("example/billing-api");
-        all.Should().HaveCount(2);
     }
 
     // The host refuses to start: WebApplicationFactory may report it as the exception itself or as a host that was disposed, so the details (which

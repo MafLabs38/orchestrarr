@@ -14,10 +14,6 @@ public sealed record ClaimRequest(RunnerHello Hello);
 /// <summary>Whether the global stop is engaged: what a runner reads while it runs, so that the stop reaches a task that is going on.</summary>
 public sealed record StopStatus(bool Engaged);
 
-public sealed record AppendEventsRequest(IReadOnlyList<RunEvent> Events);
-
-public sealed record CompleteRequest(BatchOutcome Outcome);
-
 /// <summary>The one way both ends write and read JSON: camel-case names, enums as words.</summary>
 public static class RunnerWire
 {
