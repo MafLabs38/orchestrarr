@@ -105,7 +105,7 @@ On **Unraid**, the template [`deploy/unraid/orchestrarr.xml`](deploy/unraid/orch
 2. **System**: the source (Portarr) and the forge (GitHub) are read, and the description has no problem.
 3. **Decisions**: the rows of your applications, with the pull requests of the bots.
 
-The approval by code (an authenticator app) belonged to the first design and no process takes the approved batches any more: it is removed in the next change. The missions are started from the *Decisions* screen on the test bed.
+The approval by code (an authenticator app) belonged to the first design and no process takes the approved batches any more. The missions are started from the *Decisions* screen on the test bed.
 
 ### 5. Keep it
 
