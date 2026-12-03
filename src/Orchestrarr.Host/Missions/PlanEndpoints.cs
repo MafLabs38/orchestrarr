@@ -197,7 +197,7 @@ internal static class PlanEndpoints
         [.. chosen.DistinctBy(row => row.Id, StringComparer.Ordinal).OrderBy(row => row.Id is { } rowId && table.TryGetValue(rowId, out var known) ? RouteRank.Of(known.Kind, known.Nature) : int.MaxValue)];
 
     /// <summary>
-    /// How far the entry of a problem may go: what the person chose (the release, or the merge when stopped before production), **within what the table promised for the row** (a row shown as "merge" never has a certificate that
+    /// How far the entry of a problem may go: what the person chose (the release, or the merge when stopped before production), **within what the table promised for the row** (the row says it: the missions' grants and the cap of its kind are read once, in `MissionCeilings`; a row shown as "merge" never has a certificate that
     /// reaches the release, whatever the grant becomes while it waits) and within the ceiling of an earlier run of the same problem (validating again from the decisions taken never widens what the maintainer had narrowed).
     /// </summary>
     internal static World CeilingOf(ValidatedRow chosen, Ceiling? shown = null, World? earlier = null)
@@ -211,17 +211,6 @@ internal static class PlanEndpoints
         };
         return earlier is { } before && before < world ? before : world;
     }
-
-    /// <summary>
-    /// The ceiling of the entry of a row. An exposed secret never goes past the merge, whatever was ticked: the release waits for the maintainer's new credential (ADR 0061). A pipeline that is created (CASE-17, ADR 0071) is merged,
-    /// never released, and goes no further than the row showed (a grant that stops at staging narrows it).
-    /// </summary>
-    internal static World PlanCeilingOf(ProblemRow row, ValidatedRow chosen, World? earlier = null) => row.Kind switch
-    {
-        ProblemKind.ExposedSecret => World.Git,
-        ProblemKind.NoPipeline => CeilingOf(chosen, row.GoesUpTo == Ceiling.Qualification ? Ceiling.Qualification : Ceiling.MergeIntoDevelop, earlier),
-        _ => CeilingOf(chosen, row.GoesUpTo, earlier),
-    };
 
     // What a person reads of a row being planned: the same name as the flow gives it once it is placed
     private static string PlannedTitle(ProblemRow row) => FlowView.TitleOf(row.Kind.ToString(), row.Description, row.ParsedChange ?? row.Description ?? string.Empty);
@@ -302,7 +291,7 @@ internal static class PlanEndpoints
         {
             return Refused("notActionable");
         }
-        var ceiling = PlanCeilingOf(row, chosen, earlier);
+        var ceiling = CeilingOf(chosen, row.GoesUpTo, earlier);
         var entry = PlanEntryFactory.From(row, approver, time.GetUtcNow(), ceiling, BudgetOf(row, applications));
         if (entry is null)
         {
