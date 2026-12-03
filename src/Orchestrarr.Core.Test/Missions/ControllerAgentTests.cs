@@ -87,6 +87,14 @@ public sealed class ControllerAgentTests
         agent.Build(changed, boundary: "B0B0").SystemPrompt.Should().Contain("never a proof on its own");
     }
 
+    [Fact]
+    public void The_controller_holds_the_rule_of_the_image_of_a_container_file_since_no_code_does()
+    {
+        var prompt = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1)).Build(Input()).SystemPrompt;
+
+        prompt.Should().Contain("SAME image").And.Contain("replaced by another image").And.Contain("maintainer's decision: escalate");
+    }
+
     [Theory]
     [InlineData("baseline:exit=1:sha256=00", "on the staging machine: FAILED")]
     [InlineData("baseline:exit=0:sha256=00", "on the staging machine: passed")]
