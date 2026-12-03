@@ -13,7 +13,7 @@ public sealed class ImageCodeRowsTests
         InfrastructureIndex.Build(new InfrastructureSnapshot(DateTimeOffset.UnixEpoch, [new InfrastructureFile("example/infra", path, "kubernetes", manifest)], []));
 
     private static WorkItem ImageItem(Finding finding, string? space = null) =>
-        new("image:example", "n8n", null, [], Severity.Info, [finding], [], space is null ? [] : [new Placement("k3s", "K3s", space, "pod")], PullRequestsRead.NotNeeded);
+        new("image:example", "n8n", null, [], Severity.Info, [finding], space is null ? [] : [new Placement("k3s", "K3s", space, "pod")], PullRequestsRead.NotNeeded);
 
     private static Finding Behind(string reference = "n8nio/n8n:1.108.2", string current = "1.108.2", string latest = "1.121.0", ImageChange change = ImageChange.Minor) =>
         new(FindingKind.OutdatedImage, Severity.Info, 1, Image: new ImageUpdate(reference, current, latest, change));
@@ -185,7 +185,7 @@ public sealed class ImageCodeRowsTests
     {
         var api = new Finding(FindingKind.OutdatedImage, Severity.Info, 1, Image: new ImageUpdate("ghcr.io/example/api:1.0.0", "1.0.0", "1.1.0", ImageChange.Minor, [new Placement("production", "Production", null, "api")]));
         var web = new Finding(FindingKind.OutdatedImage, Severity.Info, 1, Image: new ImageUpdate("ghcr.io/example/web:2.0.0", "2.0.0", "2.1.0", ImageChange.Minor, [new Placement("staging", "Staging", null, "web")]));
-        var item = new WorkItem("repository:example/shop", "shop", "example/shop", [], Severity.Info, [api, web], [], [new Placement("production", "Production", null, "api"), new Placement("staging", "Staging", null, "web")], PullRequestsRead.NotNeeded);
+        var item = new WorkItem("repository:example/shop", "shop", "example/shop", [], Severity.Info, [api, web], [new Placement("production", "Production", null, "api"), new Placement("staging", "Staging", null, "web")], PullRequestsRead.NotNeeded);
         var code = InfrastructureIndex.Build(new InfrastructureSnapshot(DateTimeOffset.UnixEpoch,
             [new InfrastructureFile("example/infra", "prod/api.yaml", "kubernetes", "image: ghcr.io/example/api:1.0.0\n", "production"), new InfrastructureFile("example/infra", "staging/api.yaml", "kubernetes", "image: ghcr.io/example/api:1.0.0\n", "staging"),
              new InfrastructureFile("example/infra", "staging/web.yaml", "kubernetes", "image: ghcr.io/example/web:2.0.0\n", "staging")], []));

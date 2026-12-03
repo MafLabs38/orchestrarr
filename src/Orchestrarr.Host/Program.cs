@@ -67,8 +67,6 @@ builder.Services.AddSingleton(provider => PullRequestSourceFactory.Create(builde
 // Approving: recording the operator's decision, with its trail and the global stop. Nothing here runs anything yet.
 var approvals = builder.Configuration.GetSection(ApprovalsOptions.SectionName).Get<ApprovalsOptions>() ?? new ApprovalsOptions();
 approvals.Validate();
-// The powers the operator listed in the configuration (SPEC D-10, D-11): none unless a grant is written. Checked now, not at a request.
-var grants = (builder.Configuration.GetSection(PowersOptions.SectionName).Get<PowersOptions>() ?? new PowersOptions()).ToGrants(builder.Environment.IsDevelopment());
 // People sign in with the local accounts of the product (ADR 0018), the same way as in Portarr and Mnemarr. Checked now: a missing value stops the host.
 var auth = (builder.Configuration.GetSection(AuthOptions.SectionName).Get<AuthOptions>() ?? new AuthOptions()).Validate();
 // Where the approvals, the trail and the global stop are kept: checked now, so that a file that cannot be used stops the host
@@ -81,7 +79,7 @@ if (builder.Environment.IsProduction() && !tasks.Options.RequireSecondFactor)
 }
 // What the screen of options may lower, if anything: off unless the host is started with it, and only in Development and Testing (ADR 0023)
 var optionsSettings = (builder.Configuration.GetSection(SecurityOptionsConfiguration.SectionName).Get<SecurityOptionsConfiguration>() ?? new SecurityOptionsConfiguration()).Validate(builder.Environment.EnvironmentName);
-builder.Services.AddApprovals(approvals, grants, storage, tasks, optionsSettings);
+builder.Services.AddApprovals(approvals, storage, tasks, optionsSettings);
 // The accounts share the database of the approvals, so they come after it; the cookie's keys sit next to the database when there is one
 builder.Services.AddAccounts(auth, storage);
 // The missions, the mandates and the conductor of a problem (ADR 0030 to 0032); they share the database too

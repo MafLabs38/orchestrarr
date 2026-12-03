@@ -8,10 +8,9 @@ namespace Orchestrarr.Core.WorkItems;
 /// </summary>
 public static class WorkItemBuilder
 {
-    public static IReadOnlyList<WorkItem> Build(FleetSnapshot fleet, IPowerPolicy powers)
+    public static IReadOnlyList<WorkItem> Build(FleetSnapshot fleet)
     {
         ArgumentNullException.ThrowIfNull(fleet);
-        ArgumentNullException.ThrowIfNull(powers);
 
         var items = new List<WorkItem>();
         var imagesOfRepositories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -45,7 +44,6 @@ public static class WorkItemBuilder
                 AppIds: repository.AppIds,
                 Severity: findings.Max(f => f.Severity),
                 Findings: findings,
-                Plan: RepositoryPlan(repository, findings, placements, powers),
                 Placements: placements,
                 PullRequests: PullRequestsRead.NotNeeded,
                 LastPushAt: repository.LastPushAt));
@@ -68,7 +66,6 @@ public static class WorkItemBuilder
                 AppIds: image.AppIds ?? [],
                 Severity: finding.Severity,
                 Findings: [finding],
-                Plan: [.. DeploySteps(placements, null, powers)],
                 Placements: placements,
                 PullRequests: PullRequestsRead.NotNeeded));
         }
@@ -133,49 +130,6 @@ public static class WorkItemBuilder
 
         var severity = image.Change == ImageChange.Major ? Severity.Warning : Severity.Info;
         return new Finding(FindingKind.OutdatedImage, severity, 1, Image: new ImageUpdate(image.Reference, image.Current, image.Latest, image.Change, image.Placements));
-    }
-
-    private static List<PlanStep> RepositoryPlan(RepositoryState repository, List<Finding> findings, IReadOnlyList<Placement> placements, IPowerPolicy powers)
-    {
-        // Nothing to fix by code (an exposed secret, a scan that is off): only a person can act, so there is no plan to approve
-        var fixable = findings.Any(f => f.Kind is not (FindingKind.SecretScanningAlerts or FindingKind.DependencyScanUnavailable));
-        if (!fixable)
-        {
-            return [];
-        }
-
-        var merge = repository.OpenDependencyPullRequests > 0 ? StepKind.MergePullRequests : StepKind.MergeFix;
-        var plan = new List<PlanStep>
-        {
-            Step(StepKind.Validate, repository.FullName, null, null, available: true, reason: null, powers),
-            Step(merge, repository.FullName, null, null, available: true, reason: null, powers),
-        };
-        if (repository.OpenDependencyPullRequests > 0)
-        {
-            // Never ticked by default: it calls an agent, so it is chosen
-            plan.Add(new PlanStep(StepKind.Repair, null, null, Ticked: false, Available: true, Granted: powers.IsGranted(StepKind.Repair, repository.FullName, null), null));
-        }
-        plan.AddRange(DeploySteps(placements, repository.FullName, powers));
-        return plan;
-    }
-
-    private static IEnumerable<PlanStep> DeploySteps(IReadOnlyList<Placement> placements, string? repositoryFullName, IPowerPolicy powers)
-    {
-        if (placements.Count == 0)
-        {
-            yield return Step(StepKind.Deploy, repositoryFullName, null, null, available: false, StepReason.NoPlacement, powers);
-            yield break;
-        }
-
-        foreach (var placement in placements)
-        {
-            yield return Step(StepKind.Deploy, repositoryFullName, placement.EnvironmentId, placement.EnvironmentName, available: true, reason: null, powers);
-        }
-    }
-
-    private static PlanStep Step(StepKind kind, string? repositoryFullName, string? environmentId, string? environmentName, bool available, StepReason? reason, IPowerPolicy powers)
-    {
-        return new PlanStep(kind, environmentId, environmentName, Ticked: available, Available: available, Granted: powers.IsGranted(kind, repositoryFullName, environmentId), reason);
     }
 
     private static List<Placement> DistinctPlacements(IEnumerable<Placement> placements)

@@ -20,7 +20,7 @@ public sealed class WorkItemCatalogTests
     {
         _source.Kind.Returns("test");
         _source.ReadAsync(Arg.Any<CancellationToken>()).Returns(_ => Task.FromResult(Snapshot([Repository(pullRequests: 1)])));
-        _catalog = new WorkItemCatalog(_source, new NoPullRequestSource(), new NoPowers(), _time, Options, NullLogger<WorkItemCatalog>.Instance);
+        _catalog = new WorkItemCatalog(_source, new NoPullRequestSource(), _time, Options, NullLogger<WorkItemCatalog>.Instance);
     }
 
     private static Task<FleetSnapshot> Fail(Exception exception) => Task.FromException<FleetSnapshot>(exception);

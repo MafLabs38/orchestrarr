@@ -45,33 +45,6 @@ public sealed class WorkItemsApiTests : IClassFixture<SampleApiFactory>
     }
 
     [Fact]
-    public async Task A_decision_card_has_its_plan_ticked_and_available_but_no_step_granted_unless_the_operator_granted_one()
-    {
-        using var factory = new NoGrantApiFactory();
-        var item = await factory.CreateClient().GetFromJsonAsync<JsonElement>("/api/v1/work-items/repository:example/shop", TestContext.Current.CancellationToken);
-
-        var plan = item.GetProperty("plan").EnumerateArray().ToList();
-        plan.Select(s => s.GetProperty("kind").GetString()).Should().Equal("validate", "mergePullRequests", "repair", "deploy");
-        plan.Should().OnlyContain(s => s.GetProperty("available").GetBoolean());
-        plan.Where(s => s.GetProperty("kind").GetString() != "repair").Should().OnlyContain(s => s.GetProperty("ticked").GetBoolean());
-        plan.Single(s => s.GetProperty("kind").GetString() == "repair").GetProperty("ticked").GetBoolean().Should().BeFalse("it calls an agent, so it is chosen");
-        plan.Should().OnlyContain(s => !s.GetProperty("granted").GetBoolean());
-        plan[3].GetProperty("environmentId").GetString().Should().Be("cluster");
-        plan[3].GetProperty("environmentName").GetString().Should().Be("Kubernetes cluster");
-    }
-
-    [Fact]
-    public async Task A_deploy_step_that_cannot_be_done_is_unavailable_unticked_and_gives_its_reason_as_a_code()
-    {
-        var item = await GetAsync("/api/v1/work-items/repository:example/notes-desktop");
-
-        var deploy = item.GetProperty("plan").EnumerateArray().Single(s => s.GetProperty("kind").GetString() == "deploy");
-        deploy.GetProperty("available").GetBoolean().Should().BeFalse();
-        deploy.GetProperty("ticked").GetBoolean().Should().BeFalse();
-        deploy.GetProperty("reason").GetString().Should().Be("noPlacement");
-    }
-
-    [Fact]
     public async Task An_unknown_work_item_is_a_404()
     {
         var response = await _client.GetAsync("/api/v1/work-items/repository:example/nope", TestContext.Current.CancellationToken);

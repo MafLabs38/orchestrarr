@@ -8,7 +8,6 @@ import {
   describeOutcomeNote,
   describeProblem,
   describeProblemKind,
-  describeStepKind,
   describeWhy,
 } from './describe';
 
@@ -82,8 +81,7 @@ describe('the words of the table', () => {
 });
 
 describe('the other words', () => {
-  it('words a kind of step and an event of the trail', () => {
-    expect(describeStepKind('mergePullRequests')).toBe('Merge the pull requests that pass');
+  it('words an event of the trail', () => {
     expect(describeEvent('killswitch.engaged')).toBe('Global stop engaged');
     expect(describeEvent('something.new')).toBe('something.new');
   });

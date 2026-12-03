@@ -6,7 +6,7 @@ namespace Orchestrarr.Host.Test;
 public sealed class ExposedSecretsStatusTests
 {
     private static WorkItem Item(string? repository, params Finding[] findings) =>
-        new(repository ?? "fleet:x", repository ?? "x", repository, [], Severity.Info, findings, [], [], PullRequestsRead.NotNeeded);
+        new(repository ?? "fleet:x", repository ?? "x", repository, [], Severity.Info, findings, [], PullRequestsRead.NotNeeded);
 
     private static WorkItemReport Report(params WorkItem[] items) => new(DateTimeOffset.UnixEpoch, "test", items, null, false);
 

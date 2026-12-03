@@ -46,7 +46,6 @@ internal sealed class FixedApprover(Approver? approver) : IApproverAccessor
 
 public sealed class ApprovalsApiTests
 {
-    private const string Shop = "repository:example/shop";
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
 
     private static async Task<JsonElement> Json(HttpResponseMessage response) => await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
@@ -126,54 +125,6 @@ public sealed class ApprovalsApiTests
     }
 
     // --- the powers
-
-    [Fact]
-    public async Task The_plan_says_which_steps_are_granted()
-    {
-        using var factory = new ForgeApiFactory();
-
-        var item = await Json(await factory.CreateClient().GetAsync($"/api/v1/work-items/{Shop}", Ct));
-
-        item.GetProperty("plan").EnumerateArray().Where(s => s.GetProperty("environmentId").ValueKind == JsonValueKind.Null)
-            .Should().OnlyContain(s => s.GetProperty("granted").GetBoolean());
-    }
-
-    [Theory]
-    [InlineData("example/shop")]
-    [InlineData("*")]
-    public async Task A_grant_of_the_configuration_makes_exactly_its_steps_granted(string repository)
-    {
-        using var factory = new ForgeApiFactory
-        {
-            EnvironmentName = "Testing",
-            Settings = new Dictionary<string, string?> { ["Powers:Grants:0:Repository"] = repository, ["Powers:Grants:0:Steps:0"] = "validate" },
-        };
-
-        var plan = (await Json(await factory.CreateClient().GetAsync($"/api/v1/work-items/{Shop}", Ct))).GetProperty("plan").EnumerateArray().ToList();
-
-        plan.Single(s => s.GetProperty("kind").GetString() == "validate").GetProperty("granted").GetBoolean().Should().BeTrue();
-        plan.Single(s => s.GetProperty("kind").GetString() == "mergePullRequests").GetProperty("granted").GetBoolean().Should().BeFalse();
-    }
-
-    [Theory]
-    [InlineData("example/shop", "bogus")]
-    [InlineData("not-a-repository", "validate")]
-    [InlineData("", "validate")]
-    [InlineData("*", "mergePullRequests")]
-    public void A_grant_that_makes_no_sense_or_is_too_wide_stops_the_host_from_starting(string repository, string step)
-    {
-        using var factory = new ForgeApiFactory
-        {
-            EnvironmentName = "Testing",
-            Settings = new Dictionary<string, string?> { ["Powers:Grants:0:Repository"] = repository, ["Powers:Grants:0:Steps:0"] = step },
-        };
-
-        var start = () => factory.CreateClient();
-
-        start.Should().Throw<Exception>().Which.ToString().Should().Contain("Powers:Grants");
-    }
-
-    // --- who may call
 
     [Fact]
     public async Task The_trail_numbers_its_entries_from_the_oldest_and_the_numbers_do_not_move()

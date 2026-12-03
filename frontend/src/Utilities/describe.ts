@@ -11,26 +11,11 @@ import type {
   RunRefusal,
   Severity,
   SourceError,
-  StepKind,
   TaskKind,
   TaskResult,
 } from 'typings/api';
 
 import translate from './translate';
-
-// The words of the interface for what the server sends as data and codes (SPEC D-22).
-const stepKinds = {
-  validate: 'StepValidate',
-  mergePullRequests: 'StepMergePullRequests',
-  mergeFix: 'StepMergeFix',
-  deploy: 'StepDeployAnywhere',
-  repair: 'StepRepair',
-} as const satisfies Record<StepKind, string>;
-
-// The label of a kind of step, where no environment is shown (the queue).
-export function describeStepKind(kind: StepKind): string {
-  return translate(stepKinds[kind]);
-}
 
 const events = {
   'approval.recorded': 'EventApprovalRecorded',

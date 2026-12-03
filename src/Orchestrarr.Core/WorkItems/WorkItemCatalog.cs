@@ -48,7 +48,6 @@ public sealed class WorkItemCatalog : IDisposable
 {
     private readonly IFleetSource _source;
     private readonly IPullRequestSource _forge;
-    private readonly IPowerPolicy _powers;
     private readonly TimeProvider _time;
     private readonly WorkItemCatalogOptions _options;
     private readonly ILogger<WorkItemCatalog> _logger;
@@ -73,11 +72,10 @@ public sealed class WorkItemCatalog : IDisposable
     private readonly HashSet<string> _changed = new(StringComparer.OrdinalIgnoreCase);
     private bool _gathering;
 
-    public WorkItemCatalog(IFleetSource source, IPullRequestSource forge, IPowerPolicy powers, TimeProvider time, WorkItemCatalogOptions options, ILogger<WorkItemCatalog> logger)
+    public WorkItemCatalog(IFleetSource source, IPullRequestSource forge, TimeProvider time, WorkItemCatalogOptions options, ILogger<WorkItemCatalog> logger)
     {
         _source = source;
         _forge = forge;
-        _powers = powers;
         _time = time;
         _options = options;
         _logger = logger;
@@ -117,7 +115,7 @@ public sealed class WorkItemCatalog : IDisposable
             try
             {
                 var fleet = await _source.ReadAsync(cancellationToken);
-                var items = WithForgeState(WorkItemBuilder.Build(fleet, _powers));
+                var items = WithForgeState(WorkItemBuilder.Build(fleet));
                 lock (_state)
                 {
                     _last = new WorkItemReport(fleet.ReadAt, _source.Kind, items, Error: null, Stale: false, fleet.Applications, fleet.ObservedAt ?? fleet.ReadAt);

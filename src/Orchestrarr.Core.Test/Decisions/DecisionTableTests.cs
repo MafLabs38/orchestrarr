@@ -55,11 +55,9 @@ public sealed class DecisionTableTests
         rows.Single(row => row.PullRequest == 1).GoesUpTo.Should().NotBe(Ceiling.NoAction, "changing a pipeline is maintenance (ADR 0055)");
     }
 
-    private static PlanStep Step(StepKind kind, bool available = true, bool granted = true) => new(kind, null, null, true, available, granted, null);
-
-    private static WorkItem Item(IReadOnlyList<PullRequestInfo>? pulls = null, IReadOnlyList<Finding>? findings = null, PullRequestsRead? read = null, bool grantMerge = true, bool grantValidate = true, string id = Id, bool grantRepair = true) =>
+    private static WorkItem Item(IReadOnlyList<PullRequestInfo>? pulls = null, IReadOnlyList<Finding>? findings = null, PullRequestsRead? read = null, string id = Id) =>
         new(id, "example/shop", "example/shop", [], Severity.Info, findings ?? [new Finding(FindingKind.OpenDependencyPullRequests, Severity.Info, (pulls ?? [Pull()]).Count)],
-            [Step(StepKind.Validate, granted: grantValidate), Step(StepKind.MergePullRequests, granted: grantMerge), Step(StepKind.Repair, granted: grantRepair)], [],
+            [],
             read ?? new PullRequestsRead(PullRequestsStatus.Read, pulls ?? [Pull()]));
 
     private static IApplicationCatalog Described(string mode = "smoke", bool rollback = true, bool check = true, string promote = "\"patch\", \"minor\"") =>
@@ -109,7 +107,7 @@ public sealed class DecisionTableTests
     public void An_image_used_by_one_application_is_that_application_and_the_findings_of_a_repository_follow_too()
     {
         var finding = new Finding(FindingKind.OutdatedImage, Severity.Info, 1, Image: new ImageUpdate("postgres:15-alpine", "15", "18", Orchestrarr.Core.Fleet.ImageChange.Major));
-        var image = new WorkItem("image:postgres:15-alpine", "postgres:15-alpine", null, ["db"], Severity.Info, [finding], [], [], PullRequestsRead.NotNeeded);
+        var image = new WorkItem("image:postgres:15-alpine", "postgres:15-alpine", null, ["db"], Severity.Info, [finding], [], PullRequestsRead.NotNeeded);
 
         var row = DecisionTable.Build([image], Described(), [new ApplicationInfo("db", "Database", "postgres")]).Single();
 
@@ -191,7 +189,7 @@ public sealed class DecisionTableTests
     }
 
     private static WorkItem ImageItem(string reference, Orchestrarr.Core.Fleet.ImageChange change, params string?[] namespaces) =>
-        new($"image:{reference}", reference, null, [], Severity.Info, [new Finding(FindingKind.OutdatedImage, Severity.Info, 1, Image: new ImageUpdate(reference, "1", "2", change))], [],
+        new($"image:{reference}", reference, null, [], Severity.Info, [new Finding(FindingKind.OutdatedImage, Severity.Info, 1, Image: new ImageUpdate(reference, "1", "2", change))],
             [.. namespaces.Select(space => new Placement("k3s", "K3s", space, "pod"))], PullRequestsRead.NotNeeded);
 
     [Fact]
@@ -212,7 +210,7 @@ public sealed class DecisionTableTests
     public void An_image_with_a_moving_tag_is_a_row_named_by_the_image_alone()
     {
         var finding = new Finding(FindingKind.FloatingImage, Severity.Info, 1, Image: new ImageUpdate("adminer:latest", null, null, Orchestrarr.Core.Fleet.ImageChange.None));
-        var item = new WorkItem("image:adminer:latest", "adminer:latest", null, [], Severity.Info, [finding], [], [], PullRequestsRead.NotNeeded);
+        var item = new WorkItem("image:adminer:latest", "adminer:latest", null, [], Severity.Info, [finding], [], PullRequestsRead.NotNeeded);
 
         var row = DecisionTable.Build([item], Described()).Single();
 
