@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace Orchestrarr.Core.Missions;
 
 /// <summary>
-/// What the maintainer approved for one problem (ADR 0072): the problem, the application, the one repository, the highest world, the budget, the expiry, how many mandates it may back and **who approved** (the
+/// What the maintainer approved for one problem (ADR 0072): the problem, the application, the one repository, the highest world, the budget, the expiry and **who approved** (the
 /// account that was signed in when the problem was validated). It is a stored record, written by the control plane when the maintainer validates the row, and every mandate of the problem falls inside it.
 /// </summary>
 public sealed record Approval(
