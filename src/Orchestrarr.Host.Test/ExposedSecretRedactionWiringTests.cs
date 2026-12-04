@@ -12,7 +12,7 @@ public sealed class ExposedSecretRedactionWiringTests
     private static readonly DateTimeOffset T0 = new(2026, 11, 29, 12, 0, 0, TimeSpan.Zero);
 
     private static PlanEntry Entry(string kind) =>
-        new("p", "shop", kind, "o", ["o/shop"], World.Release, new MissionBudget(1, 1, 1), new Validation("x", null), T0, Brief: new ProblemBrief(kind, "o/shop", "1", false));
+        new("p", "shop", kind, "o", ["o/shop"], World.Release, new MissionBudget(1, 1, 1), new Validation("x"), T0, Brief: new ProblemBrief(kind, "o/shop", "1", false));
 
     private static readonly BranchChange Change = new("base", 0, 1, [new BranchFile("app.py", "modified", 2, "@@ -6 +6 @@\n-TOKEN = \"acct-lab-0000-not-real\"\n+TOKEN = os.environ[\"TOKEN\"]")], true);
 

@@ -44,26 +44,26 @@ public sealed class InMemoryMissionUnit : IMissionUnit
 
 public sealed class InMemoryMandateLedger : IMandateLedger
 {
-    private readonly ConcurrentDictionary<string, SignedMandate> _mandates = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Mandate> _mandates = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, bool> _revoked = new(StringComparer.Ordinal);
 
-    public void Record(SignedMandate mandate)
+    public void Record(Mandate mandate)
     {
         ArgumentNullException.ThrowIfNull(mandate);
-        _mandates.TryAdd(mandate.Mandate.Id, mandate);
+        _mandates.TryAdd(mandate.Id, mandate);
     }
 
-    public SignedMandate? Get(string id) => _mandates.GetValueOrDefault(id);
+    public Mandate? Get(string id) => _mandates.GetValueOrDefault(id);
 
-    public IReadOnlyDictionary<string, SignedMandate> GetMany(IReadOnlyCollection<string> ids) => ids.Distinct(StringComparer.Ordinal).Where(_mandates.ContainsKey).ToDictionary(id => id, id => _mandates[id], StringComparer.Ordinal);
+    public IReadOnlyDictionary<string, Mandate> GetMany(IReadOnlyCollection<string> ids) => ids.Distinct(StringComparer.Ordinal).Where(_mandates.ContainsKey).ToDictionary(id => id, id => _mandates[id], StringComparer.Ordinal);
 
     public IReadOnlySet<string> RevokedAmong(IReadOnlyCollection<string> ids) => ids.Where(_revoked.ContainsKey).ToHashSet(StringComparer.Ordinal);
 
-    public int CountForProblem(string problemId) => _mandates.Values.Count(mandate => mandate.Mandate.ProblemId == problemId);
+    public int CountForProblem(string problemId) => _mandates.Values.Count(mandate => mandate.ProblemId == problemId);
 
-    public int CountForRun(string problemId, string approvalId) => _mandates.Values.Count(mandate => mandate.Mandate.ProblemId == problemId && mandate.Mandate.ApprovalId == approvalId);
+    public int CountForRun(string problemId, string approvalId) => _mandates.Values.Count(mandate => mandate.ProblemId == problemId && mandate.ApprovalId == approvalId);
 
-    public int CountForApproval(string approvalId) => _mandates.Values.Count(mandate => mandate.Mandate.ApprovalId == approvalId);
+    public int CountForApproval(string approvalId) => _mandates.Values.Count(mandate => mandate.ApprovalId == approvalId);
 
     public void Revoke(string id)
     {

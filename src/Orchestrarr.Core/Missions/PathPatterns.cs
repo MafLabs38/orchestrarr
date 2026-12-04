@@ -6,7 +6,7 @@ namespace Orchestrarr.Core.Missions;
 
 /// <summary>
 /// The forbidden paths of a frame (<c>.github/**</c>, <c>**/*.enc.*</c>): <c>**</c> crosses folders, <c>*</c> and <c>?</c> stay inside one. The control plane matches the changed paths against the frame of the mission itself, so that
-/// the check does not depend on a list that a source of facts keeps (an operator can empty a setting, the certificate's floor still applies).
+/// the check does not depend on a list that a source of facts keeps (an operator can empty a setting, the floor still applies).
 /// </summary>
 public static class PathPatterns
 {

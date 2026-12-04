@@ -73,7 +73,7 @@ public static partial class RepairPolicy
             {
                 return $"the path '{file.Path}' is not one that a repair may carry";
             }
-            // Beyond the policy, what the frame of the mission forbids (the options of the control plane and the paths that the maintainer's certificate adds)
+            // Beyond the policy, what the frame of the mission forbids (the options of the control plane, the floor and the paths of the operation)
             if (forbidden is not null && PathPatterns.AnyMatches(forbidden, [file.Path]))
             {
                 return $"the path '{file.Path}' is forbidden by the frame of the mission";

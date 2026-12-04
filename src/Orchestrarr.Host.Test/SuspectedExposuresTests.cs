@@ -9,8 +9,8 @@ public sealed class SuspectedExposuresTests
     private static readonly DateTimeOffset T0 = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     private static ProblemRun Run(string id, ProblemState state, string? note) =>
-        new(id, "shop", state, T0, new PlanEntry(id, "shop", "dependency-update", "Fix", ["example/shop"], World.Release, new MissionBudget(1, 1, 1), new Validation("alice", null), T0), World.Release, true,
-            new SignedApproval(new ApprovalCertificate("c", CertificateKind.Problem, id, "shop", ["example/shop"], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x", "n", [], 8), []), Note: note);
+        new(id, "shop", state, T0, new PlanEntry(id, "shop", "dependency-update", "Fix", ["example/shop"], World.Release, new MissionBudget(1, 1, 1), new Validation("alice"), T0), World.Release, true,
+            new Approval("c", id, "shop", ["example/shop"], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x"), Note: note);
 
     [Fact]
     public void Every_problem_that_waits_escalated_on_a_suspected_exposure_is_told_however_old_and_no_other()

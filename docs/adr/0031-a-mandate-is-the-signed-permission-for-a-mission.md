@@ -3,6 +3,7 @@
 - **Status**: proposed (the architecture was described to the maintainer on 2026-11-13 and the maintainer agreed with it in broad lines; accepted when the pull request that carries it is merged)
 - **Date**: 2026-11-13
 - **Spec**: D-84 ([FUNCTIONAL.md](../FUNCTIONAL.md), [ARCHITECTURE.md](../ARCHITECTURE.md))
+- **Amended by**: [ADR 0072](0072-an-approval-is-a-stored-record-of-the-signed-in-account-not-a-signed-certificate.md) (2026-12-04) for points 2 and 7 (the signature of the mandate, the nonce, the approval authority and its certificate): a mandate and an approval are stored records that the conductor checks; signing returns when an authority is deployed apart.
 
 ## Context
 

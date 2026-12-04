@@ -3,32 +3,23 @@ using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Core.Test.Missions;
 
-public sealed class ProblemConductorTests : IDisposable
+public sealed class ProblemConductorTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero));
-    private readonly MandateSigner _signer = MandateSigner.Create();
     private readonly InMemoryMissionStore _missions = new();
     private readonly InMemoryMandateLedger _mandates = new();
     private readonly InMemoryProblemStore _problems = new();
     private readonly InMemoryDossierStore _dossiers = new();
     private readonly FakeFacts _facts = new();
     private readonly FakeStop _stop = new();
-    private readonly TestAuthority _authority;
+    private readonly TestApprovals _authority;
     private readonly FakeGrants _grants = new();
-    private readonly FakeWithdrawals _withdrawals = new();
     private readonly FakeAudit _audit = new();
     private int _ids;
 
-    // The authority of these tests lets a standing rule reach the release world (the default of the product caps it at the Git world until its mandates are bound to their findings)
-    public ProblemConductorTests() => _authority = new TestAuthority(_time, ApprovalPolicy.Default with { MaxRuleWorld = World.Release });
-
-    public void Dispose()
-    {
-        _signer.Dispose();
-        _authority.Dispose();
-    }
+    public ProblemConductorTests() => _authority = new TestApprovals(_time);
 
     private sealed class FakeFacts : IFactsSource
     {
@@ -111,13 +102,6 @@ public sealed class ProblemConductorTests : IDisposable
         }
     }
 
-    private sealed class FakeWithdrawals : IApprovalWithdrawals
-    {
-        public HashSet<string> Withdrawn { get; } = [];
-
-        public bool IsWithdrawn(string certificateId) => Withdrawn.Contains(certificateId);
-    }
-
     private sealed class FakeAudit : IMissionAudit
     {
         public List<string> Events { get; } = [];
@@ -151,10 +135,10 @@ public sealed class ProblemConductorTests : IDisposable
     private ProblemConductor Conductor(ConductorOptions? options = null) => Build(_authority, options, "id", locks: null);
 
     private ProblemConductor Build(IApprovalSource approvals, ConductorOptions? options, string idPrefix, ProblemLocks? locks) =>
-        new(_signer, new MissionStores(_missions, _mandates, _problems, _dossiers, new InMemoryMissionUnit()), new PowerSources(approvals, _authority.Verifier, _withdrawals, _grants, _stop), new ConductorServices(_facts, new Runners(), _audit, _time, () => $"{idPrefix}-{Interlocked.Increment(ref _ids)}", _restarts), options ?? ConductorOptions.Default, locks);
+        new(new MissionStores(_missions, _mandates, _problems, _dossiers, new InMemoryMissionUnit()), new PowerSources(approvals, _grants, _stop), new ConductorServices(_facts, new Runners(), _audit, _time, () => $"{idPrefix}-{Interlocked.Increment(ref _ids)}", _restarts), options ?? ConductorOptions.Default, locks);
 
-    private static PlanEntry Entry(World max = World.Release, string rule = "") => new("problem-1", "shop", "deprecated-dependency", "Replace the removed method", ["example/shop"], max, new MissionBudget(20, 3, 50),
-        new Validation("alice", rule.Length == 0 ? null : rule), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
+    private static PlanEntry Entry(World max = World.Release) => new("problem-1", "shop", "deprecated-dependency", "Replace the removed method", ["example/shop"], max, new MissionBudget(20, 3, 50),
+        new Validation("alice"), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
 
     // A dossier as a runner hands it over when its work passed: in the release world, the deployment and its verification passed (the other worlds do not read those lines)
     private static Dossier DossierFor(string missionId, bool complex = false) => new(missionId, "done", "replaced the method and adapted the tests", ["sha256:aa", "deploy:exit=0:sha256=aa", "verify:exit=0:sha256=aa"], [], complex, complex ? "a refactor" : null, Commit: "abc123");
@@ -177,18 +161,18 @@ public sealed class ProblemConductorTests : IDisposable
     {
         var conductor = Conductor();
         var staging = await StartStaged(conductor);
-        staging.Mandate!.Mandate.World.Should().Be(World.Staging);
-        staging.Mandate.Mandate.Source.Should().Be(MandateSource.PlanValidation);
-        staging.Mandate.Mandate.RunnerId.Should().Be("runner-staging");
+        staging.Mandate!.World.Should().Be(World.Staging);
+        staging.Mandate.Source.Should().Be(MandateSource.PlanValidation);
+        staging.Mandate.RunnerId.Should().Be("runner-staging");
 
         var git = await Through(conductor, staging);
-        git.Mandate!.Mandate.World.Should().Be(World.Git);
-        git.Mandate.Mandate.Source.Should().Be(MandateSource.Controller);
-        git.Mandate.Mandate.Acts.Should().BeEquivalentTo([GatedAct.OpenPullRequest, GatedAct.MergePullRequest]);
+        git.Mandate!.World.Should().Be(World.Git);
+        git.Mandate.Source.Should().Be(MandateSource.Controller);
+        git.Mandate.Acts.Should().BeEquivalentTo([GatedAct.OpenPullRequest, GatedAct.MergePullRequest]);
 
         var release = await Through(conductor, git);
-        release.Mandate!.Mandate.World.Should().Be(World.Release);
-        release.Mandate.Mandate.Acts.Should().BeEquivalentTo([GatedAct.Deploy]);
+        release.Mandate!.World.Should().Be(World.Release);
+        release.Mandate.Acts.Should().BeEquivalentTo([GatedAct.Deploy]);
         Enum.GetNames<GatedAct>().Should().NotContain("Rollback", "the way back is a change made through the process, never an act of its own (ADR 0040)");
 
         var closed = await Through(conductor, release);
@@ -312,18 +296,14 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
-    public async Task Each_mandate_is_signed_for_its_runner_and_its_world_and_no_other_runner_accepts_it()
+    public async Task Each_mandate_is_for_the_runner_of_its_world()
     {
         var conductor = Conductor();
         var staging = await StartStaged(conductor);
         var git = await Through(conductor, staging);
-        var state = new RunnerState();
 
-        using var gitRunner = new MandateVerifier(_signer.PublicKey(), "runner-git", World.Git, state, _time, _authority.Verifier);
-        using var stagingRunner = new MandateVerifier(_signer.PublicKey(), "runner-staging", World.Staging, state, _time, _authority.Verifier);
-
-        stagingRunner.Accept(git.Mandate!).Should().Be(MandateRefusal.WrongRunner);
-        gitRunner.Accept(git.Mandate!).Should().Be(MandateRefusal.None);
+        staging.Mandate!.RunnerId.Should().Be("runner-staging");
+        git.Mandate!.RunnerId.Should().Be("runner-git");
     }
 
     [Fact]
@@ -333,7 +313,7 @@ public sealed class ProblemConductorTests : IDisposable
 
         var result = await conductor.StartAsync(Entry(), StagingDeclaration.DeclaredNoStaging, StagingRequirement.BlankMachine, StagingState.NotDefined, Ct);
 
-        result.Mandate!.Mandate.World.Should().Be(World.Git);
+        result.Mandate!.World.Should().Be(World.Git);
     }
 
     [Theory]
@@ -516,7 +496,7 @@ public sealed class ProblemConductorTests : IDisposable
         var result = await conductor.DecideAsync(id, new ControllerDecision(kind, [reason], null), Ct);
 
         result.Mission!.State.Should().Be(MissionState.Ended);
-        _mandates.IsRevoked(staging.Mandate!.Mandate.Id).Should().BeTrue();
+        _mandates.IsRevoked(staging.Mandate!.Id).Should().BeTrue();
         _problems.Get("problem-1")!.State.Should().Be(expected);
         _problems.Get("problem-1")!.Note.Should().Contain(reason);
         if (expected == ProblemState.Escalated)
@@ -538,7 +518,7 @@ public sealed class ProblemConductorTests : IDisposable
         var result = await conductor.EndRefusedAsync(id, "the pull request conflicts with its base branch", Ct);
 
         result.Mission!.State.Should().Be(MissionState.Ended);
-        _mandates.IsRevoked(staging.Mandate!.Mandate.Id).Should().BeTrue();
+        _mandates.IsRevoked(staging.Mandate!.Id).Should().BeTrue();
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
         _audit.Events.Should().Contain(entry => entry.StartsWith(MissionAuditEvents.RunnerRefused, StringComparison.Ordinal) && entry.Contains("conflicts", StringComparison.Ordinal));
         _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ControllerDecided, StringComparison.Ordinal), "the controller was not asked and decided nothing");
@@ -558,7 +538,7 @@ public sealed class ProblemConductorTests : IDisposable
         var result = await conductor.EscalateSuspectedExposureAsync(id, sign, Ct);
 
         result.Mission!.State.Should().Be(MissionState.Ended);
-        _mandates.IsRevoked(staging.Mandate!.Mandate.Id).Should().BeTrue();
+        _mandates.IsRevoked(staging.Mandate!.Id).Should().BeTrue();
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "the maintainer revokes the secret; it is not a failure of the work");
         _problems.Get("problem-1")!.Note.Should().Be(sign.Reason, "the bell shows it word for word: the code's sentence, never the words of the worker whose change is suspected");
         _audit.Events.Should().Contain(entry => entry.StartsWith(MissionAuditEvents.SecretSuspectedExposure, StringComparison.Ordinal) && entry.Contains("SONAR_TOKEN in scripts/report.sh", StringComparison.Ordinal));
@@ -616,7 +596,7 @@ public sealed class ProblemConductorTests : IDisposable
 
         stopped.Ok.Should().BeTrue();
         _missions.Get(git.Mission.Id)!.End.Should().Be(MissionEnd.Stopped);
-        _mandates.IsRevoked(git.Mandate!.Mandate.Id).Should().BeTrue();
+        _mandates.IsRevoked(git.Mandate!.Id).Should().BeTrue();
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
     }
 
@@ -650,19 +630,6 @@ public sealed class ProblemConductorTests : IDisposable
         result.Mission!.End.Should().Be(MissionEnd.Stopped);
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a budget used up is not a failure of the work: the problem waits for the maintainer (CASE-14)");
         _problems.Get("problem-1")!.Note.Should().StartWith(ProblemConductor.BudgetUsedUp).And.Contain("What was tried: (1) Staging");
-    }
-
-    [Fact]
-    public async Task A_standing_rule_issues_the_first_mandate_as_a_standing_rule_and_its_ceiling_is_the_certificates()
-    {
-        _authority.Kind = CertificateKind.Rule;
-        _authority.Adjust = request => request with { MaxWorld = World.Git };
-        var conductor = Conductor();
-
-        var result = await StartStaged(conductor, Entry(rule: "rule-1"));
-
-        result.Mandate!.Mandate.Source.Should().Be(MandateSource.StandingRule);
-        _problems.Get("problem-1")!.HighestAllowed.Should().Be(World.Git, "the rule's certificate stops at the Git world");
     }
 
     [Fact]
@@ -711,7 +678,7 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
-    public async Task A_certificate_that_says_less_than_the_plan_entry_asks_issues_no_mandate_and_a_lower_ceiling_in_the_certificate_wins_over_the_entry()
+    public async Task An_approval_that_says_less_than_the_plan_entry_asks_issues_no_mandate_and_a_lower_ceiling_in_the_approval_wins_over_the_entry()
     {
         _authority.Adjust = request => request with { Repositories = ["example/other"] };
         (await StartStaged(Conductor())).Refusal.Should().Contain("does not cover");
@@ -734,7 +701,7 @@ public sealed class ProblemConductorTests : IDisposable
 
         var staging = await StartStaged(conductor, Entry() with { Budget = new MissionBudget(5, 3, 50) });
 
-        staging.Mandate!.Mandate.ExpiresAt.Should().Be(staging.Mandate.Mandate.IssuedAt.AddMinutes(5));
+        staging.Mandate!.ExpiresAt.Should().Be(staging.Mandate.IssuedAt.AddMinutes(5));
         _time.Advance(TimeSpan.FromMinutes(6));
         (await conductor.SweepAsync(Ct)).Should().Be(1);
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
@@ -883,7 +850,7 @@ public sealed class ProblemConductorTests : IDisposable
         _authority.Lifetime = TimeSpan.FromMinutes(10);
         var conductor = Conductor();
         var staging = await StartStaged(conductor);
-        staging.Mandate!.Mandate.ExpiresAt.Should().Be(staging.Mandate.Approval!.Certificate.ExpiresAt);
+        staging.Mandate!.ExpiresAt.Should().Be(_problems.Get("problem-1")!.Approval.ExpiresAt);
 
         _time.Advance(TimeSpan.FromMinutes(11));
         (await conductor.SweepAsync(Ct)).Should().Be(1);
@@ -899,21 +866,38 @@ public sealed class ProblemConductorTests : IDisposable
 
         var staging = await StartStaged(conductor, Entry() with { Budget = new MissionBudget(10_000, 3, 50) });
 
-        staging.Mandate!.Mandate.ExpiresAt.Should().Be(staging.Mandate.Mandate.IssuedAt + ConductorOptions.Default.MandateLifetime);
+        staging.Mandate!.ExpiresAt.Should().Be(staging.Mandate.IssuedAt + ConductorOptions.Default.MandateLifetime);
     }
 
     [Fact]
-    public async Task Every_mandate_carries_the_certificate_it_falls_inside_and_never_outlives_it()
+    public async Task Every_mandate_names_the_approval_it_falls_inside_and_never_outlives_it()
     {
         _authority.Lifetime = TimeSpan.FromMinutes(10);
         var conductor = Conductor();
 
         var staging = await StartStaged(conductor);
 
-        staging.Mandate!.Approval.Should().NotBeNull();
-        staging.Mandate.Mandate.ApprovalId.Should().Be(staging.Mandate.Approval.Certificate.Id);
-        staging.Mandate.Mandate.ExpiresAt.Should().Be(staging.Mandate.Approval.Certificate.ExpiresAt, "the certificate expires before the default lifetime of a mandate");
-        _authority.Verifier.Check(staging.Mandate.Approval, staging.Mandate.Mandate).Should().Be(ApprovalRefusal.None);
+        var approval = _problems.Get("problem-1")!.Approval;
+        staging.Mandate!.ApprovalId.Should().Be(approval.Id);
+        staging.Mandate.ExpiresAt.Should().Be(approval.ExpiresAt, "the approval expires before the default lifetime of a mandate");
+        approval.Approver.Should().StartWith("alice", "the approval names the account that validated");
+    }
+
+    [Fact]
+    public async Task No_mandate_is_issued_on_an_approval_that_has_run_out()
+    {
+        _authority.Lifetime = TimeSpan.FromMinutes(10);
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _time.Advance(TimeSpan.FromMinutes(11));
+
+        var next = await conductor.DecideAsync(id, Grant(), Ct);
+
+        next.Ok.Should().BeFalse();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
     }
 
     [Theory]
@@ -1158,7 +1142,7 @@ public sealed class ProblemConductorTests : IDisposable
         _missions.ForProblem("problem-1").Should().ContainSingle("no next mandate was issued");
 
         (await conductor.StopAsync("problem-1", "the global stop", Ct)).Ok.Should().BeTrue("withdrawing a power never waits for the trail");
-        _mandates.IsRevoked(staging.Mandate!.Mandate.Id).Should().BeTrue();
+        _mandates.IsRevoked(staging.Mandate!.Id).Should().BeTrue();
     }
 
     [Fact]
@@ -1204,7 +1188,7 @@ public sealed class ProblemConductorTests : IDisposable
         _missions.Get(release.Id)!.State.Should().Be(MissionState.Ended);
         _mandates.IsRevoked(release.MandateId!).Should().BeTrue("the power never outlives the work");
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress);
-        _mandates.CountForProblem("problem-1").Should().Be(4, "the new mandate counts against the loop's bound and the certificate's count");
+        _mandates.CountForProblem("problem-1").Should().Be(4, "the new mandate counts against the loop's bound and the approval's count");
     }
 
     [Fact]
@@ -1290,7 +1274,7 @@ public sealed class ProblemConductorTests : IDisposable
         var result = await conductor.DecideAsync(git.Id, new ControllerDecision(kind, ["every pipeline must be green"], kind == ControllerDecisionKind.SendBack ? "make it green" : null), Ct);
 
         result.Failures.Should().Contain(PreconditionFailure.IntegrationBranchRedAfterMerge);
-        result.Mandate!.Mandate.World.Should().Be(World.Staging, "an agent brings the branch back to green in staging, as a developer fixes forward");
+        result.Mandate!.World.Should().Be(World.Staging, "an agent brings the branch back to green in staging, as a developer fixes forward");
         _missions.Get(git.Id)!.State.Should().Be(MissionState.Ended);
         var run = _problems.Get("problem-1")!;
         run.State.Should().Be(ProblemState.InProgress, "the lot waits while its integration branch is red");
@@ -1682,23 +1666,6 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
-    public async Task A_release_that_failed_under_a_standing_rule_is_escalated_because_nobody_approved_that_problem()
-    {
-        _authority.Kind = CertificateKind.Rule;
-        var conductor = Conductor();
-        var release = (await Through(conductor, await Through(conductor, await StartStaged(conductor, Entry(rule: "rule-1"))))).Mission!;
-        release.World.Should().Be(World.Release);
-        _facts.CiGreen = false;
-        await conductor.StartedAsync(release.Id, Ct);
-        await conductor.HandOverAsync(release.Id, DossierFor(release.Id), Ct);
-
-        var result = await conductor.DecideAsync(release.Id, Grant(), Ct);
-
-        result.Mandate.Should().BeNull();
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
-    }
-
-    [Fact]
     public async Task When_the_loop_is_over_its_bound_the_way_back_ends_the_problem_and_the_answer_still_carries_the_mission_that_ended()
     {
         var conductor = Conductor(new ConductorOptions(TimeSpan.FromMinutes(60), ForbiddenPathsDefaults.Floor, new LoopPolicy(3, 3, TimeSpan.FromHours(6))));
@@ -1736,15 +1703,13 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
-    public async Task A_certificate_for_another_application_or_another_class_issues_no_mandate()
+    public async Task An_approval_for_another_application_or_another_problem_issues_no_mandate()
     {
         _authority.Adjust = request => request with { ApplicationId = "other-app" };
         (await StartStaged(Conductor())).Refusal.Should().Contain("does not cover");
 
-        _authority.Adjust = null;
-        _authority.Kind = CertificateKind.Rule;
-        _authority.Adjust = request => request with { Subject = "secret-exposed" };
-        (await StartStaged(Conductor(), Entry(World.Git))).Refusal.Should().Contain("does not cover");
+        _authority.Adjust = request => request with { ProblemId = "problem-2" };
+        (await StartStaged(Conductor())).Refusal.Should().Contain("does not cover");
     }
 
     [Fact]
@@ -1753,22 +1718,20 @@ public sealed class ProblemConductorTests : IDisposable
         var library = await StartStaged(Conductor(), Entry());
         var red = await StartStaged(Build(_authority, null, "red", locks: null), Entry() with { ProblemId = "problem-red", Brief = new ProblemBrief("FailingCi", "example/shop", "the pipeline fails", true) });
 
-        library.Mandate!.Mandate.Frame.ForbiddenPaths.Should().Contain(".github/**", "a library bump does not touch what judges it");
-        red.Mandate!.Mandate.Frame.ForbiddenPaths.Should().NotContain(".github/**", "a red pipeline is repaired in its pipeline");
-        red.Mandate.Mandate.Frame.ForbiddenPaths.Should().Contain("**/.env*", "the floor stays whatever the problem");
+        library.Mandate!.Frame.ForbiddenPaths.Should().Contain(".github/**", "a library bump does not touch what judges it");
+        red.Mandate!.Frame.ForbiddenPaths.Should().NotContain(".github/**", "a red pipeline is repaired in its pipeline");
+        red.Mandate.Frame.ForbiddenPaths.Should().Contain("**/.env*", "the floor stays whatever the problem");
     }
 
     [Fact]
-    public async Task The_mandates_carry_the_forbidden_paths_of_the_certificate_and_the_application_and_class_of_the_problem()
+    public async Task The_mandates_carry_the_forbidden_paths_of_the_options_and_the_application_of_the_problem()
     {
-        _authority.Adjust = request => request with { ForbiddenPaths = ["infra/prod/**"] };
-        var conductor = Conductor();
+        var conductor = Conductor(ConductorOptions.Default with { ForbiddenPaths = ["infra/prod/**"] });
 
         var staging = await StartStaged(conductor);
 
-        staging.Mandate!.Mandate.Frame.ForbiddenPaths.Should().Contain("infra/prod/**").And.Contain("**/.env*");
-        staging.Mandate.Mandate.ApplicationId.Should().Be("shop");
-        staging.Mandate.Mandate.ProblemClass.Should().Be("deprecated-dependency");
+        staging.Mandate!.Frame.ForbiddenPaths.Should().Contain("infra/prod/**").And.Contain("**/.env*");
+        staging.Mandate.ApplicationId.Should().Be("shop");
     }
 
     [Fact]
@@ -1795,13 +1758,13 @@ public sealed class ProblemConductorTests : IDisposable
         var conductor = Conductor();
         var staging = await StartStaged(conductor);
         var git = await Through(conductor, staging);
-        _mandates.IsRevoked(staging.Mandate!.Mandate.Id).Should().BeTrue("the power never outlives the work");
+        _mandates.IsRevoked(staging.Mandate!.Id).Should().BeTrue("the power never outlives the work");
         var release = await Through(conductor, git);
-        _mandates.IsRevoked(git.Mandate!.Mandate.Id).Should().BeTrue();
+        _mandates.IsRevoked(git.Mandate!.Id).Should().BeTrue();
 
         (await Through(conductor, release)).Ok.Should().BeTrue();
 
-        _mandates.IsRevoked(release.Mandate!.Mandate.Id).Should().BeTrue("a closed problem leaves no mandate in force");
+        _mandates.IsRevoked(release.Mandate!.Id).Should().BeTrue("a closed problem leaves no mandate in force");
     }
 
     [Fact]
@@ -1809,9 +1772,9 @@ public sealed class ProblemConductorTests : IDisposable
     {
         var conductor = Conductor();
         var git = await StartUnstaged(conductor, Entry(World.Git) with { ProblemId = "problem-1" });
-        git.Mandate!.Mandate.World.Should().Be(World.Git);
+        git.Mandate!.World.Should().Be(World.Git);
         (await Through(conductor, git)).Ok.Should().BeTrue();
-        _mandates.IsRevoked(git.Mandate.Mandate.Id).Should().BeTrue();
+        _mandates.IsRevoked(git.Mandate.Id).Should().BeTrue();
 
         var looping = await StartStaged(conductor, Entry() with { ProblemId = "problem-2" });
         var id = looping.Mission!.Id;
@@ -1823,7 +1786,7 @@ public sealed class ProblemConductorTests : IDisposable
         }
 
         _missions.Get(id)!.State.Should().Be(MissionState.Ended);
-        _mandates.IsRevoked(looping.Mandate!.Mandate.Id).Should().BeTrue();
+        _mandates.IsRevoked(looping.Mandate!.Id).Should().BeTrue();
     }
 
     [Theory]
@@ -1852,9 +1815,9 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
-    public async Task A_merge_that_may_deploy_is_not_admitted_whatever_the_certificate_and_the_grant_reach()
+    public async Task A_merge_that_may_deploy_is_not_admitted_whatever_the_approval_and_the_grant_reach()
     {
-        // The certificate reaches the release world, the grant of the application was lowered to the Git world, and the merge may deploy
+        // The approval reaches the release world, the grant of the application was lowered to the Git world, and the merge may deploy
         _grants.Max = World.Git;
         _facts.MergeMayDeploy = true;
 
@@ -1966,7 +1929,7 @@ public sealed class ProblemConductorTests : IDisposable
         _stop.Engaged = false;
         _time.Advance(TimeSpan.FromMinutes(61));
         (await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "abc", Ct, repository: "example/shop", baseCommit: "base-1")).Refusal.Should().Contain("expired");
-        _mandates.Revoke(git.Mandate!.Mandate.Id);
+        _mandates.Revoke(git.Mandate!.Id);
         (await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "abc", Ct, repository: "example/shop", baseCommit: "base-1")).Refusal.Should().Contain("no mandate in force");
     }
 
@@ -1992,7 +1955,7 @@ public sealed class ProblemConductorTests : IDisposable
         var conductor = Conductor();
         (await StartStaged(conductor)).Ok.Should().BeTrue();
         (await conductor.StopAsync("problem-1", "the maintainer stopped it", Ct)).Ok.Should().BeTrue();
-        // The authority gives the same certificate again: the stored one is the one that was used
+        // The source gives the same approval again: the stored one is the one that was used
         var again = new ReusedApprovals(_problems.Get("problem-1")!.Approval);
         var reusing = Build(again, null, "id", null);
 
@@ -2003,9 +1966,9 @@ public sealed class ProblemConductorTests : IDisposable
         (await StartStaged(conductor)).Ok.Should().BeTrue("a new approval is a new decision of the maintainer");
     }
 
-    private sealed class ReusedApprovals(SignedApproval approval) : IApprovalSource
+    private sealed class ReusedApprovals(Approval approval) : IApprovalSource
     {
-        public SignedApproval? For(PlanEntry entry) => approval;
+        public Approval? For(PlanEntry entry) => approval;
     }
 
     [Fact]
@@ -2013,7 +1976,7 @@ public sealed class ProblemConductorTests : IDisposable
     {
         var conductor = Conductor();
         var git = await Through(conductor, await Through(conductor, await StartStaged(conductor)));
-        git.Mandate!.Mandate.World.Should().Be(World.Release);
+        git.Mandate!.World.Should().Be(World.Release);
 
         _grants.Max = World.Git;
 
@@ -2023,7 +1986,7 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
-    public async Task A_certificate_backs_only_as_many_mandates_as_it_says_whatever_the_control_plane_signs()
+    public async Task An_approval_backs_only_as_many_mandates_as_it_says()
     {
         _authority.Adjust = request => request with { MaxMandates = 1 };
         var conductor = Conductor();
@@ -2084,7 +2047,7 @@ public sealed class ProblemConductorTests : IDisposable
 
         (await conductor.StopAsync("problem-1", "the maintainer stopped it", Ct)).Ok.Should().BeTrue();
 
-        _mandates.IsRevoked(staging.Mandate!.Mandate.Id).Should().BeTrue("a stop revokes the mandate even before the controller decided");
+        _mandates.IsRevoked(staging.Mandate!.Id).Should().BeTrue("a stop revokes the mandate even before the controller decided");
         (await conductor.DecideAsync(id, Grant(), Ct)).Ok.Should().BeFalse("a mission that ended is not decided");
         _missions.ForProblem("problem-1").Should().ContainSingle("no next-world mandate was issued");
     }
@@ -2123,26 +2086,11 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
-    public async Task A_certificate_the_authority_withdrew_stops_the_acts_the_crossings_and_the_sweep()
-    {
-        var conductor = Conductor();
-        var git = await Through(conductor, await StartStaged(conductor));
-        (await conductor.AuthoriseActAsync(git.Mission!.Id, GatedAct.MergePullRequest, "abc", Ct, repository: "example/shop", baseCommit: "base-1")).Allowed.Should().BeTrue();
-
-        _withdrawals.Withdrawn.Add(_problems.Get("problem-1")!.Approval.Certificate.Id);
-
-        (await conductor.AuthoriseActAsync(git.Mission.Id, GatedAct.MergePullRequest, "abc", Ct, repository: "example/shop", baseCommit: "base-1")).Allowed.Should().BeFalse("a withdrawn approval does not authorise a merge");
-        (await conductor.SweepAsync(Ct)).Should().Be(1);
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
-        _mandates.IsRevoked(git.Mandate!.Mandate.Id).Should().BeTrue();
-    }
-
-    [Fact]
     public async Task The_bound_on_the_mandates_of_a_problem_guards_a_new_mandate_not_the_acts_of_the_last_one_or_the_closing()
     {
         var conductor = Conductor(ConductorOptions.Default with { Loop = new LoopPolicy(3, 3, TimeSpan.FromHours(6)) });
         var release = await Through(conductor, await Through(conductor, await StartStaged(conductor)));
-        release.Mandate!.Mandate.World.Should().Be(World.Release);
+        release.Mandate!.World.Should().Be(World.Release);
 
         (await conductor.AuthoriseActAsync(release.Mission!.Id, GatedAct.Deploy, "abc123", Ct, repository: "example/shop", baseCommit: "base-1")).Allowed.Should().BeTrue("the release mandate is the third and last one allowed, and it may deploy");
         var closed = await Through(conductor, release);
@@ -2155,8 +2103,8 @@ public sealed class ProblemConductorTests : IDisposable
     public async Task An_old_approval_does_not_come_back_to_life_after_a_newer_one_was_used()
     {
         var conductor = Conductor();
-        var first = await StartStaged(conductor);
-        var x = first.Mandate!.Approval!;
+        (await StartStaged(conductor)).Ok.Should().BeTrue();
+        var x = _problems.Get("problem-1")!.Approval;
         (await conductor.StopAsync("problem-1", "stopped", Ct)).Ok.Should().BeTrue();
         (await StartStaged(conductor)).Ok.Should().BeTrue("a new approval Y");
         (await conductor.StopAsync("problem-1", "stopped again", Ct)).Ok.Should().BeTrue();
@@ -2199,7 +2147,7 @@ public sealed class ProblemConductorTests : IDisposable
     }
 
     [Fact]
-    public async Task A_certificate_that_backs_no_more_mandates_says_so_and_is_not_the_loop_bound()
+    public async Task An_approval_that_backs_no_more_mandates_says_so_and_is_not_the_loop_bound()
     {
         _authority.Adjust = request => request with { MaxMandates = 1 };
         var conductor = Conductor();
@@ -2217,7 +2165,7 @@ public sealed class ProblemConductorTests : IDisposable
     {
         var conductor = Conductor(ConductorOptions.Default with { ForbiddenPaths = [] });
         var staging = await StartStaged(conductor);
-        staging.Mandate!.Mandate.Frame.ForbiddenPaths.Should().Contain("**/.env*", "the certificate's floor is in the frame whatever the options say");
+        staging.Mandate!.Frame.ForbiddenPaths.Should().Contain("**/.env*", "the floor is in the frame whatever the options say");
         var id = staging.Mission!.Id;
         await conductor.StartedAsync(id, Ct);
         await conductor.HandOverAsync(id, DossierFor(id), Ct);

@@ -7,10 +7,10 @@ public sealed class ProblemQueueTests
     private static readonly DateTimeOffset T0 = new(2026, 11, 24, 8, 0, 0, TimeSpan.Zero);
 
     private static QueuedProblem Problem(string id, string repository, int minutes = 0) =>
-        new($"row-{id}", new PlanEntry(id, "app", "dependency-update", "x", [repository], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), T0, 1, "abc"), T0.AddMinutes(minutes));
+        new($"row-{id}", new PlanEntry(id, "app", "dependency-update", "x", [repository], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), T0, 1, "abc"), T0.AddMinutes(minutes));
 
     private static QueuedProblem OfKind(string id, string repository, string kind, int minutes, string? nature = null) =>
-        new($"row-{id}", new PlanEntry(id, "app", "x", "x", [repository], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), T0, null, null, new ProblemBrief(kind, repository, "d", true, Nature: nature)), T0.AddMinutes(minutes));
+        new($"row-{id}", new PlanEntry(id, "app", "x", "x", [repository], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), T0, null, null, new ProblemBrief(kind, repository, "d", true, Nature: nature)), T0.AddMinutes(minutes));
 
     [Fact]
     public void A_repository_goes_through_its_route_whatever_the_order_of_the_ticks()

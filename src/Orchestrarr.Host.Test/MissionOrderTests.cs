@@ -11,8 +11,8 @@ public sealed class MissionOrderTests
         new(id, problem, "app", world, "o", new MissionFrame(["o/r"], [], ""), new MissionBudget(1, 1, 1), MissionState.Mandated);
 
     private static void Add(InMemoryProblemStore store, string problem, int priority, int startedMinutes = 0, ProblemBrief? brief = null) =>
-        store.Save(new ProblemRun(problem, "app", ProblemState.InProgress, T0.AddMinutes(startedMinutes), new PlanEntry(problem, "app", "c", "o", ["o/r"], World.Release, new MissionBudget(1, 1, 1), new Validation("x", null), T0) { Brief = brief },
-            World.Release, true, new SignedApproval(new ApprovalCertificate("c", CertificateKind.Problem, problem, "app", ["o/r"], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x", "n", [], 8), []), Priority: priority));
+        store.Save(new ProblemRun(problem, "app", ProblemState.InProgress, T0.AddMinutes(startedMinutes), new PlanEntry(problem, "app", "c", "o", ["o/r"], World.Release, new MissionBudget(1, 1, 1), new Validation("x"), T0) { Brief = brief },
+            World.Release, true, new Approval("c", problem, "app", ["o/r"], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x"), Priority: priority));
 
     [Fact]
     public void The_more_urgent_problem_is_offered_before_a_later_world_of_a_normal_one()

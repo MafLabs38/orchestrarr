@@ -57,7 +57,7 @@ internal static class RunnerEndpoints
         group.MapMachineRunnerRoutes(context => (string)context.Items[RunnerItem]!);
 
         // The routes of the missions are there only where a mandate can be issued for a runner to take: today a development host with Missions:Sandbox (ADR 0042)
-        if (app.Services.GetService<SandboxApprovals>() is not null)
+        if (app.Services.GetService<Orchestrarr.Core.Missions.PreparedApprovals>() is not null)
         {
             group.MapMissionRunnerRoutes(context => (string)context.Items[RunnerItem]!);
             group.MapMissionActRoutes(context => (string)context.Items[RunnerItem]!);

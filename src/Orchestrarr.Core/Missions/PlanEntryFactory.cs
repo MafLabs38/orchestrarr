@@ -38,7 +38,7 @@ public static partial class PlanEntryFactory
         var objective = row.PullRequest is { } number
             ? $"Prove pull request #{number} of {repository} ({Described(row)}) in staging: build it and run its tests there. Merging and releasing are the work of the next worlds. If it does not pass as it is, the worker agent may repair the source so that it does, as a developer would: the source, and when the bump needs it a companion dependency (a library that requires a newer version of another), the build, the container or the pipeline; never the tests, which are what the change is judged on. That repair is expected and is part of the objective, and it is carried with the change."
             : $"Solve the problem of kind {row.Kind} of {repository}.";
-        return new PlanEntry(ProblemIdOf(row.Id), application, row.Kind.ToString(), objective, [repository], maxWorld, budget, new Validation(approver, null), at, row.PullRequest, row.HeadSha);
+        return new PlanEntry(ProblemIdOf(row.Id), application, row.Kind.ToString(), objective, [repository], maxWorld, budget, new Validation(approver), at, row.PullRequest, row.HeadSha);
     }
 
     private static bool OrderValidation(string repository) => Orchestrarr.Core.Launch.OrderValidation.IsRepositoryName(repository);

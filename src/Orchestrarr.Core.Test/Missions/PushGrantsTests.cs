@@ -6,7 +6,7 @@ namespace Orchestrarr.Core.Test.Missions;
 public sealed class PushGrantsTests
 {
     private static PlanEntry Entry(string kind, string? nature = null, int? pullRequest = null) =>
-        new("p", "app", "x", "x", ["o/r"], World.Git, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UnixEpoch, pullRequest,
+        new("p", "app", "x", "x", ["o/r"], World.Git, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UnixEpoch, pullRequest,
             Brief: new ProblemBrief(kind, "o/r", "d", true, Nature: nature));
 
     private static MissionFrame Frame(PlanEntry entry) => new(["o/r"], [.. ForbiddenPathsDefaults.Floor, .. PipelineChanges.ForbiddenFor(entry)], "here");

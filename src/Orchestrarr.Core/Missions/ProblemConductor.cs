@@ -13,14 +13,14 @@ public sealed record ConductorOptions(TimeSpan MandateLifetime, IReadOnlyList<st
 /// a check of the code failed and the mission moved (it was sent back, escalated or ended), the stores were written; when the release did not verify the problem goes back to the first world and the
 /// result carries the new mission **and its mandate**: a caller that dispatches on the mandate, not only on Ok, runs it.**
 /// </summary>
-public sealed record ConductResult(bool Ok, string? Refusal, IReadOnlyList<PreconditionFailure> Failures, Mission? Mission, SignedMandate? Mandate)
+public sealed record ConductResult(bool Ok, string? Refusal, IReadOnlyList<PreconditionFailure> Failures, Mission? Mission, Mandate? Mandate)
 {
     /// <summary>Whether the refusal changed something: the mission moved even though a check failed.</summary>
     public bool Moved => !Ok && Mission is not null;
 
     public static ConductResult Fail(string refusal, IReadOnlyList<PreconditionFailure>? failures = null) => new(false, refusal, failures ?? [], null, null);
 
-    public static ConductResult Success(Mission mission, SignedMandate? mandate = null) => new(true, null, [], mission, mandate);
+    public static ConductResult Success(Mission mission, Mandate? mandate = null) => new(true, null, [], mission, mandate);
 
     /// <summary>What the source of the facts showed of the frame of the repository when a problem was not admitted (ADR 0063): which workflow, which setting, what the description lacks. Empty otherwise.</summary>
     public IReadOnlyList<string> FrameReasons { get; init; } = [];
@@ -47,7 +47,7 @@ public interface IProblemRestarts
 /// are reached through mandates. Every refusal says why, nothing the controller says can waive a check of the code, **every operation on a problem is serialised**, and **every mandate, decision and
 /// end is written to the audit trail**.
 /// </summary>
-public sealed partial class ProblemConductor(MandateSigner signer, MissionStores stores, PowerSources powers, ConductorServices services, ConductorOptions options, ProblemLocks? problemLocks = null)
+public sealed partial class ProblemConductor(MissionStores stores, PowerSources powers, ConductorServices services, ConductorOptions options, ProblemLocks? problemLocks = null)
 {
     private readonly IFactsSource facts = services.Facts;
     private readonly IRunnerDirectory runners = services.Runners;
@@ -61,8 +61,6 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     private readonly IDossierStore dossiers = stores.Dossiers;
     private readonly IMissionUnit unit = stores.Unit;
     private readonly IApprovalSource approvals = powers.Approvals;
-    private readonly ApprovalVerifier approvalVerifier = powers.Verifier;
-    private readonly IApprovalWithdrawals withdrawals = powers.Withdrawals;
     private readonly IGrantSource grants = powers.Grants;
     private readonly IStopSignal stop = powers.Stop;
     private readonly ProblemLocks locks = problemLocks ?? new ProblemLocks();
@@ -71,16 +69,11 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     public static IReadOnlyList<GatedAct> ActsOf(World world) => WorldActs.Of(world);
 
     /// <summary>
-    /// The highest world the powers reach **now**: the lowest of what the plan entry asked, what the maintainer's certificate says and the grant of the application read at this moment (D-10, D-11, D-53). Null: no power.
+    /// The highest world the powers reach **now**: the lowest of what the plan entry asked, what the maintainer's approval says and the grant of the application read at this moment (D-10, D-11, D-53). Null: no power.
     /// </summary>
-    private World? HighestNow(PlanEntry entry, SignedApproval approval)
+    private World? HighestNow(PlanEntry entry, Approval approval)
     {
-        // A certificate the authority withdrew is no power at all, for the crossings, the acts and the sweep alike (a list that cannot be read counts as withdrawn)
-        if (withdrawals.IsWithdrawn(approval.Certificate.Id))
-        {
-            return null;
-        }
-        var approved = entry.MaxWorld < approval.Certificate.MaxWorld ? entry.MaxWorld : approval.Certificate.MaxWorld;
+        var approved = entry.MaxWorld < approval.MaxWorld ? entry.MaxWorld : approval.MaxWorld;
         // The plan of the lead can only stop the work earlier than the powers allow, never go further (ADR 0046)
         if (entry.Plan is { Steps.Count: > 0 } plan && plan.Last < approved)
         {
@@ -117,7 +110,7 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     }
 
     /// <summary>
-    /// The highest world a problem can reach on what the maintainer asked and the grant of its application (the certificate is checked when it starts): what the lead is told, so that it plans within what the
+    /// The highest world a problem can reach on what the maintainer asked and the grant of its application (the approval is checked when it starts): what the lead is told, so that it plans within what the
     /// conductor will accept. Null: no power.
     /// </summary>
     public World? PowersFor(PlanEntry entry)
@@ -127,14 +120,14 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
     }
 
     // The highest world the powers reach without the plan of the lead, which is what the plan is checked against (the plan itself narrows HighestNow)
-    private World? HighestWithoutPlan(PlanEntry entry, SignedApproval approval) => HighestNow(entry with { Plan = null }, approval);
+    private World? HighestWithoutPlan(PlanEntry entry, Approval approval) => HighestNow(entry with { Plan = null }, approval);
 
-    // The certificate must say at least what the entry asks: the repositories, the budget
-    private static bool Covers(SignedApproval approval, PlanEntry entry) =>
-        string.Equals(approval.Certificate.ApplicationId, entry.ApplicationId, StringComparison.Ordinal)
-        && (approval.Certificate.Kind == CertificateKind.Problem ? string.Equals(approval.Certificate.Subject, entry.ProblemId, StringComparison.Ordinal) : string.Equals(approval.Certificate.Subject, entry.ProblemClass, StringComparison.Ordinal))
-        && entry.Repositories.All(repository => approval.Certificate.Repositories.Contains(repository, StringComparer.Ordinal))
-        && entry.Budget.MaxMinutes <= approval.Certificate.Budget.MaxMinutes && entry.Budget.MaxAttempts <= approval.Certificate.Budget.MaxAttempts && entry.Budget.MaxTurns <= approval.Certificate.Budget.MaxTurns;
+    // The approval must say at least what the entry asks: the problem, the application, the repositories, the budget (the source of approvals is a port, so what it gives is checked at the door)
+    private static bool Covers(Approval approval, PlanEntry entry) =>
+        string.Equals(approval.ApplicationId, entry.ApplicationId, StringComparison.Ordinal)
+        && string.Equals(approval.ProblemId, entry.ProblemId, StringComparison.Ordinal)
+        && entry.Repositories.All(repository => approval.Repositories.Contains(repository, StringComparer.Ordinal))
+        && entry.Budget.MaxMinutes <= approval.Budget.MaxMinutes && entry.Budget.MaxAttempts <= approval.Budget.MaxAttempts && entry.Budget.MaxTurns <= approval.Budget.MaxTurns;
 
     /// <summary>Starts a problem that is in the plan: the stop, the proved approval, the staging gate, the powers, then the first mandate in the first world.</summary>
     public async Task<ConductResult> StartAsync(PlanEntry entry, StagingDeclaration declaration, StagingRequirement requirement, StagingState state, CancellationToken cancellationToken, int priority = FlowPriority.Normal)
@@ -161,14 +154,13 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
                 return ConductResult.Fail("the maintainer's approval of this plan entry is not proved");
             }
             // An approval is for one run: a problem that was stopped, failed or closed is started again only on a new approval (a stop is not undone by calling Start again, nor an old approval brought back after a newer one)
-            if ((previous is not null && string.Equals(previous.Approval.Certificate.Id, approval.Certificate.Id, StringComparison.Ordinal))
-                || (approval.Certificate.Kind == CertificateKind.Problem && mandates.CountForApproval(approval.Certificate.Id) > 0))
+            if ((previous is not null && string.Equals(previous.Approval.Id, approval.Id, StringComparison.Ordinal)) || mandates.CountForApproval(approval.Id) > 0)
             {
                 return ConductResult.Fail("this approval was already used by this problem: the maintainer approves again");
             }
             if (!Covers(approval, entry))
             {
-                return ConductResult.Fail("the certificate of the approval does not cover this plan entry");
+                return ConductResult.Fail("the approval does not cover this plan entry");
             }
             var verdict = StagingGate.Decide(declaration, requirement, state);
             if (verdict is not (StagingVerdict.Usable or StagingVerdict.UsableWithNoNet))
@@ -177,7 +169,6 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
             }
             var usesStaging = verdict == StagingVerdict.Usable;
             var first = usesStaging ? World.Staging : World.Git;
-            var byRule = approval.Certificate.Kind == CertificateKind.Rule;
             if (HighestNow(entry, approval) is not { } highest || first > highest)
             {
                 return ConductResult.Fail("the powers given do not reach the first world: the grant is off until the maintainer enables it");
@@ -206,7 +197,7 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
             }
             await RecordLeadAsync(entry);
             // What the frame only noted (a plain secret given to the branches the agent pushes, accepted) goes with the first mission, for the screens
-            var opened = await OpenAsync(run, first, byRule ? MandateSource.StandingRule : MandateSource.PlanValidation);
+            var opened = await OpenAsync(run, first, MandateSource.PlanValidation);
             return opened.Ok ? opened with { FrameNotices = frame.Notices } : opened;
         }, cancellationToken);
     }
@@ -549,13 +540,13 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
         }
     }
 
-    // The frame of a mission: the repositories of the plan entry, and the forbidden paths of the settings **and** of the certificate (the floor of the authority), written once
+    // The frame of a mission: the repositories of the plan entry, and the forbidden paths of the settings, the floor that every mission carries and the pipelines of an operation that is not about them, written once
     private MissionFrame FrameFor(ProblemRun run, string place) =>
-        new(run.Entry.Repositories, [.. options.ForbiddenPaths.Union(run.Approval.Certificate.ForbiddenPaths, StringComparer.Ordinal).Union(PipelineChanges.ForbiddenFor(run.Entry), StringComparer.Ordinal)], place);
+        new(run.Entry.Repositories, [.. options.ForbiddenPaths.Union(ForbiddenPathsDefaults.Floor, StringComparer.Ordinal).Union(PipelineChanges.ForbiddenFor(run.Entry), StringComparer.Ordinal)], place);
 
     // **Not cancellable**: it runs where the state has already moved (the mission before is accepted or ended and its mandate revoked), so a cancellation here would leave a problem with no mission to follow; the token is
     // read before the first write, never after.
-    // A new mission in a world, and the mandate for it: signed, recorded, counted, audited. The stop and the loop are checked here too, not only at a grant.
+    // A new mission in a world, and the mandate for it: recorded, counted, audited. The stop and the loop are checked here too, not only at a grant.
     private async Task<ConductResult> OpenAsync(ProblemRun run, World world, MandateSource source)
     {
         if (stop.Engaged)
@@ -563,43 +554,41 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
             return await FailedAsync(run, "the global stop is engaged", [PreconditionFailure.KillSwitchEngaged]);
         }
         var entry = run.Entry;
-        var loop = options.Loop.Check(mandates.CountForRun(run.ProblemId, run.Approval.Certificate.Id), run.WorkedFor(time.GetUtcNow()));
+        var loop = options.Loop.Check(mandates.CountForRun(run.ProblemId, run.Approval.Id), run.WorkedFor(time.GetUtcNow()));
         if (loop != LoopVerdict.Allowed)
         {
             return await BudgetUsedUpAsync(run, $"the loop reached its limit: {loop}", [PreconditionFailure.LoopLimitReached]);
         }
-        if (mandates.CountForApproval(run.Approval.Certificate.Id) >= run.Approval.Certificate.MaxMandates)
+        if (mandates.CountForApproval(run.Approval.Id) >= run.Approval.MaxMandates)
         {
-            return await FailedAsync(run, "the certificate of the approval backs no more mandates", [PreconditionFailure.ApprovalBacksNoMoreMandates]);
+            return await FailedAsync(run, "the approval backs no more mandates", [PreconditionFailure.ApprovalBacksNoMoreMandates]);
         }
         var frame = FrameFor(run, $"{world}:{entry.ApplicationId}");
         var mission = new Mission(newId(), run.ProblemId, run.ApplicationId, world, ObjectiveOf(world, entry), frame, entry.Budget, MissionState.Proposed, Instruction: entry.Plan?.InstructionFor(world));
         var now = time.GetUtcNow();
-        // A mandate never outlives the approval it falls inside
-        // A mandate lives as long as the budget of minutes that the maintainer approved allows, within the bound of the control plane and of the certificate (CASE-14)
-        var lifetime = TimeSpan.FromMinutes(entry.Budget.MaxMinutes) < options.MandateLifetime ? TimeSpan.FromMinutes(entry.Budget.MaxMinutes) : options.MandateLifetime;
-        var expires = now + lifetime < run.Approval.Certificate.ExpiresAt ? now + lifetime : run.Approval.Certificate.ExpiresAt;
-        var mandate = new Mandate(newId(), mission.Id, run.ProblemId, world, runners.RunnerFor(world, run.ApplicationId), WorldActs.Of(world, entry), frame, entry.Budget, now, expires, source, newId(), run.Approval.Certificate.Id, entry.ApplicationId, entry.ProblemClass);
-        var covered = approvalVerifier.Check(run.Approval, mandate);
-        if (covered != ApprovalRefusal.None)
+        // A mandate never outlives the approval it falls inside, and none is issued on an approval that has run out
+        if (time.GetUtcNow() >= run.Approval.ExpiresAt)
         {
-            return await FailedAsync(run, $"the mandate does not fall inside the approval: {covered}");
+            return await FailedAsync(run, "the approval has expired");
         }
+        // A mandate lives as long as the budget of minutes that the maintainer approved allows, within the bound of the control plane and of the approval (CASE-14)
+        var lifetime = TimeSpan.FromMinutes(entry.Budget.MaxMinutes) < options.MandateLifetime ? TimeSpan.FromMinutes(entry.Budget.MaxMinutes) : options.MandateLifetime;
+        var expires = now + lifetime < run.Approval.ExpiresAt ? now + lifetime : run.Approval.ExpiresAt;
+        var mandate = new Mandate(newId(), mission.Id, run.ProblemId, world, runners.RunnerFor(world, run.ApplicationId), WorldActs.Of(world, entry), frame, entry.Budget, now, expires, source, run.Approval.Id, entry.ApplicationId);
         // The mandate is written to the audit trail before it exists: a power is never granted on an entry that cannot be written
         if (!await RequiredAsync(MissionAuditEvents.MandateIssued, mandate.Id, Text($"{world} for {mandate.RunnerId}, {source}, until {mandate.ExpiresAt:u}, acts {string.Join(",", mandate.Acts)}"), CancellationToken.None))
         {
             return await FailedAsync(run, "the audit trail cannot be written: no power is granted");
         }
-        var signed = signer.Sign(mandate, run.Approval);
         var mandated = MissionMachine.Apply(mission, MissionEvent.MandateIssued, options.Loop, mandateId: mandate.Id).Mission ?? mission;
         // The mandate, the mission it is for and the problem that moves to this world are written together or not at all: no mandate without a mission, no mission without the problem that follows it
         unit.Atomically(() =>
         {
-            mandates.Record(signed);
+            mandates.Record(mandate);
             missions.Save(mandated);
             problems.Save(run with { CurrentWorld = world });
         });
-        return ConductResult.Success(mandated, signed);
+        return ConductResult.Success(mandated, mandate);
     }
 
     /// <summary>What the note of a problem that ends on a budget starts with (CASE-14): a budget used up is not a failure of the work, the problem waits for the maintainer.</summary>

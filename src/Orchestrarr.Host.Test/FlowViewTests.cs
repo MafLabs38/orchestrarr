@@ -9,10 +9,10 @@ public sealed class FlowViewTests
     private static readonly DateTimeOffset T0 = new(2026, 11, 25, 8, 0, 0, TimeSpan.Zero);
 
     private static PlanEntry Entry(string problem, string repository = "o/shop", string description = "nginx:1.14 → 1.28", World max = World.Release) =>
-        new(problem, "shop", "ImageUpdate", "o", [repository], max, new MissionBudget(1, 1, 1), new Validation("x", null), T0, Brief: new ProblemBrief("ImageUpdate", repository, description, false));
+        new(problem, "shop", "ImageUpdate", "o", [repository], max, new MissionBudget(1, 1, 1), new Validation("x"), T0, Brief: new ProblemBrief("ImageUpdate", repository, description, false));
 
     private static ProblemRun Run(string problem, ProblemState state = ProblemState.InProgress, string repository = "o/shop", int priority = FlowPriority.Normal, int startedMinutes = 0, string description = "nginx:1.14 → 1.28") =>
-        new(problem, "shop", state, T0.AddMinutes(startedMinutes), Entry(problem, repository, description), World.Release, true, new SignedApproval(new ApprovalCertificate("c", CertificateKind.Problem, problem, "shop", [repository], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x", "n", [], 8), []), Priority: priority);
+        new(problem, "shop", state, T0.AddMinutes(startedMinutes), Entry(problem, repository, description), World.Release, true, new Approval("c", problem, "shop", [repository], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x"), Priority: priority);
 
     private static Mission Mission(string id, string problem, World world, MissionState state, MissionEnd? end = null) =>
         new(id, problem, "shop", world, "o", new MissionFrame(["o/shop"], [], ""), new MissionBudget(1, 1, 1), state, MandateId: "mandate-" + id, End: end);

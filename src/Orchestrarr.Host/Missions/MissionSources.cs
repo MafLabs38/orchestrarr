@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using Orchestrarr.Core.Approvals;
 using Orchestrarr.Core.Launch;
 using Orchestrarr.Core.Missions;
@@ -30,16 +29,10 @@ internal sealed class ConservativeFacts : IFactsSource
         BudgetAvailable: false, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WorkerClaimMatchesFacts: false));
 }
 
-/// <summary>The list of the certificates that the authority withdrew cannot be read yet (the authority is not deployed): **every certificate counts as withdrawn**, the same direction as a stop that cannot be read.</summary>
-internal sealed class UnreadableWithdrawals : IApprovalWithdrawals
-{
-    public bool IsWithdrawn(string certificateId) => true;
-}
-
-/// <summary>The maintainer's approval is proved by a certificate of the approval authority (ADR 0031 point 7). The plan service that links a plan entry to a certificate is not built: until then none is given, so no real mandate is issued.</summary>
+/// <summary>The approval of a plan entry (ADR 0072) is made when the maintainer validates the row. A deployment has no plan service that does it yet: none is given, so no real mandate is issued.</summary>
 internal sealed class NoApprovals : IApprovalSource
 {
-    public SignedApproval? For(PlanEntry entry) => null;
+    public Approval? For(PlanEntry entry) => null;
 }
 
 /// <summary>The grants the maintainer wrote in the settings, read from the configuration at every call (it reloads when the file changes): a grant removed from the settings is gone at the next crossing.</summary>
@@ -54,21 +47,6 @@ internal sealed class ConfiguredGrants(IConfiguration configuration) : IGrantSou
         }
         var grant = configuration.GetSection($"{MissionsOptions.SectionName}:Grants").GetChildren().FirstOrDefault(child => string.Equals(child.Key, applicationId, StringComparison.Ordinal));
         return grant?.Value is { } name && Enum.TryParse<World>(name, ignoreCase: true, out var world) && Enum.IsDefined(world) ? world : null;
-    }
-}
-
-internal static class AuthorityKey
-{
-    /// <summary>The verifier of the authority's certificates, from its public key. Without a key, a verifier of a key nobody holds: no certificate is valid.</summary>
-    public static ApprovalVerifier Verifier(string? file, TimeProvider time)
-    {
-        if (file is { Length: > 0 })
-        {
-            // A path that is set and leads nowhere is a mistake to stop on, not the same as no key (which is the safe state: nothing is valid)
-            return File.Exists(file) ? new ApprovalVerifier(File.ReadAllBytes(file), time) : throw new FileNotFoundException("Missions:ApprovalAuthorityPublicKeyFile names a file that does not exist.", file);
-        }
-        using var nobody = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        return new ApprovalVerifier(nobody.ExportSubjectPublicKeyInfo(), time);
     }
 }
 

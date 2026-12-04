@@ -29,9 +29,8 @@ public sealed partial class ProblemConductor
     }
 
     // The rules, in the order of their precedence: the first that holds decides. A pipeline result that is not known yet is no rule of its own: it only keeps a release from being repaired by a restart, so the mission goes
-    // back where it is. An artifact or a commit that is not the one proved and accepted comes before a used-up budget so that the anomaly reaches a person and leaves its trace (D-90); a release that failed under a standing rule
-    // comes before the stops of the loop and of the budget so that the maintainer is told what failed (only the global stop is above it).
-    private static (Route Route, string Why) RouteOf(World world, IReadOnlyList<PreconditionFailure> failures, bool controllerJudgedFailed = false, bool underStandingRule = false)
+    // back where it is. An artifact or a commit that is not the one proved and accepted comes before a used-up budget so that the anomaly reaches a person and leaves its trace (D-90).
+    private static (Route Route, string Why) RouteOf(World world, IReadOnlyList<PreconditionFailure> failures, bool controllerJudgedFailed = false)
     {
         bool Has(PreconditionFailure failure) => failures.Contains(failure);
         var release = world == World.Release;
@@ -44,7 +43,6 @@ public sealed partial class ProblemConductor
             (Has(PreconditionFailure.KillSwitchEngaged), Route.Stop, "the global stop is engaged"),
             // The frame of the repository fails since the problem was admitted: the agent cannot change it, so a person decides (ADR 0063), never a send-back that would only use up the loop
             (failures.Any(IsFrameFailure), Route.Escalate, "the frame of the repository does not admit the merge, or could not be read (the merge may deploy, a branch the product pushes could reach a write credential, tags, the agent's identity): a person decides"),
-            (underStandingRule && repairsByRestart, Route.Escalate, "a release that was approved by a standing rule did not verify: nobody approved this problem, a person decides"),
             (release && Has(PreconditionFailure.ReleaseCommitIsNotTheAcceptedOne), Route.Escalate, "the commit that is released is not the one that was accepted: a person decides"),
             (Has(PreconditionFailure.LoopLimitReached), Route.OutOfBudget, "the loop reached its limit"),
             (Has(PreconditionFailure.BudgetUnavailable), Route.OutOfBudget, "the budget is used up"),
@@ -64,7 +62,7 @@ public sealed partial class ProblemConductor
 
     private async Task<ConductResult> RouteFailuresAsync(Mission mission, ProblemRun run, IReadOnlyList<PreconditionFailure> failures, bool controllerJudgedFailed = false)
     {
-        var (route, why) = RouteOf(mission.World, failures, controllerJudgedFailed, run.Approval.Certificate.Kind == CertificateKind.Rule);
+        var (route, why) = RouteOf(mission.World, failures, controllerJudgedFailed);
         return route switch
         {
             Route.Escalate => Moved(await EscalateAsync(run, mission, why), "escalated to the maintainer", failures),

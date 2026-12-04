@@ -1,25 +1,21 @@
 using Microsoft.Extensions.Time.Testing;
 using Orchestrarr.Core.Missions;
-using Orchestrarr.Core.SecondFactor;
 
 namespace Orchestrarr.Storage.Test;
 
 public sealed class SqliteMissionStoresTests : IDisposable
 {
     private readonly TempDatabase _file = new();
-    private readonly MandateSigner _signer = MandateSigner.Create();
 
-    public void Dispose()
-    {
-        _signer.Dispose();
-        _file.Dispose();
-    }
+    public void Dispose() => _file.Dispose();
 
     private static Mission Mission(string id = "m1", string problem = "p1") => new(id, problem, "shop", World.Git, "Merge the change", new MissionFrame(["example/shop"], ForbiddenPathsDefaults.Floor, "Git:shop"), new MissionBudget(20, 3, 50), MissionState.Mandated, "mandate-1", 1);
 
-    private SignedMandate Mandate(string id = "mandate-1", string problem = "p1") => _signer.Sign(new Mandate(
+    private static Approval ApprovalOf(PlanEntry entry) => Approval.For(entry, "alice", "approval-" + entry.ProblemId, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), TimeSpan.FromHours(2));
+
+    private static Mandate Mandate(string id = "mandate-1", string problem = "p1") => new(
         id, "m1", problem, World.Git, "runner-git", [GatedAct.OpenPullRequest, GatedAct.MergePullRequest], new MissionFrame(["example/shop"], ForbiddenPathsDefaults.Floor, "Git:shop"), new MissionBudget(20, 3, 50),
-        new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 11, 13, 13, 0, 0, TimeSpan.Zero), MandateSource.Controller, "nonce-" + id, "approval-1", "shop", "deprecated"));
+        new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 11, 13, 13, 0, 0, TimeSpan.Zero), MandateSource.Controller, "approval-1", "shop");
 
     [Fact]
     public void A_mission_is_kept_with_everything_across_a_restart_and_a_save_replaces_it()
@@ -66,22 +62,28 @@ public sealed class SqliteMissionStoresTests : IDisposable
     }
 
     [Fact]
-    public void A_mandate_keeps_its_signature_and_its_certificate_across_a_restart_and_still_verifies()
+    public void A_mandate_is_kept_whole_across_a_restart()
     {
-        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero));
-        using var authority = new Authority(time);
-        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace the call", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice", null), time.GetUtcNow());
-        var approval = authority.For(entry)!;
-        var mandate = Mandate().Mandate with { ApprovalId = approval.Certificate.Id };
-        new SqliteMandateLedger(_file.Open()).Record(_signer.Sign(mandate, approval));
+        new SqliteMandateLedger(_file.Open()).Record(Mandate());
 
         var read = new SqliteMandateLedger(_file.Reopen()).Get("mandate-1")!;
 
-        read.Mandate.Acts.Should().BeEquivalentTo([GatedAct.OpenPullRequest, GatedAct.MergePullRequest]);
-        read.Approval!.Certificate.Id.Should().Be(approval.Certificate.Id);
-        time.Advance(TimeSpan.FromMinutes(5));
-        using var runner = new MandateVerifier(_signer.PublicKey(), "runner-git", World.Git, new NoState(), time, authority.Verifier);
-        runner.Accept(read).Should().Be(MandateRefusal.None);
+        read.Should().BeEquivalentTo(Mandate());
+        read.Acts.Should().BeEquivalentTo([GatedAct.OpenPullRequest, GatedAct.MergePullRequest]);
+    }
+
+    [Fact]
+    public void An_approval_is_kept_whole_with_its_problem_across_a_restart()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero));
+        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace the call", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), time.GetUtcNow());
+        var approval = Approval.For(entry, "alice", "approval-1", time.GetUtcNow(), TimeSpan.FromHours(2));
+        new SqliteProblemStore(_file.Open()).Save(new ProblemRun("p1", "shop", ProblemState.InProgress, time.GetUtcNow(), entry, World.Release, true, approval));
+
+        var read = new SqliteProblemStore(_file.Reopen()).Get("p1")!;
+
+        read.Approval.Should().BeEquivalentTo(approval);
+        read.Approval.Approver.Should().Be("alice");
     }
 
     [Fact]
@@ -91,24 +93,24 @@ public sealed class SqliteMissionStoresTests : IDisposable
         ledger.Record(Mandate("a"));
         ledger.Record(Mandate("b"));
         ledger.Record(Mandate("c", "other"));
-        ledger.Record(Mandate("a") with { Signature = [1, 2, 3] });
+        ledger.Record(Mandate("a") with { RunnerId = "another-runner" });
 
         ledger.CountForProblem("p1").Should().Be(2);
         ledger.IsRevoked("a").Should().BeFalse();
         ledger.Revoke("a");
         ledger.IsRevoked("a").Should().BeTrue();
         ledger.IsRevoked("b").Should().BeFalse();
-        ledger.Get("a")!.Signature.Length.Should().BeGreaterThan(3, "the first record stays");
+        ledger.Get("a")!.RunnerId.Should().Be("runner-git", "the first record stays");
         ledger.IsRevoked("unknown").Should().BeFalse();
     }
 
     [Fact]
-    public void Mandates_are_counted_per_certificate_and_a_revoke_of_an_unknown_mandate_changes_nothing()
+    public void Mandates_are_counted_per_approval_and_a_revoke_of_an_unknown_mandate_changes_nothing()
     {
         var ledger = new SqliteMandateLedger(_file.Open());
         ledger.Record(Mandate("a"));
         ledger.Record(Mandate("b", "other"));
-        ledger.Record(_signer.Sign(Mandate("c").Mandate with { ApprovalId = "approval-2" }));
+        ledger.Record(Mandate("c") with { ApprovalId = "approval-2" });
 
         ledger.CountForApproval("approval-1").Should().Be(2);
         ledger.CountForApproval("approval-2").Should().Be(1);
@@ -118,12 +120,11 @@ public sealed class SqliteMissionStoresTests : IDisposable
     [Fact]
     public void Only_the_problems_in_progress_are_listed_and_a_change_of_state_moves_a_problem_out_of_the_list()
     {
-        using var authority = new Authority(new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero)));
         var store = new SqliteProblemStore(_file.Open());
         ProblemRun Run(string id, ProblemState state)
         {
-            var entry = new PlanEntry(id, "shop", "deprecated", "Replace", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice", null), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
-            return new ProblemRun(id, "shop", state, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, true, authority.For(entry)!);
+            var entry = new PlanEntry(id, "shop", "deprecated", "Replace", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
+            return new ProblemRun(id, "shop", state, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, true, ApprovalOf(entry));
         }
         store.Save(Run("a", ProblemState.InProgress));
         store.Save(Run("b", ProblemState.Closed));
@@ -142,13 +143,12 @@ public sealed class SqliteMissionStoresTests : IDisposable
     [Fact]
     public void The_problems_that_are_over_are_listed_latest_first_up_to_a_limit_and_never_those_in_progress_or_waiting_for_a_person()
     {
-        using var authority = new Authority(new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero)));
         var store = new SqliteProblemStore(_file.Open());
         var start = new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero);
         ProblemRun Run(string id, ProblemState state, int endedMinutes)
         {
-            var entry = new PlanEntry(id, "shop", "deprecated", "Replace", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice", null), start.AddHours(-1));
-            return new ProblemRun(id, "shop", state, start, entry, World.Git, true, authority.For(entry)!, EndedAt: state is ProblemState.InProgress or ProblemState.Escalated ? null : start.AddMinutes(endedMinutes));
+            var entry = new PlanEntry(id, "shop", "deprecated", "Replace", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), start.AddHours(-1));
+            return new ProblemRun(id, "shop", state, start, entry, World.Git, true, ApprovalOf(entry), EndedAt: state is ProblemState.InProgress or ProblemState.Escalated ? null : start.AddMinutes(endedMinutes));
         }
         store.Save(Run("old", ProblemState.Closed, 5));
         store.Save(Run("middle", ProblemState.Failed, 20));
@@ -163,12 +163,11 @@ public sealed class SqliteMissionStoresTests : IDisposable
     [Fact]
     public void The_plan_of_the_lead_and_the_problem_it_read_are_kept_with_the_problem_and_an_old_entry_without_them_still_reads()
     {
-        using var authority = new Authority(new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero)));
         var plan = new LeadPlan([new PlannedStep(World.Staging, "Build and test."), new PlannedStep(World.Git, null)], true, "a risky change", ["because"]);
         var brief = new ProblemBrief("DependencyUpdate", "example/shop", "lodash 4.17.4 → 4.17.21", true, PullRequest: 7);
-        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice", null), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero), Brief: brief, Plan: plan);
+        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero), Brief: brief, Plan: plan);
         var store = new SqliteProblemStore(_file.Open());
-        store.Save(new ProblemRun("p1", "shop", ProblemState.InProgress, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, true, authority.For(entry)!));
+        store.Save(new ProblemRun("p1", "shop", ProblemState.InProgress, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, true, ApprovalOf(entry)));
 
         var read = new SqliteProblemStore(_file.Open()).Get("p1")!.Entry;
 
@@ -182,21 +181,20 @@ public sealed class SqliteMissionStoresTests : IDisposable
     [Fact]
     public void A_revocation_and_a_problem_that_failed_stay_so_after_a_restart()
     {
-        using var authority = new Authority(new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero)));
-        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice", null), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
+        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
         var database = _file.Open();
         var ledger = new SqliteMandateLedger(database);
         ledger.Record(Mandate("a"));
         ledger.Revoke("a");
         var problems = new SqliteProblemStore(database);
-        var run = new ProblemRun("p1", "shop", ProblemState.InProgress, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, true, authority.For(entry)!);
+        var run = new ProblemRun("p1", "shop", ProblemState.InProgress, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, true, ApprovalOf(entry));
         problems.Save(run);
         problems.Save(run with { State = ProblemState.Failed });
 
         var reopened = _file.Reopen();
 
         new SqliteMandateLedger(reopened).IsRevoked("a").Should().BeTrue("a withdrawn power stays withdrawn after a restart");
-        new SqliteMandateLedger(reopened).CountForApproval("approval-1").Should().Be(1, "the count that bounds a certificate survives a restart");
+        new SqliteMandateLedger(reopened).CountForApproval("approval-1").Should().Be(1, "the count that bounds an approval survives a restart");
         new SqliteMandateLedger(reopened).CountForRun("p1", "approval-1").Should().Be(1);
         new SqliteMandateLedger(reopened).CountForRun("p1", "approval-2").Should().Be(0);
         new SqliteProblemStore(reopened).InProgress().Should().BeEmpty();
@@ -224,14 +222,13 @@ public sealed class SqliteMissionStoresTests : IDisposable
     [Fact]
     public void A_page_of_mandates_problems_and_dossiers_is_read_in_one_read_each_and_what_does_not_exist_is_left_out()
     {
-        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace the call", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice", null), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
-        using var authority = new Authority(new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero)));
+        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace the call", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
         var database = _file.Open();
         var mandates = new SqliteMandateLedger(database);
         mandates.Record(Mandate("mandate-1"));
         mandates.Record(Mandate("mandate-2"));
         mandates.Revoke("mandate-2");
-        new SqliteProblemStore(database).Save(new ProblemRun("p1", "shop", ProblemState.InProgress, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, UsesStaging: true, authority.For(entry)!, World.Staging));
+        new SqliteProblemStore(database).Save(new ProblemRun("p1", "shop", ProblemState.InProgress, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, UsesStaging: true, ApprovalOf(entry), World.Staging));
         new SqliteDossierStore(database).Save(new Dossier("m1", "done", "replaced the call", ["sha256:aa"], [], false, null));
 
         mandates.GetMany(["mandate-1", "mandate-2", "none"]).Keys.Should().BeEquivalentTo("mandate-1", "mandate-2");
@@ -281,9 +278,8 @@ public sealed class SqliteMissionStoresTests : IDisposable
     [Fact]
     public void A_problem_and_a_dossier_are_kept()
     {
-        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace the call", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice", null), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
-        using var authority = new Authority(new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero)));
-        var run = new ProblemRun("p1", "shop", ProblemState.InProgress, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, UsesStaging: true, authority.For(entry)!, World.Staging);
+        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace the call", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
+        var run = new ProblemRun("p1", "shop", ProblemState.InProgress, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, UsesStaging: true, ApprovalOf(entry), World.Staging);
         var dossier = new Dossier("m1", "done", "replaced the call", ["sha256:aa"], ["check the cache"], true, "a refactor");
         var database = _file.Open();
         new SqliteProblemStore(database).Save(run);
@@ -301,11 +297,11 @@ public sealed class SqliteMissionStoresTests : IDisposable
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero));
         var ids = 0;
-        using var authority = new Authority(time);
-        ProblemConductor Conductor(SqliteDatabase database) => new(_signer,
+        var authority = new TestApprovals(time);
+        ProblemConductor Conductor(SqliteDatabase database) => new(
             new MissionStores(new SqliteMissionStore(database), new SqliteMandateLedger(database), new SqliteProblemStore(database), new SqliteDossierStore(database), new SqliteMissionUnit(database)),
-            new PowerSources(authority, authority.Verifier, new Withdrawals(), new Grants(), new NoStop()), new ConductorServices(new GoodFacts(), new Runners(), new Silent(), time, () => $"id-{++ids}"), ConductorOptions.Default);
-        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace the call", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice", null), time.GetUtcNow());
+            new PowerSources(authority, new Grants(), new NoStop()), new ConductorServices(new GoodFacts(), new Runners(), new Silent(), time, () => $"id-{++ids}"), ConductorOptions.Default);
+        var entry = new PlanEntry("p1", "shop", "deprecated", "Replace the call", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), time.GetUtcNow());
         var first = Conductor(_file.Open());
         var staging = await first.StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.BlankMachine, StagingState.NotDefined, TestContext.Current.CancellationToken);
         staging.Refusal.Should().BeNull();
@@ -316,25 +312,9 @@ public sealed class SqliteMissionStoresTests : IDisposable
         var git = await second.DecideAsync(staging.Mission.Id, new ControllerDecision(ControllerDecisionKind.Grant, ["good"], null), TestContext.Current.CancellationToken);
 
         git.Refusal.Should().BeNull(string.Join(",", git.Failures));
-        git.Mandate!.Mandate.World.Should().Be(World.Git);
+        git.Mandate!.World.Should().Be(World.Git);
         new SqliteMissionStore(_file.Reopen()).ForProblem("p1").Should().HaveCount(2);
         new SqliteMandateLedger(_file.Reopen()).CountForProblem("p1").Should().Be(2);
-    }
-
-    private sealed class NoState : IMandateState
-    {
-        public bool KillSwitchEngaged => false;
-
-        public MandateUse TryUse(string nonce, string approvalId, int maxMandates) => MandateUse.Used;
-
-        public bool IsApprovalRevoked(string approvalId) => false;
-
-        public bool IsRevoked(string mandateId) => false;
-    }
-
-    private sealed class Withdrawals : IApprovalWithdrawals
-    {
-        public bool IsWithdrawn(string certificateId) => false;
     }
 
     private sealed class GoodFacts : IFactsSource
@@ -347,41 +327,12 @@ public sealed class SqliteMissionStoresTests : IDisposable
         public World? MaxWorldFor(string applicationId) => World.Release;
     }
 
-    // A real authority and a real second factor: the certificates the stored mandates fall inside are real ones
-    private sealed class Authority : IApprovalSource, IDisposable
+    // An approval for each entry, by a different account
+    private sealed class TestApprovals(TimeProvider time) : IApprovalSource
     {
-        private static readonly byte[] Secret = [9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
-        private readonly TimeProvider _time;
-        private readonly ApprovalAuthority _authority;
         private int _operators;
 
-        public Authority(TimeProvider time)
-        {
-            _time = time;
-            _authority = new ApprovalAuthority(new SecondFactorGuard(new Secrets(), new InMemorySecondFactorUseLedger(), time, new SecondFactorOptions()), time, () => Guid.NewGuid().ToString("N"));
-            Verifier = new ApprovalVerifier(_authority.PublicKey(), time);
-        }
-
-        public ApprovalVerifier Verifier { get; }
-
-        public SignedApproval? For(PlanEntry entry)
-        {
-            var code = Totp.Code(Secret, Totp.StepAt(_time.GetUtcNow(), new TotpOptions()), new TotpOptions());
-            var request = new ApprovalRequest(CertificateKind.Problem, entry.ProblemId, entry.ApplicationId, entry.Repositories, entry.MaxWorld, entry.Budget, TimeSpan.FromHours(2));
-            var approver = $"alice-{++_operators}";
-            return _authority.Propose(request, approver) is { } proposal ? _authority.ApproveAsync(proposal.Id, approver, code, CancellationToken.None).GetAwaiter().GetResult().Approval : null;
-        }
-
-        public void Dispose()
-        {
-            _authority.Dispose();
-            Verifier.Dispose();
-        }
-
-        private sealed class Secrets : ISecondFactorSecrets
-        {
-            public ValueTask<byte[]?> FindAsync(string subject, CancellationToken cancellationToken) => ValueTask.FromResult<byte[]?>(Secret);
-        }
+        public Approval? For(PlanEntry entry) => Approval.For(entry, $"alice-{++_operators}", Guid.NewGuid().ToString("N"), time.GetUtcNow(), TimeSpan.FromHours(2));
     }
 
     private sealed class NoStop : IStopSignal

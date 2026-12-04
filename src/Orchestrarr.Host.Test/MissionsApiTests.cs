@@ -56,7 +56,7 @@ public sealed class MissionsApiTests
         {
             mission.GetProperty("state").GetString().Should().Be("Accepted");
             mission.GetProperty("problemState").GetString().Should().Be("Closed");
-            mission.GetProperty("mandate").GetProperty("runnerId").GetString().Should().StartWith("runner-");
+            mission.GetProperty("mandate").GetProperty("runnerId").GetString().Should().Be("demo-runner", "a demo mandate names a runner that no configured runner has, so the real runner can never claim it");
             mission.GetProperty("mandate").GetProperty("revoked").GetBoolean().Should().BeTrue("the power never outlives the work");
         }
         var staging = missions.EnumerateArray().Single(mission => mission.GetProperty("world").GetString() == "Staging");
@@ -133,7 +133,7 @@ public sealed class MissionsApiTests
         list.GetArrayLength().Should().Be(2);
         list[0].GetProperty("world").GetString().Should().Be("Release");
         raw.Should().NotContainEquivalentOf("signature", "the signature stays in the control plane");
-        raw.Should().NotContainEquivalentOf("approval").And.NotContainEquivalentOf("certificate", "the certificate of the authority stays in the control plane too");
+        raw.Should().NotContainEquivalentOf("approval").And.NotContainEquivalentOf("certificate", "the approval stays in the control plane too");
         using var document = JsonDocument.Parse(raw);
         document.RootElement.GetProperty("mandate").EnumerateObject().Select(property => property.Name).Should().BeEquivalentTo("id", "runnerId", "source", "acts", "issuedAt", "expiresAt", "revoked");
     }

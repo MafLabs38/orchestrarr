@@ -7,69 +7,6 @@ using Orchestrarr.Providers.GitHub;
 namespace Orchestrarr.Host.Missions;
 
 /// <summary>
-/// **Sandbox only.** The approval authority of the test bed, in this process: the maintainer's validation of a problem is made into a certificate that the conductor and the runners check, with the account of the
-/// sandbox and the code computed here (nothing to protect in the test bed). In a deployment the authority is a service apart with its own channel (ADR 0031 point 7).
-/// </summary>
-internal sealed class SandboxApprovals : IApprovalSource
-{
-    private const string Subject = "sandbox";
-    private readonly ApprovalAuthority _authority;
-    private readonly SandboxSecrets _secrets;
-    private readonly SecondFactorOptions _factor = new();
-    private readonly TimeProvider _time;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SignedApproval> _prepared = new(StringComparer.Ordinal);
-
-    private readonly TimeSpan _lifetime;
-
-    public SandboxApprovals(TimeProvider time, MissionsOptions? options = null)
-    {
-        _time = time;
-        _lifetime = TimeSpan.FromHours(Math.Max(1, options?.SandboxApprovalHours ?? 24));
-        _secrets = new SandboxSecrets(OtpAuthUri.NewSecret());
-        _authority = new ApprovalAuthority(new SecondFactorGuard(_secrets, new SandboxUseLedger(), time, _factor), time, () => Guid.NewGuid().ToString("N"));
-        Verifier = new ApprovalVerifier(_authority.PublicKey(), time);
-    }
-
-    public ApprovalVerifier Verifier { get; }
-
-    /// <summary>Asks the authority for the certificate of this problem (the problem, one repository, the highest world, the budget, two hours) and keeps it for the conductor, which reads it under its lock.</summary>
-    public async Task<bool> PrepareAsync(PlanEntry entry, CancellationToken cancellationToken)
-    {
-        var secret = await _secrets.FindAsync(Subject, cancellationToken);
-        if (secret is null)
-        {
-            return false;
-        }
-        var code = Totp.Code(secret, Totp.StepAt(_time.GetUtcNow(), _factor.Totp), _factor.Totp);
-        var request = new ApprovalRequest(CertificateKind.Problem, entry.ProblemId, entry.ApplicationId, entry.Repositories, entry.MaxWorld, entry.Budget, _lifetime, PipelineChanges.ForbiddenFor(entry));
-        if (_authority.Propose(request, Subject) is { } proposal && (await _authority.ApproveAsync(proposal.Id, Subject, code, cancellationToken)).Approval is { } approval)
-        {
-            _prepared[entry.ProblemId] = approval;
-            return true;
-        }
-        return false;
-    }
-
-    public SignedApproval? For(PlanEntry entry) => _prepared.GetValueOrDefault(entry.ProblemId);
-
-    /// <summary>The code is computed here and typed by nobody: a step that was used is not a reason to refuse the next row of the same selection (nothing to protect in the test bed; the real authority has to approve a batch with one code).</summary>
-    private sealed class SandboxUseLedger : ISecondFactorUseLedger
-    {
-        public ValueTask<bool> TryAdvanceAsync(string subject, long step, CancellationToken cancellationToken) => ValueTask.FromResult(true);
-    }
-
-    private sealed class SandboxSecrets(byte[] secret) : ISecondFactorSecrets
-    {
-        public ValueTask<byte[]?> FindAsync(string subject, CancellationToken cancellationToken) => ValueTask.FromResult<byte[]?>(subject == Subject ? secret : null);
-    }
-}
-
-internal sealed class SandboxWithdrawals : IApprovalWithdrawals
-{
-    public bool IsWithdrawn(string certificateId) => false;
-}
-
-/// <summary>
 /// **Sandbox only.** The facts of a problem that is a pull request, read from GitHub by the control plane itself: the head and base commits, the checks of the head, the paths that change, and the frame of the merge in
 /// the repository (whether a merge may deploy, whether the agent's branch could reach a write credential: <see cref="FrameReadings"/>, ADR 0063), read on every check. The test bed has no agent identity to confine
 /// with rulesets, so nothing is read or declared about tags and branches the agent could write (ADR 0063 point 7).
@@ -333,13 +270,11 @@ internal static class SandboxMissionsExtensions
             services.AddSingleton<IFleetSource>(provider => new SandboxFleetFindings((IFleetSource)real(provider), file));
         }
         return services
-            .AddSingleton<SandboxApprovals>()
+            .AddSingleton(provider => new PreparedApprovals(provider.GetRequiredService<TimeProvider>(), () => Guid.NewGuid().ToString("N"), TimeSpan.FromHours(Math.Max(1, missions.SandboxApprovalHours))))
             .AddSingleton<RepairRegistry>()
             .AddSingleton<BotPullRequests>()
             .AddSingleton<ProblemStarter>()
-            .AddSingleton<IApprovalSource>(provider => provider.GetRequiredService<SandboxApprovals>())
-            .AddSingleton(provider => provider.GetRequiredService<SandboxApprovals>().Verifier)
-            .AddSingleton<IApprovalWithdrawals, SandboxWithdrawals>()
+            .AddSingleton<IApprovalSource>(provider => provider.GetRequiredService<PreparedApprovals>())
             .AddSingleton<IGrantSource>(new SandboxGrants(missions.SandboxMaxWorld, missions.SandboxWorldLimits))
             .AddHostedService(provider => new SandboxNotice(missions.SandboxMaxWorld, provider.GetRequiredService<ILogger<SandboxNotice>>(), missions.SandboxWorldLimits))
             .AddSingleton<IPullRequestFacts>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoPullRequestFacts())

@@ -13,12 +13,12 @@ public enum ProblemState
     SetAside,
 }
 
-/// <summary>Who validated a plan entry: a person (an approval with the second factor), or a standing rule.</summary>
-public sealed record Validation(string By, string? RuleId);
+/// <summary>Who validated a plan entry: the person who was signed in (ADR 0072).</summary>
+public sealed record Validation(string By);
 
 /// <summary>
 /// A problem in the plan with the limits it may be solved within (FR-PLAN-2): how far it may go, the budget, the repository (**exactly one**: a problem is on one codebase, and a problem on several repositories is as many problems, ADR 0041). The plan entry is the first source of power; the
-/// grant of the application and the certificate are the others (see <see cref="EffectivePower"/>).
+/// grant of the application and the approval are the others (see <see cref="EffectivePower"/>).
 /// </summary>
 // Brief: the problem as the control plane read it (only the control plane and its lead agent see it). Plan: what the lead proposed and the conductor accepted; it can only stop the work earlier than the powers allow (ADR 0046).
 public sealed record PlanEntry(
@@ -36,8 +36,8 @@ public sealed record PlanEntry(
     ProblemBrief? Brief = null,
     LeadPlan? Plan = null);
 
-/// <summary>What the control plane keeps about one problem while it is worked on: its plan entry, the certificate of the approval, the priority of the flow (<see cref="FlowPriority"/>: it changes while the problem runs, so it is not part of the entry that the approval covers), the highest world its powers reached when it started (a display: the power is read again at each crossing), whether its application has a staging, and how many times a merge of it turned the integration branch red and it was fixed forward (ADR 0055), and when it ended, however it ended (ADR 0056).</summary>
-public sealed record ProblemRun(string ProblemId, string ApplicationId, ProblemState State, DateTimeOffset StartedAt, PlanEntry Entry, World HighestAllowed, bool UsesStaging, SignedApproval Approval, World? CurrentWorld = null, string? Note = null, int Priority = FlowPriority.Normal, int FixesForward = 0, DateTimeOffset? EndedAt = null,
+/// <summary>What the control plane keeps about one problem while it is worked on: its plan entry, the approval, the priority of the flow (<see cref="FlowPriority"/>: it changes while the problem runs, so it is not part of the entry that the approval covers), the highest world its powers reached when it started (a display: the power is read again at each crossing), whether its application has a staging, and how many times a merge of it turned the integration branch red and it was fixed forward (ADR 0055), and when it ended, however it ended (ADR 0056).</summary>
+public sealed record ProblemRun(string ProblemId, string ApplicationId, ProblemState State, DateTimeOffset StartedAt, PlanEntry Entry, World HighestAllowed, bool UsesStaging, Approval Approval, World? CurrentWorld = null, string? Note = null, int Priority = FlowPriority.Normal, int FixesForward = 0, DateTimeOffset? EndedAt = null,
     DateTimeOffset? WaitingForReviewSince = null, TimeSpan PausedFor = default)
 {
     /// <summary>The time the problem has worked: since it started, without the time its merge waited for a review (which the bounds of time do not count). The start time itself stays what it was, for the screens and the order.</summary>
@@ -73,8 +73,8 @@ public static class MissionUnitWork
     }
 }
 
-/// <summary>What the power of a problem is read from, at every crossing and every act: the approval source, the verifier of its certificates, the withdrawals the authority published, the grants and the global stop.</summary>
-public sealed record PowerSources(IApprovalSource Approvals, ApprovalVerifier Verifier, IApprovalWithdrawals Withdrawals, IGrantSource Grants, IStopSignal Stop);
+/// <summary>What the power of a problem is read from, at every crossing and every act: the approval source, the grants and the global stop.</summary>
+public sealed record PowerSources(IApprovalSource Approvals, IGrantSource Grants, IStopSignal Stop);
 
 /// <summary>The stores of the control plane, behind interfaces so that SQLite and memory give the same answers.</summary>
 public interface IMissionStore
@@ -97,12 +97,12 @@ public interface IMissionStore
 
 public interface IMandateLedger
 {
-    void Record(SignedMandate mandate);
+    void Record(Mandate mandate);
 
-    SignedMandate? Get(string id);
+    Mandate? Get(string id);
 
     /// <summary>Several mandates in one read, by identifier (the list of the missions reads a page at a time): the ones that exist, keyed by identifier.</summary>
-    IReadOnlyDictionary<string, SignedMandate> GetMany(IReadOnlyCollection<string> ids);
+    IReadOnlyDictionary<string, Mandate> GetMany(IReadOnlyCollection<string> ids);
 
     /// <summary>Which of these mandates were revoked, in one read.</summary>
     IReadOnlySet<string> RevokedAmong(IReadOnlyCollection<string> ids);
@@ -112,7 +112,7 @@ public interface IMandateLedger
     /// <summary>How many mandates one run of a problem was given: the mandates of the problem under the approval of that run (a problem started again on a new approval starts a new count).</summary>
     int CountForRun(string problemId, string approvalId);
 
-    /// <summary>How many mandates were issued under one certificate of the authority.</summary>
+    /// <summary>How many mandates were issued under one approval.</summary>
     int CountForApproval(string approvalId);
 
     void Revoke(string id);

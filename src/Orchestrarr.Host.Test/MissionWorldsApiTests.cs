@@ -280,9 +280,9 @@ public sealed class MissionWorldsApiTests
 
     private static async Task<string> StartProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds")
     {
-        var approvals = factory.Services.GetRequiredService<SandboxApprovals>();
-        var entry = new PlanEntry(problemId, "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 7, Head);
-        (await approvals.PrepareAsync(entry, Ct)).Should().BeTrue();
+        var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
+        var entry = new PlanEntry(problemId, "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        approvals.Prepare(entry, entry.Validation.By);
         var started = await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
         started.Ok.Should().BeTrue(started.Refusal);
         return problemId;
@@ -291,9 +291,9 @@ public sealed class MissionWorldsApiTests
     /// <summary>A problem that is not a pull request (an advisory on a dependency): no number, no head, a change to make from the default branch.</summary>
     private static async Task<string> StartChangeProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds")
     {
-        var approvals = factory.Services.GetRequiredService<SandboxApprovals>();
-        var entry = new PlanEntry(problemId, "example/shop", "dependency-update", "Fix the advisory of a dependency", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, null, null);
-        (await approvals.PrepareAsync(entry, Ct)).Should().BeTrue();
+        var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
+        var entry = new PlanEntry(problemId, "example/shop", "dependency-update", "Fix the advisory of a dependency", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, null, null);
+        approvals.Prepare(entry, entry.Validation.By);
         var started = await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
         started.Ok.Should().BeTrue(started.Refusal);
         return problemId;
@@ -405,7 +405,7 @@ public sealed class MissionWorldsApiTests
     }
 
     private static PreparedProblem Prepared(string problemId, int number, params string[] repositories) =>
-        new($"row-{problemId}", new PlanEntry(problemId, "example/shop", "dependency-update", $"Prove pull request #{number}", repositories, World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, number, Head), null);
+        new($"row-{problemId}", new PlanEntry(problemId, "example/shop", "dependency-update", $"Prove pull request #{number}", repositories, World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, number, Head), null);
 
     [Fact]
     public async Task A_problem_of_a_free_repository_starts_and_the_next_one_on_it_waits_without_starting()
@@ -423,6 +423,18 @@ public sealed class MissionWorldsApiTests
         factory.Services.GetRequiredService<IProblemStore>().Get("p-b").Should().BeNull("a problem that waits is planned, not started");
         // the same problem validated again while it waits is not put in line twice
         (await starter.StartOrQueueAsync(Prepared("p-b", 8, "example/shop"), Ct)).Refusal.Should().Be("alreadyQueued");
+    }
+
+    [Fact]
+    public async Task The_approval_of_a_started_problem_names_the_account_that_validated_it()
+    {
+        using var factory = new WorldsFactory(new FakeForge());
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var started = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        started.MissionId.Should().NotBeNull(started.Refusal);
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-a")!.Approval.Approver.Should().Be("alice", "the approval is the validation of the signed-in account, never a constant");
     }
 
     [Fact]
@@ -844,7 +856,7 @@ public sealed class MissionWorldsApiTests
     }
 
     private static PreparedProblem NoPullRequest(string problemId, params string[] repositories) =>
-        new($"row-{problemId}", new PlanEntry(problemId, "example/shop", "DependencyAlert", $"Solve {problemId}", repositories, World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, null, null), null);
+        new($"row-{problemId}", new PlanEntry(problemId, "example/shop", "DependencyAlert", $"Solve {problemId}", repositories, World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, null, null), null);
 
     [Fact]
     public async Task Two_problems_validated_at_the_same_time_on_one_repository_never_both_start()
@@ -968,7 +980,7 @@ public sealed class MissionWorldsApiTests
         using var factory = new WorldsFactory(new FakeForge());
         _ = await StartProblemAsync(factory, "p-first");
         var line = factory.Services.GetRequiredService<ProblemQueue>();
-        var second = new PlanEntry("p-second", "example/shop", "dependency-update", "Prove pull request #8", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 8, Head);
+        var second = new PlanEntry("p-second", "example/shop", "dependency-update", "Prove pull request #8", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 8, Head);
         line.Enqueue(new QueuedProblem("row-second", second, DateTimeOffset.UtcNow)).Should().BeTrue();
         var driver = factory.Services.GetServices<IHostedService>().OfType<ProblemQueueDriver>().Single();
         var problems = factory.Services.GetRequiredService<IProblemStore>();
@@ -1040,9 +1052,9 @@ public sealed class MissionWorldsApiTests
         (await ClaimAsync(runner, "Staging")).GetProperty("rework").GetBoolean().Should().BeTrue();
 
         // The rework is out and the runner is gone: a later mission of the same world is still offered (another repository, so its turn has come)
-        var approvals = factory.Services.GetRequiredService<SandboxApprovals>();
-        var other = new PlanEntry("p-two", "example/other", "dependency-update", "Prove pull request #3", ["example/other"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 3, Head);
-        (await approvals.PrepareAsync(other, Ct)).Should().BeTrue();
+        var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
+        var other = new PlanEntry("p-two", "example/other", "dependency-update", "Prove pull request #3", ["example/other"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 3, Head);
+        approvals.Prepare(other, other.Validation.By);
         (await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(other, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct)).Ok.Should().BeTrue();
 
         (await ClaimAsync(runner, "Staging")).GetProperty("problemId").GetString().Should().Be("p-two");

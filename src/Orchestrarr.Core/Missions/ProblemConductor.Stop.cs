@@ -77,7 +77,7 @@ public sealed partial class ProblemConductor
         if (run.WaitsForReview)
         {
             // Its time does not run, but the approval it falls inside does: once expired nothing can resume it, and it holds the line of its repository for nothing (the maintainer validates it again)
-            return now >= run.Approval.Certificate.ExpiresAt ? (ReviewApprovalExpired, false) : (null, false);
+            return now >= run.Approval.ExpiresAt ? (ReviewApprovalExpired, false) : (null, false);
         }
         if (run.WorkedFor(now) >= options.Loop.MaxTimePerProblem)
         {
@@ -92,11 +92,11 @@ public sealed partial class ProblemConductor
             return ("the grant of the application was lowered below the world that is running", false);
         }
         var expired = missions.ForProblem(run.ProblemId).Where(mission => mission.State is MissionState.Mandated or MissionState.Running)
-            .Select(mission => mission.MandateId is { } id ? mandates.Get(id) : null).FirstOrDefault(signed => signed is not null && now >= signed.Mandate.ExpiresAt);
+            .Select(mission => mission.MandateId is { } id ? mandates.Get(id) : null).FirstOrDefault(mandate => mandate is not null && now >= mandate.ExpiresAt);
         if (expired is not null)
         {
             // The mission's own time is a budget; an approval that expired first is not, and is said as it is
-            return expired.Mandate.ExpiresAt >= run.Approval.Certificate.ExpiresAt ? ("the mandate expired with the approval it falls inside", false) : ("the mandate expired: the mission ran out of its time", true);
+            return expired.ExpiresAt >= run.Approval.ExpiresAt ? ("the mandate expired with the approval it falls inside", false) : ("the mandate expired: the mission ran out of its time", true);
         }
         // A crash between two writes (the mission ended, the problem not yet moved) leaves a problem in progress with nothing running: no other mission follows, so the work stopped half done
         var all = missions.ForProblem(run.ProblemId);

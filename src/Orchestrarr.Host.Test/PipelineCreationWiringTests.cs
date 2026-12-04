@@ -10,7 +10,7 @@ public sealed class PipelineCreationWiringTests
     private static readonly DateTimeOffset T0 = new(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
 
     private static PlanEntry Entry(string kind) =>
-        new("p", "tiny", kind, "o", ["o/tiny"], World.Git, new MissionBudget(1, 1, 1), new Validation("x", null), T0, Brief: new ProblemBrief(kind, "o/tiny", "1", false));
+        new("p", "tiny", kind, "o", ["o/tiny"], World.Git, new MissionBudget(1, 1, 1), new Validation("x"), T0, Brief: new ProblemBrief(kind, "o/tiny", "1", false));
 
     private static readonly BranchChange WorkflowAndCode = new("base", 0, 1,
         [new BranchFile(".github/workflows/ci.yml", "added", 3, "@@ -0,0 +1,3 @@\n+name: ci\n+permissions:\n+  contents: read"), new BranchFile("greeting.js", "modified", 2, "@@ -1 +1 @@\n-a\n+b")], true);

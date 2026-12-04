@@ -83,10 +83,10 @@ public sealed class MissionRunnerApiTests
 
     private static async Task<string> StartProblemAsync(AccountsApiFactory factory)
     {
-        var approvals = factory.Services.GetRequiredService<SandboxApprovals>();
+        var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
         var conductor = factory.Services.GetRequiredService<ProblemConductor>();
-        var entry = new PlanEntry("p-test", "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 7, Head);
-        (await approvals.PrepareAsync(entry, Ct)).Should().BeTrue();
+        var entry = new PlanEntry("p-test", "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        approvals.Prepare(entry, entry.Validation.By);
         var started = await conductor.StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
         started.Ok.Should().BeTrue(started.Refusal);
         return started.Mission!.Id;
@@ -370,24 +370,24 @@ public sealed class MissionRunnerApiTests
         PlanEndpoints.CeilingOf(new ValidatedRow("pr:example/shop#1", Head, StopBeforeProduction: true)).Should().Be(World.Git, "the plan keeps what the operator chose, and never widens it");
         var row = new ValidatedRow("pr:example/shop#1", Head);
         PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Production).Should().Be(World.Release);
-        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.MergeIntoDevelop).Should().Be(World.Git, "a row shown as a merge has a certificate that does not reach the release, whatever the grant becomes while it waits");
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.MergeIntoDevelop).Should().Be(World.Git, "a row shown as a merge has an approval that does not reach the release, whatever the grant becomes while it waits");
         PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Qualification).Should().Be(World.Staging);
         PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Production, earlier: World.Git).Should().Be(World.Git, "validating again never widens what an earlier run was allowed to reach");
         PlanEndpoints.CeilingOf(new ValidatedRow("pr:example/shop#1", Head, StopBeforeProduction: true), Orchestrarr.Core.Decisions.Ceiling.Production, earlier: World.Release).Should().Be(World.Git);
     }
 
     [Fact]
-    public async Task One_selection_of_several_rows_gets_a_certificate_for_each()
+    public void One_selection_of_several_rows_gets_an_approval_for_each_by_the_account_that_validated()
     {
         using var factory = new SandboxFactory();
-        var approvals = factory.Services.GetRequiredService<SandboxApprovals>();
-        PlanEntry Entry(string id) => new(id, "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 7, Head);
+        var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
+        PlanEntry Entry(string id) => new(id, "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
 
-        (await approvals.PrepareAsync(Entry("p-a"), Ct)).Should().BeTrue();
-        (await approvals.PrepareAsync(Entry("p-b"), Ct)).Should().BeTrue("a code that was used a moment ago is not a reason to refuse the next row of the same selection");
-        (await approvals.PrepareAsync(Entry("p-c"), Ct)).Should().BeTrue();
+        approvals.Prepare(Entry("p-a"), "alice");
+        approvals.Prepare(Entry("p-b"), "alice");
+        approvals.Prepare(Entry("p-c"), "alice");
 
-        approvals.For(Entry("p-a")).Should().NotBeNull();
+        approvals.For(Entry("p-a"))!.Approver.Should().Be("alice");
         approvals.For(Entry("p-c")).Should().NotBeNull();
     }
 
@@ -451,7 +451,7 @@ public sealed class MissionRunnerApiTests
     public async Task The_facts_of_a_pull_request_come_from_the_forge_and_the_frame_that_is_declared_holds()
     {
         var problems = new InMemoryProblemStore();
-        var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 7, Head);
+        var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
         problems.Save(new ProblemRun("p-1", "example/shop", ProblemState.InProgress, DateTimeOffset.UtcNow, entry, World.Git, true, null!));
         var forge = new FakeFacts(new PullRequestFacts(Head, "base", false, ChecksState.Passing, ["package.json", ".github/workflows/ci.yml"], PathsComplete: true, BaseRef: "main", DefaultBranch: "main"));
         var facts = new SandboxFacts(problems, forge, new InMemoryMissionStore(), new InMemoryDossierStore(), frames: new FrameReadings(new FixedFrames(), new EmptyApplicationCatalog()));
@@ -510,7 +510,7 @@ public sealed class MissionRunnerApiTests
     public async Task Whether_a_pushed_branch_can_reach_a_write_credential_is_told_the_same_on_every_path(bool reaches, bool cannotReach)
     {
         var problems = new InMemoryProblemStore();
-        var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 7, Head);
+        var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
         problems.Save(new ProblemRun("p-1", "example/shop", ProblemState.InProgress, DateTimeOffset.UtcNow, entry, World.Git, true, null!));
         var frames = new FrameReadings(new FixedFrames(new RepositoryFrame(false, reaches, [])), new EmptyApplicationCatalog());
         var withPull = new SandboxFacts(problems, new FakeFacts(new PullRequestFacts(Head, "base", false, ChecksState.Passing, ["package.json"], PathsComplete: true, BaseRef: "main", DefaultBranch: "main")),
@@ -553,7 +553,7 @@ public sealed class MissionRunnerApiTests
     public async Task The_facts_of_a_problem_with_no_pull_request_are_those_of_the_change_that_staging_handed_over_and_a_missing_change_is_not_a_spent_budget()
     {
         var problems = new InMemoryProblemStore();
-        var entry = new PlanEntry("p-2", "example/shop", "DependencyAlert", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, null, null);
+        var entry = new PlanEntry("p-2", "example/shop", "DependencyAlert", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, null, null);
         problems.Save(new ProblemRun("p-2", "example/shop", ProblemState.InProgress, DateTimeOffset.UtcNow, entry, World.Git, true, null!));
         var repairs = new RepairRegistry();
         var facts = new SandboxFacts(problems, new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore(), repairs: repairs);
@@ -591,7 +591,7 @@ public sealed class MissionRunnerApiTests
         const string MergeSha = "5555555555555555555555555555555555555555";
         const string Tree = "6666666666666666666666666666666666666666";
         var problems = new InMemoryProblemStore();
-        var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 7, Head);
+        var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
         problems.Save(new ProblemRun("p-1", "example/shop", ProblemState.InProgress, DateTimeOffset.UtcNow, entry, World.Release, true, null!));
         var missions = new InMemoryMissionStore();
         var dossiers = new InMemoryDossierStore();
