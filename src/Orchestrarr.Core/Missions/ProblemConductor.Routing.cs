@@ -28,64 +28,36 @@ public sealed partial class ProblemConductor
         FixForward,
     }
 
-    // The precedence: what a person must decide first, then what stops the work, then a pipeline result that is not known yet (a verdict cannot be taken on a fact that is not there: the mission goes back
-    // where it is), then, in the release world, what a restart repairs: a pipeline that failed, or a release that the controller judged failed on facts that are known. An artifact that is not the one proved in
-    // staging is an anomaly of the pipeline or of the supply chain, that code does not repair (D-90).
+    // The rules, in the order of their precedence: the first that holds decides. A pipeline result that is not known yet is no rule of its own: it only keeps a release from being repaired by a restart, so the mission goes
+    // back where it is. An artifact or a commit that is not the one proved and accepted comes before a used-up budget so that the anomaly reaches a person and leaves its trace (D-90); a release that failed under a standing rule
+    // comes before the stops of the loop and of the budget so that the maintainer is told what failed (only the global stop is above it).
     private static (Route Route, string Why) RouteOf(World world, IReadOnlyList<PreconditionFailure> failures, bool controllerJudgedFailed = false, bool underStandingRule = false)
     {
-        // An artifact that is not the one proved is a person's before anything else, a used-up budget included: an anomaly of the pipeline must reach a person and leave its trace
-        if (world == World.Release && failures.Contains(PreconditionFailure.ArtifactNotProvedInStaging))
-        {
-            return (Route.Escalate, "the artifact that runs is not the one proved in staging: a person decides");
-        }
-        if (failures.Contains(PreconditionFailure.KillSwitchEngaged))
-        {
-            return (Route.Stop, "the global stop is engaged");
-        }
-        // The repository's frame fails since the problem was admitted (a workflow of the base or of the change, a setting, its description, or a forge that could not be read): the agent cannot change it, so a person decides
-        // (ADR 0063), never a send-back that would only use up the loop
-        if (failures.Any(IsFrameFailure))
-        {
-            return (Route.Escalate, "the frame of the repository does not admit the merge, or could not be read (the merge may deploy, a branch the product pushes could reach a write credential, tags, the agent's identity): a person decides");
-        }
-        var repairsByRestart = world == World.Release && !failures.Contains(PreconditionFailure.CiResultNotKnown)
+        bool Has(PreconditionFailure failure) => failures.Contains(failure);
+        var release = world == World.Release;
+        var git = world == World.Git;
+        var repairsByRestart = release && !Has(PreconditionFailure.CiResultNotKnown)
             && (controllerJudgedFailed || (failures.Count > 0 && failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit)));
-        // A release that failed under a standing rule is a person's: nobody approved that problem. It comes before the stops of the loop and of the budget, so that the maintainer is told what failed (the global stop
-        // above is the only thing that comes first: a stop is a stop)
-        if (underStandingRule && repairsByRestart)
+        (bool Holds, Route Route, string Why)[] rules =
+        [
+            (release && Has(PreconditionFailure.ArtifactNotProvedInStaging), Route.Escalate, "the artifact that runs is not the one proved in staging: a person decides"),
+            (Has(PreconditionFailure.KillSwitchEngaged), Route.Stop, "the global stop is engaged"),
+            // The frame of the repository fails since the problem was admitted: the agent cannot change it, so a person decides (ADR 0063), never a send-back that would only use up the loop
+            (failures.Any(IsFrameFailure), Route.Escalate, "the frame of the repository does not admit the merge, or could not be read (the merge may deploy, a branch the product pushes could reach a write credential, tags, the agent's identity): a person decides"),
+            (underStandingRule && repairsByRestart, Route.Escalate, "a release that was approved by a standing rule did not verify: nobody approved this problem, a person decides"),
+            (release && Has(PreconditionFailure.ReleaseCommitIsNotTheAcceptedOne), Route.Escalate, "the commit that is released is not the one that was accepted: a person decides"),
+            (Has(PreconditionFailure.LoopLimitReached), Route.OutOfBudget, "the loop reached its limit"),
+            (Has(PreconditionFailure.BudgetUnavailable), Route.OutOfBudget, "the budget is used up"),
+            (git && Has(PreconditionFailure.IntegrationBranchRedBeforeMerge), Route.Escalate, "the change is merged, and the integration branch was already red before the merge: a person decides (the red pipeline is a row of its own)"),
+            (git && Has(PreconditionFailure.IntegrationBranchRedAfterMerge), Route.FixForward, "the merge turned the integration branch red: the problem goes back to the staging world to bring it back to green"),
+            (repairsByRestart, Route.BackToFirstWorld, "the release did not verify: the problem goes back to the first world"),
+        ];
+        foreach (var (holds, route, why) in rules)
         {
-            return (Route.Escalate, "a release that was approved by a standing rule did not verify: nobody approved this problem, a person decides");
-        }
-        // In the release world a commit that is not the one the controller accepted at the crossing is an anomaly of the delivery, not a defect that a restart repairs: the conductor compares the two commits it
-        // holds, whatever the controller decided, so a verdict cannot steer it
-        if (world == World.Release && failures.Contains(PreconditionFailure.ReleaseCommitIsNotTheAcceptedOne))
-        {
-            return (Route.Escalate, "the commit that is released is not the one that was accepted: a person decides");
-        }
-        if (failures.Contains(PreconditionFailure.LoopLimitReached))
-        {
-            return (Route.OutOfBudget, "the loop reached its limit");
-        }
-        // A loop never goes on past a budget (D-89): wherever the budget is said to be used up, the work stops
-        if (failures.Contains(PreconditionFailure.BudgetUnavailable))
-        {
-            return (Route.OutOfBudget, "the budget is used up");
-        }
-        // A merge on a branch that was red before it: the change is in, and no mission of this problem can make the branch green (ADR 0055)
-        if (world == World.Git && failures.Contains(PreconditionFailure.IntegrationBranchRedBeforeMerge))
-        {
-            return (Route.Escalate, "the change is merged, and the integration branch was already red before the merge: a person decides (the red pipeline is a row of its own)");
-        }
-        // A merge that turned the integration branch red is fixed forward, as a developer does: the problem goes back to staging, where an agent brings the branch back to green, and its lot waits (ADR 0055)
-        if (world == World.Git && failures.Contains(PreconditionFailure.IntegrationBranchRedAfterMerge))
-        {
-            return (Route.FixForward, "the merge turned the integration branch red: the problem goes back to the staging world to bring it back to green");
-        }
-        // A release that the controller judged failed never stays in the release world (its mandate could only deploy the same commit again): the problem goes back to the first world, whose mandate is issued
-        // like the first one of a problem, so a certificate that backs no more mandates or a loop at its bound refuse there with their own reason. A pipeline result that is not known keeps its answer.
-        if (repairsByRestart)
-        {
-            return (Route.BackToFirstWorld, "the release did not verify: the problem goes back to the first world");
+            if (holds)
+            {
+                return (route, why);
+            }
         }
         return (Route.SendBackInPlace, "a check of the code failed: the mission is sent back");
     }

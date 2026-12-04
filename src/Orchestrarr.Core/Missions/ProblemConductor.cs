@@ -264,26 +264,11 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
                 _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
                 return await RouteFailuresAsync(mission, run, closing);
             }
-            // A change that fails in staging with its unchanged base failing too cannot be attributed, and no work on it mends that (CASE-20, ADR 0059): whatever the controller decided, the problem is escalated and a person makes
-            // the staging or the base whole (an end would close it as failed, blamed on the change)
-            if (mission.World == World.Staging && decision.Kind != ControllerDecisionKind.Escalate && MissionEvidence.FailedWithBaseIn(dossiers.Get(mission.Id)?.EvidenceDigests))
+            // What the facts of the proof in staging overrule, whatever the controller decided (ADR 0059): a person judges, never a grant or a send-back on these
+            if (StagingOverrule(mission, decision) is { } overruled)
             {
-                _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: the runner says the change and its unchanged base both fail in staging: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
-                return await EscalateAsync(run, mission, "the change and its unchanged base both fail on the staging machine: a person makes the staging or the base whole");
-            }
-            // A free agent's change that changes the recipe of the checks (it may have replaced or removed what the checks run): a grant on it is overruled by the code, and a person judges (ADR 0059 point 6)
-            // Whatever the checks did before: a change of what defines them (another manifest, none left) is out of proportion with a maintenance (ADR 0055), and a base that could not be read counts as another recipe: it fails closed
-            if (mission.World == World.Staging && decision.Kind == ControllerDecisionKind.Grant && MissionEvidence.RecipeChanged(dossiers.Get(mission.Id)?.EvidenceDigests))
-            {
-                _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: the change changes the recipe of the checks: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
-                return await EscalateAsync(run, mission, "the change changes the recipe of the checks (what defines them was replaced or removed): a person judges whether it mends the code or replaces what the checks run");
-            }
-            // A change that passes where its unchanged base failed either mends the base or makes failing checks pass by weakening them, and no list of file names tells the two apart (a recipe, a manifest, a runner's
-            // configuration all define what the checks run): a grant on it is overruled by the code, and a person judges (ADR 0059 point 4)
-            if (mission.World == World.Staging && decision.Kind == ControllerDecisionKind.Grant && MissionEvidence.BaselineHeld(dossiers.Get(mission.Id)?.EvidenceDigests) == false)
-            {
-                _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: the change passes where its unchanged base failed in staging: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
-                return await EscalateAsync(run, mission, "the change passes where its unchanged base failed in staging: a person judges whether it mends the base or weakens its checks");
+                _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: {overruled.Audit}: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
+                return await EscalateAsync(run, mission, overruled.Why);
             }
             // A release is granted only on its runner's word that the deployment and its verification passed, besides the facts: what answers on the health route may be the version before it (CASE-06). A runner that says
             // the release failed takes the loop up again (a failed push, ADR 0040, 0058); a release with no such word is a person's. Only a grant is overruled: an end or an escalation stands
@@ -308,6 +293,33 @@ public sealed partial class ProblemConductor(MandateSigner signer, MissionStores
                 _ => await EscalateAsync(run, mission, decision.Reasons[0]),
             };
         }, cancellationToken);
+    }
+
+    // In staging, three facts of the runner's proof overrule the controller in favour of a person (ADR 0059): the change fails with its unchanged base failing too (cannot be attributed, no work on the change mends that:
+    // an end would close it as failed, blamed on the change); a grant on a change that changed the recipe of the checks (what defines them was replaced or removed, a base that could not be read counting as another recipe:
+    // out of proportion with a maintenance, ADR 0055); a grant on a change that passes where its unchanged base failed (it either mends the base or weakens the checks, and no list of file names tells the two apart)
+    private (string Audit, string Why)? StagingOverrule(Mission mission, ControllerDecision decision)
+    {
+        if (mission.World != World.Staging)
+        {
+            return null;
+        }
+        var evidence = dossiers.Get(mission.Id)?.EvidenceDigests;
+        if (decision.Kind != ControllerDecisionKind.Escalate && MissionEvidence.FailedWithBaseIn(evidence))
+        {
+            return ("the runner says the change and its unchanged base both fail in staging", "the change and its unchanged base both fail on the staging machine: a person makes the staging or the base whole");
+        }
+        if (decision.Kind != ControllerDecisionKind.Grant)
+        {
+            return null;
+        }
+        if (MissionEvidence.RecipeChanged(evidence))
+        {
+            return ("the change changes the recipe of the checks", "the change changes the recipe of the checks (what defines them was replaced or removed): a person judges whether it mends the code or replaces what the checks run");
+        }
+        return MissionEvidence.BaselineHeld(evidence) == false
+            ? ("the change passes where its unchanged base failed in staging", "the change passes where its unchanged base failed in staging: a person judges whether it mends the base or weakens its checks")
+            : null;
     }
 
     /// <summary>
