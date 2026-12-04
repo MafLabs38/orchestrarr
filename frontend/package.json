@@ -42,7 +42,7 @@
     "eslint-plugin-simple-import-sort": "14.0.0",
     "eslint-plugin-sonarjs": "4.2.3",
     "eslint-plugin-unicorn": "80.0.0",
-    "globals": "17.14.0",
+    "globals": "17.15.0",
     "happy-dom": "^21.0.4",
     "prettier": "3.9.10",
     "stylelint": "17.16.0",
