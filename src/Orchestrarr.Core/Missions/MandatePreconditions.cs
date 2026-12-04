@@ -35,9 +35,6 @@ public enum PreconditionFailure
     /// <summary>The merge of the Git world may deploy (or is not known not to): a merge that deploys is a release-world act, never performed under a Git-world mandate whatever the approval reaches; merging it under a release mandate is not built.</summary>
     MergeMayDeployUnderGitMandate,
 
-    /// <summary>The approval already backed as many mandates as it says: no mandate can be issued under it (this is not the loop bound of the problem).</summary>
-    ApprovalBacksNoMoreMandates,
-
     /// <summary>
     /// A job that runs on the agent's branch could obtain a **write credential**, not only a secret: a workflow of the base branch's context (<c>pull_request_target</c>, <c>workflow_run</c>) that runs what the agent pushed, a secret outside an environment that needs
     /// a reviewer, an <c>id-token: write</c> permission on a workflow that the agent's branch triggers (or a federation trust not pinned to protected refs or environments), a write scope of the default workflow token, or the setting that lets Actions

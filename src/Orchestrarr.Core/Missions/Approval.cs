@@ -15,12 +15,8 @@ public sealed record Approval(
     MissionBudget Budget,
     DateTimeOffset IssuedAt, // written by the control plane (now): never read from outside, so it is not checked, only the expiry is
     DateTimeOffset ExpiresAt,
-    string Approver,
-    int MaxMandates = Approval.DefaultMaxMandates)
+    string Approver)
 {
-    /// <summary>How many mandates one approval may back, whatever the loop allows.</summary>
-    public const int DefaultMaxMandates = 8;
-
     /// <summary>The approval of a plan entry as the maintainer validated it: no more than the entry asks.</summary>
     public static Approval For(PlanEntry entry, string approver, string id, DateTimeOffset now, TimeSpan lifetime)
     {

@@ -16,7 +16,7 @@ public sealed class ApprovalTests
 
         var approval = Approval.For(entry, "alice", "approval-1", _time.GetUtcNow(), TimeSpan.FromHours(2));
 
-        approval.Should().BeEquivalentTo(new Approval("approval-1", "problem-1", "shop", ["example/shop"], World.Git, new MissionBudget(20, 3, 50), _time.GetUtcNow(), _time.GetUtcNow().AddHours(2), "alice", Approval.DefaultMaxMandates));
+        approval.Should().BeEquivalentTo(new Approval("approval-1", "problem-1", "shop", ["example/shop"], World.Git, new MissionBudget(20, 3, 50), _time.GetUtcNow(), _time.GetUtcNow().AddHours(2), "alice"));
     }
 
     [Fact]

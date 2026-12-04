@@ -559,10 +559,6 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             return await BudgetUsedUpAsync(run, $"the loop reached its limit: {loop}", [PreconditionFailure.LoopLimitReached]);
         }
-        if (mandates.CountForApproval(run.Approval.Id) >= run.Approval.MaxMandates)
-        {
-            return await FailedAsync(run, "the approval backs no more mandates", [PreconditionFailure.ApprovalBacksNoMoreMandates]);
-        }
         var frame = FrameFor(run, $"{world}:{entry.ApplicationId}");
         var mission = new Mission(newId(), run.ProblemId, run.ApplicationId, world, ObjectiveOf(world, entry), frame, entry.Budget, MissionState.Proposed, Instruction: entry.Plan?.InstructionFor(world));
         var now = time.GetUtcNow();

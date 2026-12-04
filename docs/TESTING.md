@@ -30,7 +30,7 @@ Rules: a test protects a behavior someone relies on, runs in milliseconds, and f
 | Review decisions | `.github/workflows/review-decisions.yml`: a blocking finding that is not fixed must cite the maintainer's comment on the pull request (ADR 0022); the checker is review-kit's, tested there (ADR 0064) | PR |
 | Vulnerabilities | Trivy (dependencies and configuration), Dependabot | PR and weekly |
 | Mutation testing | Stryker.NET (Core, providers; the storage is not mutated yet, its tests use a real file), StrykerJS (frontend): do the tests catch injected bugs? | weekly, never blocking |
-| AI review (advisory) | The five agents of review-kit (tests, quality and spec on Sonnet, security and architecture on Opus; their rules, `docs/THREAT-MODEL.md` and `.claude/review/`, ADR 0064), one comment each on the pull request, on the maintainer's subscription token; a second round reviews what changed since the first | when a PR is opened or marked ready, and again with the `ai-review` label; not with `skip-quality`; locally before a vertical PR with the `review-vertical` skill |
+| AI review (advisory) | The agents of review-kit (their models, set by the kit; their rules, `docs/THREAT-MODEL.md` and `.claude/review/`, ADR 0064), one comment each on the pull request, on the maintainer's subscription token; a second round reviews what changed since the first | when a PR is opened or marked ready, and again with the `ai-review` label; not with `skip-quality`; locally before a vertical PR with the `review-vertical` skill |
 
 ## 3. The two lanes, and skipping
 
@@ -68,7 +68,7 @@ On a machine with limited CPU, run heavy builds through the resource-limited sli
 
 ## 6. Before a vertical's pull request
 
-Run the **`review-vertical`** skill: the five review agents run in parallel on the branch (the `spec-reviewer` checks that the README, the docs and the spec describe what is implemented), and their findings (and those of CodeQL and SonarQube) are triaged with the three-level protocol of ADR 0022 (`.claude/skills/review-triage/`): fixed, declined at medium or below with the reason, or, at blocker, critical, high or major, accepted by the maintainer in a comment; one table in the PR's *Review* section and `docs/review-decisions/<pr>.md`. An architecture verdict of "no" blocks the PR.
+Run the **`review-vertical`** skill: the review agents of review-kit run on the branch (the `spec-reviewer` checks that the README, the docs and the spec describe what is implemented), and their findings (and those of CodeQL and SonarQube) are triaged with the three-level protocol of ADR 0022 (`.claude/skills/review-triage/`): fixed, declined at medium or below with the reason, or, at blocker, critical, high or major, accepted by the maintainer in a comment; one table in the PR's *Review* section and `docs/review-decisions/<pr>.md`. An architecture verdict of "no" blocks the PR.
 
 The plan and the staging proof are tried in a development host with `Missions:Sandbox`, a mission runner (`Orchestrarr.MissionRunner`, with a staging machine that a `LabTool` restores) and `Agents:Enabled` for the controller; `Orchestrarr.MissionRunner.Test` covers the proof with a fake shell, and `MissionRunnerApiTests` covers the runner routes and a crossing end to end with a fake controller and a fake forge.
 

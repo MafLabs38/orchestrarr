@@ -48,3 +48,10 @@ updates:
     ignore:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
+  # The seed of the lab (lab/seeds/tiny-app) holds old dependencies on purpose: the lab plants faults there, and a bump would break what a case replays
+  - package-ecosystem: "npm"
+    directory: "/lab/seeds/tiny-app"
+    schedule:
+      interval: "monthly"
+    ignore:
+      - dependency-name: "*"
