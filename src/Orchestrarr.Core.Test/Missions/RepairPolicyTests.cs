@@ -47,7 +47,7 @@ public sealed class RepairPolicyTests
     public void The_paths_that_the_frame_of_the_mission_forbids_are_forbidden_to_a_repair_too()
     {
         RepairPolicy.Refusal([new PatchedFile("infra/prod/deploy.js", "x")], ["infra/prod/**"]).Should().Contain("frame of the mission");
-        RepairPolicy.Refusal([new PatchedFile("infra/prod/deploy.js", "x")]).Should().BeNull("the policy alone does not know the certificate's paths");
+        RepairPolicy.Refusal([new PatchedFile("infra/prod/deploy.js", "x")]).Should().BeNull("the policy alone does not know the frame's paths");
         RepairPolicy.Refusal([new PatchedFile("server.js", "x")], ["infra/prod/**"]).Should().BeNull();
     }
 

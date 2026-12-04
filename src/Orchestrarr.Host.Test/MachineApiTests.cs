@@ -73,10 +73,10 @@ public sealed class MachineApiTests
 
     private static async Task<string> StartProblemAsync(AccountsApiFactory factory)
     {
-        var approvals = factory.Services.GetRequiredService<SandboxApprovals>();
+        var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
         var conductor = factory.Services.GetRequiredService<ProblemConductor>();
-        var entry = new PlanEntry("p-test", "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UtcNow, 7, Head);
-        (await approvals.PrepareAsync(entry, Ct)).Should().BeTrue();
+        var entry = new PlanEntry("p-test", "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        approvals.Prepare(entry, entry.Validation.By);
         var started = await conductor.StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
         started.Ok.Should().BeTrue(started.Refusal);
         return started.Mission!.Id;

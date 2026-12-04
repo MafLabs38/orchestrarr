@@ -174,8 +174,9 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
 
     internal async Task SettleBeforeStartAsync(PlanEntry entry, ProblemState state, string note, CancellationToken cancellationToken)
     {
-        if (services.GetService<SandboxApprovals>() is { } approvals && await approvals.PrepareAsync(entry, cancellationToken) && approvals.For(entry) is { } approval)
+        if (services.GetService<PreparedApprovals>() is { } approvals)
         {
+            var approval = approvals.Prepare(entry, entry.Validation.By);
             var now = time.GetUtcNow();
             problems.Save(new ProblemRun(entry.ProblemId, entry.ApplicationId, state, now, entry, entry.MaxWorld, true, approval, Note: note, EndedAt: now));
         }

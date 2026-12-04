@@ -25,7 +25,7 @@ public sealed partial class ProblemConductor
             && (check.Scope.BaseCommit is null || string.Equals(observed.BaseCommit, check.Scope.BaseCommit, StringComparison.Ordinal));
         // The diff is clean when the source says so **and** the paths it changed are known and none is forbidden by the check.Frame of this mission (the options' list and the certificate's floor)
         var diffClean = observed.DiffIsClean == true && observed.ChangedPaths is not null && !PathPatterns.AnyMatches(check.Frame.ForbiddenPaths, observed.ChangedPaths);
-        var loop = check.Issuing ? options.Loop.Check(mandates.CountForRun(run.ProblemId, run.Approval.Certificate.Id), run.WorkedFor(time.GetUtcNow())) : LoopVerdict.Allowed;
+        var loop = check.Issuing ? options.Loop.Check(mandates.CountForRun(run.ProblemId, run.Approval.Id), run.WorkedFor(time.GetUtcNow())) : LoopVerdict.Allowed;
         // Every fact is named: a field cannot take the place of another by its position
         var checks = new PreconditionFacts(
             World: check.InWorld,

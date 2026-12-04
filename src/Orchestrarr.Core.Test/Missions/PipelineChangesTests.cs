@@ -7,7 +7,7 @@ namespace Orchestrarr.Core.Test.Missions;
 public sealed class PipelineChangesTests
 {
     private static PlanEntry Entry(string kind, string? nature = null) =>
-        new("p", "app", "x", "x", ["o/r"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), DateTimeOffset.UnixEpoch,
+        new("p", "app", "x", "x", ["o/r"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UnixEpoch,
             Brief: new ProblemBrief(kind, "o/r", "d", true, Nature: nature));
 
     [Theory]

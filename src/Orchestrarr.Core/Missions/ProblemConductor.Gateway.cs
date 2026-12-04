@@ -85,7 +85,7 @@ public sealed partial class ProblemConductor
                 return ConductResult.Fail("the problem does not wait for a review");
             }
             // An approval that expired while the merge waited backs no new mandate: the maintainer validates the problem again, told so
-            if (time.GetUtcNow() >= run.Approval.Certificate.ExpiresAt)
+            if (time.GetUtcNow() >= run.Approval.ExpiresAt)
             {
                 var why = "the review was given after the approval of the problem expired: validate the problem again, and the merge goes on";
                 problems.Save(run with { State = ProblemState.Escalated, WaitingForReviewSince = null, Note = Reported(why, problemId), EndedAt = time.GetUtcNow() });
@@ -124,16 +124,15 @@ public sealed partial class ProblemConductor
         public bool OnARepository => Act is GatedAct.OpenPullRequest or GatedAct.PushBranch || Changes;
     }
 
-    // The mission has a mandate in force, the mandate lists the act and has not expired, no stop is engaged, the powers of the problem still reach this world, and what was stored verifies again (it is not trusted:
-    // the mandate is the control plane's own signature and falls inside the certificate of the authority). Returns the mission and its problem, or why not.
+    // The mission has a mandate in force, the mandate lists the act and has not expired, no stop is engaged and the powers of the problem still reach this world. Returns the mission and its problem, or why not.
     private (Mission? Mission, ProblemRun? Run, string? Refusal) InForce(string missionId, GatedAct act)
     {
         if (missions.Get(missionId) is not { State: MissionState.Mandated or MissionState.Running } mission || mission.MandateId is not { } mandateId
-            || mandates.Get(mandateId) is not { } signed || mandates.IsRevoked(mandateId))
+            || mandates.Get(mandateId) is not { } mandate || mandates.IsRevoked(mandateId))
         {
             return (null, null, "the mission has no mandate in force");
         }
-        if (time.GetUtcNow() >= signed.Mandate.ExpiresAt || !signed.Mandate.Acts.Contains(act))
+        if (time.GetUtcNow() >= mandate.ExpiresAt || !mandate.Acts.Contains(act))
         {
             return (null, null, "the mandate has expired or does not list this act");
         }
@@ -143,11 +142,9 @@ public sealed partial class ProblemConductor
         }
         if (problems.Get(mission.ProblemId) is not { State: ProblemState.InProgress } run || HighestNow(run.Entry, run.Approval) is not { } highest || mission.World > highest)
         {
-            return (null, null, "the powers of the problem no longer reach this world, or the certificate was withdrawn");
+            return (null, null, "the powers of the problem no longer reach this world");
         }
-        return !signer.Verify(signed) || approvalVerifier.Check(run.Approval, signed.Mandate) != ApprovalRefusal.None
-            ? (null, null, "the mandate or its certificate does not verify")
-            : (mission, run, null);
+        return (mission, run, null);
     }
 
     // The gateway acts where it is told, so what it is told is checked: a repository that is named and in the frame, and for a merge or a deployment a named commit and base
@@ -176,7 +173,7 @@ public sealed partial class ProblemConductor
     private Dossier? LatestDossier(ProblemRun run, Mission mission) =>
         missions.ForProblem(run.ProblemId)
             .Select((other, order) => (Mission: other, Order: order))
-            .Where(entry => entry.Mission.World < mission.World && entry.Mission.MandateId is { } id && mandates.Get(id) is { } signed && string.Equals(signed.Mandate.ApprovalId, run.Approval.Certificate.Id, StringComparison.Ordinal))
+            .Where(entry => entry.Mission.World < mission.World && entry.Mission.MandateId is { } id && mandates.Get(id) is { } earlier && string.Equals(earlier.ApprovalId, run.Approval.Id, StringComparison.Ordinal))
             .OrderByDescending(entry => entry.Mission.World).ThenByDescending(entry => entry.Order)
             .Select(entry => dossiers.Get(entry.Mission.Id)).FirstOrDefault(found => found is not null);
 }

@@ -14,10 +14,10 @@ public sealed class WorkedOnRowsTests
         new(id, "repository:o/shop", "o/shop", ProblemKind.ImageUpdate, "nginx:1.14 → 1.28", Severity.Info, 1, null, null, null, null, null, Ceiling.Production, CeilingReason.None, false);
 
     private static PlanEntry Entry(string rowId) =>
-        new(PlanEntryFactory.ProblemIdOf(rowId), "shop", "ImageUpdate", "o", ["o/shop"], World.Release, new MissionBudget(1, 1, 1), new Validation("x", null), T0);
+        new(PlanEntryFactory.ProblemIdOf(rowId), "shop", "ImageUpdate", "o", ["o/shop"], World.Release, new MissionBudget(1, 1, 1), new Validation("x"), T0);
 
     private static ProblemRun Run(string rowId, ProblemState state, DateTimeOffset? endedAt = null) =>
-        new(PlanEntryFactory.ProblemIdOf(rowId), "shop", state, T0, Entry(rowId), World.Release, true, new SignedApproval(new ApprovalCertificate("c", CertificateKind.Problem, "p", "shop", ["o/shop"], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x", "n", [], 8), []), EndedAt: endedAt);
+        new(PlanEntryFactory.ProblemIdOf(rowId), "shop", state, T0, Entry(rowId), World.Release, true, new Approval("c", "p", "shop", ["o/shop"], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x"), EndedAt: endedAt);
 
     private static ServiceProvider Services(IProblemStore? problems, ProblemQueue? queue = null, Orchestrarr.Host.Missions.ProblemPlanning? planning = null, Orchestrarr.Host.Missions.RepairRegistry? repairs = null)
     {

@@ -114,7 +114,7 @@ public sealed class SqliteMissionStore(SqliteDatabase database) : IMissionStore
 
 public sealed class SqliteMandateLedger(SqliteDatabase database) : IMandateLedger
 {
-    public void Record(SignedMandate mandate)
+    public void Record(Mandate mandate)
     {
         ArgumentNullException.ThrowIfNull(mandate);
         SqliteDatabase.Guard(() =>
@@ -122,19 +122,19 @@ public sealed class SqliteMandateLedger(SqliteDatabase database) : IMandateLedge
             using var connection = database.ConnectShared();
             using var command = connection.CreateCommand();
             command.CommandText = "INSERT INTO mandates (id, problem_id, approval_id, body) VALUES ($id, $problem, $approval, $body) ON CONFLICT(id) DO NOTHING;";
-            command.Parameters.AddWithValue("$id", mandate.Mandate.Id);
-            command.Parameters.AddWithValue("$problem", mandate.Mandate.ProblemId);
-            command.Parameters.AddWithValue("$approval", mandate.Mandate.ApprovalId);
+            command.Parameters.AddWithValue("$id", mandate.Id);
+            command.Parameters.AddWithValue("$problem", mandate.ProblemId);
+            command.Parameters.AddWithValue("$approval", mandate.ApprovalId);
             command.Parameters.AddWithValue("$body", MissionJson.Write(mandate));
             command.ExecuteNonQuery();
             return true;
         });
     }
 
-    public SignedMandate? Get(string id) => SqliteDatabase.Guard(() => MissionJson.Read<SignedMandate>(SqliteMissionStore.Scalar(database, "SELECT body FROM mandates WHERE id = $key;", id)));
+    public Mandate? Get(string id) => SqliteDatabase.Guard(() => MissionJson.Read<Mandate>(SqliteMissionStore.Scalar(database, "SELECT body FROM mandates WHERE id = $key;", id)));
 
-    public IReadOnlyDictionary<string, SignedMandate> GetMany(IReadOnlyCollection<string> ids) =>
-        SqliteDatabase.Guard(() => SqliteMissionStore.BodiesIn<SignedMandate>(database, "SELECT body FROM mandates WHERE id IN (SELECT value FROM json_each($keys));", ids).ToDictionary(signed => signed.Mandate.Id, StringComparer.Ordinal));
+    public IReadOnlyDictionary<string, Mandate> GetMany(IReadOnlyCollection<string> ids) =>
+        SqliteDatabase.Guard(() => SqliteMissionStore.BodiesIn<Mandate>(database, "SELECT body FROM mandates WHERE id IN (SELECT value FROM json_each($keys));", ids).ToDictionary(mandate => mandate.Id, StringComparer.Ordinal));
 
     public IReadOnlySet<string> RevokedAmong(IReadOnlyCollection<string> ids) => SqliteDatabase.Guard(() =>
     {

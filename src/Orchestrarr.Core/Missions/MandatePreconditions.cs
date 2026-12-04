@@ -35,7 +35,7 @@ public enum PreconditionFailure
     /// <summary>The merge of the Git world may deploy (or is not known not to): a merge that deploys is a release-world act, never performed under a Git-world mandate whatever the approval reaches; merging it under a release mandate is not built.</summary>
     MergeMayDeployUnderGitMandate,
 
-    /// <summary>The certificate of the approval already backed as many mandates as it says: no mandate can be issued under it (this is not the loop bound of the problem).</summary>
+    /// <summary>The approval already backed as many mandates as it says: no mandate can be issued under it (this is not the loop bound of the problem).</summary>
     ApprovalBacksNoMoreMandates,
 
     /// <summary>

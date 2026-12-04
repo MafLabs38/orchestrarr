@@ -55,11 +55,8 @@ public sealed class MissionsOptions
     /// <summary>How many times a problem whose merge turned the integration branch red is fixed forward before a person decides (ADR 0055): the block above the controller's judgement of each one.</summary>
     public int MaxFixesForwardPerProblem { get; set; } = LoopPolicy.Default.MaxFixesForwardPerProblem;
 
-    /// <summary>Where the private key that signs the mandates is kept. Unset: next to the database when there is one, else a key that lives as long as the host.</summary>
-    public string? SigningKeyFile { get; set; }
-
     /// <summary>
-    /// **Sandbox only, Development only** (the host refuses to start otherwise): an approval authority in this process with an account of its own and no second factor to type, the facts of GitHub for the pull request of a
+    /// **Sandbox only, Development only** (the host refuses to start otherwise): an approval that is made in this process for the account that validates, with no second factor to type, the facts of GitHub for the pull request of a
     /// problem, and a frame that is declared to hold (merging does not deploy, tags and credentials are out of the agent's reach). It lets the test bed run a problem end to end; a deployment never sets it.
     /// </summary>
     public bool Sandbox { get; set; }
@@ -131,9 +128,6 @@ public sealed class MissionsOptions
 
     /// <summary>The paths no mission may touch, whatever its repository, beyond the floor (the review owners, the dependency bot's configuration, the encrypted and environment files). Unset: the floor alone. The pipelines are forbidden by the frame of each operation that is not about them (ADR 0055).</summary>
     public string[]? ForbiddenPaths { get; set; }
-
-    /// <summary>The public key of the approval authority (ADR 0031 point 7), a file in SubjectPublicKeyInfo form. Unset: no certificate is ever valid, so no real mandate is issued.</summary>
-    public string? ApprovalAuthorityPublicKeyFile { get; set; }
 
     /// <summary>The settings of the conductor. A bound that is not a positive number is refused at start, not corrected: a loop with no bound is the mistake to catch.</summary>
     public ConductorOptions Conductor()

@@ -10,7 +10,7 @@ public sealed class PullRequestFreshnessTests
     private static readonly DateTimeOffset T0 = new(2026, 11, 25, 8, 0, 0, TimeSpan.Zero);
 
     private static PlanEntry Entry(int? pullRequest = 7) =>
-        new("p", "app", "x", "x", ["o/r"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice", null), T0, pullRequest, Ticked);
+        new("p", "app", "x", "x", ["o/r"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), T0, pullRequest, Ticked);
 
     private static PullRequestFacts Facts(string head = Ticked, string? author = "dependabot[bot]", MergeState merge = MergeState.Clean, bool merged = false, bool closed = false, int? behindBy = null, IReadOnlyList<string>? commits = null) =>
         new(head, "base", false, ChecksState.Passing, ["package.json"], true, Merged: merged, Author: author, Merge: merge, Closed: closed, BehindBy: behindBy, CommitAuthors: commits ?? (author is null ? null : [author]), HeadPushedBy: author);

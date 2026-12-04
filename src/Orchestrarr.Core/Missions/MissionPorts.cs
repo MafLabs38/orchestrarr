@@ -1,12 +1,12 @@
 namespace Orchestrarr.Core.Missions;
 
 /// <summary>
-/// The certificate of what the maintainer approved for a plan entry, issued by the approval authority (ADR 0031 point 7), or null when none was issued: the first mandate of a problem is never issued
-/// on a validation that is only a name. Until the plan service links a plan entry to a certificate, the host has none to give.
+/// The approval of what the maintainer validated for a plan entry (ADR 0072), or null when none was made: the first mandate of a problem is never issued on a validation that is only a name. Until the plan
+/// service makes one for a deployment, the host has none to give.
 /// </summary>
 public interface IApprovalSource
 {
-    SignedApproval? For(PlanEntry entry);
+    Approval? For(PlanEntry entry);
 }
 
 /// <summary>
@@ -16,15 +16,6 @@ public interface IApprovalSource
 public interface IGrantSource
 {
     World? MaxWorldFor(string applicationId);
-}
-
-/// <summary>
-/// The certificates that the approval authority withdrew, read like the stop: **a list that cannot be read counts as everything withdrawn**. A withdrawn certificate stops the problems that run on it
-/// (the crossings, the acts and the sweep), not only the runners that read the list.
-/// </summary>
-public interface IApprovalWithdrawals
-{
-    bool IsWithdrawn(string certificateId);
 }
 
 /// <summary>The global stop, as the conductor reads it: while it is engaged no mandate is issued, and the sweep stops what is running.</summary>

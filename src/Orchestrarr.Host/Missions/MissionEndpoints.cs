@@ -25,7 +25,7 @@ internal static class MissionEndpoints
     // The flow of the problems, as the Missions and Flow screens read it: the recent missions, the line, the machines, the runners, the last news of each mission and the bots that are waited for
     internal static IReadOnlyList<FlowProblem> FlowOf(IServiceProvider services, IReadOnlyList<Mission> recent, IMandateLedger mandates, IProblemStore problems, MissionProgress progress, RunnerRegistry runners) =>
         FlowView.Build(WithEscalated(recent, services.GetService<IMissionStore>(), problems), problems, services.GetService<ProblemQueue>()?.Waiting() ?? [], services.GetService<MachinePool>()?.All() ?? [], runners.Snapshot().Any(runner => runner.Connected), progress.LastNews,
-            mission => mission.MandateId is { } id && mandates.Get(id) is { } signed ? signed.Mandate.IssuedAt : null, mission => mission.State == MissionState.Running && mission.SendBacks > 0 && !progress.WasOffered(mission.Id, mission.SendBacks),
+            mission => mission.MandateId is { } id && mandates.Get(id) is { } mandate ? mandate.IssuedAt : null, mission => mission.State == MissionState.Running && mission.SendBacks > 0 && !progress.WasOffered(mission.Id, mission.SendBacks),
             runners.LanesOf, id => services.GetService<ProblemParking>()?.Get(id)?.Reason, id => services.GetService<ProblemHolds>()?.Get(id), services.GetService<ProblemPlanning>()?.All(), services.GetService<ProblemPlanning>()?.Refused((services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow) - Decisions.ProblemsEndpoints.TakenAfterFailure));
 
     // A problem that waits for the maintainer is always shown, however long ago its missions ran: its decision is taken and waits for a person, and it is validated again from there (the maintainer, 2026-12-01). So is a problem
@@ -71,14 +71,14 @@ internal static class MissionEndpoints
     internal static IReadOnlyList<MissionView> Views(IReadOnlyList<Mission> list, IMandateLedger mandates, IProblemStore problems, IDossierStore dossiers, MissionProgress? progress = null)
     {
         var mandateIds = list.Select(mission => mission.MandateId).OfType<string>().ToList();
-        var signedById = mandates.GetMany(mandateIds);
+        var mandateById = mandates.GetMany(mandateIds);
         var revoked = mandates.RevokedAmong(mandateIds);
         var problemById = problems.GetMany([.. list.Select(mission => mission.ProblemId)]);
         var dossierById = dossiers.GetMany([.. list.Select(mission => mission.Id)]);
         return [.. list.Select(mission =>
         {
-            var mandate = mission.MandateId is { } id && signedById.TryGetValue(id, out var signed)
-                ? new MandateView(signed.Mandate.Id, signed.Mandate.RunnerId, signed.Mandate.Source.ToString(), [.. signed.Mandate.Acts.Select(act => act.ToString())], signed.Mandate.IssuedAt, signed.Mandate.ExpiresAt, revoked.Contains(id))
+            var mandate = mission.MandateId is { } id && mandateById.TryGetValue(id, out var issued)
+                ? new MandateView(issued.Id, issued.RunnerId, issued.Source.ToString(), [.. issued.Acts.Select(act => act.ToString())], issued.IssuedAt, issued.ExpiresAt, revoked.Contains(id))
                 : null;
             var dossier = dossierById.TryGetValue(mission.Id, out var found) ? new DossierView(found.Claim, found.WhatChangedAndWhy, found.OpenPoints, found.Complex, found.ComplexReason, found.EvidenceDigests) : null;
             return new MissionView(mission.Id, mission.ProblemId, mission.ApplicationId, mission.World.ToString(), mission.Objective, mission.State.ToString(), mission.End?.ToString(), mission.EndReason, mission.SendBacks,

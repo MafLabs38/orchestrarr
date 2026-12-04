@@ -223,10 +223,12 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
             return one.Refused ?? new ValidatedProblem(one.RowId, null, null, null, "refused");
         }
         var id = one.RowId;
-        if (services.GetService<SandboxApprovals>() is not { } approvals || !await approvals.PrepareAsync(entry, cancellationToken))
+        // The approval is the validation of the signed-in account (ADR 0072): a record, made here, that the conductor reads when it starts the problem
+        if (services.GetService<PreparedApprovals>() is not { } approvals)
         {
             return new ValidatedProblem(id, entry.ProblemId, null, null, "noApproval");
         }
+        approvals.Prepare(entry, entry.Validation.By);
         // The staging of the test bed is declared, and its baseline is the snapshot of the lab VMs (a reset brings them back to it)
         var result = await conductor.StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, cancellationToken, priority);
         if (result.Ok)

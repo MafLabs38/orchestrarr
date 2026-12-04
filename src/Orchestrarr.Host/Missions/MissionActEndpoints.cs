@@ -170,7 +170,7 @@ internal static class MissionActEndpoints
                 }
                 baseBranch = current.Branch;
             }
-            // The frame of the mission applies to what is written, not only to what was read: the paths that the maintainer's certificate forbids too
+            // The frame of the mission applies to what is written, not only to what was read: the paths that the frame forbids too
             if (repair.Branch is { } finished)
             {
                 // The branch of an agent: it was audited at one commit, and the pull request is opened from that commit only (the agent may have pushed again after it said it had finished)

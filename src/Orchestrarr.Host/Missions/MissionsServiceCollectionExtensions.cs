@@ -13,8 +13,8 @@ namespace Orchestrarr.Host.Missions;
 
 internal static class MissionsServiceCollectionExtensions
 {
-    /// <summary>The stores, the key that signs the mandates and the conductor of a problem (ADR 0030 to 0032), in the SQLite file or, in the sandbox, in memory.</summary>
-    public static IServiceCollection AddMissions(this IServiceCollection services, IConfiguration configuration, IStorageSettings storage, string contentRoot, bool isDevelopment = false)
+    /// <summary>The stores and the conductor of a problem (ADR 0030 to 0032, 0072), in the SQLite file or, in the sandbox, in memory.</summary>
+    public static IServiceCollection AddMissions(this IServiceCollection services, IConfiguration configuration, IStorageSettings storage, bool isDevelopment = false)
     {
         var options = configuration.GetSection(MissionsOptions.SectionName).Get<MissionsOptions>() ?? new MissionsOptions();
         services.AddSingleton(options);
@@ -44,24 +44,21 @@ internal static class MissionsServiceCollectionExtensions
             .AddSingleton<ProblemParking>()
             .AddSingleton<ProblemHolds>()
             .AddSingleton<ProblemPlanning>()
-            .AddSingleton(_ => SigningKey.Open(options.SigningKeyFile ?? (storage is SqliteStorage file ? Path.Combine(Path.GetDirectoryName(file.Path) ?? contentRoot, "keys", "mandate-signing.key") : null)))
             .AddSingleton<IRunnerDirectory>(new ConfiguredRunners(options))
             .AddSingleton<IFactsSource, ConservativeFacts>()
             .AddSingleton<IApprovalSource, NoApprovals>()
             .AddSingleton<IGrantSource>(new ConfiguredGrants(configuration))
-            .AddSingleton(provider => AuthorityKey.Verifier(options.ApprovalAuthorityPublicKeyFile, provider.GetRequiredService<TimeProvider>()))
             .AddSingleton<IStopSignal>(provider => new KillSwitchSignal(provider.GetRequiredService<IKillSwitchControl>()))
             .AddSingleton<IMissionAudit>(provider => new AuditTrailMissions(provider.GetRequiredService<IAuditSink>(), provider.GetRequiredService<TimeProvider>()))
             .AddHostedService<MissionSweeper>()
             .AddSingleton<DemoRun>()
             .AddHostedService<MissionsNotWiredNotice>()
-            .AddSingleton<IApprovalWithdrawals, UnreadableWithdrawals>()
             .AddSingleton(provider => new MissionStores(provider.GetRequiredService<IMissionStore>(), provider.GetRequiredService<IMandateLedger>(), provider.GetRequiredService<IProblemStore>(), provider.GetRequiredService<IDossierStore>(), provider.GetRequiredService<IMissionUnit>()))
-            .AddSingleton(provider => new PowerSources(provider.GetRequiredService<IApprovalSource>(), provider.GetRequiredService<ApprovalVerifier>(), provider.GetRequiredService<IApprovalWithdrawals>(), provider.GetRequiredService<IGrantSource>(), provider.GetRequiredService<IStopSignal>()))
+            .AddSingleton(provider => new PowerSources(provider.GetRequiredService<IApprovalSource>(), provider.GetRequiredService<IGrantSource>(), provider.GetRequiredService<IStopSignal>()))
             .AddSingleton(provider => new ConductorServices(provider.GetRequiredService<IFactsSource>(), provider.GetRequiredService<IRunnerDirectory>(), provider.GetRequiredService<IMissionAudit>(), provider.GetRequiredService<TimeProvider>(), () => Guid.NewGuid().ToString("N"),
                 provider.GetService<RepairRegistry>()))
             .AddSingleton(provider => new ProblemConductor(
-                provider.GetRequiredService<MandateSigner>(), provider.GetRequiredService<MissionStores>(), provider.GetRequiredService<PowerSources>(), provider.GetRequiredService<ConductorServices>(), options.Conductor(), provider.GetRequiredService<ProblemLocks>()));
+                provider.GetRequiredService<MissionStores>(), provider.GetRequiredService<PowerSources>(), provider.GetRequiredService<ConductorServices>(), options.Conductor(), provider.GetRequiredService<ProblemLocks>()));
         services.AddSingleton<MissionProgress>();
         services.TryAddSingleton<IDependencyFindings>(_ => new NoDependencyFindings());
         services.TryAddSingleton<IPipelineFailures>(_ => new NoPipelineFailures());

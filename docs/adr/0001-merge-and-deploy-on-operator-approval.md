@@ -3,6 +3,7 @@
 - **Status**: accepted
 - **Note (2026-11-15)**: Kept by [ADR 0038](0038-what-the-first-design-built-and-this-supersedes.md): the operator's approval is the certificate of the approval authority (the ticked steps), and the controller agent works inside it.
 - **Date**: 2026-11-01
+- **Amended by**: [ADR 0072](0072-an-approval-is-a-stored-record-of-the-signed-in-account-not-a-signed-certificate.md) (2026-12-04): the principle stands; how the approval is proved is a stored record of the signed-in account, not a signed certificate, until an authority is deployed apart.
 - **Amends**: the initial safety principles ("a human merges", "approval gates beyond a pull request") of `docs/VISION.md` §5 and rule 5 of `CLAUDE.md`
 
 ## Context
