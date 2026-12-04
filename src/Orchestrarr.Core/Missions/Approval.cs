@@ -13,7 +13,7 @@ public sealed record Approval(
     IReadOnlyList<string> Repositories,
     World MaxWorld,
     MissionBudget Budget,
-    DateTimeOffset IssuedAt,
+    DateTimeOffset IssuedAt, // written by the control plane (now): never read from outside, so it is not checked, only the expiry is
     DateTimeOffset ExpiresAt,
     string Approver,
     int MaxMandates = Approval.DefaultMaxMandates)

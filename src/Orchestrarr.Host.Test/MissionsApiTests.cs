@@ -56,7 +56,7 @@ public sealed class MissionsApiTests
         {
             mission.GetProperty("state").GetString().Should().Be("Accepted");
             mission.GetProperty("problemState").GetString().Should().Be("Closed");
-            mission.GetProperty("mandate").GetProperty("runnerId").GetString().Should().StartWith("runner-");
+            mission.GetProperty("mandate").GetProperty("runnerId").GetString().Should().Be("demo-runner", "a demo mandate names a runner that no configured runner has, so the real runner can never claim it");
             mission.GetProperty("mandate").GetProperty("revoked").GetBoolean().Should().BeTrue("the power never outlives the work");
         }
         var staging = missions.EnumerateArray().Single(mission => mission.GetProperty("world").GetString() == "Staging");

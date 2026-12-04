@@ -426,6 +426,18 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task The_approval_of_a_started_problem_names_the_account_that_validated_it()
+    {
+        using var factory = new WorldsFactory(new FakeForge());
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var started = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        started.MissionId.Should().NotBeNull(started.Refusal);
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-a")!.Approval.Approver.Should().Be("alice", "the approval is the validation of the signed-in account, never a constant");
+    }
+
+    [Fact]
     public async Task A_repository_that_is_not_admitted_starts_nothing_and_says_what_the_forge_showed_of_it()
     {
         const string Why = "the workflow .github/workflows/release.yml runs on a push to main and publishes (an image, a package, a release, a manifest)";

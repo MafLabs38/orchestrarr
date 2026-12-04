@@ -131,7 +131,7 @@ flowchart TB
         ENF[Frame enforcement]
         TR[Trace and evidence]
     end
-    MAN -- signed mandate --> RP
+    MAN -- mandate (signed once a write power exists, ADR 0072) --> RP
     RP --> WS --> ASB[Agent sandbox<br/>worker agent + tools]
     ENF --- ASB
     TR -- dossier, trace --> API

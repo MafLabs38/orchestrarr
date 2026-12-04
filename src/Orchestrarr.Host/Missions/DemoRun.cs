@@ -15,7 +15,7 @@ internal enum DemoScenario
 /// Development only: drives a problem through the three worlds with **fake agents and fake facts**, so that the machinery (mandates, the controller's crossings, the loop, the stop) can be seen in the sandbox
 /// before a real runner or agent exists. It holds no power: nothing leaves the stores.
 /// </summary>
-internal sealed class DemoRun(MissionStores stores, ProblemLocks locks, IRunnerDirectory runners, IMissionAudit audit, TimeProvider time, MissionsOptions options)
+internal sealed class DemoRun(MissionStores stores, ProblemLocks locks, IMissionAudit audit, TimeProvider time, MissionsOptions options)
 {
     /// <summary>Nothing given is the straight path; a name that is not a scenario is refused, never played as the straight path.</summary>
     public static bool IsScenario(string? text, out DemoScenario scenario)
@@ -29,7 +29,7 @@ internal sealed class DemoRun(MissionStores stores, ProblemLocks locks, IRunnerD
         var facts = new DemoFacts();
         // The demo makes its own approval, for its own account: the demo holds no power, nothing leaves the stores
         var approvals = new PreparedApprovals(time, () => Guid.NewGuid().ToString("N"), TimeSpan.FromHours(2));
-        var conductor = new ProblemConductor(stores, new PowerSources(approvals, new DemoGrants(), new DemoStop()), new ConductorServices(facts, runners, audit, time, () => Guid.NewGuid().ToString("N")), options.Conductor(), locks);
+        var conductor = new ProblemConductor(stores, new PowerSources(approvals, new DemoGrants(), new DemoStop()), new ConductorServices(facts, new DemoRunners(), audit, time, () => Guid.NewGuid().ToString("N")), options.Conductor(), locks);
         var name = string.IsNullOrWhiteSpace(application) ? "demo-shop" : application.Trim();
         var problemId = $"demo-{Guid.NewGuid():N}"[..13];
         var entry = new PlanEntry(problemId, name, "deprecated-dependency", "Replace the call to the removed method", [$"example/{name}"], World.Release, new MissionBudget(20, 3, 50), new Validation("demo"), time.GetUtcNow());
@@ -60,6 +60,12 @@ internal sealed class DemoRun(MissionStores stores, ProblemLocks locks, IRunnerD
     private sealed class DemoGrants : IGrantSource
     {
         public World? MaxWorldFor(string applicationId) => World.Release;
+    }
+
+    // The demo's mandates are in the same ledger as the real ones (so they can be seen), but their runner is one that no configured runner has: the real runner can never claim them
+    private sealed class DemoRunners : IRunnerDirectory
+    {
+        public string RunnerFor(World world, string applicationId) => "demo-runner";
     }
 
     private sealed class DemoStop : IStopSignal
