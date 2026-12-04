@@ -13,17 +13,20 @@ public static partial class RepairPolicy
     public const int MaxFileBytes = 200_000;
     public const int MaxTotalBytes = 500_000;
 
+    /// <summary>
+    /// What a repair does not change: the common list of <see cref="ChangePolicy.ProtectedPaths"/> (the repository's metadata, where the dependencies come from, what carries a secret, what instructs an agent) and what decides
+    /// whether the repair passes (the tests and their configuration) or how the project is built and run. The dependencies are not among them (the maintainer, 2026-11-26, ADR 0055): a bump that needs a companion one is repaired
+    /// as a developer would, by raising it too. The list is a floor, not an inventory: a repair of a source that none of these names is still bounded by the limits and by the pipeline.
+    /// </summary>
     public static readonly IReadOnlyList<string> ProtectedPaths =
     [
-        // The dependencies are not among them (the maintainer, 2026-11-26, ADR 0055): a bump that needs a companion one (a library that requires a newer version of another) is repaired as a developer would, by raising it too
+        .. ChangePolicy.ProtectedPaths,
         // What decides whether it passes
         "test/**", "tests/**", "**/test/**", "**/tests/**", "**/__tests__/**", "**/*.test.*", "**/*.spec.*", "**/test_*.py", "**/*_test.py", "**/conftest.py", "**/pytest.ini", "**/tox.ini", "**/.mocharc*", "**/jest.config.*", "**/vitest.config.*",
         "**/.eslintrc*", "**/eslint.config.*", "**/tsconfig*.json", "**/Makefile",
-        // What instructs an agent and the repository's metadata (the pipelines and the container files are maintenance like the rest: the maintainer, 2026-11-26, ADR 0055)
-        ".git/**", "**/.git/**", "**/.claude/**", "**/CLAUDE.md", "**/CLAUDE.local.md", "**/.mcp.json", "**/.gitattributes", "**/.gitmodules",
-        // The other ecosystems and forges: their tests, their pipelines, their runtimes and their package managers' settings. The list is a floor, not an inventory: a repair of a source that none of these names is still bounded by the limits and by the pipeline
+        // The other ecosystems: their tests, their runtimes and their build and test tools
         "**/*_test.go", "**/*.Tests/**", "**/*.Test/**", "**/*Tests.cs", "**/*Test.cs", "**/*Test.java", "**/*Tests.java", "spec/**", "**/spec/**", "**/*_spec.rb", "**/__snapshots__/**",
-        "**/.nvmrc", "**/.node-version", "**/.python-version", "**/.tool-versions", "**/.yarnrc*", "**/.pnpmfile.cjs", "**/pnpm-workspace.yaml", "**/.npmrc", "**/pip.conf", "**/NuGet.config", "**/global.json", "**/dotnet-tools.json", "**/*.sln*",
+        "**/.nvmrc", "**/.node-version", "**/.python-version", "**/.tool-versions", "**/.pnpmfile.cjs", "**/pnpm-workspace.yaml", "**/NuGet.config", "**/global.json", "**/dotnet-tools.json", "**/*.sln*",
         "**/jest.setup.*", "**/vitest.setup.*", "**/setupTests.*", "**/babel.config.*", "**/.babelrc*", "**/vite.config.*", "**/webpack.config.*", "**/rollup.config.*", "**/karma.conf.*", "**/playwright.config.*", "**/cypress/**", "**/e2e/**", "**/.husky/**", "**/.pre-commit-config.yaml", "**/*.snap", ".gitlab/**",
     ];
 
@@ -36,7 +39,7 @@ public static partial class RepairPolicy
     [GeneratedRegex(@"^[A-Za-z0-9_./@+-]+$", RegexOptions.None, 250)]
     private static partial Regex PlainPath();
 
-    /// <summary>Whether the guards read this file line by line (a pipeline, a manifest or a container file): its text at the head that is repaired is worth reading, so that only what the repair adds is judged.</summary>
+    /// <summary>Whether the guards read this file line by line (a pipeline, a manifest, a container file or a lock file): its text at the head that is repaired is worth reading, so that only what the repair adds is judged.</summary>
     public static bool ReadsLines(string path) => PipelineChanges.IsPipeline(path) || DependencySources.Reads(path) || ChangePolicy.IsGenerated(path);
 
     /// <summary>
