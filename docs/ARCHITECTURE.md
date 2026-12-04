@@ -435,7 +435,7 @@ sequenceDiagram
     participant M as Maintainer
     R->>R: verification fails
     R-->>CP: dossier: verification failed (a claim)
-    CP->>CP: failure read from the runner's steps (deploy and verify exit codes) and the facts (forge pipelines, health); a grant without both exit=0 is overruled (ADR 0058)
+    CP->>CP: failure read from the runner's steps (deploy and verify exit codes) and the facts (forge pipelines, health); a grant without both exit=0 is overruled, and without the `datacheck` exit=0 too when the repository declares a check (ADR 0058, ADR 0073)
     CP->>C: dossier and facts
     C-->>CP: decision: the release did not verify
     alt the problem was approved by a standing rule (proposed)

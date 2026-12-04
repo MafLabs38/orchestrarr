@@ -37,6 +37,9 @@ public enum ProblemNature
 
     /// <summary>The repository has no pipeline: nothing verifies a change to it (CASE-17).</summary>
     MissingPipeline,
+
+    /// <summary>The backup of the application does not work (CASE-18).</summary>
+    FailingBackup,
 }
 
 /// <summary>Where the nature of a row is read: the branch and the labels of a bot's pull request, and the kind of any other row.</summary>
@@ -82,6 +85,7 @@ public static class ProblemNatures
         ProblemKind.FloatingImage => ProblemNature.FloatingImage,
         ProblemKind.FailingCi => ProblemNature.FailingPipeline,
         ProblemKind.NoPipeline => ProblemNature.MissingPipeline,
+        ProblemKind.BackupFailing => ProblemNature.FailingBackup,
         _ => ProblemNature.Other,
     };
 }

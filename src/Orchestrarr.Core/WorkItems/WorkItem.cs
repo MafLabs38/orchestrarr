@@ -27,6 +27,9 @@ public enum FindingKind
 
     /// <summary>The repository has no pipeline at all: nothing verifies a change to it (CASE-17).</summary>
     NoPipeline,
+
+    /// <summary>The backup of the application does not work: the last one failed or is too old (CASE-18).</summary>
+    BackupFailing,
 }
 
 /// <summary>The outdated image behind an <see cref="FindingKind.OutdatedImage"/> finding.</summary>

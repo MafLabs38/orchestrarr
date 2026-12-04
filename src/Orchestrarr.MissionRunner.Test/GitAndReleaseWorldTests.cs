@@ -187,6 +187,55 @@ public sealed class GitAndReleaseWorldTests
         lines.Should().Contain(line => line.Contains("Verifying", StringComparison.Ordinal)).And.Contain(line => line.Contains("answers on 10.0.0.20:", StringComparison.Ordinal));
     }
 
+    // The deployment, the health check and the declared check each answer as the release of a repository that declares one would see them
+    private static ShellResult ReleaseWithCheck(string script, ShellResult declared)
+    {
+        if (script.Contains("git clone", StringComparison.Ordinal))
+        {
+            return Ok("PREVIOUS none");
+        }
+        return script.Contains("ORCH_CONTAINER", StringComparison.Ordinal) ? declared : Ok("GET /health answers 200");
+    }
+
+    [Fact]
+    public async Task A_release_whose_repository_declares_a_check_runs_it_after_the_health_check_and_says_its_word()
+    {
+        // CASE-18: the command is the maintainer's, carried by the claim; it runs on the deployment machine with the name of the container and the port, and a grant needs its word
+        var shell = new ScriptedShell(script => ReleaseWithCheck(script, Ok("backup ok: /backups/a.tgz")));
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { VerifyCommand = "sh /app/backup.sh" }, Quiet, Ct);
+
+        shell.Scripts.Should().HaveCount(3);
+        shell.Scripts[2].Should().Contain("export ORCH_CONTAINER=orch-example-shop ORCH_PORT=").And.Contain("sh /app/backup.sh").And.NotContain("docker run");
+        dossier.EvidenceDigests.Should().Contain(entry => entry.StartsWith("datacheck:exit=0:", StringComparison.Ordinal));
+        dossier.WhatChangedAndWhy.Should().Contain("check that its repository declares passed").And.Contain("backup ok");
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, dataCheckDeclared: true).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_release_whose_declared_check_fails_is_not_verified_and_names_that_step()
+    {
+        var shell = new ScriptedShell(script => ReleaseWithCheck(script, new ShellResult(1, "no such directory: /backups", TimedOut: false)));
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { VerifyCommand = "sh /app/backup.sh" }, Quiet, Ct);
+
+        dossier.Claim.Should().Contain("check its repository declares failed").And.Contain("/backups");
+        MissionEvidence.ReleaseFailureOf(dossier.EvidenceDigests).Should().Be("datacheck:exit=1");
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_release_with_no_declared_check_runs_none_and_a_declared_one_that_was_not_run_is_not_verified()
+    {
+        var shell = new ScriptedShell(script => script.Contains("git clone", StringComparison.Ordinal) ? Ok("PREVIOUS none") : Ok("GET /health answers 200"));
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release"), Quiet, Ct);
+
+        shell.Scripts.Should().HaveCount(2);
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeTrue();
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, dataCheckDeclared: true).Should().BeFalse("a repository that declares a check needs the runner's word that it passed");
+    }
+
     [Fact]
     public async Task The_dossier_of_a_release_says_that_the_pull_request_replaces_the_one_the_problem_started_from()
     {

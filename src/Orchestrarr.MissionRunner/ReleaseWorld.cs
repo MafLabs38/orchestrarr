@@ -58,12 +58,26 @@ public sealed partial class ReleaseWorld(IMissionControlPlane controlPlane, IShe
             await report("The verification failed");
             return Failed(commit, evidence, $"{app} was deployed at {Short(commit)} on {address} but its verification failed: {Tail(verify.Output)}", previous);
         }
+        string? dataCheck = null;
+        if (mission.VerifyCommand is { Length: > 0 } declared)
+        {
+            // What the repository declares to prove its deployment by its effect (CASE-18): the maintainer wrote it in the private description, the control plane carried it in the claim
+            await report("Checking the deployment with the command its repository declares");
+            var checkedByCommand = await OnMachineAsync(machine, DataCheckScript(app, port, declared), TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
+            Keep(evidence, MissionEvidence.DataCheckStep, checkedByCommand);
+            if (checkedByCommand.ExitCode != 0 || checkedByCommand.TimedOut)
+            {
+                await report("The declared check failed");
+                return Failed(commit, evidence, $"{app} was deployed at {Short(commit)} on {address} and answers its health route, but the check its repository declares failed (exit {checkedByCommand.ExitCode}): {Tail(checkedByCommand.Output)}", previous);
+            }
+            dataCheck = Tail(checkedByCommand.Output);
+        }
         await report($"{app} answers on {address}");
         var replaces = mission.Replaces is { } original ? $" (it replaces #{original}, which did not pass as it was: it carries the same change with a repair of the source)" : string.Empty;
         var what = mission.PullRequest is { } number ? $"pull request #{number} of {mission.Repository}{replaces}, merged as {Short(commit)} after its proof in staging," : $"{mission.Repository} at {Short(commit)}";
-        return new MissionHandOver($"The change ({what.TrimEnd(',')}) is deployed on {machine} as {app} ({address}) and verified: {Tail(verify.Output)}.",
+        return new MissionHandOver($"The change ({what.TrimEnd(',')}) is deployed on {machine} as {app} ({address}) and verified: {Tail(verify.Output)}{(dataCheck is null ? string.Empty : $"; the check its repository declares passed: {dataCheck}")}.",
             $"Deployed {commit}, the commit that the controller accepted for {mission.Repository}, on {machine} as the container orch-{app} (image orch-{app}:{commit[..8]}), from the repository at that commit. Previous version: {previous}. "
-            + $"The application was then checked by its health route: {Tail(verify.Output)}. The deployment was allowed by the act gateway on that commit; nothing else was changed or rolled back.", evidence, [], Complex: false, ComplexReason: null, commit);
+            + $"The application was then checked by its health route: {Tail(verify.Output)}. {(dataCheck is null ? string.Empty : $"The check that its repository declares passed: {dataCheck}. ")}The deployment was allowed by the act gateway on that commit; nothing else was changed or rolled back.", evidence, [], Complex: false, ComplexReason: null, commit);
     }
 
     // What is run on the deployment machine: every value in it is validated here (repository, commit, port); the application is built from the Dockerfile of the repository. A port that another application already holds stops the deployment.
@@ -88,6 +102,10 @@ public sealed partial class ReleaseWorld(IMissionControlPlane controlPlane, IShe
         + "if [ \"$code\" = 200 ]; then echo \"GET /health answers 200\"; ok=1; break; fi; fi; "
         + "sleep 2; done; "
         + $"[ \"$ok\" = 1 ] || {{ echo \"no healthy answer after a minute; last status: $(docker inspect -f '{{{{.State.Status}}}}' orch-{app} 2>/dev/null || echo none)\"; docker logs --tail 5 orch-{app} 2>&1 | tail -5; exit 1; }}";
+
+    // The command is the maintainer's, written in the private description of the repository (CASE-18): it runs in a subshell of the deployment machine with the name and the port of the deployment, and nothing else of the mission
+    private static string DataCheckScript(string app, int port, string command) =>
+        $"export ORCH_CONTAINER=orch-{app} ORCH_PORT={port.ToString(CultureInfo.InvariantCulture)}; (\n{command}\n)";
 
     private Task<ShellResult> OnMachineAsync(string machine, string script, TimeSpan timeout, CancellationToken cancellationToken) =>
         shell.RunAsync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", machine, Prelude + script], timeout, cancellationToken);

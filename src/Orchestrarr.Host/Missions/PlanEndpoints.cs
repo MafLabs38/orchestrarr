@@ -323,6 +323,11 @@ internal static class PlanEndpoints
         {
             brief = brief with { Details = ["the repository has no pipeline: no workflow is committed on its default branch, so nothing verifies a change to it"] };
         }
+        // A backup that does not work: what the control plane knows goes to the lead as data (the cause is in the repository, nothing else is known of it before the agent looks)
+        if (row.Kind == ProblemKind.BackupFailing)
+        {
+            brief = brief with { Details = ["the source says the backup of the application does not work: the last one failed or is too old"] };
+        }
         // An exposed secret is about the places where a credential is written: the kind and the place go to the lead, as data, never the value (CASE-13, ADR 0061)
         if (row.Kind == ProblemKind.ExposedSecret && entry.Repositories.Count == 1)
         {

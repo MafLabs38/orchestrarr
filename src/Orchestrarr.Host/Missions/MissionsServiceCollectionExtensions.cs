@@ -56,7 +56,7 @@ internal static class MissionsServiceCollectionExtensions
             .AddSingleton(provider => new MissionStores(provider.GetRequiredService<IMissionStore>(), provider.GetRequiredService<IMandateLedger>(), provider.GetRequiredService<IProblemStore>(), provider.GetRequiredService<IDossierStore>(), provider.GetRequiredService<IMissionUnit>()))
             .AddSingleton(provider => new PowerSources(provider.GetRequiredService<IApprovalSource>(), provider.GetRequiredService<IGrantSource>(), provider.GetRequiredService<IStopSignal>()))
             .AddSingleton(provider => new ConductorServices(provider.GetRequiredService<IFactsSource>(), provider.GetRequiredService<IRunnerDirectory>(), provider.GetRequiredService<IMissionAudit>(), provider.GetRequiredService<TimeProvider>(), () => Guid.NewGuid().ToString("N"),
-                provider.GetService<RepairRegistry>()))
+                provider.GetService<RepairRegistry>(), provider.GetService<Orchestrarr.Core.Applications.IApplicationCatalog>()))
             .AddSingleton(provider => new ProblemConductor(
                 provider.GetRequiredService<MissionStores>(), provider.GetRequiredService<PowerSources>(), provider.GetRequiredService<ConductorServices>(), options.Conductor(), provider.GetRequiredService<ProblemLocks>()));
         services.AddSingleton<MissionProgress>();

@@ -30,7 +30,7 @@ public sealed record ConductResult(bool Ok, string? Refusal, IReadOnlyList<Preco
 }
 
 /// <summary>What the conductor reaches outside itself: the facts it reads, the runners it names, the audit trail, the clock and the source of identifiers.</summary>
-public sealed record ConductorServices(IFactsSource Facts, IRunnerDirectory Runners, IMissionAudit Audit, TimeProvider Time, Func<string> NewId, IProblemRestarts? Restarts = null);
+public sealed record ConductorServices(IFactsSource Facts, IRunnerDirectory Runners, IMissionAudit Audit, TimeProvider Time, Func<string> NewId, IProblemRestarts? Restarts = null, Applications.IApplicationCatalog? Applications = null);
 
 /// <summary>
 /// Told when a problem starts its work again from a new base (a merge that turned the integration branch red, ADR 0055): what the host keeps of the problem's earlier change (a repair, the pull request that carried it) is about a
@@ -263,7 +263,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             }
             // A release is granted only on its runner's word that the deployment and its verification passed, besides the facts: what answers on the health route may be the version before it (CASE-06). A runner that says
             // the release failed takes the loop up again (a failed push, ADR 0040, 0058); a release with no such word is a person's. Only a grant is overruled: an end or an escalation stands
-            if (mission.World == World.Release && decision.Kind == ControllerDecisionKind.Grant && !MissionEvidence.ReleaseVerified(dossiers.Get(mission.Id)?.EvidenceDigests))
+            if (mission.World == World.Release && decision.Kind == ControllerDecisionKind.Grant && !MissionEvidence.ReleaseVerified(dossiers.Get(mission.Id)?.EvidenceDigests, DataCheckDeclared(run.Entry)))
             {
                 var failedStep = MissionEvidence.ReleaseFailureOf(dossiers.Get(mission.Id)?.EvidenceDigests);
                 _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: {(failedStep is null ? "the runner does not say that the deployment and its verification passed" : $"the runner says the release failed ({failedStep})")}: {string.Join(" | ", decision.Reasons)}"), cancellationToken);

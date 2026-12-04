@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Time.Testing;
+using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Core.Test.Missions;
@@ -126,6 +127,7 @@ public sealed class ProblemConductorTests
     }
 
     private readonly FakeRestarts _restarts = new();
+    private IApplicationCatalog? _applications;
 
     private sealed class Runners : IRunnerDirectory
     {
@@ -135,7 +137,7 @@ public sealed class ProblemConductorTests
     private ProblemConductor Conductor(ConductorOptions? options = null) => Build(_authority, options, "id", locks: null);
 
     private ProblemConductor Build(IApprovalSource approvals, ConductorOptions? options, string idPrefix, ProblemLocks? locks) =>
-        new(new MissionStores(_missions, _mandates, _problems, _dossiers, new InMemoryMissionUnit()), new PowerSources(approvals, _grants, _stop), new ConductorServices(_facts, new Runners(), _audit, _time, () => $"{idPrefix}-{Interlocked.Increment(ref _ids)}", _restarts), options ?? ConductorOptions.Default, locks);
+        new(new MissionStores(_missions, _mandates, _problems, _dossiers, new InMemoryMissionUnit()), new PowerSources(approvals, _grants, _stop), new ConductorServices(_facts, new Runners(), _audit, _time, () => $"{idPrefix}-{Interlocked.Increment(ref _ids)}", _restarts, _applications), options ?? ConductorOptions.Default, locks);
 
     private static PlanEntry Entry(World max = World.Release) => new("problem-1", "shop", "deprecated-dependency", "Replace the removed method", ["example/shop"], max, new MissionBudget(20, 3, 50),
         new Validation("alice"), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
@@ -1312,6 +1314,7 @@ public sealed class ProblemConductorTests
     [Theory]
     [InlineData(new[] { "deploy:exit=1:sha256=aa" }, "at the step of its deployment")]
     [InlineData(new[] { "deploy:exit=0:sha256=aa", "verify:exit=1:sha256=bb" }, "at the step of its verification")]
+    [InlineData(new[] { "deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb", "datacheck:exit=1:sha256=cc" }, "at the step of the check that the repository declares for its deployment")]
     public async Task A_release_whose_runner_says_it_failed_is_never_granted_and_is_fixed_forward_with_the_step_and_never_the_output(string[] evidence, string step)
     {
         var conductor = Conductor();
@@ -1420,6 +1423,35 @@ public sealed class ProblemConductorTests
         result.Mandate.Should().BeNull();
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a release with no word that it deployed and verified is never granted");
         _audit.Events.Should().Contain(line => line.Contains("does not say that the deployment and its verification passed"));
+    }
+
+    private const string DeclaresACheck = """{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "verify": "sh /app/backup.sh" } } ] }""";
+
+    [Fact]
+    public async Task A_grant_of_a_release_of_a_repository_that_declares_a_check_needs_the_word_of_its_runner_that_it_passed()
+    {
+        // CASE-18: what answers on the health route is not the proof that the backup works; the declared check is
+        _applications = ApplicationCatalog.Parse(DeclaresACheck);
+        var conductor = Conductor();
+        var release = await ReleaseHandedOver(conductor, DossierFor("x"));
+
+        var result = await conductor.DecideAsync(release.Id, Grant(), Ct);
+
+        result.Mandate.Should().BeNull();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a release that was not checked the way its repository says is never granted");
+        _audit.Events.Should().Contain(line => line.Contains("does not say that the deployment and its verification passed"));
+    }
+
+    [Fact]
+    public async Task A_grant_of_a_release_of_a_repository_that_declares_a_check_stands_when_its_runner_says_that_it_passed()
+    {
+        _applications = ApplicationCatalog.Parse(DeclaresACheck);
+        var conductor = Conductor();
+        var release = await ReleaseHandedOver(conductor, DossierFor("x") with { EvidenceDigests = ["deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb", "datacheck:exit=0:sha256=cc"] });
+
+        await conductor.DecideAsync(release.Id, Grant(), Ct);
+
+        _audit.Events.Should().NotContain(line => line.Contains("overridden by the code"));
     }
 
     [Fact]

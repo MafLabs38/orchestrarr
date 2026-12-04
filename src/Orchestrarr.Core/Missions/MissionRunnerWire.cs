@@ -5,7 +5,7 @@ namespace Orchestrarr.Core.Missions;
 /// a line of what it does. The mandate itself stays with the control plane in this first version (ADR 0042 point 6).
 /// </summary>
 public sealed record ClaimedMission(string MissionId, string ProblemId, string ApplicationId, string World, string Objective, string Repository, int? PullRequest, string? HeadSha, DateTimeOffset MandateExpiresAt,
-    IReadOnlyList<string> Acts, string? Commit = null, bool Rework = false, string? Remarks = null, int? Replaces = null, string? Instruction = null, string? Machine = null, bool WholeStack = false);
+    IReadOnlyList<string> Acts, string? Commit = null, bool Rework = false, string? Remarks = null, int? Replaces = null, string? Instruction = null, string? Machine = null, bool WholeStack = false, string? VerifyCommand = null);
 
 public sealed record MissionClaimResponse(ClaimedMission? Mission);
 
@@ -67,6 +67,9 @@ public static class MissionEvidence
     public const string DeployStep = "deploy";
 
     public const string VerifyStep = "verify";
+
+    /// <summary>The step of a release that runs the command the repository declares to prove its deployment by its effect (<c>promote.verify</c>, CASE-18, ADR 0073): the evidence is <c>datacheck:exit=0:sha256=…</c>.</summary>
+    public const string DataCheckStep = "datacheck";
 
     /// <summary>
     /// The step of a proof in staging that runs the application's checks on its unchanged base before the change (CASE-20, FR-MAN-6): what the runner writes, and the control plane reads, as <c>baseline:exit=N:sha256=…</c>. A
@@ -131,13 +134,17 @@ public static class MissionEvidence
     public static string? ReleaseFailureOf(IEnumerable<string>? evidence) =>
         (evidence ?? []).Select(entry => entry.Split(":sha256=")[0]).FirstOrDefault(step => IsReleaseStep(step) && !step.EndsWith(":exit=0", StringComparison.Ordinal));
 
-    private static bool IsReleaseStep(string step) => step.StartsWith($"{DeployStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{VerifyStep}:exit=", StringComparison.Ordinal);
+    private static bool IsReleaseStep(string step) => step.StartsWith($"{DeployStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{VerifyStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{DataCheckStep}:exit=", StringComparison.Ordinal);
 
-    /// <summary>Whether the runner of a release says that the deployment and its verification passed, and that no step failed: what a grant of the release world needs, besides the facts.</summary>
-    public static bool ReleaseVerified(IEnumerable<string>? evidence)
+    /// <summary>
+    /// Whether the runner of a release says that the deployment and its verification passed, and that no step failed: what a grant of the release world needs, besides the facts. When the repository declares a command that proves
+    /// its deployment by its effect (<paramref name="dataCheckDeclared"/>), the runner's word that it passed is needed too: a release that was not checked that way is not verified (CASE-18).
+    /// </summary>
+    public static bool ReleaseVerified(IEnumerable<string>? evidence, bool dataCheckDeclared = false)
     {
         var said = (evidence ?? []).ToList();
-        return said.Exists(entry => entry.StartsWith($"{DeployStep}:exit=0:", StringComparison.Ordinal)) && said.Exists(entry => entry.StartsWith($"{VerifyStep}:exit=0:", StringComparison.Ordinal)) && ReleaseFailureOf(said) is null;
+        return said.Exists(entry => entry.StartsWith($"{DeployStep}:exit=0:", StringComparison.Ordinal)) && said.Exists(entry => entry.StartsWith($"{VerifyStep}:exit=0:", StringComparison.Ordinal))
+            && (!dataCheckDeclared || said.Exists(entry => entry.StartsWith($"{DataCheckStep}:exit=0:", StringComparison.Ordinal))) && ReleaseFailureOf(said) is null;
     }
 
     /// <summary>The reason written by a refusal marker of a dossier, or null when the dossier holds none.</summary>

@@ -22,6 +22,15 @@ public sealed class WorkItemBuilderTests
     }
 
     [Fact]
+    public void A_repository_whose_backup_the_source_says_does_not_work_is_a_finding_and_one_whose_backup_is_not_known_is_not()
+    {
+        // CASE-18: a backup that fails or is too old is a problem of the repository; a source that does not know (null) says nothing
+        Build(Snapshot([Repository(backupFailing: true)])).Should().ContainSingle().Which.Findings.Should().ContainSingle(finding => finding.Kind == FindingKind.BackupFailing && finding.Severity == Severity.Warning);
+        Build(Snapshot([Repository(backupFailing: false)])).Should().BeEmpty();
+        Build(Snapshot([Repository(backupFailing: null)])).Should().BeEmpty();
+    }
+
+    [Fact]
     public void An_archived_repository_and_a_fork_are_ignored_whatever_their_alerts()
     {
         var alerts = new AlertCounts(3, 0, 0, 0);

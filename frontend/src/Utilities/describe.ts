@@ -118,6 +118,7 @@ const problemKinds = {
   floatingImage: 'KindFloatingImage',
   dormantRepository: 'KindDormantRepository',
   noPipeline: 'KindNoPipeline',
+  backupFailing: 'KindBackupFailing',
 } as const satisfies Record<ProblemKind, string>;
 
 export function describeProblemKind(kind: ProblemKind): string {
@@ -139,6 +140,8 @@ export function describeProblem(row: ProblemRow): string {
       return translate('ProblemFailingCi');
     case 'noPipeline':
       return translate('ProblemNoPipeline');
+    case 'backupFailing':
+      return translate('ProblemBackupFailing');
     case 'dependencyScanUnavailable':
       return translate('ProblemScanUnavailable');
     case 'dormantRepository':
@@ -189,6 +192,7 @@ const problemKindShorts = {
   floatingImage: 'KindShortFloatingImage',
   dormantRepository: 'KindShortDormantRepository',
   noPipeline: 'KindShortNoPipeline',
+  backupFailing: 'KindShortBackupFailing',
 } as const satisfies Record<ProblemKind, string>;
 
 export function describeProblemKindShort(kind: ProblemKind): string {
@@ -209,6 +213,7 @@ const natureWords = {
   floatingImage: ['NatureFloatingImage', 'NatureFloatingImageShort', 'NatureFloatingImageExplained'],
   failingPipeline: ['NatureFailingPipeline', 'NatureFailingPipelineShort', 'NatureFailingPipelineExplained'],
   missingPipeline: ['NatureMissingPipeline', 'NatureMissingPipelineShort', 'NatureMissingPipelineExplained'],
+  failingBackup: ['NatureFailingBackup', 'NatureFailingBackupShort', 'NatureFailingBackupExplained'],
 } as const;
 
 // What a row really is, in a word or two, and a few words under it: nothing for a row whose kind says it all

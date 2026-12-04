@@ -143,7 +143,8 @@ export type ProblemKind =
   | 'floatingImage'
   | 'dormantRepository'
   | 'pullRequestsNotRead'
-  | 'noPipeline';
+  | 'noPipeline'
+  | 'backupFailing';
 
 // What a row really is, in the words of a person: the kind says how it was found, the nature says what it concerns
 export type ProblemNature =
@@ -156,7 +157,8 @@ export type ProblemNature =
   | 'imageBehind'
   | 'floatingImage'
   | 'failingPipeline'
-  | 'missingPipeline';
+  | 'missingPipeline'
+  | 'failingBackup';
 
 // One problem, one row. A dependency update carries its pull request and the commit that was read; an alert has a severity and no action yet.
 export interface ProblemRow {

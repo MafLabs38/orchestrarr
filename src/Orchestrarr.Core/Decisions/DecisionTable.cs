@@ -94,6 +94,9 @@ public enum ProblemKind
 
     /// <summary>The repository has no pipeline at all: nothing verifies a change to it. A minimal pipeline is created, as new files only, and merged (CASE-17).</summary>
     NoPipeline,
+
+    /// <summary>The backup of the application does not work: the cause is found in the repository (its script, its configuration) and repaired in staging, and a backup is shown to succeed after the deployment (CASE-18).</summary>
+    BackupFailing,
 }
 
 /// <summary>
@@ -297,7 +300,7 @@ public static class DecisionTable
     // The problems that have no pull request and that a worker agent solves in staging (ADR 0048, ADR 0051, ADR 0055, ADR 0061): a dependency alert, an image that has a newer version, an image run under a tag that moves, a pipeline that is red on the main branch, a credential committed in
     // the code (removed from the code; its rotation stays the maintainer's). An image that the platform or
     // an automation keeps, that is not written in the code that was read, or that differs from what runs, stays without action, with its own reason: only the reasons below leave a row that an agent can work on.
-    private static readonly ProblemKind[] SolvedInStaging = [ProblemKind.DependencyAlert, ProblemKind.ImageUpdate, ProblemKind.FloatingImage, ProblemKind.FailingCi, ProblemKind.ExposedSecret, ProblemKind.NoPipeline];
+    private static readonly ProblemKind[] SolvedInStaging = [ProblemKind.DependencyAlert, ProblemKind.ImageUpdate, ProblemKind.FloatingImage, ProblemKind.FailingCi, ProblemKind.ExposedSecret, ProblemKind.NoPipeline, ProblemKind.BackupFailing];
 
     private static readonly CeilingReason[] LeavesAnAgentWork = [CeilingReason.NoActionDefined, CeilingReason.MajorNeedsPlan];
 
@@ -339,6 +342,7 @@ public static class DecisionTable
                 FindingKind.SecretScanningAlerts => ProblemKind.ExposedSecret,
                 FindingKind.FailingCi => ProblemKind.FailingCi,
                 FindingKind.NoPipeline => ProblemKind.NoPipeline,
+                FindingKind.BackupFailing => ProblemKind.BackupFailing,
                 FindingKind.OutdatedImage => ProblemKind.ImageUpdate,
                 FindingKind.FloatingImage => ProblemKind.FloatingImage,
                 FindingKind.DependencyScanUnavailable => ProblemKind.DependencyScanUnavailable,

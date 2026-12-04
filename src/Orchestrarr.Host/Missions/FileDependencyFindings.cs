@@ -18,7 +18,7 @@ internal sealed class FileDependencyFindings(string path) : IDependencyFindings
         {
             await using var stream = File.OpenRead(path);
             var all = await JsonSerializer.DeserializeAsync<Dictionary<string, List<DependencyFinding>>>(stream, Json, cancellationToken);
-            return all is not null && all.TryGetValue(repository, out var found) ? [.. found.Where(finding => finding is { Kind.Length: > 0, Package.Length: > 0 } && !PlantedFindings.IsSecretKind(finding.Kind)).Take(MaxFindings)] : [];
+            return all is not null && all.TryGetValue(repository, out var found) ? [.. found.Where(finding => finding is { Kind.Length: > 0, Package.Length: > 0 } && !PlantedFindings.IsSecretKind(finding.Kind) && !PlantedFindings.IsBackupKind(finding.Kind)).Take(MaxFindings)] : [];
         }
         catch (Exception failure) when (failure is IOException or JsonException or UnauthorizedAccessException)
         {

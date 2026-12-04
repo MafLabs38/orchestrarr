@@ -51,6 +51,7 @@ describe('the words of the table', () => {
     ['exposedSecret', 'Exposed secret'],
     ['failingCi', 'CI failing'],
     ['noPipeline', 'No pipeline'],
+    ['backupFailing', 'Backup does not work'],
     ['imageUpdate', 'Image update'],
     ['dependencyScanUnavailable', 'Dependency scan unavailable'],
     ['pullRequestsNotRead', 'Pull requests not read'],
