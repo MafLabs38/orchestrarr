@@ -28,11 +28,9 @@ public sealed partial class ProblemConductor
         FixForward,
     }
 
-    // The rules, in the order of their precedence: the first that holds decides (what a person must decide first, then what stops the work, then what a restart repairs in the release world). A pipeline result that is not
-    // known yet is no rule of its own: it only keeps a release from being repaired by a restart, so that the mission goes back where it is. An artifact or a commit that is not the one proved and accepted is an anomaly of the
-    // pipeline or of the supply chain that code does not repair (D-90): a person's, before a used-up budget so that it leaves its trace. A release that failed under a standing rule is a person's too (nobody approved that
-    // problem), and comes before the stops of the loop and of the budget so that the maintainer is told what failed; only the global stop comes before it. A merge on a branch that was red before it cannot be mended by any
-    // mission of this problem (ADR 0055); one that turned the branch red is fixed forward in staging as a developer does (ADR 0055); a release that did not verify never stays in the release world (D-93, ADR 0040, 0058).
+    // The rules, in the order of their precedence: the first that holds decides. A pipeline result that is not known yet is no rule of its own: it only keeps a release from being repaired by a restart, so the mission goes
+    // back where it is. An artifact or a commit that is not the one proved and accepted comes before a used-up budget so that the anomaly reaches a person and leaves its trace (D-90); a release that failed under a standing rule
+    // comes before the stops of the loop and of the budget so that the maintainer is told what failed (only the global stop is above it).
     private static (Route Route, string Why) RouteOf(World world, IReadOnlyList<PreconditionFailure> failures, bool controllerJudgedFailed = false, bool underStandingRule = false)
     {
         bool Has(PreconditionFailure failure) => failures.Contains(failure);
