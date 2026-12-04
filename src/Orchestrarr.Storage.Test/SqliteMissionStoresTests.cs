@@ -300,7 +300,7 @@ public sealed class SqliteMissionStoresTests : IDisposable
         var authority = new TestApprovals(time);
         ProblemConductor Conductor(SqliteDatabase database) => new(
             new MissionStores(new SqliteMissionStore(database), new SqliteMandateLedger(database), new SqliteProblemStore(database), new SqliteDossierStore(database), new SqliteMissionUnit(database)),
-            new PowerSources(authority, new Grants(), new NoStop()), new ConductorServices(new GoodFacts(), new Runners(), new Silent(), time, () => $"id-{++ids}"), ConductorOptions.Default);
+            new PowerSources(authority, new Grants(), new NoStop()), new ConductorServices(new GoodFacts(), new Runners(), new Silent(), time, () => $"id-{++ids}", new Orchestrarr.Core.Applications.EmptyApplicationCatalog()), ConductorOptions.Default);
         var entry = new PlanEntry("p1", "shop", "deprecated", "Replace the call", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), time.GetUtcNow());
         var first = Conductor(_file.Open());
         var staging = await first.StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.BlankMachine, StagingState.NotDefined, TestContext.Current.CancellationToken);

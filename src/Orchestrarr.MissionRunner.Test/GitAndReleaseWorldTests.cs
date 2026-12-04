@@ -225,6 +225,17 @@ public sealed class GitAndReleaseWorldTests
     }
 
     [Fact]
+    public async Task A_declared_check_that_runs_out_of_time_failed_whatever_its_exit_code_says()
+    {
+        var shell = new ScriptedShell(script => ReleaseWithCheck(script, new ShellResult(0, "killed", TimedOut: true)));
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { VerifyCommand = "sh /app/backup.sh" }, Quiet, Ct);
+
+        MissionEvidence.ReleaseFailureOf(dossier.EvidenceDigests).Should().Be("datacheck:exit=timeout", "a command that was killed proves nothing");
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, dataCheckDeclared: true).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task A_release_with_no_declared_check_runs_none_and_a_declared_one_that_was_not_run_is_not_verified()
     {
         var shell = new ScriptedShell(script => script.Contains("git clone", StringComparison.Ordinal) ? Ok("PREVIOUS none") : Ok("GET /health answers 200"));

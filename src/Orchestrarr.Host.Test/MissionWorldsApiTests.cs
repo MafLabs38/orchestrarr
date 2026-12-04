@@ -378,7 +378,9 @@ public sealed class MissionWorldsApiTests
         using var factory = new WorldsFactory(forge) { Catalog = declared };
         _ = await StartProblemAsync(factory);
         using var runner = Runner(factory);
-        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        var stagingClaim = await ClaimAsync(runner, "Staging");
+        stagingClaim.GetProperty("verifyCommand").ValueKind.Should().Be(JsonValueKind.Null, "the command is read by the release world only, never by the world that runs the agent");
+        var staging = stagingClaim.GetProperty("missionId").GetString()!;
         await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
         var git = await NextMissionAsync(factory, runner, "Git");
         (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();

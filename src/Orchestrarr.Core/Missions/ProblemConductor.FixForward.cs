@@ -70,7 +70,7 @@ public sealed partial class ProblemConductor
 
     // Whether the description of the repository declares a command that proves its deployment by its effect (CASE-18): then a release is verified only with the runner's word that it passed
     private bool DataCheckDeclared(PlanEntry entry) =>
-        entry.Repositories.Count > 0 && services.Applications?.Find($"repository:{entry.Repositories[0]}")?.VerifyCommand is { Length: > 0 };
+        entry.Repositories.Count > 0 && services.Applications.Find($"repository:{entry.Repositories[0]}")?.VerifyCommand is { Length: > 0 };
 
     private static string ReleaseStep(string failure) => failure switch
     {

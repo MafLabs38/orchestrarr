@@ -127,7 +127,7 @@ public sealed class ProblemConductorTests
     }
 
     private readonly FakeRestarts _restarts = new();
-    private IApplicationCatalog? _applications;
+    private IApplicationCatalog _applications = new EmptyApplicationCatalog();
 
     private sealed class Runners : IRunnerDirectory
     {
@@ -137,7 +137,7 @@ public sealed class ProblemConductorTests
     private ProblemConductor Conductor(ConductorOptions? options = null) => Build(_authority, options, "id", locks: null);
 
     private ProblemConductor Build(IApprovalSource approvals, ConductorOptions? options, string idPrefix, ProblemLocks? locks) =>
-        new(new MissionStores(_missions, _mandates, _problems, _dossiers, new InMemoryMissionUnit()), new PowerSources(approvals, _grants, _stop), new ConductorServices(_facts, new Runners(), _audit, _time, () => $"{idPrefix}-{Interlocked.Increment(ref _ids)}", _restarts, _applications), options ?? ConductorOptions.Default, locks);
+        new(new MissionStores(_missions, _mandates, _problems, _dossiers, new InMemoryMissionUnit()), new PowerSources(approvals, _grants, _stop), new ConductorServices(_facts, new Runners(), _audit, _time, () => $"{idPrefix}-{Interlocked.Increment(ref _ids)}", _applications, _restarts), options ?? ConductorOptions.Default, locks);
 
     private static PlanEntry Entry(World max = World.Release) => new("problem-1", "shop", "deprecated-dependency", "Replace the removed method", ["example/shop"], max, new MissionBudget(20, 3, 50),
         new Validation("alice"), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));

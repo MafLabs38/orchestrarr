@@ -29,7 +29,7 @@ internal sealed class DemoRun(MissionStores stores, ProblemLocks locks, IMission
         var facts = new DemoFacts();
         // The demo makes its own approval, for its own account: the demo holds no power, nothing leaves the stores
         var approvals = new PreparedApprovals(time, () => Guid.NewGuid().ToString("N"), TimeSpan.FromHours(2));
-        var conductor = new ProblemConductor(stores, new PowerSources(approvals, new DemoGrants(), new DemoStop()), new ConductorServices(facts, new DemoRunners(), audit, time, () => Guid.NewGuid().ToString("N")), options.Conductor(), locks);
+        var conductor = new ProblemConductor(stores, new PowerSources(approvals, new DemoGrants(), new DemoStop()), new ConductorServices(facts, new DemoRunners(), audit, time, () => Guid.NewGuid().ToString("N"), new Orchestrarr.Core.Applications.EmptyApplicationCatalog()), options.Conductor(), locks);
         var name = string.IsNullOrWhiteSpace(application) ? "demo-shop" : application.Trim();
         var problemId = $"demo-{Guid.NewGuid():N}"[..13];
         var entry = new PlanEntry(problemId, name, "deprecated-dependency", "Replace the call to the removed method", [$"example/{name}"], World.Release, new MissionBudget(20, 3, 50), new Validation("demo"), time.GetUtcNow());

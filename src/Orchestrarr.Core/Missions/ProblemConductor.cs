@@ -30,7 +30,7 @@ public sealed record ConductResult(bool Ok, string? Refusal, IReadOnlyList<Preco
 }
 
 /// <summary>What the conductor reaches outside itself: the facts it reads, the runners it names, the audit trail, the clock and the source of identifiers.</summary>
-public sealed record ConductorServices(IFactsSource Facts, IRunnerDirectory Runners, IMissionAudit Audit, TimeProvider Time, Func<string> NewId, IProblemRestarts? Restarts = null, Applications.IApplicationCatalog? Applications = null);
+public sealed record ConductorServices(IFactsSource Facts, IRunnerDirectory Runners, IMissionAudit Audit, TimeProvider Time, Func<string> NewId, Applications.IApplicationCatalog Applications, IProblemRestarts? Restarts = null);
 
 /// <summary>
 /// Told when a problem starts its work again from a new base (a merge that turned the integration branch red, ADR 0055): what the host keeps of the problem's earlier change (a repair, the pull request that carried it) is about a

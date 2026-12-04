@@ -67,7 +67,7 @@ repositories:                                # read for the versions in the code
 applications:
   - { id: shop, kind: own, source: { repository: example/shop }, environments: [prod] }      # the application, as Portarr names it
   - { id: "repository:example/shop", kind: own, source: example/shop, promote: { mergeDeploys: false } }   # optional: a merge does not deploy (ADR 0063)
-  - { id: "repository:example/ledger", kind: own, source: example/ledger, promote: { verify: "docker exec \"$ORCH_CONTAINER\" sh /app/backup.sh" } }   # optional: a command that proves the deployment by its effect (ADR 0073)
+  - { id: "repository:example/ledger", kind: own, source: example/ledger, promote: { verify: 'docker exec "$ORCH_CONTAINER" sh -c ''sh /app/backup.sh && find /var/backups -name "*.tgz" -size +0 | grep -q .''' } }   # optional: a command that proves the deployment by its effect, not only by a script's exit status (ADR 0073)
   - { id: "repository:example/edge", kind: own, source: example/edge, staging: { requirement: full-stack } }   # optional: proved in staging as the whole stack of its compose file (ADR 0066)
 ```
 
