@@ -1986,23 +1986,6 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
-    public async Task An_approval_backs_only_as_many_mandates_as_it_says()
-    {
-        _authority.Adjust = request => request with { MaxMandates = 1 };
-        var conductor = Conductor();
-        var staging = await StartStaged(conductor);
-        var id = staging.Mission!.Id;
-        await conductor.StartedAsync(id, Ct);
-        await conductor.HandOverAsync(id, DossierFor(id), Ct);
-
-        var next = await conductor.DecideAsync(id, Grant(), Ct);
-
-        next.Ok.Should().BeFalse();
-        next.Refusal.Should().Contain("no more mandates");
-        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
-    }
-
-    [Fact]
     public async Task The_dossier_is_kept_before_the_mission_waits_for_the_decision_and_a_refused_hand_over_keeps_nothing()
     {
         var conductor = Conductor();
@@ -2144,20 +2127,6 @@ public sealed class ProblemConductorTests
 
         decided.Ok.Should().BeFalse();
         decided.Failures.Should().Contain(PreconditionFailure.ClaimDoesNotMatchFacts);
-    }
-
-    [Fact]
-    public async Task An_approval_that_backs_no_more_mandates_says_so_and_is_not_the_loop_bound()
-    {
-        _authority.Adjust = request => request with { MaxMandates = 1 };
-        var conductor = Conductor();
-        var id = (await StartStaged(conductor)).Mission!.Id;
-        await conductor.StartedAsync(id, Ct);
-        await conductor.HandOverAsync(id, DossierFor(id), Ct);
-
-        var next = await conductor.DecideAsync(id, Grant(), Ct);
-
-        next.Failures.Should().Equal(PreconditionFailure.ApprovalBacksNoMoreMandates);
     }
 
     [Fact]

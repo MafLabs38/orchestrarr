@@ -3,7 +3,7 @@ using System.Collections.Concurrent;
 namespace Orchestrarr.Core.Missions;
 
 /// <summary>
-/// What the maintainer approved for one problem (ADR 0072): the problem, the application, the one repository, the highest world, the budget, the expiry, how many mandates it may back and **who approved** (the
+/// What the maintainer approved for one problem (ADR 0072): the problem, the application, the one repository, the highest world, the budget, the expiry and **who approved** (the
 /// account that was signed in when the problem was validated). It is a stored record, written by the control plane when the maintainer validates the row, and every mandate of the problem falls inside it.
 /// </summary>
 public sealed record Approval(
@@ -15,12 +15,8 @@ public sealed record Approval(
     MissionBudget Budget,
     DateTimeOffset IssuedAt, // written by the control plane (now): never read from outside, so it is not checked, only the expiry is
     DateTimeOffset ExpiresAt,
-    string Approver,
-    int MaxMandates = Approval.DefaultMaxMandates)
+    string Approver)
 {
-    /// <summary>How many mandates one approval may back, whatever the loop allows.</summary>
-    public const int DefaultMaxMandates = 8;
-
     /// <summary>The approval of a plan entry as the maintainer validated it: no more than the entry asks.</summary>
     public static Approval For(PlanEntry entry, string approver, string id, DateTimeOffset now, TimeSpan lifetime)
     {
