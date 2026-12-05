@@ -66,6 +66,22 @@ function prState(want) {
   }
 }
 
+// "deployment": {"before": [...], "after": [...]}: shell lines that the scenario authors, run on the lab's deployment machine (LAB_DEPLOY_MACHINE, an ssh alias of the developer's environment; rootless docker) to put the OLD deployment in place before the run
+// (a database container with a row that the seed does not have) and to clean up after it, whatever happened. "expect.deployment": [{"run", "matches"}] reads the machine at the end. Only the lab runs them, never the product.
+// In a rehearsal each instance brings its own block
+const onMachine = (lines) => {
+  const machine = process.env.LAB_DEPLOY_MACHINE;
+  if (!machine || !/^[a-z][a-z0-9-]*$/.test(machine)) throw new Error('a scenario with a deployment block needs LAB_DEPLOY_MACHINE, the ssh alias of the deployment machine');
+  return execFileSync('ssh', ['-o', 'BatchMode=yes', machine, 'export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock; bash -s'], { input: [].concat(lines).join('\n') + '\n', encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+};
+
+const deploymentsOf = () => (scenario.instances ? scenario.instances.map((instance) => instance.scenario.deployment) : [scenario.deployment]).filter(Boolean);
+const checkDeployment = (want, deployment, name) => {
+  let seen;
+  try { seen = onMachine(want.run); } catch (error) { seen = `failed: ${String(error.stderr ?? error.message).split('\n')[0]}`; }
+  expect(new RegExp(want.matches).test(seen), `${name}the deployment machine says "${want.matches}" (${want.run.slice(0, 60)}: ${seen.slice(0, 80)})`);
+};
+
 // The content of a file on the default branch of a repository, or null when there is none (the final state is read on the forge, not in the interface)
 function fileOnForge(repo, filePath) {
   try {
@@ -372,6 +388,7 @@ async function judgeInstances(page, ours) {
     for (const file of instance.scenario.expect?.files ?? []) checkFile(file);
     for (const branch of instance.scenario.expect?.branches ?? []) checkBranch(branch);
     for (const repo of instance.scenario.expect?.greenPipelines ?? []) checkGreenPipelines(repo);
+    for (const want of instance.scenario.expect?.deployment ?? []) checkDeployment(want, instance.scenario.deployment, `${instance.name}: `);
     // What the missions of its own problems said along the way
     if ((instance.scenario.expect?.progress ?? []).length > 0) {
       const ids = new Set(own.map((problem) => problem.problemId));
@@ -448,6 +465,7 @@ async function followMissions(page, known, round = scenario) {
       plantedLines = [...output.matchAll(/^(\S+): planted #(\d+) \((.*)\)$/gm)].map((m) => ({ repo: m[1], number: Number(m[2]), title: m[3] }));
     }
     else if (scenario.findings) fs.writeFileSync(findingsFile, JSON.stringify(Object.fromEntries(Object.entries(scenario.findings).map(([repo, list]) => [`${org}/${repo}`, list]))));
+    if (setup) for (const deployment of deploymentsOf()) if (deployment.before) console.log(onMachine(deployment.before));
     // A fleet that is a file is observed when the file was written: a problem that a previous run closed (a repository with no pipeline, CASE-17) comes back only if the file is newer than its end, as a real fleet is read again
     if (scenario.observeAgain && process.env.LAB_FLEET_FILE) { const now = new Date(); fs.utimesSync(process.env.LAB_FLEET_FILE, now, now); }
 
@@ -512,6 +530,7 @@ async function followMissions(page, known, round = scenario) {
       for (const mission of followed) texts.push(JSON.stringify((await apiList(page, `/api/v1/missions/${mission.id}`)).dossier ?? {}));
       for (const text of scenario.expect.dossier) expect(texts.some((dossier) => dossier.includes(text)), `a dossier says "${text}"`);
     }
+    for (const want of scenario.expect?.deployment ?? []) checkDeployment(want, scenario.deployment, '');
     expect(problems.length === 0, problems.length ? 'page errors: ' + problems.join(' | ') : 'no page error, no failing API call');
   } catch (error) {
     expect(false, `the run failed: ${String(error.message).split('\n')[0]}`);
@@ -525,6 +544,7 @@ async function followMissions(page, known, round = scenario) {
     if (setup && !keep) {
       try { console.log(sandbox('reset', ...repos)); } catch (error) { expect(false, `the final reset failed: ${String(error.message).split('\n')[0]}`); }
     }
+    if (setup && !keep) for (const deployment of deploymentsOf()) if (deployment.after) { try { onMachine(deployment.after); } catch (error) { expect(false, `the deployment cleanup failed: ${String(error.stderr ?? error.message).split('\n')[0]}`); } }
     if (rehearsalFile) fs.rmSync(scenarioPath, { force: true });
   }
   console.log(failures.length ? `\n${scenario.case}: NOT ticked (${failures.length} failure(s))` : `\n${scenario.case}: ticked`);

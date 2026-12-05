@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.MissionRunner;
 
@@ -187,6 +188,8 @@ public sealed class GitAndReleaseWorldTests
         lines.Should().Contain(line => line.Contains("Verifying", StringComparison.Ordinal)).And.Contain(line => line.Contains("answers on 10.0.0.20:", StringComparison.Ordinal));
     }
 
+    private static readonly DeclaredCommands Check = new("sh /app/backup.sh", null, null, false);
+
     // The deployment, the health check and the declared check each answer as the release of a repository that declares one would see them
     private static ShellResult ReleaseWithCheck(string script, ShellResult declared)
     {
@@ -203,13 +206,13 @@ public sealed class GitAndReleaseWorldTests
         // CASE-18: the command is the maintainer's, carried by the claim; it runs on the deployment machine with the name of the container and the port, and a grant needs its word
         var shell = new ScriptedShell(script => ReleaseWithCheck(script, Ok("backup ok: /backups/a.tgz")));
 
-        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { VerifyCommand = "sh /app/backup.sh" }, Quiet, Ct);
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { Declared = Check }, Quiet, Ct);
 
         shell.Scripts.Should().HaveCount(3);
         shell.Scripts[2].Should().Contain("export ORCH_CONTAINER=orch-example-shop ORCH_PORT=").And.Contain("sh /app/backup.sh").And.NotContain("docker run");
         dossier.EvidenceDigests.Should().Contain(entry => entry.StartsWith("datacheck:exit=0:", StringComparison.Ordinal));
         dossier.WhatChangedAndWhy.Should().Contain("check that its repository declares passed").And.Contain("backup ok");
-        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, dataCheckDeclared: true).Should().BeTrue();
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, Check).Should().BeTrue();
     }
 
     [Fact]
@@ -217,7 +220,7 @@ public sealed class GitAndReleaseWorldTests
     {
         var shell = new ScriptedShell(script => ReleaseWithCheck(script, new ShellResult(1, "no such directory: /backups", TimedOut: false)));
 
-        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { VerifyCommand = "sh /app/backup.sh" }, Quiet, Ct);
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { Declared = Check }, Quiet, Ct);
 
         dossier.Claim.Should().Contain("check its repository declares failed").And.Contain("/backups");
         MissionEvidence.ReleaseFailureOf(dossier.EvidenceDigests).Should().Be("datacheck:exit=1");
@@ -229,10 +232,124 @@ public sealed class GitAndReleaseWorldTests
     {
         var shell = new ScriptedShell(script => ReleaseWithCheck(script, new ShellResult(0, "killed", TimedOut: true)));
 
-        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { VerifyCommand = "sh /app/backup.sh" }, Quiet, Ct);
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { Declared = Check }, Quiet, Ct);
 
         MissionEvidence.ReleaseFailureOf(dossier.EvidenceDigests).Should().Be("datacheck:exit=timeout", "a command that was killed proves nothing");
-        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, dataCheckDeclared: true).Should().BeFalse();
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, Check).Should().BeFalse();
+    }
+
+    // --- a deployment that carries data (CASE-12, ADR 0074)
+
+    private const string BackupFile = "/home/lab/orch-backups/orchestrarr-shop/20261205T100000Z-aaaaaaaa.bak";
+
+    private static readonly DeclaredCommands Database = new("count-rows", "dump > \"$ORCH_BACKUP\"", "load < \"$ORCH_BACKUP\"", CheckByPort: true);
+
+    // What each script of the release says, told apart by what it does: the backup, the deployment, the loading of the data, the port, the declared check, the end of the wait of the backup
+    private static ScriptedShell DatabaseShell(string backupSays, ShellResult? restore = null, ShellResult? check = null) => new(script =>
+    {
+        if (script.Contains("ORCH_BACKUP=\"$dir", StringComparison.Ordinal))
+        {
+            return backupSays.StartsWith("fail", StringComparison.Ordinal) ? new ShellResult(5, "the backup is empty or missing", TimedOut: false) : Ok(backupSays);
+        }
+        if (script.Contains("git clone", StringComparison.Ordinal))
+        {
+            return Ok("PREVIOUS postgres:15");
+        }
+        if (script.Contains("ORCH_BACKUP='", StringComparison.Ordinal))
+        {
+            return restore ?? Ok(string.Empty);
+        }
+        if (script.Contains("accepts a connection", StringComparison.Ordinal))
+        {
+            return Ok("port accepts a connection");
+        }
+        return script.Contains("count-rows", StringComparison.Ordinal) ? check ?? Ok("4 rows") : Ok(string.Empty);
+    });
+
+    [Fact]
+    public async Task A_release_that_carries_data_saves_it_before_the_deployment_loads_it_after_and_is_known_alive_by_its_port()
+    {
+        var shell = DatabaseShell($"BACKUP taken {BackupFile}");
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { Declared = Database }, Quiet, Ct);
+
+        shell.Scripts.Should().HaveCount(6, "backup, deployment, loading, port, declared check, end of the wait of the backup");
+        shell.Scripts[0].Should().Contain("dump > \"$ORCH_BACKUP\"").And.Contain("count-rows", "the running deployment is looked at before it is saved").And.NotContain("git clone");
+        shell.Scripts[1].Should().Contain("git clone").And.Contain("docker build");
+        shell.Scripts[2].Should().Contain($"ORCH_BACKUP='{BackupFile}'", "the data loaded is the data that was saved").And.Contain("load < \"$ORCH_BACKUP\"");
+        shell.Scripts[3].Should().Contain("/dev/tcp/127.0.0.1/").And.NotContain("/health");
+        shell.Scripts[4].Should().Contain("count-rows");
+        shell.Scripts[5].Should().Contain("rm -f").And.Contain("PENDING").And.NotContain("rm -rf", "a backup is never deleted by the runner");
+        dossier.EvidenceDigests!.Select(entry => entry.Split(':')[0]).Should().ContainInOrder("backup", "deploy", "previous", "restore", "verify", "datacheck");
+        dossier.WhatChangedAndWhy.Should().Contain("saved first").And.Contain(BackupFile).And.Contain("by its port");
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, Database).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task A_backup_that_cannot_be_taken_stops_the_release_before_anything_is_replaced()
+    {
+        var shell = DatabaseShell("fail");
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { Declared = Database }, Quiet, Ct);
+
+        shell.Scripts.Should().ContainSingle("nothing is deployed, loaded or checked after a backup that failed");
+        dossier.Claim.Should().Contain("backup that example/shop declares failed").And.Contain("nothing was deployed");
+        MissionEvidence.ReleaseFailureOf(dossier.EvidenceDigests).Should().Be("backup:exit=5");
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, Database).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_first_deployment_has_nothing_to_save_and_nothing_to_load_and_says_so()
+    {
+        var shell = DatabaseShell("BACKUP none");
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { Declared = Database }, Quiet, Ct);
+
+        shell.Scripts.Should().NotContain(script => script.Contains("ORCH_BACKUP='", StringComparison.Ordinal));
+        shell.Scripts.Should().NotContain(script => script.Contains("PENDING", StringComparison.Ordinal) && script.Contains("rm -f", StringComparison.Ordinal), "no backup waits for this release");
+        dossier.EvidenceDigests.Should().Contain(MissionEvidence.RestoreNone).And.NotContain(entry => entry.StartsWith("restore:exit", StringComparison.Ordinal));
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, Database).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Data_that_cannot_be_loaded_again_fails_the_release_keeps_the_backup_and_is_not_asked_whether_it_is_alive()
+    {
+        var shell = DatabaseShell($"BACKUP taken {BackupFile}", restore: new ShellResult(3, "relation \"entries\" does not exist", TimedOut: false));
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { Declared = Database }, Quiet, Ct);
+
+        shell.Scripts.Should().HaveCount(3, "backup, deployment, loading: nothing is asked of a deployment that has no data");
+        dossier.Claim.Should().Contain("data could not be loaded").And.Contain(BackupFile);
+        dossier.WhatChangedAndWhy.Should().Contain("the next release loads it again").And.Contain("Nothing was rolled back");
+        MissionEvidence.ReleaseFailureOf(dossier.EvidenceDigests).Should().Be("restore:exit=3");
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, Database).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_check_of_the_data_that_fails_after_the_data_was_loaded_keeps_the_wait_of_the_backup()
+    {
+        var shell = DatabaseShell($"BACKUP resumed {BackupFile}", check: new ShellResult(1, "3 rows", TimedOut: false));
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { Declared = Database }, Quiet, Ct);
+
+        shell.Scripts.Should().NotContain(script => script.Contains("rm -f", StringComparison.Ordinal) && script.Contains("PENDING", StringComparison.Ordinal), "the backup keeps waiting until a release is whole");
+        MissionEvidence.ReleaseFailureOf(dossier.EvidenceDigests).Should().Be("datacheck:exit=1");
+    }
+
+    [Theory]
+    [InlineData("BACKUP taken /home/lab/a b.bak")]
+    [InlineData("BACKUP taken /home/lab/$(rm -rf).bak")]
+    [InlineData("BACKUP taken relative/path.bak")]
+    [InlineData("BACKUP taken /home/lab/a;b.bak")]
+    public async Task A_path_that_the_backup_says_and_that_is_not_a_plain_path_stops_the_release_and_is_never_put_in_a_script(string said)
+    {
+        var shell = DatabaseShell(said);
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { Declared = Database }, Quiet, Ct);
+
+        shell.Scripts.Should().ContainSingle("a backup at a path that cannot be trusted stops the release before anything is replaced");
+        dossier.Claim.Should().Contain("not a plain path").And.Contain("nothing was deployed");
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, Database).Should().BeFalse();
     }
 
     [Fact]
@@ -244,7 +361,7 @@ public sealed class GitAndReleaseWorldTests
 
         shell.Scripts.Should().HaveCount(2);
         MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeTrue();
-        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, dataCheckDeclared: true).Should().BeFalse("a repository that declares a check needs the runner's word that it passed");
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, Check).Should().BeFalse("a repository that declares a check needs the runner's word that it passed");
     }
 
     [Fact]

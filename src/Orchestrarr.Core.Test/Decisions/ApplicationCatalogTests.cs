@@ -99,6 +99,57 @@ public sealed class ApplicationCatalogTests
         read.Should().Throw<InvalidOperationException>().WithMessage("*at most 500 characters*");
     }
 
+    [Fact]
+    public void A_repository_that_carries_data_declares_how_it_is_saved_and_loaded_again_and_how_it_is_known_alive()
+    {
+        // CASE-12: a database has no health route; its backup and restore are commands of the maintainer, never of an agent
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/db", "kind": "own", "source": "x", "promote": { "check": "tcp", "verify": "check-rows", "backup": "  dump > \"$ORCH_BACKUP\" ", "restore": "load < \"$ORCH_BACKUP\"" } }, { "id": "repository:example/web", "kind": "own", "source": "x", "promote": { "verify": "check-rows" } } ] }""");
+
+        var declared = catalog.Find("repository:example/db")!.Declared!;
+        declared.Backup.Should().Be("dump > \"$ORCH_BACKUP\"");
+        declared.Restore.Should().Be("load < \"$ORCH_BACKUP\"");
+        declared.CheckByPort.Should().BeTrue();
+        declared.Migrates.Should().BeTrue();
+        var web = catalog.Find("repository:example/web")!.Declared!;
+        (web.Backup, web.Restore, web.CheckByPort, web.Migrates).Should().Be((null, null, false, false));
+    }
+
+    [Theory]
+    [InlineData("\"backup\": \"dump\", \"verify\": \"v\"", "*promote.backup and the promote.restore of 'repository:example/a' are written together*")]
+    [InlineData("\"restore\": \"load\", \"verify\": \"v\"", "*promote.backup and the promote.restore of 'repository:example/a' are written together*")]
+    [InlineData("\"backup\": \"dump\", \"restore\": \"load\"", "*promote.backup of 'repository:example/a' needs a promote.verify*")]
+    [InlineData("\"backup\": \"a\\nb\", \"restore\": \"load\", \"verify\": \"v\"", "*promote.backup of 'repository:example/a' is one line*")]
+    [InlineData("\"restore\": \"\", \"backup\": \"dump\", \"verify\": \"v\"", "*promote.restore of 'repository:example/a' is one line*")]
+    public void A_backup_without_its_restore_or_without_the_check_of_the_data_stops_the_start(string promote, string message)
+    {
+        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { {{promote}} } } ] }""");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+    }
+
+    [Theory]
+    [InlineData("backup", "shop")]
+    [InlineData("restore", "shop")]
+    [InlineData("check", "shop")]
+    public void The_commands_around_a_deployment_are_said_of_the_repository_that_is_deployed(string key, string id)
+    {
+        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "{{key}}": "tcp" } } ] }""");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage($"*promote.{key} of 'shop' is said of the repository*");
+    }
+
+    [Theory]
+    [InlineData("\"tcp\"", true)]
+    [InlineData("\"http\"", false)]
+    [InlineData("\"/health\"", false)]
+    [InlineData("{ \"path\": \"/health\" }", false)]
+    public void Only_the_word_tcp_makes_a_port_the_check_of_a_deployment(string check, bool byPort)
+    {
+        var catalog = ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "check": {{check}} } } ] }""");
+
+        catalog.Find("repository:example/a")!.CheckByPort.Should().Be(byPort);
+    }
+
     [Theory]
     [InlineData("full-stack", true)]
     [InlineData("dependencies", false)]

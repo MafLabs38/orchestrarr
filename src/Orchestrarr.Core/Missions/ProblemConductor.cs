@@ -263,7 +263,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             }
             // A release is granted only on its runner's word that the deployment and its verification passed, besides the facts: what answers on the health route may be the version before it (CASE-06). A runner that says
             // the release failed takes the loop up again (a failed push, ADR 0040, 0058); a release with no such word is a person's. Only a grant is overruled: an end or an escalation stands
-            if (mission.World == World.Release && decision.Kind == ControllerDecisionKind.Grant && !MissionEvidence.ReleaseVerified(dossiers.Get(mission.Id)?.EvidenceDigests, DataCheckDeclared(run.Entry)))
+            if (mission.World == World.Release && decision.Kind == ControllerDecisionKind.Grant && !MissionEvidence.ReleaseVerified(dossiers.Get(mission.Id)?.EvidenceDigests, DeclaredAround(run.Entry)))
             {
                 var failedStep = MissionEvidence.ReleaseFailureOf(dossiers.Get(mission.Id)?.EvidenceDigests);
                 _ = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}, overridden by the code: {(failedStep is null ? "the runner does not say that the deployment and its verification passed" : $"the runner says the release failed ({failedStep})")}: {string.Join(" | ", decision.Reasons)}"), cancellationToken);

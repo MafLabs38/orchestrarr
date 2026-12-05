@@ -10,6 +10,7 @@ public sealed class RouteRankTests
     [InlineData(ProblemKind.FailingCi, ProblemNature.FailingPipeline, RouteRank.Pipeline)]
     [InlineData(ProblemKind.NoPipeline, ProblemNature.MissingPipeline, RouteRank.Pipeline)]
     [InlineData(ProblemKind.ImageUpdate, ProblemNature.BaseImageUpdate, RouteRank.Runtime)]
+    [InlineData(ProblemKind.ImageUpdate, ProblemNature.DatabaseUpdate, RouteRank.Other)]
     [InlineData(ProblemKind.DependencyAlert, ProblemNature.SecurityAlert, RouteRank.Alert)]
     [InlineData(ProblemKind.ExposedSecret, ProblemNature.Other, RouteRank.Alert)]
     [InlineData(ProblemKind.DependencyUpdate, ProblemNature.LibraryUpdate, RouteRank.Update)]
