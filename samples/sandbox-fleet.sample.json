@@ -781,6 +781,52 @@
       ],
       "images": [],
       "hasPipeline": false
+    },
+    {
+      "fullName": "orchestrarr-sandbox/ledger-db",
+      "archived": false,
+      "fork": false,
+      "dependabot": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "other": 0,
+        "total": 0,
+        "state": "on"
+      },
+      "codeScanning": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "other": 0,
+        "total": 0,
+        "state": "on"
+      },
+      "secretScanning": {
+        "critical": 0,
+        "high": 0,
+        "medium": 0,
+        "low": 0,
+        "other": 0,
+        "total": 0,
+        "state": "on"
+      },
+      "dependabotPullRequests": 0,
+      "ci": {
+        "workflow": "CI",
+        "status": "completed",
+        "conclusion": "success",
+        "failed": false
+      },
+      "appIds": [
+        "ledger-db"
+      ],
+      "images": [
+        "postgres:15"
+      ],
+      "deployed": true
     }
   ],
   "images": [
@@ -1169,6 +1215,21 @@
         }
       ],
       "repositoryFullName": "orchestrarr-sandbox/edge-stack-d"
+    },
+    {
+      "reference": "postgres:15",
+      "status": "behind",
+      "current": "15",
+      "latest": "17",
+      "change": "major",
+      "users": [
+        {
+          "environmentId": "lab-prod",
+          "environmentName": "lab-prod (sandbox production)",
+          "name": "ledger-db"
+        }
+      ],
+      "repositoryFullName": "orchestrarr-sandbox/ledger-db"
     }
   ]
 }

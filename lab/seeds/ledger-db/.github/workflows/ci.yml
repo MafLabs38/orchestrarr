@@ -1,0 +1,15 @@
+name: CI
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t ledger-db .
+      - name: The database starts and holds its entries
+        run: |
+          docker run -d --name db ledger-db
+          for i in $(seq 1 60); do docker exec db pg_isready -h 127.0.0.1 -U postgres -d ledger && break; sleep 1; done
+          test "$(docker exec db psql -U postgres -d ledger -tAc 'select count(*) from entries')" = 3

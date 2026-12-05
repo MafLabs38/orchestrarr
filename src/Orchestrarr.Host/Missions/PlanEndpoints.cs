@@ -300,17 +300,19 @@ internal static class PlanEndpoints
         // The staging of the test bed is declared: the first world is the staging. The lead proposes; the conductor checks the proposal against the powers as they are when the problem starts
         var brief = ProblemBrief.Of(row);
         // A dependency alert is about dependencies: what the source knows of them goes to the lead, as data, with the problem
-        var outOfSupport = false;
+        var mustBeComplex = false;
         if (row.Kind == ProblemKind.DependencyAlert && entry.Repositories.Count == 1)
         {
             var known = await sources.Findings.ReadAsync(entry.Repositories[0], cancellationToken);
             brief = brief with { Details = [.. known.Select(finding => finding.Line)] };
-            outOfSupport = known.Any(finding => finding.Kind.Equals("unsupported", StringComparison.OrdinalIgnoreCase));
+            mustBeComplex = known.Any(finding => finding.Kind.Equals("unsupported", StringComparison.OrdinalIgnoreCase));
         }
         // An image problem is about the places where the image is written: what the control plane read of them goes to the lead, as data, with the problem (the file, the line, the reference as written)
         if ((row.Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage) && row.Locations is { Count: > 0 } places)
         {
             brief = brief with { Details = ImagePlaces(places, entry.Repositories[0]) };
+            // The image of a database carries data: the plan is complex whatever the lead said, so that a person looks at the data afterwards (CASE-12, ADR 0074)
+            mustBeComplex |= ProblemNatures.OfRow(row) == ProblemNature.DatabaseUpdate;
         }
         // A red pipeline is about the pipelines that are red: which ones, read on the forge, go to the lead as data, so that the worker repairs those and not the one it guesses (ADR 0055)
         if (row.Kind == ProblemKind.FailingCi && entry.Repositories.Count == 1)
@@ -370,15 +372,15 @@ internal static class PlanEndpoints
             _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"plan refused: {string.Join("; ", refused)}", CancellationToken.None);
             return Refused("leadPlanRefused", entry.ProblemId);
         }
-        return new PreparedProblem(id, entry with { Brief = brief, Plan = MarkedComplex(plan, outOfSupport) }, null);
+        return new PreparedProblem(id, entry with { Brief = brief, Plan = MarkedComplex(plan, mustBeComplex) }, null);
     }
 
     private static readonly World FirstWorld = World.Staging;
 
-    /// <summary>A framework out of support is a major upgrade: the plan is complex whatever the lead said, so that a person tries the application afterwards (ADR 0062).</summary>
-    internal static LeadPlan MarkedComplex(LeadPlan plan, bool outOfSupport) =>
-        outOfSupport && !plan.Complex
-            ? plan with { Complex = true, ComplexReason = "a framework out of support is raised a major version: a person tries the application afterwards (marked by the control plane)" }
+    /// <summary>A framework out of support is a major upgrade, and the image of a database carries data: the plan is complex whatever the lead said, so that a person tries the application afterwards (ADR 0062, ADR 0074).</summary>
+    internal static LeadPlan MarkedComplex(LeadPlan plan, bool mustBeComplex) =>
+        mustBeComplex && !plan.Complex
+            ? plan with { Complex = true, ComplexReason = "the change is a major upgrade or carries data (a framework out of support, the image of a database): a person tries the application afterwards (marked by the control plane)" }
             : plan;
 }
 

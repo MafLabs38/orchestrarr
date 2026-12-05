@@ -158,7 +158,8 @@ export type ProblemNature =
   | 'floatingImage'
   | 'failingPipeline'
   | 'missingPipeline'
-  | 'failingBackup';
+  | 'failingBackup'
+  | 'databaseUpdate';
 
 // One problem, one row. A dependency update carries its pull request and the commit that was read; an alert has a severity and no action yet.
 export interface ProblemRow {

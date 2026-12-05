@@ -40,6 +40,9 @@ public enum ProblemNature
 
     /// <summary>The backup of the application does not work (CASE-18).</summary>
     FailingBackup,
+
+    /// <summary>The image of a database has a newer version: the data goes with it, and a container that is replaced loses it unless the repository declares how it is saved and loaded again (CASE-12).</summary>
+    DatabaseUpdate,
 }
 
 /// <summary>Where the nature of a row is read: the branch and the labels of a bot's pull request, and the kind of any other row.</summary>
@@ -72,10 +75,25 @@ public static class ProblemNatures
     public static ProblemNature OfRow(ProblemRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        return row.Kind == ProblemKind.ImageUpdate && row.Locations is { } places && places.Any(place => place.Form == Infrastructure.VersionForm.DockerfileFrom)
-            ? ProblemNature.BaseImageUpdate
-            : OfKind(row.Kind);
+        if (row.Kind == ProblemKind.ImageUpdate && row.Locations is { } places)
+        {
+            if (places.Any(place => IsDatabaseImage(place.Image.Name)))
+            {
+                return ProblemNature.DatabaseUpdate;
+            }
+            if (places.Any(place => place.Form == Infrastructure.VersionForm.DockerfileFrom))
+            {
+                return ProblemNature.BaseImageUpdate;
+            }
+        }
+        return OfKind(row.Kind);
     }
+
+    // The images whose data a replaced container loses (CASE-12): the databases that the test bed and the homelab run; a name is the last part of the image, so that a mirror of one is known too
+    private static readonly string[] DatabaseImages = ["postgres", "mysql", "mariadb", "mongo"];
+
+    /// <summary>Whether an image (its name as <see cref="Infrastructure.ImageReference"/> writes it) is a database that holds data.</summary>
+    public static bool IsDatabaseImage(string name) => DatabaseImages.Contains(name[(name.LastIndexOf('/') + 1)..], StringComparer.Ordinal);
 
     /// <summary>The nature of a row that is not a bot's pull request, from its kind alone.</summary>
     public static ProblemNature OfKind(ProblemKind kind) => kind switch

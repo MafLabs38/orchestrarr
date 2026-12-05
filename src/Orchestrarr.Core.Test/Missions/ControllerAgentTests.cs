@@ -95,6 +95,16 @@ public sealed class ControllerAgentTests
         prompt.Should().Contain("SAME image").And.Contain("replaced by another image").And.Contain("maintainer's decision: escalate");
     }
 
+    [Fact]
+    public void The_controller_holds_the_rule_of_the_image_of_a_database_in_staging_only_and_never_escalates_on_the_flag_of_complexity()
+    {
+        // CASE-12: no code can tell that a data migration is safe; the controller judges the proof of staging, and the later worlds do not ask for it again (a run escalated on the flag alone, merged and not deployed)
+        var prompt = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1)).Build(Input()).SystemPrompt;
+
+        prompt.Should().Contain("image of a database is raised").And.Contain("In the STAGING world only").And.Contain("started from nothing takes back what a database of the old version had saved")
+            .And.Contain("do not ask again for what staging proved").And.Contain("that flag is never a reason to refuse, send back or escalate");
+    }
+
     [Theory]
     [InlineData("baseline:exit=1:sha256=00", "on the staging machine: FAILED")]
     [InlineData("baseline:exit=0:sha256=00", "on the staging machine: passed")]

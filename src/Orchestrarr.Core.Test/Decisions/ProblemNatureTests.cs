@@ -53,4 +53,28 @@ public sealed class ProblemNatureTests
 
         ProblemNatures.OfRow(row).Should().Be(nature);
     }
+
+    [Theory]
+    [InlineData("postgres", VersionForm.DockerfileFrom)]
+    [InlineData("postgres", VersionForm.ImageLine)]
+    [InlineData("library/mysql", VersionForm.DockerfileFrom)]
+    [InlineData("registry.example/mirror/mariadb", VersionForm.ImageLine)]
+    [InlineData("mongo", VersionForm.DockerfileFrom)]
+    public void The_image_of_a_database_is_a_database_update_wherever_it_is_written(string image, VersionForm form)
+    {
+        // CASE-12: the data of a replaced container is lost unless it is saved: this is not the runtime of an application
+        var row = new ProblemRow("r", "w", "shop", ProblemKind.ImageUpdate, "15 to 17", null, null, null, null, null, null, null, Ceiling.NoAction, CeilingReason.None, false,
+            Locations: [new CodeLocation("o/r", "Dockerfile", 1, form, new ImageReference(image, "15", null))]);
+
+        ProblemNatures.OfRow(row).Should().Be(ProblemNature.DatabaseUpdate);
+    }
+
+    [Theory]
+    [InlineData("postgres", true)]
+    [InlineData("mongo", true)]
+    [InlineData("o/postgres", true)]
+    [InlineData("postgres-exporter", false)]
+    [InlineData("mongo-express", false)]
+    [InlineData("node", false)]
+    public void Only_the_last_part_of_the_name_makes_an_image_a_database(string name, bool database) => ProblemNatures.IsDatabaseImage(name).Should().Be(database);
 }

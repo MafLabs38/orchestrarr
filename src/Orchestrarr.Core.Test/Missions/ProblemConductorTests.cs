@@ -1454,6 +1454,54 @@ public sealed class ProblemConductorTests
         _audit.Events.Should().NotContain(line => line.Contains("overridden by the code"));
     }
 
+    private const string DeclaresAMigration = """{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "check": "tcp", "verify": "count", "backup": "dump", "restore": "load" } } ] }""";
+
+    [Theory]
+    [InlineData(new[] { "deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb", "datacheck:exit=0:sha256=cc" }, "a runner that never saved the data")]
+    [InlineData(new[] { "backup:exit=0:sha256=dd", "deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb", "datacheck:exit=0:sha256=cc" }, "a runner that never loaded it again")]
+    [InlineData(new[] { "restore:none", "deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb", "datacheck:exit=0:sha256=cc" }, "a runner that has no backup but says there was nothing to load")]
+    public async Task A_grant_of_a_release_that_carries_data_needs_the_word_of_its_runner_that_the_data_was_saved_and_loaded_again(string[] evidence, string case_)
+    {
+        _applications = ApplicationCatalog.Parse(DeclaresAMigration);
+        var conductor = Conductor();
+        var release = await ReleaseHandedOver(conductor, DossierFor("x") with { EvidenceDigests = evidence });
+
+        var result = await conductor.DecideAsync(release.Id, Grant(), Ct);
+
+        result.Mandate.Should().BeNull(case_);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "what was declared and not done is a person's");
+    }
+
+    [Theory]
+    [InlineData("backup:exit=0:sha256=dd", "restore:exit=0:sha256=ee")]
+    [InlineData("backup:exit=0:sha256=dd", "restore:none")]
+    public async Task A_grant_of_a_release_that_carries_data_stands_when_it_was_saved_and_loaded_again_or_had_nothing_to_load(string backup, string restore)
+    {
+        _applications = ApplicationCatalog.Parse(DeclaresAMigration);
+        var conductor = Conductor();
+        var release = await ReleaseHandedOver(conductor, DossierFor("x") with { EvidenceDigests = [backup, "deploy:exit=0:sha256=aa", restore, "verify:exit=0:sha256=bb", "datacheck:exit=0:sha256=cc"] });
+
+        await conductor.DecideAsync(release.Id, Grant(), Ct);
+
+        _audit.Events.Should().NotContain(line => line.Contains("overridden by the code"));
+    }
+
+    [Theory]
+    [InlineData("backup:exit=1:sha256=dd")]
+    [InlineData("restore:exit=3:sha256=ee")]
+    public async Task A_release_whose_backup_or_loading_of_the_data_failed_is_never_granted_and_is_fixed_forward(string failed)
+    {
+        _applications = ApplicationCatalog.Parse(DeclaresAMigration);
+        var conductor = Conductor();
+        var release = await ReleaseHandedOver(conductor, DossierFor("x") with { EvidenceDigests = [failed, "deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb", "datacheck:exit=0:sha256=cc"] });
+
+        var result = await conductor.DecideAsync(release.Id, Grant(), Ct);
+
+        result.Ok.Should().BeFalse();
+        _audit.Events.Should().Contain(line => line.Contains("overridden by the code") && line.Contains(failed.Split(':')[0] + ":exit="));
+        _problems.Get("problem-1")!.FixesForward.Should().Be(1);
+    }
+
     [Fact]
     public async Task A_release_whose_pipeline_is_red_is_fixed_forward_as_a_red_pipeline_never_as_a_health_check_that_failed()
     {
