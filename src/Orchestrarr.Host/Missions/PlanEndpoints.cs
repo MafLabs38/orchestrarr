@@ -311,8 +311,6 @@ internal static class PlanEndpoints
         if ((row.Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage) && row.Locations is { Count: > 0 } places)
         {
             brief = brief with { Details = ImagePlaces(places, entry.Repositories[0]) };
-            // The image of a database carries data: the plan is complex whatever the lead said, so that a person looks at the data afterwards (CASE-12, ADR 0074)
-            mustBeComplex |= ProblemNatures.OfRow(row) == ProblemNature.DatabaseUpdate;
         }
         // A red pipeline is about the pipelines that are red: which ones, read on the forge, go to the lead as data, so that the worker repairs those and not the one it guesses (ADR 0055)
         if (row.Kind == ProblemKind.FailingCi && entry.Repositories.Count == 1)
@@ -372,10 +370,14 @@ internal static class PlanEndpoints
             _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"plan refused: {string.Join("; ", refused)}", CancellationToken.None);
             return Refused("leadPlanRefused", entry.ProblemId);
         }
-        return new PreparedProblem(id, entry with { Brief = brief, Plan = MarkedComplex(plan, mustBeComplex) }, null);
+        return new PreparedProblem(id, entry with { Brief = brief, Plan = ComplexByNature(plan, row, mustBeComplex) }, null);
     }
 
     private static readonly World FirstWorld = World.Staging;
+
+    /// <summary>The plan of a row, complex whatever the lead said when the control plane knows it from the facts: a dependency out of support (<paramref name="outOfSupport"/>), or the image of a database, which carries data (CASE-12, ADR 0074), so that a person looks at the data afterwards.</summary>
+    internal static LeadPlan ComplexByNature(LeadPlan plan, ProblemRow row, bool outOfSupport) =>
+        MarkedComplex(plan, outOfSupport || ProblemNatures.OfRow(row) == ProblemNature.DatabaseUpdate);
 
     /// <summary>A framework out of support is a major upgrade, and the image of a database carries data: the plan is complex whatever the lead said, so that a person tries the application afterwards (ADR 0062, ADR 0074).</summary>
     internal static LeadPlan MarkedComplex(LeadPlan plan, bool mustBeComplex) =>

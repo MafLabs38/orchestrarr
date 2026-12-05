@@ -53,7 +53,7 @@ public sealed partial class ReleaseWorld(IMissionControlPlane controlPlane, IShe
                 return Failed(commit, evidence, $"The backup that {mission.Repository} declares failed before the deployment (exit {saved.ExitCode}), so nothing was deployed and the data was not touched: {Tail(saved.Output)}", "none");
             }
             // Only a clear word that nothing ran there lets a deployment go ahead with no data to load: a backup that was taken at a path that cannot be trusted in a script stops the release before anything is replaced
-            backup = BackupPath().Match(saved.Output) is { Success: true } kept ? kept.Groups[1].Value : null;
+            backup = BackupPathOf(saved.Output, app);
             if (backup is null && !BackupNone().IsMatch(saved.Output))
             {
                 return Failed(commit, evidence, $"The backup that {mission.Repository} declares said something that is not a plain path, so nothing was deployed and the data was not touched.", "none");
@@ -159,16 +159,18 @@ public sealed partial class ReleaseWorld(IMissionControlPlane controlPlane, IShe
         + $"[ \"$ok\" = 1 ] || {{ echo \"no healthy answer after a minute; last status: $(docker inspect -f '{{{{.State.Status}}}}' orch-{app} 2>/dev/null || echo none)\"; docker logs --tail 5 orch-{app} 2>&1 | tail -5; exit 1; }}";
 
     // What is said of a deployment that carries data (CASE-12, ADR 0074). The commands are the maintainer's, written in the private description; every other value is made here. The backup is taken from the container that runs now,
-    // and only when it passes the declared check (a sick deployment is not saved over a good backup): when it does not and a backup of an earlier release is still waiting, that one is the one to load. The runner never deletes a backup.
-    private static string BackupScript(string app, int port, string commit, DeclaredCommands declared) =>
+    // and only when it passes the declared check (a sick deployment is not saved over a good backup): when it does not, or when there is no container any more (a deployment that failed after the old container was removed), and a backup
+    // of an earlier release is still waiting, that one is the one to load. The runner never deletes a backup. The last line is the script's own: what the declared command printed comes before it and is never read as the path.
+    internal static string BackupScript(string app, int port, string commit, DeclaredCommands declared) =>
         $"dir=\"$HOME/orch-backups/{app}\"; mkdir -p \"$dir\"; export ORCH_CONTAINER=orch-{app} ORCH_PORT={port.ToString(CultureInfo.InvariantCulture)}; "
-        + "if ! docker inspect \"$ORCH_CONTAINER\" >/dev/null 2>&1; then echo 'BACKUP none'; exit 0; fi; "
+        + "resume() { if [ -s \"$dir/PENDING\" ] && [ -s \"$(cat \"$dir/PENDING\")\" ]; then echo \"BACKUP resumed $(cat \"$dir/PENDING\")\"; exit 0; fi; }; "
+        + "if ! docker inspect \"$ORCH_CONTAINER\" >/dev/null 2>&1; then resume; echo 'BACKUP none'; exit 0; fi; "
         + $"if (\n{declared.Verify}\n) >/dev/null 2>&1; then "
         + $"export ORCH_BACKUP=\"$dir/$(date -u +%Y%m%dT%H%M%SZ)-{commit[..8]}.bak\"; "
         + $"(\n{declared.Backup}\n) || {{ echo 'the declared backup command failed' >&2; exit 5; }}; "
         + "[ -s \"$ORCH_BACKUP\" ] || { echo \"the backup is empty or missing: $ORCH_BACKUP\" >&2; exit 5; }; "
         + "echo \"$ORCH_BACKUP\" > \"$dir/PENDING\"; echo \"BACKUP taken $ORCH_BACKUP\"; exit 0; fi; "
-        + "if [ -s \"$dir/PENDING\" ] && [ -s \"$(cat \"$dir/PENDING\")\" ]; then echo \"BACKUP resumed $(cat \"$dir/PENDING\")\"; exit 0; fi; "
+        + "resume; "
         + "echo 'the running deployment does not pass its check and no earlier backup is waiting: nothing is touched' >&2; exit 6";
 
     private static string RestoreScript(string app, int port, string backup, string command) =>
@@ -216,6 +218,10 @@ public sealed partial class ReleaseWorld(IMissionControlPlane controlPlane, IShe
 
     [GeneratedRegex("[^A-Za-z0-9_.-]")]
     private static partial Regex NotAName();
+
+    // The path that the backup step says it kept: the LAST line that says so (the script's own, after whatever the declared command printed), a plain path inside the directory of this application's backups
+    internal static string? BackupPathOf(string output, string app) =>
+        BackupPath().Matches(output).LastOrDefault() is { } kept && kept.Groups[1].Value.Contains($"/orch-backups/{app}/", StringComparison.Ordinal) && !kept.Groups[1].Value.Contains("/../", StringComparison.Ordinal) ? kept.Groups[1].Value : null;
 
     // What the backup step says it kept, a path that is checked before it goes into a script
     [GeneratedRegex(@"^BACKUP (?:taken|resumed) (/[A-Za-z0-9/_.:-]{1,300})$", RegexOptions.Multiline)]

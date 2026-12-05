@@ -124,6 +124,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         {
             throw new InvalidOperationException($"The kind of '{raw.Id}' is own or thirdParty.");
         }
+        var (backup, restore) = BackupAndRestoreOf(raw);
         return new ApplicationDescription(
             raw.Id,
             kind,
@@ -133,8 +134,8 @@ public sealed class ApplicationCatalog : IApplicationCatalog
             BudgetOf(raw, raw.Budget?.Minutes, "minutes"),
             BudgetOf(raw, raw.Budget?.Attempts, "attempts"),
             CommandOf(raw, raw.Promote?.Verify, "verify"),
-            BackupAndRestoreOf(raw).Backup,
-            BackupAndRestoreOf(raw).Restore,
+            backup,
+            restore,
             CheckByPortOf(raw));
     }
 

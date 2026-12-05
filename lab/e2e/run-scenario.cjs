@@ -76,7 +76,7 @@ const onMachine = (lines) => {
 };
 
 const deploymentsOf = () => (scenario.instances ? scenario.instances.map((instance) => instance.scenario.deployment) : [scenario.deployment]).filter(Boolean);
-const checkDeployment = (want, deployment, name) => {
+const checkDeployment = (want, name) => {
   let seen;
   try { seen = onMachine(want.run); } catch (error) { seen = `failed: ${String(error.stderr ?? error.message).split('\n')[0]}`; }
   expect(new RegExp(want.matches).test(seen), `${name}the deployment machine says "${want.matches}" (${want.run.slice(0, 60)}: ${seen.slice(0, 80)})`);
@@ -388,7 +388,7 @@ async function judgeInstances(page, ours) {
     for (const file of instance.scenario.expect?.files ?? []) checkFile(file);
     for (const branch of instance.scenario.expect?.branches ?? []) checkBranch(branch);
     for (const repo of instance.scenario.expect?.greenPipelines ?? []) checkGreenPipelines(repo);
-    for (const want of instance.scenario.expect?.deployment ?? []) checkDeployment(want, instance.scenario.deployment, `${instance.name}: `);
+    for (const want of instance.scenario.expect?.deployment ?? []) checkDeployment(want, `${instance.name}: `);
     // What the missions of its own problems said along the way
     if ((instance.scenario.expect?.progress ?? []).length > 0) {
       const ids = new Set(own.map((problem) => problem.problemId));
@@ -530,7 +530,7 @@ async function followMissions(page, known, round = scenario) {
       for (const mission of followed) texts.push(JSON.stringify((await apiList(page, `/api/v1/missions/${mission.id}`)).dossier ?? {}));
       for (const text of scenario.expect.dossier) expect(texts.some((dossier) => dossier.includes(text)), `a dossier says "${text}"`);
     }
-    for (const want of scenario.expect?.deployment ?? []) checkDeployment(want, scenario.deployment, '');
+    for (const want of scenario.expect?.deployment ?? []) checkDeployment(want, '');
     expect(problems.length === 0, problems.length ? 'page errors: ' + problems.join(' | ') : 'no page error, no failing API call');
   } catch (error) {
     expect(false, `the run failed: ${String(error.message).split('\n')[0]}`);

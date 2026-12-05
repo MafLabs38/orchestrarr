@@ -240,7 +240,7 @@ public sealed class GitAndReleaseWorldTests
 
     // --- a deployment that carries data (CASE-12, ADR 0074)
 
-    private const string BackupFile = "/home/lab/orch-backups/orchestrarr-shop/20261205T100000Z-aaaaaaaa.bak";
+    private const string BackupFile = "/home/lab/orch-backups/example-shop/20261205T100000Z-aaaaaaaa.bak";
 
     private static readonly DeclaredCommands Database = new("count-rows", "dump > \"$ORCH_BACKUP\"", "load < \"$ORCH_BACKUP\"", CheckByPort: true);
 
@@ -322,6 +322,32 @@ public sealed class GitAndReleaseWorldTests
         dossier.Claim.Should().Contain("data could not be loaded").And.Contain(BackupFile);
         dossier.WhatChangedAndWhy.Should().Contain("the next release loads it again").And.Contain("Nothing was rolled back");
         MissionEvidence.ReleaseFailureOf(dossier.EvidenceDigests).Should().Be("restore:exit=3");
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, Database).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_deployment_or_a_port_check_that_fails_after_the_backup_keeps_it_waiting_and_names_it(bool deploymentFails)
+    {
+        var shell = new ScriptedShell(script =>
+        {
+            if (script.Contains("ORCH_BACKUP=\"$dir", StringComparison.Ordinal))
+            {
+                return Ok($"BACKUP taken {BackupFile}");
+            }
+            if (script.Contains("git clone", StringComparison.Ordinal))
+            {
+                return deploymentFails ? new ShellResult(1, "port is used", TimedOut: false) : Ok("PREVIOUS postgres:15");
+            }
+            return script.Contains("accepts a connection", StringComparison.Ordinal) ? new ShellResult(1, "no connection after a minute", TimedOut: false) : Ok(string.Empty);
+        });
+
+        var dossier = await new ReleaseWorld(Allowing(), shell, Options()).RunAsync(Mission("Release") with { Declared = Database }, Quiet, Ct);
+
+        dossier.OpenPoints.Should().ContainSingle();
+        dossier.WhatChangedAndWhy.Should().Contain(BackupFile).And.Contain("the next release loads it again");
+        shell.Scripts.Should().NotContain(script => script.Contains("rm -f", StringComparison.Ordinal) && script.Contains("PENDING", StringComparison.Ordinal), "the backup keeps waiting until a release is whole");
         MissionEvidence.ReleaseVerified(dossier.EvidenceDigests, Database).Should().BeFalse();
     }
 
