@@ -300,12 +300,12 @@ internal static class PlanEndpoints
         // The staging of the test bed is declared: the first world is the staging. The lead proposes; the conductor checks the proposal against the powers as they are when the problem starts
         var brief = ProblemBrief.Of(row);
         // A dependency alert is about dependencies: what the source knows of them goes to the lead, as data, with the problem
-        var mustBeComplex = false;
+        var outOfSupport = false;
         if (row.Kind == ProblemKind.DependencyAlert && entry.Repositories.Count == 1)
         {
             var known = await sources.Findings.ReadAsync(entry.Repositories[0], cancellationToken);
             brief = brief with { Details = [.. known.Select(finding => finding.Line)] };
-            mustBeComplex = known.Any(finding => finding.Kind.Equals("unsupported", StringComparison.OrdinalIgnoreCase));
+            outOfSupport = known.Any(finding => finding.Kind.Equals("unsupported", StringComparison.OrdinalIgnoreCase));
         }
         // An image problem is about the places where the image is written: what the control plane read of them goes to the lead, as data, with the problem (the file, the line, the reference as written)
         if ((row.Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage) && row.Locations is { Count: > 0 } places)
@@ -370,18 +370,17 @@ internal static class PlanEndpoints
             _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"plan refused: {string.Join("; ", refused)}", CancellationToken.None);
             return Refused("leadPlanRefused", entry.ProblemId);
         }
-        return new PreparedProblem(id, entry with { Brief = brief, Plan = ComplexByNature(plan, row, mustBeComplex) }, null);
+        return new PreparedProblem(id, entry with { Brief = brief, Plan = MarkedComplex(plan, row, outOfSupport) }, null);
     }
 
     private static readonly World FirstWorld = World.Staging;
 
-    /// <summary>The plan of a row, complex whatever the lead said when the control plane knows it from the facts: a dependency out of support (<paramref name="outOfSupport"/>), or the image of a database, which carries data (CASE-12, ADR 0074), so that a person looks at the data afterwards.</summary>
-    internal static LeadPlan ComplexByNature(LeadPlan plan, ProblemRow row, bool outOfSupport) =>
-        MarkedComplex(plan, outOfSupport || ProblemNatures.OfRow(row) == ProblemNature.DatabaseUpdate);
-
-    /// <summary>A framework out of support is a major upgrade, and the image of a database carries data: the plan is complex whatever the lead said, so that a person tries the application afterwards (ADR 0062, ADR 0074).</summary>
-    internal static LeadPlan MarkedComplex(LeadPlan plan, bool mustBeComplex) =>
-        mustBeComplex && !plan.Complex
+    /// <summary>
+    /// The plan of a row is complex whatever the lead said when the control plane knows it from the facts, so that a person tries the application afterwards: a dependency out of support, a major upgrade (<paramref name="outOfSupport"/>,
+    /// ADR 0062), or the image of a database, which carries data (ADR 0074).
+    /// </summary>
+    internal static LeadPlan MarkedComplex(LeadPlan plan, ProblemRow row, bool outOfSupport) =>
+        (outOfSupport || ProblemNatures.OfRow(row) == ProblemNature.DatabaseUpdate) && !plan.Complex
             ? plan with { Complex = true, ComplexReason = "the change is a major upgrade or carries data (a framework out of support, the image of a database): a person tries the application afterwards (marked by the control plane)" }
             : plan;
 }

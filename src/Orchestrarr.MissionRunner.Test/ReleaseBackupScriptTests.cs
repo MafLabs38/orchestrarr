@@ -115,20 +115,53 @@ public sealed class ReleaseBackupScriptTests : IDisposable
         File.Exists(Path.Combine(BackupDir, "PENDING")).Should().BeFalse();
     }
 
-    [Fact]
-    public void What_the_declared_command_prints_is_never_read_as_the_path_of_the_backup()
+    [Theory]
+    [InlineData("echo")]
+    [InlineData("echo >&2")]
+    public void What_the_declared_command_prints_on_either_channel_never_reaches_the_output_that_the_runner_reads(string print)
     {
-        // a container that is not trusted may print a line that looks like the script's own; the script's line is the last
-        var (exit, output) = Run(container: true, verify: "true", backup: $"echo \"BACKUP taken {BackupDir}/stale.bak\"; echo rows > \"$ORCH_BACKUP\"");
+        // a container that is not trusted may print a line that looks like the script's own, on stdout or on stderr, which a shell reads in no fixed order
+        var (exit, output) = Run(container: true, verify: "true", backup: $"{print} \"BACKUP taken {BackupDir}/stale.bak\"; echo rows > \"$ORCH_BACKUP\"");
 
         exit.Should().Be(0);
-        ReleaseWorld.BackupPathOf(output, App).Should().NotContain("stale").And.EndWith("-aaaaaaaa.bak");
+        output.Should().NotContain("stale");
+        ReleaseWorld.BackupPathOf(output, App).Should().EndWith("-aaaaaaaa.bak");
+    }
+
+    [Fact]
+    public void A_passing_deployment_is_saved_as_a_new_backup_and_the_earlier_one_stays_on_the_machine()
+    {
+        var earlier = WaitingBackup();
+
+        var (exit, output) = Run(container: true, verify: "true", backup: "echo newer > \"$ORCH_BACKUP\"");
+
+        exit.Should().Be(0);
+        var kept = ReleaseWorld.BackupPathOf(output, App);
+        kept.Should().NotBe(earlier).And.EndWith("-aaaaaaaa.bak");
+        File.Exists(earlier).Should().BeTrue("the runner never deletes a backup");
+        File.ReadAllText(Path.Combine(BackupDir, "PENDING")).Trim().Should().Be(kept, "the one that waits for the release is the newest");
+    }
+
+    [Theory]
+    [InlineData(false, "BACKUP none", 0)]
+    [InlineData(true, "nothing is touched", 6)]
+    public void A_waiting_marker_that_names_a_missing_or_empty_file_is_no_backup_that_waits(bool container, string said, int exit)
+    {
+        Directory.CreateDirectory(BackupDir);
+        File.WriteAllText(Path.Combine(BackupDir, "PENDING"), Path.Combine(BackupDir, "gone.bak"));
+
+        var result = Run(container, verify: container ? "false" : "true", backup: "echo rows > \"$ORCH_BACKUP\"");
+
+        result.Exit.Should().Be(exit);
+        result.Output.Should().Contain(said);
+        ReleaseWorld.BackupPathOf(result.Output, App).Should().BeNull();
     }
 
     [Theory]
     [InlineData("BACKUP taken /home/lab/orch-backups/example-db/a.bak", true)]
     [InlineData("BACKUP taken /home/lab/orch-backups/other-app/a.bak", false)]
     [InlineData("BACKUP taken /home/lab/orch-backups/example-db/../other/a.bak", false)]
+    [InlineData("BACKUP taken /home/lab/orch-backups/example-db/sub/a.bak", false)]
     [InlineData("BACKUP taken /home/lab/elsewhere/a.bak", false)]
     [InlineData("BACKUP none", false)]
     public void Only_a_plain_path_in_the_directory_of_this_application_is_taken_for_its_backup(string said, bool accepted) =>
