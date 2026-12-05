@@ -68,10 +68,15 @@ public sealed partial class ProblemConductor
     // A release that failed with no word of its runner nor a red pipeline: the controller judged, from the facts and the dossier, that it does not verify
     private const string JudgedNotToVerify = "judged";
 
+    // Whether the description of the repository declares a command that proves its deployment by its effect (CASE-18): then a release is verified only with the runner's word that it passed
+    private bool DataCheckDeclared(PlanEntry entry) =>
+        entry.Repositories.Count > 0 && services.Applications.Find($"repository:{entry.Repositories[0]}")?.VerifyCommand is { Length: > 0 };
+
     private static string ReleaseStep(string failure) => failure switch
     {
         _ when failure.StartsWith(MissionEvidence.VerifyStep + ":", StringComparison.Ordinal) => "of its verification (the application did not answer its health route)",
         _ when failure.StartsWith(MissionEvidence.DeployStep + ":", StringComparison.Ordinal) => "of its deployment (the image did not build or the container did not start)",
+        _ when failure.StartsWith(MissionEvidence.DataCheckStep + ":", StringComparison.Ordinal) => "of the check that the repository declares for its deployment (the application answered, but what it must do did not work)",
         _ => "that the controller judged, from the facts and the dossier, not to verify",
     };
 

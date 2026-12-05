@@ -70,6 +70,35 @@ public sealed class ApplicationCatalogTests
         elsewhere.Should().Throw<InvalidOperationException>().WithMessage("*budget of 'shop' is said of the repository*");
     }
 
+    [Fact]
+    public void A_repository_declares_the_command_that_proves_its_deployment_by_its_effect()
+    {
+        // CASE-18: written by the maintainer in the private description; a repository that declares none is verified by its health check alone
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "verify": "  docker exec \"$ORCH_CONTAINER\" sh /app/backup.sh  " } }, { "id": "repository:example/b", "kind": "own", "source": "x" } ] }""");
+
+        catalog.Find("repository:example/a")!.VerifyCommand.Should().Be("docker exec \"$ORCH_CONTAINER\" sh /app/backup.sh");
+        catalog.Find("repository:example/b")!.VerifyCommand.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("repository:example/a", "", "*promote.verify of 'repository:example/a' is one line*")]
+    [InlineData("repository:example/a", "one\\ntwo", "*promote.verify of 'repository:example/a' is one line*")]
+    [InlineData("shop", "true", "*promote.verify of 'shop' is said of the repository*")]
+    public void A_declared_verification_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string command, string message)
+    {
+        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "verify": "{{command}}" } } ] }""");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+    }
+
+    [Fact]
+    public void A_declared_verification_has_a_bounded_length()
+    {
+        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "verify": "{{new string('x', ApplicationCatalog.MaxVerifyLength + 1)}}" } } ] }""");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage("*at most 500 characters*");
+    }
+
     [Theory]
     [InlineData("full-stack", true)]
     [InlineData("dependencies", false)]

@@ -1,0 +1,53 @@
+{
+  "case": "CASE-18",
+  "title": "A backup that does not work: the script writes into a directory that the image does not have; the cause is found in the repository and repaired in staging, merged and deployed, and the check that the repository declares (a backup run on the deployment) passes",
+  "observeAgain": true,
+  "repos": [
+    "ledger-worker-f"
+  ],
+  "plants": [
+    {
+      "repo": "ledger-worker-f",
+      "branch": "lab/case-18-backup",
+      "kind": "patch",
+      "patch": "CASE-18-backup.patch",
+      "merge": true,
+      "title": "feat: the ledger has a backup script",
+      "body": "The history of the project: a backup script that writes to a directory that the image never creates, so the backup fails every night."
+    }
+  ],
+  "findings": {
+    "ledger-worker-f": [
+      {
+        "kind": "backup",
+        "path": "backup.sh"
+      }
+    ]
+  },
+  "tick": [
+    {
+      "text": "backup of the application does not work",
+      "repo": "ledger-worker-f"
+    }
+  ],
+  "expect": {
+    "pullRequests": [
+      {
+        "repo": "ledger-worker-f",
+        "title": "fix: backup failing of orchestrarr-sandbox/ledger-worker-f",
+        "state": "MERGED",
+        "thisRun": true
+      }
+    ],
+    "files": [
+      {
+        "repo": "ledger-worker-f",
+        "path": "backup.sh",
+        "matches": "tar -czf"
+      }
+    ],
+    "greenPipelines": [
+      "ledger-worker-f"
+    ]
+  }
+}

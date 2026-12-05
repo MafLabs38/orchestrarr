@@ -147,6 +147,7 @@ internal static class FlowView
         (nameof(Core.Decisions.ProblemKind.DependencyAlert), { } count) when int.TryParse(count, out _) => $"{count} dependency alerts",
         (nameof(Core.Decisions.ProblemKind.FailingCi), { } count) when int.TryParse(count, out _) => "the pipeline is red",
         (nameof(Core.Decisions.ProblemKind.NoPipeline), _) => "no pipeline",
+        (nameof(Core.Decisions.ProblemKind.BackupFailing), _) => "the backup does not work",
         (nameof(Core.Decisions.ProblemKind.ExposedSecret), "1") => "an exposed secret",
         (nameof(Core.Decisions.ProblemKind.ExposedSecret), { } count) when int.TryParse(count, out _) => $"{count} exposed secrets",
         (_, { Length: > 0 }) => description,

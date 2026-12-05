@@ -67,7 +67,8 @@ public sealed record RepositoryState(
     IReadOnlyList<string> AppIds,
     IReadOnlyList<string> ImageReferences,
     DateTimeOffset? LastPushAt = null,
-    bool? HasPipeline = null);
+    bool? HasPipeline = null,
+    bool? BackupFailing = null);
 
 /// <summary>A running image compared with its registry.</summary>
 public sealed record ImageState(

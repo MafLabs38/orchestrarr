@@ -85,6 +85,9 @@
     },
     {
       "scenario": "CASE-15a.json"
+    },
+    {
+      "scenario": "CASE-18.json"
     }
   ]
 }

@@ -57,6 +57,25 @@ public sealed class SandboxFleetFindingsTests
     }
 
     [Fact]
+    public async Task A_planted_failing_backup_is_a_backup_problem_of_the_repository_and_not_a_dependency_alert()
+    {
+        // CASE-18: the sandbox says a backup does not work the way it says an advisory is open
+        var file = Path.GetTempFileName();
+        await File.WriteAllTextAsync(file, """{ "o/shop": [ { "kind": "backup", "path": "backup.sh" }, { "kind": "advisory", "package": "lodash" } ] }""", Ct);
+        try
+        {
+            var shop = (await new SandboxFleetFindings(new Fleet(Repository("o/shop", 0)), file).ReadAsync(Ct)).Repositories.Single();
+
+            shop.BackupFailing.Should().BeTrue();
+            shop.DependencyAlerts.Counts.Total.Should().Be(1, "only the advisory is about a dependency");
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
     public async Task A_missing_file_plants_nothing()
     {
         var snapshot = await new SandboxFleetFindings(new Fleet(Repository("o/stack", 0)), "/nonexistent/findings.json").ReadAsync(Ct);

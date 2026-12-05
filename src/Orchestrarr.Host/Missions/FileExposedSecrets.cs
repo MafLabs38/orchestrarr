@@ -31,6 +31,9 @@ internal static class PlantedFindings
     /// <summary>A credential committed in the code, not a finding about a dependency.</summary>
     public static bool IsSecret(PlantedFinding entry) => IsSecretKind(entry.Kind);
 
+    /// <summary>A backup that does not work (CASE-18): not a finding about a dependency, and not a credential.</summary>
+    public static bool IsBackup(PlantedFinding entry) => string.Equals(entry.Kind, "backup", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The kind of an entry that is a credential committed in the code (<c>secret</c>), whatever reads the entry.</summary>
     public static bool IsSecretKind(string? kind) => string.Equals(kind, "secret", StringComparison.OrdinalIgnoreCase);
 

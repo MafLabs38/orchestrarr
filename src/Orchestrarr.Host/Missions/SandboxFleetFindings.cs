@@ -32,10 +32,12 @@ internal sealed class SandboxFleetFindings(IFleetSource inner, string path) : IF
     private static RepositoryState Raised(RepositoryState repository, List<PlantedFinding> entries)
     {
         var secrets = entries.Count(PlantedFindings.IsSecret);
+        var backups = entries.Count(PlantedFindings.IsBackup);
         return repository with
         {
-            DependencyAlerts = AtLeast(repository.DependencyAlerts, entries.Count - secrets),
+            DependencyAlerts = AtLeast(repository.DependencyAlerts, entries.Count - secrets - backups),
             SecretScanningAlerts = Math.Max(repository.SecretScanningAlerts, secrets),
+            BackupFailing = repository.BackupFailing == true || backups > 0 ? true : repository.BackupFailing,
         };
     }
 

@@ -82,6 +82,12 @@ public sealed class FlowViewTests
     }
 
     [Fact]
+    public void A_problem_of_a_failing_backup_is_named_as_what_it_is()
+    {
+        FlowView.TitleOf(nameof(Orchestrarr.Core.Decisions.ProblemKind.BackupFailing), "1", "Solve the problem").Should().Be("the backup does not work");
+    }
+
+    [Fact]
     public void A_problem_of_a_missing_pipeline_is_named_as_what_it_is()
     {
         FlowView.TitleOf(nameof(Orchestrarr.Core.Decisions.ProblemKind.NoPipeline), "1", "Solve the problem").Should().Be("no pipeline");

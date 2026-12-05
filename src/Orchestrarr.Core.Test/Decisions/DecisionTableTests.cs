@@ -36,6 +36,16 @@ public sealed class DecisionTableTests
     }
 
     [Fact]
+    public void A_backup_that_does_not_work_is_a_row_solved_in_staging_that_a_failing_backup_names()
+    {
+        // CASE-18: no pull request to read, an agent finds the cause in the repository and repairs it, then the change is merged and deployed
+        var row = Table(Item([], [new Finding(FindingKind.BackupFailing, Severity.Warning, 1)])).Single(candidate => candidate.Kind == ProblemKind.BackupFailing);
+
+        row.Nature.Should().Be(ProblemNature.FailingBackup);
+        row.GoesUpTo.Should().NotBe(Ceiling.NoAction, "a problem with no pull request is solved in staging");
+    }
+
+    [Fact]
     public void A_row_says_what_it_really_is_whatever_its_kind()
     {
         var item = Item([Pull(1) with { HeadBranch = "dependabot/github_actions/actions/checkout-7" }, Pull(2)], [new Finding(FindingKind.OpenDependencyPullRequests, Severity.Info, 2), new Finding(FindingKind.FailingCi, Severity.Warning, 1)]);

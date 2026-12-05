@@ -311,7 +311,10 @@ public sealed class MissionWorldsApiTests
         (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover", new { claim = "done", whatChangedAndWhy = "as asked", evidenceDigests = evidence, openPoints = Array.Empty<string>(), complex = false, commit }, Ct)).EnsureSuccessStatusCode();
     }
 
-    private static async Task<string> NextMissionAsync(AccountsApiFactory factory, HttpClient runner, string world)
+    private static async Task<string> NextMissionAsync(AccountsApiFactory factory, HttpClient runner, string world) =>
+        (await NextClaimAsync(factory, runner, world)).GetProperty("missionId").GetString()!;
+
+    private static async Task<JsonElement> NextClaimAsync(AccountsApiFactory factory, HttpClient runner, string world)
     {
         var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
         // The driver and the claim answer at once: a mission that is not offered after a pass is not coming
@@ -321,7 +324,7 @@ public sealed class MissionWorldsApiTests
             var mission = await ClaimAsync(runner, world);
             if (mission.ValueKind == JsonValueKind.Object)
             {
-                return mission.GetProperty("missionId").GetString()!;
+                return mission;
             }
         }
         throw new InvalidOperationException($"No mission of the {world} world was offered.");
@@ -362,6 +365,38 @@ public sealed class MissionWorldsApiTests
 
         factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.Closed);
         factory.Services.GetRequiredService<IMissionStore>().ForProblem("p-worlds").Select(mission => mission.World).Should().Equal(World.Staging, World.Git, World.Release);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task A_release_of_a_repository_that_declares_a_check_carries_it_in_its_claim_and_is_closed_only_with_the_word_that_it_passed(bool runnerSaysItPassed, bool closed)
+    {
+        // CASE-18: the command is the maintainer's, read from the private description; the release is never granted on the health check alone
+        var forge = new FakeForge();
+        var declared = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "verify": "sh /app/backup.sh" } } ] }""");
+        using var factory = new WorldsFactory(forge) { Catalog = declared };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var stagingClaim = await ClaimAsync(runner, "Staging");
+        stagingClaim.GetProperty("verifyCommand").ValueKind.Should().Be(JsonValueKind.Null, "the command is read by the release world only, never by the world that runs the agent");
+        var staging = stagingClaim.GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/handover", new { claim = "merged", whatChangedAndWhy = "squash", evidenceDigests = new[] { "pipeline:passing" }, openPoints = Array.Empty<string>(), complex = false, commit = MergeCommit }, Ct)).EnsureSuccessStatusCode();
+
+        var release = await NextClaimAsync(factory, runner, "Release");
+        var id = release.GetProperty("missionId").GetString()!;
+        release.GetProperty("verifyCommand").GetString().Should().Be("sh /app/backup.sh");
+        (await runner.PostAsync($"/api/v1/runner/missions/{id}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{id}/acts/deploy", null, Ct)).EnsureSuccessStatusCode();
+        string[] said = runnerSaysItPassed ? ["deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb", "datacheck:exit=0:sha256=cc"] : ["deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb"];
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{id}/handover", new { claim = "deployed and verified", whatChangedAndWhy = "container", evidenceDigests = said, openPoints = Array.Empty<string>(), complex = false, commit = MergeCommit }, Ct)).EnsureSuccessStatusCode();
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+
+        (factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State == ProblemState.Closed).Should().Be(closed);
     }
 
     private static Task<string?> ClaimAsyncById(AccountsApiFactory factory, string missionId) =>

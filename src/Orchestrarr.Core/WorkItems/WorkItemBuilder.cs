@@ -106,6 +106,12 @@ public static class WorkItemBuilder
             findings.Add(new Finding(FindingKind.NoPipeline, Severity.Warning, 1));
         }
 
+        // A source that says the backup of the application does not work (and not one that does not know: null): the data is not protected
+        if (repository.BackupFailing == true)
+        {
+            findings.Add(new Finding(FindingKind.BackupFailing, Severity.Warning, 1));
+        }
+
         return findings;
     }
 

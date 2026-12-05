@@ -37,6 +37,7 @@ public sealed class ProblemNatureTests
     [InlineData(ProblemKind.ImageUpdate, ProblemNature.ImageBehind)]
     [InlineData(ProblemKind.FloatingImage, ProblemNature.FloatingImage)]
     [InlineData(ProblemKind.FailingCi, ProblemNature.FailingPipeline)]
+    [InlineData(ProblemKind.BackupFailing, ProblemNature.FailingBackup)]
     [InlineData(ProblemKind.ExposedSecret, ProblemNature.Other)]
     [InlineData(ProblemKind.DormantRepository, ProblemNature.Other)]
     public void Any_other_row_is_what_its_kind_says(ProblemKind kind, ProblemNature nature) =>

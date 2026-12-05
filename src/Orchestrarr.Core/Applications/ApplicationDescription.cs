@@ -16,6 +16,7 @@ namespace Orchestrarr.Core.Applications;
 /// <param name="MergeDoesNotDeploy">The description declares that a merge into the repository's default branch does not deploy (<c>promote.mergeDeploys: false</c>, ADR 0063): the only way a merge is known not to deploy.</param>
 /// <param name="BudgetMinutes">The minutes a mission of this repository may run (<c>budget.minutes</c>, CASE-14); none: the default of the control plane.</param>
 /// <param name="BudgetAttempts">The attempts a mission of this repository may hand over (<c>budget.attempts</c>, CASE-14); none: the default of the control plane.</param>
+/// <param name="VerifyCommand">A command the repository declares to prove a deployment of it by its effect (<c>promote.verify</c>, CASE-18, ADR 0073): the runner of a release runs it on the deployment machine, as the runner's user, after the health check, with <c>ORCH_CONTAINER</c> and <c>ORCH_PORT</c> set (a command reaches the container with <c>docker exec</c>); a release is verified only when it exits with 0. Written by the maintainer, never by an agent; none: the health check alone.</param>
 /// <param name="WholeStackInStaging">The description of the repository declares that the application needs its whole stack in staging (<c>staging.requirement: full-stack</c>, FR-STG-1, ADR 0066): its compose file is brought up there for every proof.</param>
 public sealed record ApplicationDescription(
     string Id,
@@ -24,7 +25,8 @@ public sealed record ApplicationDescription(
     bool MergeDoesNotDeploy = false,
     bool WholeStackInStaging = false,
     int? BudgetMinutes = null,
-    int? BudgetAttempts = null);
+    int? BudgetAttempts = null,
+    string? VerifyCommand = null);
 
 /// <summary>The descriptions the product knows, and a version that changes whenever one of them does: an approval records it (ADR 0019).</summary>
 public interface IApplicationCatalog
@@ -109,8 +111,31 @@ public sealed class ApplicationCatalog : IApplicationCatalog
             mergeDeploys == false,
             WholeStackOf(raw),
             BudgetOf(raw, raw.Budget?.Minutes, "minutes"),
-            BudgetOf(raw, raw.Budget?.Attempts, "attempts"));
+            BudgetOf(raw, raw.Budget?.Attempts, "attempts"),
+            VerifyOf(raw));
     }
+
+    // The command that proves a deployment by its effect (CASE-18): said of a repository (its deployment is the one that runs it), one line of text, never empty; anything else is a mistake said at the start
+    private static string? VerifyOf(RawApplication raw)
+    {
+        if (raw.Promote?.Verify is null)
+        {
+            return null;
+        }
+        if (raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
+        {
+            throw new InvalidOperationException($"The promote.verify of '{raw.Id}' is said of the repository that is deployed: write it on 'repository:<owner>/<name>'.");
+        }
+        var command = raw.Promote.Verify.Trim();
+        if (command.Length == 0 || command.Length > MaxVerifyLength || command.IndexOfAny(['\r', '\n', '\0']) >= 0)
+        {
+            throw new InvalidOperationException($"The promote.verify of '{raw.Id}' is one line of at most {MaxVerifyLength} characters.");
+        }
+        return command;
+    }
+
+    /// <summary>The longest declared verification: a line of a shell, not a script.</summary>
+    public const int MaxVerifyLength = 500;
 
     // The budget of the missions of a repository (CASE-14): a positive number, written on the repository's entry; anything else is a mistake said at the start
     private static int? BudgetOf(RawApplication raw, int? value, string name)
@@ -176,5 +201,5 @@ public sealed class ApplicationCatalog : IApplicationCatalog
 
     private sealed record RawStaging(string? Requirement);
 
-    private sealed record RawPromote(JsonElement? MergeDeploys);
+    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null);
 }
