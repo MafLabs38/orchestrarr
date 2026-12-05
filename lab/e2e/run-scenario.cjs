@@ -72,7 +72,7 @@ function prState(want) {
 const onMachine = (lines) => {
   const machine = process.env.LAB_DEPLOY_MACHINE;
   if (!machine || !/^[a-z][a-z0-9-]*$/.test(machine)) throw new Error('a scenario with a deployment block needs LAB_DEPLOY_MACHINE, the ssh alias of the deployment machine');
-  return execFileSync('ssh', ['-o', 'BatchMode=yes', machine, 'export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock; bash -s'], { input: [].concat(lines).join('\n') + '\n', encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+  return execFileSync('ssh', ['-o', 'BatchMode=yes', machine, 'export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock; bash -s'], { input: [lines].flat().join('\n') + '\n', encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 };
 
 const deploymentsOf = () => (scenario.instances ? scenario.instances.map((instance) => instance.scenario.deployment) : [scenario.deployment]).filter(Boolean);

@@ -35,104 +35,150 @@ public sealed partial class ReleaseWorld(IMissionControlPlane controlPlane, IShe
             return new MissionHandOver($"The deployment of {mission.Repository} was not allowed: {why}.", $"The act gateway did not allow the deployment: {why}.", ["deploy:refused"], [why], Complex: false, ComplexReason: null, Commit: null);
         }
 
-        var app = AppName(mission.Repository);
-        var port = PortOf(mission.Repository);
-        var declared = mission.Declared;
-        var evidence = new List<string>();
-
-        // A deployment that carries data is backed up first: nothing is replaced when the backup cannot be taken (ADR 0074)
-        string? backup = null;
-        if (declared?.Migrates == true)
+        var run = new Release(mission, machine, AppName(mission.Repository), PortOf(mission.Repository), commit, mission.Declared, report, options.DeployHost ?? machine);
+        // The steps, in the order that keeps the data: what a step returns is the hand-over that stops the release there, or nothing when the next step may go on
+        Func<Release, CancellationToken, Task<MissionHandOver?>>[] steps = [SaveAsync, DeployAsync, RestoreAsync, VerifyAsync, CheckDataAsync];
+        foreach (var step in steps)
         {
-            await report("Saving the data before the deployment, with the command its repository declares");
-            var saved = await OnMachineAsync(machine, BackupScript(app, port, commit, declared), TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
-            Keep(evidence, MissionEvidence.BackupStep, saved);
-            if (saved.ExitCode != 0 || saved.TimedOut)
+            if (await step(run, cancellationToken) is { } stopped)
             {
-                await report("The backup failed: nothing is deployed");
-                return Failed(commit, evidence, $"The backup that {mission.Repository} declares failed before the deployment (exit {saved.ExitCode}), so nothing was deployed and the data was not touched: {Tail(saved.Output)}", "none");
-            }
-            // Only a clear word that nothing ran there lets a deployment go ahead with no data to load: a backup that was taken at a path that cannot be trusted in a script stops the release before anything is replaced
-            backup = BackupPathOf(saved.Output, app);
-            if (backup is null && !BackupNone().IsMatch(saved.Output))
-            {
-                return Failed(commit, evidence, $"The backup that {mission.Repository} declares said something that is not a plain path, so nothing was deployed and the data was not touched.", "none");
+                return stopped;
             }
         }
-
-        await report($"Deploying {Short(commit)} to {machine} as {app} on port {port}");
-        var timeout = TimeSpan.FromMinutes(options.StepTimeoutMinutes);
-        var deploy = await OnMachineAsync(machine, DeployScript(mission.Repository, commit, app, port), timeout, cancellationToken);
-        Keep(evidence, MissionEvidence.DeployStep, deploy);
-        var previous = PreviousLine().Match(deploy.Output) is { Success: true } found ? found.Groups[1].Value.Trim() : "none";
-        evidence.Add($"previous:{previous}");
-        var address = $"{options.DeployHost ?? machine}:{port}";
-        if (deploy.ExitCode != 0 || deploy.TimedOut)
-        {
-            await report("The deployment did not complete");
-            return Failed(commit, evidence, $"The deployment of {Short(commit)} to {machine} did not complete (exit {deploy.ExitCode}): {Tail(deploy.Output)}", previous, backup);
-        }
-
-        // The data is loaded into the new deployment before it is asked whether it is alive: a database that has no data is not the one that was running
-        if (declared?.Migrates == true && await RestoreAsync(machine, app, port, backup, declared, evidence, report, cancellationToken) is { } notLoaded)
-        {
-            return Failed(commit, evidence, $"{app} was deployed at {Short(commit)} on {address} but the data could not be loaded into it again (the backup is kept: {backup}): {notLoaded}", previous, backup);
-        }
-
-        await report(declared?.CheckByPort == true ? "Verifying the application: its port accepts a connection" : "Verifying the application by its health check");
-        var verify = await OnMachineAsync(machine, declared?.CheckByPort == true ? PortScript(app, port) : VerifyScript(app, port), TimeSpan.FromMinutes(3), cancellationToken);
-        Keep(evidence, MissionEvidence.VerifyStep, verify);
-        if (verify.ExitCode != 0 || verify.TimedOut)
-        {
-            await report("The verification failed");
-            return Failed(commit, evidence, $"{app} was deployed at {Short(commit)} on {address} but its verification failed: {Tail(verify.Output)}", previous, backup);
-        }
-        string? dataCheck = null;
-        if (declared?.Verify is { Length: > 0 } declaredCheck)
-        {
-            // What the repository declares to prove its deployment by its effect (CASE-18): the maintainer wrote it in the private description, the control plane carried it in the claim
-            await report("Checking the deployment with the command its repository declares");
-            var checkedByCommand = await OnMachineAsync(machine, DataCheckScript(app, port, declaredCheck), TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
-            Keep(evidence, MissionEvidence.DataCheckStep, checkedByCommand);
-            if (checkedByCommand.ExitCode != 0 || checkedByCommand.TimedOut)
-            {
-                await report("The declared check failed");
-                return Failed(commit, evidence, $"{app} was deployed at {Short(commit)} on {address} and answers, but the check its repository declares failed (exit {checkedByCommand.ExitCode}): {Tail(checkedByCommand.Output)}", previous, backup);
-            }
-            dataCheck = Tail(checkedByCommand.Output);
-        }
-        if (backup is not null)
-        {
-            // The release is whole: the backup that waited for it is not waiting any more (it is kept, and never deleted by the runner)
-            _ = await OnMachineAsync(machine, DoneScript(app), TimeSpan.FromMinutes(1), cancellationToken);
-        }
-        await report($"{app} answers on {address}");
-        var replaces = mission.Replaces is { } original ? $" (it replaces #{original}, which did not pass as it was: it carries the same change with a repair of the source)" : string.Empty;
-        var what = mission.PullRequest is { } number ? $"pull request #{number} of {mission.Repository}{replaces}, merged as {Short(commit)} after its proof in staging," : $"{mission.Repository} at {Short(commit)}";
-        var saving = backup is null ? string.Empty : $" The data was saved first ({backup}) and loaded again after the deployment.";
-        return new MissionHandOver($"The change ({what.TrimEnd(',')}) is deployed on {machine} as {app} ({address}) and verified: {Tail(verify.Output)}{(dataCheck is null ? string.Empty : $"; the check its repository declares passed: {dataCheck}")}.",
-            $"Deployed {commit}, the commit that the controller accepted for {mission.Repository}, on {machine} as the container orch-{app} (image orch-{app}:{commit[..8]}), from the repository at that commit. Previous version: {previous}. "
-            + $"The application was then checked by its {(declared?.CheckByPort == true ? "port" : "health route")}: {Tail(verify.Output)}. {(dataCheck is null ? string.Empty : $"The check that its repository declares passed: {dataCheck}. ")}{saving}The deployment was allowed by the act gateway on that commit; nothing else was changed or rolled back.", evidence, [], Complex: false, ComplexReason: null, commit);
+        return await FinishAsync(run, cancellationToken);
     }
 
-    // Loads the data into the new deployment: nothing when it went well (or when there was nothing to load), what the command said when it did not
-    private async Task<string?> RestoreAsync(string machine, string app, int port, string? backup, DeclaredCommands declared, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    // What one release carries from step to step: what it is about, and what the steps learned
+    private sealed class Release(ClaimedMission mission, string machine, string app, int port, string commit, DeclaredCommands? declared, Func<string, Task> report, string host)
     {
-        if (backup is null)
+        public ClaimedMission Mission { get; } = mission;
+        public string Machine { get; } = machine;
+        public string App { get; } = app;
+        public int Port { get; } = port;
+        public string Commit { get; } = commit;
+        public DeclaredCommands? Declared { get; } = declared;
+        public Func<string, Task> Report { get; } = report;
+        public string Address { get; } = $"{host}:{port}";
+        public List<string> Evidence { get; } = [];
+        public string? Backup { get; set; }
+        public string Previous { get; set; } = "none";
+        public string VerifyOutput { get; set; } = string.Empty;
+        public string? DataCheck { get; set; }
+        public bool ByPort => Declared?.CheckByPort == true;
+    }
+
+    // A deployment that carries data is backed up first: nothing is replaced when the backup cannot be taken (ADR 0074)
+    private async Task<MissionHandOver?> SaveAsync(Release run, CancellationToken cancellationToken)
+    {
+        if (run.Declared is not { Migrates: true } declared)
         {
-            // A first deployment: there was nothing to save, so nothing to load
-            evidence.Add(MissionEvidence.RestoreNone);
             return null;
         }
-        await report("Loading the data again, with the command its repository declares");
-        var loaded = await OnMachineAsync(machine, RestoreScript(app, port, backup, declared.Restore!), TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
-        Keep(evidence, MissionEvidence.RestoreStep, loaded);
+        await run.Report("Saving the data before the deployment, with the command its repository declares");
+        var saved = await OnMachineAsync(run.Machine, BackupScript(run.App, run.Port, run.Commit, declared), TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
+        Keep(run.Evidence, MissionEvidence.BackupStep, saved);
+        if (saved.ExitCode != 0 || saved.TimedOut)
+        {
+            await run.Report("The backup failed: nothing is deployed");
+            return Failed(run.Commit, run.Evidence, $"The backup that {run.Mission.Repository} declares failed before the deployment (exit {saved.ExitCode}), so nothing was deployed and the data was not touched: {Tail(saved.Output)}", "none");
+        }
+        // Only a clear word that nothing ran there lets a deployment go ahead with no data to load: a backup that was taken at a path that cannot be trusted in a script stops the release before anything is replaced
+        run.Backup = BackupPathOf(saved.Output, run.App);
+        if (run.Backup is null && !BackupNone().IsMatch(saved.Output))
+        {
+            return Failed(run.Commit, run.Evidence, $"The backup that {run.Mission.Repository} declares said something that is not a plain path, so nothing was deployed and the data was not touched.", "none");
+        }
+        return null;
+    }
+
+    private async Task<MissionHandOver?> DeployAsync(Release run, CancellationToken cancellationToken)
+    {
+        await run.Report($"Deploying {Short(run.Commit)} to {run.Machine} as {run.App} on port {run.Port}");
+        var deploy = await OnMachineAsync(run.Machine, DeployScript(run.Mission.Repository, run.Commit, run.App, run.Port), TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
+        Keep(run.Evidence, MissionEvidence.DeployStep, deploy);
+        run.Previous = PreviousLine().Match(deploy.Output) is { Success: true } found ? found.Groups[1].Value.Trim() : "none";
+        run.Evidence.Add($"previous:{run.Previous}");
+        if (deploy.ExitCode == 0 && !deploy.TimedOut)
+        {
+            return null;
+        }
+        await run.Report("The deployment did not complete");
+        return Failed(run.Commit, run.Evidence, $"The deployment of {Short(run.Commit)} to {run.Machine} did not complete (exit {deploy.ExitCode}): {Tail(deploy.Output)}", run.Previous, run.Backup);
+    }
+
+    // The data is loaded into the new deployment before it is asked whether it is alive: a database that has no data is not the one that was running
+    private async Task<MissionHandOver?> RestoreAsync(Release run, CancellationToken cancellationToken)
+    {
+        if (run.Declared is not { Migrates: true } declared)
+        {
+            return null;
+        }
+        if (run.Backup is null)
+        {
+            // A first deployment: there was nothing to save, so nothing to load
+            run.Evidence.Add(MissionEvidence.RestoreNone);
+            return null;
+        }
+        await run.Report("Loading the data again, with the command its repository declares");
+        var loaded = await OnMachineAsync(run.Machine, RestoreScript(run.App, run.Port, run.Backup, declared.Restore!), TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
+        Keep(run.Evidence, MissionEvidence.RestoreStep, loaded);
         if (loaded.ExitCode == 0 && !loaded.TimedOut)
         {
             return null;
         }
-        await report("The data could not be loaded again");
-        return Tail(loaded.Output);
+        await run.Report("The data could not be loaded again");
+        return Failed(run.Commit, run.Evidence, $"{run.App} was deployed at {Short(run.Commit)} on {run.Address} but the data could not be loaded into it again (the backup is kept: {run.Backup}): {Tail(loaded.Output)}", run.Previous, run.Backup);
+    }
+
+    private async Task<MissionHandOver?> VerifyAsync(Release run, CancellationToken cancellationToken)
+    {
+        await run.Report(run.ByPort ? "Verifying the application: its port accepts a connection" : "Verifying the application by its health check");
+        var verify = await OnMachineAsync(run.Machine, run.ByPort ? PortScript(run.App, run.Port) : VerifyScript(run.App, run.Port), TimeSpan.FromMinutes(3), cancellationToken);
+        Keep(run.Evidence, MissionEvidence.VerifyStep, verify);
+        run.VerifyOutput = verify.Output;
+        if (verify.ExitCode == 0 && !verify.TimedOut)
+        {
+            return null;
+        }
+        await run.Report("The verification failed");
+        return Failed(run.Commit, run.Evidence, $"{run.App} was deployed at {Short(run.Commit)} on {run.Address} but its verification failed: {Tail(verify.Output)}", run.Previous, run.Backup);
+    }
+
+    // What the repository declares to prove its deployment by its effect (CASE-18): the maintainer wrote it in the private description, the control plane carried it in the claim
+    private async Task<MissionHandOver?> CheckDataAsync(Release run, CancellationToken cancellationToken)
+    {
+        if (run.Declared?.Verify is not { Length: > 0 } declaredCheck)
+        {
+            return null;
+        }
+        await run.Report("Checking the deployment with the command its repository declares");
+        var checkedByCommand = await OnMachineAsync(run.Machine, DataCheckScript(run.App, run.Port, declaredCheck), TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
+        Keep(run.Evidence, MissionEvidence.DataCheckStep, checkedByCommand);
+        if (checkedByCommand.ExitCode != 0 || checkedByCommand.TimedOut)
+        {
+            await run.Report("The declared check failed");
+            return Failed(run.Commit, run.Evidence, $"{run.App} was deployed at {Short(run.Commit)} on {run.Address} and answers, but the check its repository declares failed (exit {checkedByCommand.ExitCode}): {Tail(checkedByCommand.Output)}", run.Previous, run.Backup);
+        }
+        run.DataCheck = Tail(checkedByCommand.Output);
+        return null;
+    }
+
+    private async Task<MissionHandOver> FinishAsync(Release run, CancellationToken cancellationToken)
+    {
+        if (run.Backup is not null)
+        {
+            // The release is whole: the backup that waited for it is not waiting any more (it is kept, and never deleted by the runner)
+            _ = await OnMachineAsync(run.Machine, DoneScript(run.App), TimeSpan.FromMinutes(1), cancellationToken);
+        }
+        await run.Report($"{run.App} answers on {run.Address}");
+        var mission = run.Mission;
+        var replaces = mission.Replaces is { } original ? $" (it replaces #{original}, which did not pass as it was: it carries the same change with a repair of the source)" : string.Empty;
+        var what = mission.PullRequest is { } number ? $"pull request #{number} of {mission.Repository}{replaces}, merged as {Short(run.Commit)} after its proof in staging," : $"{mission.Repository} at {Short(run.Commit)}";
+        var saving = run.Backup is null ? string.Empty : $" The data was saved first ({run.Backup}) and loaded again after the deployment.";
+        var tail = Tail(run.VerifyOutput);
+        return new MissionHandOver($"The change ({what.TrimEnd(',')}) is deployed on {run.Machine} as {run.App} ({run.Address}) and verified: {tail}{(run.DataCheck is null ? string.Empty : $"; the check its repository declares passed: {run.DataCheck}")}.",
+            $"Deployed {run.Commit}, the commit that the controller accepted for {mission.Repository}, on {run.Machine} as the container orch-{run.App} (image orch-{run.App}:{run.Commit[..8]}), from the repository at that commit. Previous version: {run.Previous}. "
+            + $"The application was then checked by its {(run.ByPort ? "port" : "health route")}: {tail}. {(run.DataCheck is null ? string.Empty : $"The check that its repository declares passed: {run.DataCheck}. ")}{saving}The deployment was allowed by the act gateway on that commit; nothing else was changed or rolled back.", run.Evidence, [], Complex: false, ComplexReason: null, run.Commit);
     }
 
     // What is run on the deployment machine: every value in it is validated here (repository, commit, port); the application is built from the Dockerfile of the repository. A port that another application already holds stops the deployment.

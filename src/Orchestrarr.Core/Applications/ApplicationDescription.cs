@@ -67,6 +67,9 @@ public sealed class EmptyApplicationCatalog : IApplicationCatalog
 /// <summary>The descriptions read from a file of the private configuration (JSON for now; a provider that reads the repository comes later).</summary>
 public sealed class ApplicationCatalog : IApplicationCatalog
 {
+    // What an id says when the application is a repository: the commands around a deployment, a budget and a merge are said of it
+    private const string RepositoryPrefix = "repository:";
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) } };
     private readonly Dictionary<string, ApplicationDescription> _byId;
 
@@ -114,7 +117,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         }
         var mergeDeploys = MergeDeploysOf(raw);
         // Only the description of a repository can say what a merge into it does: written elsewhere it would be read nowhere, and an operator would believe it holds
-        if (mergeDeploys is not null && !raw.Id.StartsWith("repository:", StringComparison.Ordinal))
+        if (mergeDeploys is not null && !raw.Id.StartsWith(RepositoryPrefix, StringComparison.Ordinal))
         {
             throw new InvalidOperationException($"The mergeDeploys of '{raw.Id}' is said of a repository: write it on 'repository:<owner>/<name>'.");
         }
@@ -163,7 +166,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         {
             return false;
         }
-        return raw.Id?.StartsWith("repository:", StringComparison.Ordinal) == true
+        return raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) == true
             ? true
             : throw new InvalidOperationException($"The promote.check of '{raw.Id}' is said of the repository that is deployed: write it on 'repository:<owner>/<name>'.");
     }
@@ -175,7 +178,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         {
             return null;
         }
-        if (raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
+        if (raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) != true)
         {
             throw new InvalidOperationException($"The promote.{name} of '{raw.Id}' is said of the repository that is deployed: write it on 'repository:<owner>/<name>'.");
         }
@@ -201,7 +204,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         {
             throw new InvalidOperationException($"The budget.{name} of '{raw.Id}' is a positive number.");
         }
-        if (raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
+        if (raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) != true)
         {
             throw new InvalidOperationException($"The budget of '{raw.Id}' is said of the repository its missions work on: write it on 'repository:<owner>/<name>'.");
         }
@@ -220,7 +223,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         {
             throw new InvalidOperationException($"The staging requirement of '{raw.Id}' is blank-machine, dependencies or full-stack.");
         }
-        if (raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
+        if (raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) != true)
         {
             throw new InvalidOperationException($"The staging requirement of '{raw.Id}' is said of the repository whose compose file describes it: write it on 'repository:<owner>/<name>'.");
         }
