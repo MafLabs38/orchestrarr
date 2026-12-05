@@ -160,14 +160,14 @@ public sealed partial class ReleaseWorld(IMissionControlPlane controlPlane, IShe
 
     // What is said of a deployment that carries data (CASE-12, ADR 0074). The commands are the maintainer's, written in the private description; every other value is made here. The backup is taken from the container that runs now,
     // and only when it passes the declared check (a sick deployment is not saved over a good backup): when it does not, or when there is no container any more (a deployment that failed after the old container was removed), and a backup
-    // of an earlier release is still waiting, that one is the one to load. The runner never deletes a backup. What the declared command prints goes to a log file of the application's directory, so that the output holds only the script's own lines, and the last of them is the path.
+    // of an earlier release is still waiting, that one is the one to load. The runner never deletes a backup. The output that the runner reads holds only the script's own lines.
     internal static string BackupScript(string app, int port, string commit, DeclaredCommands declared) =>
         $"dir=\"$HOME/orch-backups/{app}\"; mkdir -p \"$dir\"; export ORCH_CONTAINER=orch-{app} ORCH_PORT={port.ToString(CultureInfo.InvariantCulture)}; "
         + "resume() { if [ -s \"$dir/PENDING\" ] && [ -s \"$(cat \"$dir/PENDING\")\" ]; then echo \"BACKUP resumed $(cat \"$dir/PENDING\")\"; exit 0; fi; }; "
         + "if ! docker inspect \"$ORCH_CONTAINER\" >/dev/null 2>&1; then resume; echo 'BACKUP none'; exit 0; fi; "
         + $"if (\n{declared.Verify}\n) >/dev/null 2>&1; then "
         + $"export ORCH_BACKUP=\"$dir/$(date -u +%Y%m%dT%H%M%SZ)-{commit[..8]}.bak\"; "
-        // What the declared command prints goes to a file of its own, never to the output that the runner reads: the only lines on that output are the script's, in the order it says them
+        // What the declared command prints goes to a log file of the application's backup directory (it may hold the command's output; its last lines are quoted when it fails), never to the output that the runner reads
         + $"(\n{declared.Backup}\n) >\"$dir/last-backup.log\" 2>&1 || {{ echo \"the declared backup command failed: $(tail -n 3 \"$dir/last-backup.log\" | tr '\\n' ' ')\" >&2; exit 5; }}; "
         + "[ -s \"$ORCH_BACKUP\" ] || { echo \"the backup is empty or missing: $ORCH_BACKUP\" >&2; exit 5; }; "
         + "echo \"$ORCH_BACKUP\" > \"$dir/PENDING\"; echo \"BACKUP taken $ORCH_BACKUP\"; exit 0; fi; "
@@ -220,14 +220,14 @@ public sealed partial class ReleaseWorld(IMissionControlPlane controlPlane, IShe
     [GeneratedRegex("[^A-Za-z0-9_.-]")]
     private static partial Regex NotAName();
 
-    // The path that the backup step says it kept: the last line that says so, a plain path of a file directly in the directory of this application's backups
+    // The path that the backup step says it kept. What guards it is where it points: a file directly in the directory of this application's backups, nothing else is loaded
     internal static string? BackupPathOf(string output, string app)
     {
         var path = BackupPath().Matches(output).LastOrDefault()?.Groups[1].Value;
         var segment = $"/orch-backups/{app}/";
         var at = path?.LastIndexOf(segment, StringComparison.Ordinal) ?? -1;
         // a file directly in the directory of this application: nothing after the segment but a name
-        return path is not null && at >= 0 && !path[(at + segment.Length)..].Contains('/') && !path.Contains("..", StringComparison.Ordinal) ? path : null;
+        return path is not null && at >= 0 && path[(at + segment.Length)..] is { Length: > 0 } name && !name.Contains('/') && !path.Contains("..", StringComparison.Ordinal) ? path : null;
     }
 
     // What the backup step says it kept, a path that is checked before it goes into a script

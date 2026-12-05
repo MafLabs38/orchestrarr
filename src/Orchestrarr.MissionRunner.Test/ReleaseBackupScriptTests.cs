@@ -105,13 +105,14 @@ public sealed class ReleaseBackupScriptTests : IDisposable
     }
 
     [Theory]
-    [InlineData(": > \"$ORCH_BACKUP\"")]
-    [InlineData("exit 1")]
-    public void A_backup_that_is_empty_or_that_fails_stops_the_release_and_leaves_no_marker_that_says_it_is_waiting(string backup)
+    [InlineData(": > \"$ORCH_BACKUP\"", "empty or missing")]
+    [InlineData("echo boom; echo broke >&2; exit 1", "boom broke")]
+    public void A_backup_that_is_empty_or_that_fails_stops_the_release_says_why_and_leaves_no_marker_that_says_it_is_waiting(string backup, string said)
     {
-        var (exit, _) = Run(container: true, verify: "true", backup: backup);
+        var (exit, output) = Run(container: true, verify: "true", backup: backup);
 
         exit.Should().Be(5);
+        output.Should().Contain(said, "the operator reads the cause: what the command printed is quoted on one line");
         File.Exists(Path.Combine(BackupDir, "PENDING")).Should().BeFalse();
     }
 
@@ -162,6 +163,7 @@ public sealed class ReleaseBackupScriptTests : IDisposable
     [InlineData("BACKUP taken /home/lab/orch-backups/other-app/a.bak", false)]
     [InlineData("BACKUP taken /home/lab/orch-backups/example-db/../other/a.bak", false)]
     [InlineData("BACKUP taken /home/lab/orch-backups/example-db/sub/a.bak", false)]
+    [InlineData("BACKUP taken /home/lab/orch-backups/example-db/", false)]
     [InlineData("BACKUP taken /home/lab/elsewhere/a.bak", false)]
     [InlineData("BACKUP none", false)]
     public void Only_a_plain_path_in_the_directory_of_this_application_is_taken_for_its_backup(string said, bool accepted) =>
