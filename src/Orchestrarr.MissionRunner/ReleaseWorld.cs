@@ -35,7 +35,7 @@ public sealed partial class ReleaseWorld(IMissionControlPlane controlPlane, IShe
             return new MissionHandOver($"The deployment of {mission.Repository} was not allowed: {why}.", $"The act gateway did not allow the deployment: {why}.", ["deploy:refused"], [why], Complex: false, ComplexReason: null, Commit: null);
         }
 
-        var run = new Release(mission, machine, AppName(mission.Repository), PortOf(mission.Repository), commit, mission.Declared, report, options.DeployHost ?? machine);
+        var run = new Release(mission, machine, AppName(mission.Repository), PortOf(mission.Repository), commit, report, options.DeployHost ?? machine);
         // The steps, in the order that keeps the data: what a step returns is the hand-over that stops the release there, or nothing when the next step may go on
         Func<Release, CancellationToken, Task<MissionHandOver?>>[] steps = [SaveAsync, DeployAsync, RestoreAsync, VerifyAsync, CheckDataAsync];
         foreach (var step in steps)
@@ -49,14 +49,14 @@ public sealed partial class ReleaseWorld(IMissionControlPlane controlPlane, IShe
     }
 
     // What one release carries from step to step: what it is about, and what the steps learned
-    private sealed class Release(ClaimedMission mission, string machine, string app, int port, string commit, DeclaredCommands? declared, Func<string, Task> report, string host)
+    private sealed class Release(ClaimedMission mission, string machine, string app, int port, string commit, Func<string, Task> report, string host)
     {
         public ClaimedMission Mission { get; } = mission;
         public string Machine { get; } = machine;
         public string App { get; } = app;
         public int Port { get; } = port;
         public string Commit { get; } = commit;
-        public DeclaredCommands? Declared { get; } = declared;
+        public DeclaredCommands? Declared => Mission.Declared;
         public Func<string, Task> Report { get; } = report;
         public string Address { get; } = $"{host}:{port}";
         public List<string> Evidence { get; } = [];
