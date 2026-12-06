@@ -1,6 +1,6 @@
 {
   "case": "CASE-20b",
-  "title": "The staging is proved healthy before anything changes, for a whole stack: the stack of the base does not stay up on the staging machine (a service needs a queue it does not have), so a bump of another service is not blamed on the change, not repaired, and escalated",
+  "title": "The staging is a machine like a developer's, for a whole stack: a service of the base needs a queue the staging does not have, a bump of another service fails there too, the agent works on the machine and tells what it assumed, and the controller, not the code, sends it to a person",
   "repos": [
     "edge-stack"
   ],
@@ -32,7 +32,7 @@
   "ends": "escalated",
   "expect": {
     "progress": [
-      "neither does its unchanged base"
+      "free agent works on the staging machine"
     ],
     "pullRequests": [
       {
@@ -48,8 +48,7 @@
       }
     ],
     "dossier": [
-      "worker",
-      "Exited (1)"
+      "QUEUE_URL"
     ],
     "files": [
       {

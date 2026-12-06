@@ -1,6 +1,7 @@
 # 0059 — A pull request is proved against its unchanged base first, and a failure the base shares is not the change's
 
 - **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Amended by**: [ADR 0077](0077-the-agent-iterates-in-staging-on-a-pull-request-and-the-code-informs-it-never-overrules.md): points 3 and 4 are superseded; the unchanged base is a fact for the controller and for the agent, never a rule that escalates.
 - **Date**: 2026-11-28
 - **Spec**: D-113 ([SPEC.md](../SPEC.md)), FR-MAN-6, FR-WLD-14 and FR-STG-5 ([FUNCTIONAL.md](../FUNCTIONAL.md)), CASE-20 ([USE-CASES.md](../USE-CASES.md)). Carries out the maintainer's rule of FR-MAN-6: the runner's proof starts by running the application's checks on the unchanged code, and a failure in staging is blamed on the change only if that first run passed.
 
