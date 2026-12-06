@@ -102,7 +102,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             }
 
             // What the agent's side says of its own work (its exit, that it changed nothing) is kept whatever happens next; its copies of the proof's entries are not (they would mix two runs)
-            evidence.AddRange((handed.EvidenceDigests ?? []).Where(entry => entry.StartsWith("agent:", StringComparison.Ordinal) || entry == "change:none").ToList());
+            evidence.AddRange((handed.EvidenceDigests ?? []).Where(entry => entry.StartsWith(MissionEvidence.AgentPrefix, StringComparison.Ordinal) || entry.StartsWith(MissionEvidence.ChangeBranch, StringComparison.Ordinal) || entry == MissionEvidence.ChangeNone).ToList());
             if (!work.ChangedNothing)
             {
                 // The agent could not work (no image, no credential, no time) or did not finish: the failure of the checks is handed over as it is, with the reason, never lost behind a refusal
@@ -112,7 +112,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             {
                 // Nothing was pushed: the pull request is proved again as it is, in a clean tree of the same merge result, on the machine as the agent left it (its services stay up)
                 agentSaid = work.Said;
-                evidence.Add("agent:changed-nothing;machine-kept");
+                evidence.Add($"{MissionEvidence.AgentPrefix}changed-nothing;machine-kept");
                 // What the agent left running on the machine, as a fact for the controller: the proof about to be made may rest on it
                 var left = await OnMachineAsync(machine, "docker ps --format '{{.Names}} {{.Image}}' | head -20 | tr '\\n' ';'", timeout, cancellationToken);
                 evidence.Add($"machine:running={Tail(left.Output)}");

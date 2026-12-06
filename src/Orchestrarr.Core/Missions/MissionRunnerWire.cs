@@ -53,6 +53,12 @@ public static class MissionEvidence
     /// <summary>Written by a free agent that pushed its branch: the name and the commit it said it finished at. A claim, never a fact: the control plane reads the branch on the forge.</summary>
     public const string ChangeBranch = "change:branch=";
 
+    /// <summary>The start of what the agent's side says of its own work (<c>agent:exit=0</c>, <c>agent:changed-nothing;machine-kept</c>).</summary>
+    public const string AgentPrefix = "agent:";
+
+    /// <summary>The agent pushed no branch.</summary>
+    public const string ChangeNone = "change:none";
+
     /// <summary>
     /// Written by a staging proof that stopped before building because of something that no work of an agent mends in this world: the pull request conflicts with the base branch, or it moved since the maintainer approved it. The
     /// control plane ends the problem at once, without the controller and without a send-back (the next problem on the repository goes on); what a conflict needs is a new pull request from the bot or the maintainer.

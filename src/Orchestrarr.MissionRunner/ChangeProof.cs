@@ -142,7 +142,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         // Why it changed the pipeline, in its own words (ADR 0057): the control plane requires it when the change touches a pipeline file, and the controller checks it against the lines
         var explained = await OnMachineAsync(machine, "head -c 4000 ~/agentout/pipeline-changes.md 2>/dev/null; true", quick, cancellationToken);
         var justification = string.IsNullOrWhiteSpace(explained.Output) ? null : Scrubbed(explained.Output.Trim());
-        evidence.Add($"agent:exit={run.ExitCode}");
+        evidence.Add($"{MissionEvidence.AgentPrefix}exit={run.ExitCode}");
         if (run.ExitCode != 0 || run.TimedOut)
         {
             var why = run.TimedOut ? "it ran out of time" : $"it stopped with an error ({said})";
@@ -155,7 +155,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         var pushed = RemoteHead().Match(remote.Output) is { Success: true } remoteFound ? remoteFound.Groups[1].Value : null;
         if (remote.ExitCode != 0 || pushed is null)
         {
-            evidence.Add("change:none");
+            evidence.Add(MissionEvidence.ChangeNone);
             if (pullRequest is not null)
             {
                 // The change is the pull request itself and the agent left it as it is: the runner proves it again, on the machine as the agent left it (the caller does)

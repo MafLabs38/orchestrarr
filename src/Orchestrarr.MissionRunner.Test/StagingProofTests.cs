@@ -555,7 +555,9 @@ public sealed class StagingProofTests
             started.Should().BeGreaterThan(-1, "the agent was started");
             shell.Calls.Skip(started).Should().NotContain(call => call.Contains("docker ps -aq | xargs -r docker rm -f", StringComparison.Ordinal), "the services that the agent started stay up for the proof");
             shell.Calls.FindIndex(call => call.Contains("git reset -q --hard", StringComparison.Ordinal)).Should().BeLessThan(started, "the agent starts from the merge result as git has it, not from what the failing build left");
-            shell.Calls.FindLastIndex(call => call.Contains("git reset -q --hard", StringComparison.Ordinal)).Should().BeGreaterThan(started, "the proof again is made after the agent, in a clean tree");
+            var again = shell.Calls.FindLastIndex(call => call.Contains("git reset -q --hard", StringComparison.Ordinal));
+            again.Should().BeGreaterThan(started, "the proof again is made after the agent");
+            shell.Calls[again].Should().Contain("git clean -fdxq", "in a tree cleaned of what the agent left there");
             dossier.EvidenceDigests.Should().Contain(digest => digest.StartsWith("initial-node:exit=1", StringComparison.Ordinal), "the first run stays in the audit");
             dossier.EvidenceDigests.Should().Contain("before:kind=node", "the recipe of the unchanged base is written before the agent works").And.Contain("agent:exit=0").And.Contain("change:none");
         }
