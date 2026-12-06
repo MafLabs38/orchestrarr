@@ -53,7 +53,7 @@ After the control plane of the test bed is restarted, check that its mission run
 
 ## The rehearsal
 
-`lab/scenarios/REHEARSAL.json` is the general case: instances of the cases that a scenario plays (ticked, or ticked in part such as 15 and 21), each moved onto a repository of the test bed (an original or a copy, `lab/sandbox.sh copy`), planted, ticked and validated at once, and each judged on its own at the end by its own expectations. Several instances may share a repository, as a busy day would: the flow takes the problems of one repository one at a time. Two instances that plant findings on one repository, or tick the same text there, are refused. It grows with every case that is ticked, toward several instances of each of the 21 cases at once.
+`lab/scenarios/REHEARSAL.json` is the general case: instances of the cases that a scenario plays (ticked, or ticked in part such as 15 and 21), each moved onto a repository of the test bed (an original or a copy, `lab/sandbox.sh copy`), planted, ticked and validated at once, and each judged on its own at the end by its own expectations. Several instances may share a repository, as a busy day would: the flow takes the problems of one repository one at a time. Two instances that plant findings on one repository, or tick the same text there, are refused. It grows with every case that is ticked, toward several instances of each of the 20 cases at once (CASE-11 is out of scope, ADR 0075).
 
 ```bash
 node lab/e2e/run-scenario.cjs lab/scenarios/REHEARSAL.json   # same environment as a scenario; LAB_MAX_SECONDS to a few hours
