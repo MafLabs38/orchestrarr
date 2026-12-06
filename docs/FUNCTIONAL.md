@@ -321,8 +321,8 @@ Portarr sees; Orchestrarr acts (the constellation). This is what the cases need 
 |---|---|---|---|
 | PN-1 | **Vulnerability findings** for dependencies, images and containers (a scanner such as Trivy, and the alerts of the forge) | The cases that start from a vulnerability | 03, 13 |
 | PN-2 | **Version findings** for images in compose files, manifests and infrastructure code, with where each version is written | A bot that reads only dependencies misses them | 04, 05 |
-| PN-3 | **End of support** of operating systems, platforms and runtimes (a public database of release cycles), per machine and per node | An operating system can be out of support for months without anyone noticing | 11 |
-| PN-4 | **Platform versions**: the K3s version of each node and the operating system of each machine | Same | 11 |
+| PN-3 | **End of support** of operating systems, platforms and runtimes (a public database of release cycles), per machine and per node | An operating system can be out of support for months without anyone noticing | none: Portarr says it, a person upgrades (ADR 0075) |
+| PN-4 | **Platform versions**: the K3s version of each node and the operating system of each machine | Same | none (ADR 0075) |
 | PN-5 | **Deprecation findings**: signals that a library or an API is deprecated | The only way a deprecation exists without a failing build | 02, 16 |
 | PN-6 | **The staging environment as an environment of its own**, with what runs in it and whether it is up | A mandate on the code depends on it | 20, 19 |
 | PN-7 | **A staging counterpart per application**: does it exist, which workloads, which dependencies, how they are linked | The staging requirement and the "do we have everything?" question | 19, 20 |
