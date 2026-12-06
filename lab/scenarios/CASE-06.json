@@ -1,6 +1,6 @@
 {
   "case": "CASE-06",
-  "title": "Green in the tests, broken at run time: a Flask 3 bump passes on Python 3.12 and the image of production runs Python 3.7",
+  "title": "Green in the tests, broken at run time: a Flask 3 bump and an image that runs Python 3.7: the agent that works the pull request in staging reads the image and raises it with the bump, the repair is merged and the release is verified",
   "repos": [
     "ledger-worker"
   ],
@@ -34,7 +34,7 @@
       },
       {
         "repo": "ledger-worker",
-        "title": "fix: dependency update of orchestrarr-sandbox/ledger-worker",
+        "title": "fix: repair #{0} so that it passes",
         "state": "MERGED",
         "thisRun": true
       }
@@ -53,6 +53,5 @@
         "atLeast": "3.8"
       }
     ]
-  },
-  "endsWithoutDone": 1
+  }
 }
