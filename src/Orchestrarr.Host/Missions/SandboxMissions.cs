@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Fleet;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
@@ -191,12 +192,17 @@ internal interface ISandboxHealth
     Task<string?> ReadAsync(string repository, CancellationToken cancellationToken);
 }
 
-internal sealed class HttpSandboxHealth(string host, int basePort) : ISandboxHealth
+internal sealed class HttpSandboxHealth(string host, int basePort, IApplicationCatalog? applications = null) : ISandboxHealth
 {
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
 
     public async Task<string?> ReadAsync(string repository, CancellationToken cancellationToken)
     {
+        // An application that has no health route (a database) declares in the private description that its port is the check (CASE-12): the control plane then reads that the port accepts a connection, the same fact that the runner reads
+        if (applications?.Find($"repository:{repository}")?.Declared?.CheckByPort == true)
+        {
+            return await ReadPortAsync(DeploymentPort.Of(repository, basePort), cancellationToken);
+        }
         // The applications of the test bed serve plain HTTP on the lab network and carry nothing secret: the probe reads a health route only
 #pragma warning disable S5332
         var address = new Uri($"http://{host}:{DeploymentPort.Of(repository, basePort)}/health");
@@ -209,6 +215,23 @@ internal sealed class HttpSandboxHealth(string host, int basePort) : ISandboxHea
         catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException)
         {
             return $"GET {address} did not answer, read by the control plane";
+        }
+    }
+
+    private async Task<string> ReadPortAsync(int port, CancellationToken cancellationToken)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(5));
+        using var client = new System.Net.Sockets.TcpClient();
+        try
+        {
+            await client.ConnectAsync(host, port, timeout.Token);
+            return $"TCP {host}:{port} accepted a connection, read by the control plane";
+        }
+        catch (Exception failure) when (failure is System.Net.Sockets.SocketException or OperationCanceledException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return $"TCP {host}:{port} did not accept a connection, read by the control plane";
         }
     }
 }
@@ -253,7 +276,7 @@ internal static class SandboxMissionsExtensions
             {
                 throw new InvalidOperationException("Missions:SandboxDeployPortBase must leave room for 100 ports below 65535.");
             }
-            services.AddSingleton<ISandboxHealth>(new HttpSandboxHealth(deployHost, missions.SandboxDeployPortBase));
+            services.AddSingleton<ISandboxHealth>(provider => new HttpSandboxHealth(deployHost, missions.SandboxDeployPortBase, provider.GetRequiredService<IApplicationCatalog>()));
         }
         // One reader of the forge for the facts of a pull request and for the default branch, made when it is first needed, under the transport of the forge at the priority of a mission (ADR 0060)
         services.AddSingleton(provider => new SandboxFactsReader(string.IsNullOrWhiteSpace(github.Token) ? null : GitHubPullRequestFacts.Create(github, TransportOf(provider).Handler(ForgeCallPriority.Mission))));

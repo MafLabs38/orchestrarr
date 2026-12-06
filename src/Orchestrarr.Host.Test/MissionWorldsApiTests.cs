@@ -367,6 +367,32 @@ public sealed class MissionWorldsApiTests
         factory.Services.GetRequiredService<IMissionStore>().ForProblem("p-worlds").Select(mission => mission.World).Should().Equal(World.Staging, World.Git, World.Release);
     }
 
+    [Fact]
+    public async Task A_release_of_a_repository_that_carries_data_carries_its_backup_its_restore_and_its_port_check_in_its_claim_and_no_other_world_reads_them()
+    {
+        // CASE-12: the maintainer's commands, read from the private description at the claim and only by the release world
+        var declared = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "check": "tcp", "verify": "count", "backup": "dump", "restore": "load" } } ] }""");
+        using var factory = new WorldsFactory(new FakeForge()) { Catalog = declared };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var stagingClaim = await ClaimAsync(runner, "Staging");
+        stagingClaim.GetProperty("declared").ValueKind.Should().Be(JsonValueKind.Null);
+        var staging = stagingClaim.GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/handover", new { claim = "merged", whatChangedAndWhy = "squash", evidenceDigests = new[] { "pipeline:passing" }, openPoints = Array.Empty<string>(), complex = false, commit = MergeCommit }, Ct)).EnsureSuccessStatusCode();
+
+        var release = await NextClaimAsync(factory, runner, "Release");
+
+        var commands = release.GetProperty("declared");
+        commands.GetProperty("verify").GetString().Should().Be("count");
+        commands.GetProperty("backup").GetString().Should().Be("dump");
+        commands.GetProperty("restore").GetString().Should().Be("load");
+        commands.GetProperty("checkByPort").GetBoolean().Should().BeTrue();
+    }
+
     [Theory]
     [InlineData(false, false)]
     [InlineData(true, true)]
@@ -379,7 +405,7 @@ public sealed class MissionWorldsApiTests
         _ = await StartProblemAsync(factory);
         using var runner = Runner(factory);
         var stagingClaim = await ClaimAsync(runner, "Staging");
-        stagingClaim.GetProperty("verifyCommand").ValueKind.Should().Be(JsonValueKind.Null, "the command is read by the release world only, never by the world that runs the agent");
+        stagingClaim.GetProperty("declared").ValueKind.Should().Be(JsonValueKind.Null, "the command is read by the release world only, never by the world that runs the agent");
         var staging = stagingClaim.GetProperty("missionId").GetString()!;
         await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
         var git = await NextMissionAsync(factory, runner, "Git");
@@ -389,7 +415,7 @@ public sealed class MissionWorldsApiTests
 
         var release = await NextClaimAsync(factory, runner, "Release");
         var id = release.GetProperty("missionId").GetString()!;
-        release.GetProperty("verifyCommand").GetString().Should().Be("sh /app/backup.sh");
+        release.GetProperty("declared").GetProperty("verify").GetString().Should().Be("sh /app/backup.sh");
         (await runner.PostAsync($"/api/v1/runner/missions/{id}/started", null, Ct)).EnsureSuccessStatusCode();
         (await runner.PostAsync($"/api/v1/runner/missions/{id}/acts/deploy", null, Ct)).EnsureSuccessStatusCode();
         string[] said = runnerSaysItPassed ? ["deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb", "datacheck:exit=0:sha256=cc"] : ["deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb"];

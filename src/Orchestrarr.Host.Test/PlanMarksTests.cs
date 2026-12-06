@@ -1,3 +1,5 @@
+using Orchestrarr.Core.Decisions;
+using Orchestrarr.Core.Infrastructure;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Host.Missions;
 
@@ -11,8 +13,28 @@ public sealed class PlanMarksTests
     [Fact]
     public void A_framework_out_of_support_is_marked_complex_by_the_control_plane_and_a_lead_s_own_mark_is_kept()
     {
-        PlanEndpoints.MarkedComplex(Simple, outOfSupport: true).Should().Match<LeadPlan>(plan => plan.Complex && plan.ComplexReason!.Contains("marked by the control plane"));
-        PlanEndpoints.MarkedComplex(Simple with { Complex = true, ComplexReason = "the lead's reason" }, outOfSupport: true).ComplexReason.Should().Be("the lead's reason");
-        PlanEndpoints.MarkedComplex(Simple, outOfSupport: false).Should().BeSameAs(Simple);
+        PlanEndpoints.MarkedComplex(Simple, ImageRow("node"), outOfSupport: true).Should().Match<LeadPlan>(plan => plan.Complex && plan.ComplexReason!.Contains("marked by the control plane"));
+        PlanEndpoints.MarkedComplex(Simple with { Complex = true, ComplexReason = "the lead's reason" }, ImageRow("node"), outOfSupport: true).ComplexReason.Should().Be("the lead's reason");
+        PlanEndpoints.MarkedComplex(Simple, ImageRow("node"), outOfSupport: false).Should().BeSameAs(Simple);
+    }
+
+    private static ProblemRow ImageRow(string image) =>
+        new("r", "w", "shop", ProblemKind.ImageUpdate, "15 to 17", null, null, null, null, null, null, null, Ceiling.NoAction, CeilingReason.None, false,
+            Locations: [new CodeLocation("o/r", "Dockerfile", 1, VersionForm.DockerfileFrom, new ImageReference(image, "15", null))]);
+
+    [Theory]
+    [InlineData("postgres", true)]
+    [InlineData("mariadb", true)]
+    [InlineData("node", false)]
+    public void The_image_of_a_database_is_complex_whatever_the_lead_said_and_any_other_image_is_left_as_the_lead_planned_it(string image, bool complex)
+    {
+        // CASE-12: the control plane knows from the row that the image carries data; the lead's word is not needed
+        var marked = PlanEndpoints.MarkedComplex(Simple, ImageRow(image), outOfSupport: false);
+
+        marked.Complex.Should().Be(complex);
+        if (!complex)
+        {
+            marked.Should().BeSameAs(Simple);
+        }
     }
 }

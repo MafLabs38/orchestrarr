@@ -214,6 +214,7 @@ const natureWords = {
   failingPipeline: ['NatureFailingPipeline', 'NatureFailingPipelineShort', 'NatureFailingPipelineExplained'],
   missingPipeline: ['NatureMissingPipeline', 'NatureMissingPipelineShort', 'NatureMissingPipelineExplained'],
   failingBackup: ['NatureFailingBackup', 'NatureFailingBackupShort', 'NatureFailingBackupExplained'],
+  databaseUpdate: ['NatureDatabaseUpdate', 'NatureDatabaseUpdateShort', 'NatureDatabaseUpdateExplained'],
 } as const;
 
 // What a row really is, in a word or two, and a few words under it: nothing for a row whose kind says it all

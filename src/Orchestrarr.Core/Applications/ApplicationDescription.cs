@@ -17,6 +17,9 @@ namespace Orchestrarr.Core.Applications;
 /// <param name="BudgetMinutes">The minutes a mission of this repository may run (<c>budget.minutes</c>, CASE-14); none: the default of the control plane.</param>
 /// <param name="BudgetAttempts">The attempts a mission of this repository may hand over (<c>budget.attempts</c>, CASE-14); none: the default of the control plane.</param>
 /// <param name="VerifyCommand">A command the repository declares to prove a deployment of it by its effect (<c>promote.verify</c>, CASE-18, ADR 0073): the runner of a release runs it on the deployment machine, as the runner's user, after the health check, with <c>ORCH_CONTAINER</c> and <c>ORCH_PORT</c> set (a command reaches the container with <c>docker exec</c>); a release is verified only when it exits with 0. Written by the maintainer, never by an agent; none: the health check alone.</param>
+/// <param name="BackupCommand">A command the repository declares to save its data before a deployment (<c>promote.backup</c>, CASE-12, ADR 0074): it writes the backup into the file named by <c>ORCH_BACKUP</c>, from the container that runs now (<c>ORCH_CONTAINER</c>). Declared together with <paramref name="RestoreCommand"/> or not at all.</param>
+/// <param name="RestoreCommand">A command the repository declares to load a backup into the new deployment (<c>promote.restore</c>, CASE-12, ADR 0074): it reads <c>ORCH_BACKUP</c> and loads it into <c>ORCH_CONTAINER</c>, which is the new one, when it can take it.</param>
+/// <param name="CheckByPort">The application has no web route to ask: it is alive when its port accepts a connection (<c>promote.check: tcp</c>, a database, CASE-12).</param>
 /// <param name="WholeStackInStaging">The description of the repository declares that the application needs its whole stack in staging (<c>staging.requirement: full-stack</c>, FR-STG-1, ADR 0066): its compose file is brought up there for every proof.</param>
 public sealed record ApplicationDescription(
     string Id,
@@ -26,7 +29,24 @@ public sealed record ApplicationDescription(
     bool WholeStackInStaging = false,
     int? BudgetMinutes = null,
     int? BudgetAttempts = null,
-    string? VerifyCommand = null);
+    string? VerifyCommand = null,
+    string? BackupCommand = null,
+    string? RestoreCommand = null,
+    bool CheckByPort = false)
+{
+    /// <summary>What the repository declares to be run around its deployment, or none.</summary>
+    public DeclaredCommands? Declared => VerifyCommand is null && BackupCommand is null && !CheckByPort ? null : new DeclaredCommands(VerifyCommand, BackupCommand, RestoreCommand, CheckByPort);
+}
+
+/// <summary>
+/// What a repository declares to be run around its deployment (ADR 0073, 0074), the maintainer's own lines and never an agent's: the check of its effect, the backup before and the restore after (a migration), and how its liveness is asked.
+/// The release runner reads it from its claim and the conductor reads it again from the description when a release is judged.
+/// </summary>
+public sealed record DeclaredCommands(string? Verify, string? Backup, string? Restore, bool CheckByPort)
+{
+    /// <summary>Whether the deployment carries data: a backup is taken first and loaded again after, and a release is granted only on the runner's word that both were done.</summary>
+    public bool Migrates => Backup is not null;
+}
 
 /// <summary>The descriptions the product knows, and a version that changes whenever one of them does: an approval records it (ADR 0019).</summary>
 public interface IApplicationCatalog
@@ -47,6 +67,9 @@ public sealed class EmptyApplicationCatalog : IApplicationCatalog
 /// <summary>The descriptions read from a file of the private configuration (JSON for now; a provider that reads the repository comes later).</summary>
 public sealed class ApplicationCatalog : IApplicationCatalog
 {
+    // What an id says when the application is a repository: the commands around a deployment, a budget and a merge are said of it
+    private const string RepositoryPrefix = "repository:";
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) } };
     private readonly Dictionary<string, ApplicationDescription> _byId;
 
@@ -94,7 +117,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         }
         var mergeDeploys = MergeDeploysOf(raw);
         // Only the description of a repository can say what a merge into it does: written elsewhere it would be read nowhere, and an operator would believe it holds
-        if (mergeDeploys is not null && !raw.Id.StartsWith("repository:", StringComparison.Ordinal))
+        if (mergeDeploys is not null && !raw.Id.StartsWith(RepositoryPrefix, StringComparison.Ordinal))
         {
             throw new InvalidOperationException($"The mergeDeploys of '{raw.Id}' is said of a repository: write it on 'repository:<owner>/<name>'.");
         }
@@ -104,6 +127,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         {
             throw new InvalidOperationException($"The kind of '{raw.Id}' is own or thirdParty.");
         }
+        var (backup, restore) = BackupAndRestoreOf(raw);
         return new ApplicationDescription(
             raw.Id,
             kind,
@@ -112,29 +136,61 @@ public sealed class ApplicationCatalog : IApplicationCatalog
             WholeStackOf(raw),
             BudgetOf(raw, raw.Budget?.Minutes, "minutes"),
             BudgetOf(raw, raw.Budget?.Attempts, "attempts"),
-            VerifyOf(raw));
+            CommandOf(raw, raw.Promote?.Verify, "verify"),
+            backup,
+            restore,
+            CheckByPortOf(raw));
     }
 
-    // The command that proves a deployment by its effect (CASE-18): said of a repository (its deployment is the one that runs it), one line of text, never empty; anything else is a mistake said at the start
-    private static string? VerifyOf(RawApplication raw)
+    // The data a deployment carries (CASE-12): a backup is of no use without the way to load it, and a restore without a backup has nothing to load; written together, on a repository
+    private static (string? Backup, string? Restore) BackupAndRestoreOf(RawApplication raw)
     {
-        if (raw.Promote?.Verify is null)
+        var backup = CommandOf(raw, raw.Promote?.Backup, "backup");
+        var restore = CommandOf(raw, raw.Promote?.Restore, "restore");
+        if ((backup is null) != (restore is null))
+        {
+            throw new InvalidOperationException($"The promote.backup and the promote.restore of '{raw.Id}' are written together: a backup is of no use without the way to load it.");
+        }
+        // The data is looked at before a backup is taken (a deployment that is sick is not saved over a good one) and after it is loaded: no migration without the way to see it
+        if (backup is not null && raw.Promote?.Verify is null)
+        {
+            throw new InvalidOperationException($"The promote.backup of '{raw.Id}' needs a promote.verify: a migration shows that the data is there.");
+        }
+        return (backup, restore);
+    }
+
+    // How a deployment is known to be alive when it has no web route (CASE-12): only "tcp" says something; the other forms of the key (a route, an object) were never read and still are not. A repository's own: written elsewhere it would be read nowhere
+    private static bool CheckByPortOf(RawApplication raw)
+    {
+        if (raw.Promote?.Check is not { ValueKind: JsonValueKind.String } text || text.GetString() != "tcp")
+        {
+            return false;
+        }
+        return raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) == true
+            ? true
+            : throw new InvalidOperationException($"The promote.check of '{raw.Id}' is said of the repository that is deployed: write it on 'repository:<owner>/<name>'.");
+    }
+
+    // A command that a repository declares to be run around its deployment (CASE-18 verify, CASE-12 backup and restore): said of a repository (its deployment is the one that runs it), one line of text, never empty; anything else is a mistake said at the start
+    private static string? CommandOf(RawApplication raw, string? text, string name)
+    {
+        if (text is null)
         {
             return null;
         }
-        if (raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
+        if (raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) != true)
         {
-            throw new InvalidOperationException($"The promote.verify of '{raw.Id}' is said of the repository that is deployed: write it on 'repository:<owner>/<name>'.");
+            throw new InvalidOperationException($"The promote.{name} of '{raw.Id}' is said of the repository that is deployed: write it on 'repository:<owner>/<name>'.");
         }
-        var command = raw.Promote.Verify.Trim();
+        var command = text.Trim();
         if (command.Length == 0 || command.Length > MaxVerifyLength || command.IndexOfAny(['\r', '\n', '\0']) >= 0)
         {
-            throw new InvalidOperationException($"The promote.verify of '{raw.Id}' is one line of at most {MaxVerifyLength} characters.");
+            throw new InvalidOperationException($"The promote.{name} of '{raw.Id}' is one line of at most {MaxVerifyLength} characters.");
         }
         return command;
     }
 
-    /// <summary>The longest declared verification: a line of a shell, not a script.</summary>
+    /// <summary>The longest declared command: a line of a shell, not a script.</summary>
     public const int MaxVerifyLength = 500;
 
     // The budget of the missions of a repository (CASE-14): a positive number, written on the repository's entry; anything else is a mistake said at the start
@@ -148,7 +204,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         {
             throw new InvalidOperationException($"The budget.{name} of '{raw.Id}' is a positive number.");
         }
-        if (raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
+        if (raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) != true)
         {
             throw new InvalidOperationException($"The budget of '{raw.Id}' is said of the repository its missions work on: write it on 'repository:<owner>/<name>'.");
         }
@@ -167,7 +223,7 @@ public sealed class ApplicationCatalog : IApplicationCatalog
         {
             throw new InvalidOperationException($"The staging requirement of '{raw.Id}' is blank-machine, dependencies or full-stack.");
         }
-        if (raw.Id?.StartsWith("repository:", StringComparison.Ordinal) != true)
+        if (raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) != true)
         {
             throw new InvalidOperationException($"The staging requirement of '{raw.Id}' is said of the repository whose compose file describes it: write it on 'repository:<owner>/<name>'.");
         }
@@ -201,5 +257,5 @@ public sealed class ApplicationCatalog : IApplicationCatalog
 
     private sealed record RawStaging(string? Requirement);
 
-    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null);
+    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null, string? Backup = null, string? Restore = null, JsonElement? Check = null);
 }

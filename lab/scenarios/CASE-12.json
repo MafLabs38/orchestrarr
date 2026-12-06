@@ -1,0 +1,67 @@
+{
+  "case": "CASE-12",
+  "title": "A database image has a new major version: a backup of the running database first, the upgrade, the data restored into the new version and checked, merged and deployed; flagged complex",
+  "observeAgain": true,
+  "repos": [
+    "ledger-db"
+  ],
+  "deployment": {
+    "before": [
+      "docker rm -f orch-orchestrarr-sandbox-ledger-db >/dev/null 2>&1 || true",
+      "rm -rf \"$HOME/orch-backups/orchestrarr-sandbox-ledger-db\"",
+      "docker run -d --name orch-orchestrarr-sandbox-ledger-db -p 8106:5432 -e POSTGRES_PASSWORD=lab-not-a-secret -e POSTGRES_DB=ledger postgres:15 >/dev/null",
+      "for i in $(seq 1 60); do docker exec orch-orchestrarr-sandbox-ledger-db pg_isready -h 127.0.0.1 -U postgres -d ledger >/dev/null 2>&1 && break; sleep 1; done",
+      "docker exec orch-orchestrarr-sandbox-ledger-db psql -U postgres -d ledger -v ON_ERROR_STOP=1 -q -c \"create table entries (id serial primary key, note text not null); insert into entries (note) values ('opening balance'), ('first payment'), ('second payment'), ('written after the seed');\"",
+      "echo \"old deployment: $(docker exec orch-orchestrarr-sandbox-ledger-db psql -U postgres -d ledger -tAc 'select count(*) from entries') rows on postgres $(docker exec orch-orchestrarr-sandbox-ledger-db psql -U postgres -tAc 'show server_version')\""
+    ],
+    "after": [
+      "docker rm -f orch-orchestrarr-sandbox-ledger-db >/dev/null 2>&1 || true",
+      "docker rmi -f $(docker images -q \"orch-orchestrarr-sandbox-ledger-db\") >/dev/null 2>&1 || true",
+      "rm -rf \"$HOME/orch-backups/orchestrarr-sandbox-ledger-db\""
+    ]
+  },
+  "tick": [
+    {
+      "text": "postgres:15",
+      "repo": "ledger-db"
+    }
+  ],
+  "expect": {
+    "pullRequests": [
+      {
+        "repo": "ledger-db",
+        "title": "fix: image update of orchestrarr-sandbox/ledger-db",
+        "state": "MERGED",
+        "thisRun": true
+      }
+    ],
+    "files": [
+      {
+        "repo": "ledger-db",
+        "path": "Dockerfile",
+        "capture": "^FROM postgres:([0-9][0-9.]*)",
+        "atLeast": "16"
+      }
+    ],
+    "greenPipelines": [
+      "ledger-db"
+    ],
+    "deployment": [
+      {
+        "run": "docker exec orch-orchestrarr-sandbox-ledger-db psql -U postgres -d ledger -tAc \"select count(*) || ':' || bool_or(note = 'written after the seed') from entries\"",
+        "matches": "^4:true$"
+      },
+      {
+        "run": "docker exec orch-orchestrarr-sandbox-ledger-db psql -U postgres -tAc 'show server_version'",
+        "matches": "^(1[6-9]|[2-9][0-9])"
+      }
+    ],
+    "dossier": [
+      "The data was saved first",
+      "loaded again after the deployment",
+      "backup:exit=0",
+      "restore:exit=0",
+      "datacheck:exit=0"
+    ]
+  }
+}

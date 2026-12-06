@@ -69,5 +69,9 @@
   {
     "repository": "ledger-worker-f",
     "seed": "d2bfa8f4960099ce23e9e7bbec953bbab652c3c3"
+  },
+  {
+    "repository": "ledger-db",
+    "seed": "9ec983e1d0d441d9b6d98c7094beaf69601edc1f"
   }
 ]

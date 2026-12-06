@@ -370,15 +370,18 @@ internal static class PlanEndpoints
             _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"plan refused: {string.Join("; ", refused)}", CancellationToken.None);
             return Refused("leadPlanRefused", entry.ProblemId);
         }
-        return new PreparedProblem(id, entry with { Brief = brief, Plan = MarkedComplex(plan, outOfSupport) }, null);
+        return new PreparedProblem(id, entry with { Brief = brief, Plan = MarkedComplex(plan, row, outOfSupport) }, null);
     }
 
     private static readonly World FirstWorld = World.Staging;
 
-    /// <summary>A framework out of support is a major upgrade: the plan is complex whatever the lead said, so that a person tries the application afterwards (ADR 0062).</summary>
-    internal static LeadPlan MarkedComplex(LeadPlan plan, bool outOfSupport) =>
-        outOfSupport && !plan.Complex
-            ? plan with { Complex = true, ComplexReason = "a framework out of support is raised a major version: a person tries the application afterwards (marked by the control plane)" }
+    /// <summary>
+    /// The plan of a row is complex whatever the lead said when the control plane knows it from the facts, so that a person tries the application afterwards: a dependency out of support, a major upgrade (<paramref name="outOfSupport"/>,
+    /// ADR 0062), or the image of a database, which carries data (ADR 0074).
+    /// </summary>
+    internal static LeadPlan MarkedComplex(LeadPlan plan, ProblemRow row, bool outOfSupport) =>
+        (outOfSupport || ProblemNatures.OfRow(row) == ProblemNature.DatabaseUpdate) && !plan.Complex
+            ? plan with { Complex = true, ComplexReason = "the change is a major upgrade or carries data (a framework out of support, the image of a database): a person tries the application afterwards (marked by the control plane)" }
             : plan;
 }
 
