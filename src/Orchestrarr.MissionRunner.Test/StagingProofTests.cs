@@ -557,6 +557,46 @@ public sealed class StagingProofTests
             shell.Calls.FindIndex(call => call.Contains("git reset -q --hard", StringComparison.Ordinal)).Should().BeLessThan(started, "the agent starts from the merge result as git has it, not from what the failing build left");
             shell.Calls.FindLastIndex(call => call.Contains("git reset -q --hard", StringComparison.Ordinal)).Should().BeGreaterThan(started, "the proof again is made after the agent, in a clean tree");
             dossier.EvidenceDigests.Should().Contain(digest => digest.StartsWith("initial-node:exit=1", StringComparison.Ordinal), "the first run stays in the audit");
+            dossier.EvidenceDigests.Should().Contain("before:kind=node", "the recipe of the unchanged base is written before the agent works").And.Contain("agent:exit=0").And.Contain("change:none");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private sealed class RefusingCredential : IPushCredentialSource
+    {
+        public Task<PushCredentialResponse> PushCredentialAsync(string missionId, CancellationToken cancellationToken) =>
+            Task.FromResult(new PushCredentialResponse(false, "the mission was stopped", null, null, []));
+
+        public Task ReleasePushCredentialAsync(string missionId, bool keepLatest, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_pull_request_whose_agent_cannot_work_is_handed_over_failing_with_its_evidence_and_the_reason()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var dockerfile = Path.Combine(folder, "Dockerfile");
+            var token = Path.Combine(folder, "token");
+            await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
+            await File.WriteAllTextAsync(token, "t", Ct);
+            var options = Options();
+            options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
+            var machine = Machine("package.json\n", buildExit: 1);
+            var shell = new ScriptedShell((file, arguments) =>
+                file == "ssh" && new[] { "npm test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD" }.Any(mark => arguments[^1].Contains(mark, StringComparison.Ordinal))
+                    ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result
+                    : Ok());
+
+            var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new RefusingCredential())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+            dossier.Claim.Should().Contain("does NOT pass", "the failure of the checks is not lost behind the refusal of the agent's side");
+            dossier.EvidenceDigests.Should().Contain("before:kind=node").And.Contain(digest => digest.StartsWith("node:exit=1", StringComparison.Ordinal));
+            dossier.OpenPoints.Should().Contain(point => point.Contains("the mission was stopped", StringComparison.Ordinal), "the reason the agent did not work is an open point");
         }
         finally
         {

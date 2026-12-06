@@ -83,7 +83,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", timeout, cancellationToken);
         Keep(evidence, kind, build);
         var passed = build.ExitCode == 0 && !build.TimedOut;
-        string? agentSaid = null;
+        string? agentSaid = null, agentFailure = null;
         // A change that does not pass (a failure that its unchanged base shares included, a build that timed out included) is worked by the free agent, free on the staging machine, like a developer: it finds the cause, in the code or in
         // the machine, and either pushes a branch (the hand-over of that branch) or leaves the pull request as it is. The base is a fact told to it, never a stop (ADR 0076)
         if (!passed && change is { IsConfigured: true })
@@ -96,28 +96,32 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             _ = await OnMachineAsync(machine, $"cd ~/work/repo && git reset -q --hard {mergeCommit} && git clean -fdxq", timeout, cancellationToken);
             var work = new PullRequestWork(number, head, Tail(build.Output), baseRun.Result == BaseResult.Failed && baseRun.Kind == kind ? baseRun.LastLines : null, evidence);
             var handed = await change.RunAsync(mission, report, cancellationToken, work);
-            if (!work.ChangedNothing)
+            if (handed.Branch is not null)
             {
                 return handed;
             }
 
-            // Nothing was pushed: the pull request is proved again as it is, in a clean tree of the same merge result, on the machine as the agent left it (its services stay up)
-            agentSaid = work.Said;
-            evidence.Add("agent:changed-nothing;machine-kept");
-            // What the agent left running on the machine, as a fact for the controller: the proof about to be made may rest on it
-            var left = await OnMachineAsync(machine, "docker ps --format '{{.Names}} {{.Image}}' | head -20 | tr '\\n' ';'", timeout, cancellationToken);
-            evidence.Add($"machine:running={Tail(left.Output)}");
-            // The first run stays in the dossier under another name: the audit shows that the change failed before the agent worked
-            for (var index = 0; index < evidence.Count; index++)
+            // What the agent's side added to the dossier (its exit, that it changed nothing) is kept whatever happens next
+            evidence.AddRange((handed.EvidenceDigests ?? []).Where(entry => !evidence.Contains(entry)).ToList());
+            if (!work.ChangedNothing)
             {
-                if (evidence[index].StartsWith($"{kind}:exit=", StringComparison.Ordinal))
-                {
-                    evidence[index] = $"initial-{evidence[index]}";
-                }
+                // The agent could not work (no image, no credential, no time) or did not finish: the failure of the checks is handed over as it is, with the reason, never lost behind a refusal
+                agentFailure = handed.WhatChangedAndWhy;
             }
-            build = await OnMachineAsync(machine, $"cd ~/work/repo && git reset -q --hard {mergeCommit} && git clean -fdxq && {command}", timeout, cancellationToken);
-            Keep(evidence, kind, build);
-            passed = build.ExitCode == 0 && !build.TimedOut;
+            else
+            {
+                // Nothing was pushed: the pull request is proved again as it is, in a tree reset to the same merge result, on the machine as the agent left it (its services stay up)
+                agentSaid = work.Said;
+                evidence.Add("agent:changed-nothing;machine-kept");
+                // What the agent left running on the machine, as a fact for the controller: the proof about to be made may rest on it
+                var left = await OnMachineAsync(machine, "docker ps --format '{{.Names}} {{.Image}}' | head -20 | tr '\\n' ';'", timeout, cancellationToken);
+                evidence.Add($"machine:running={Tail(left.Output)}");
+                // The first run stays in the dossier under another name: the audit shows that the change failed before the agent worked
+                KeepFirstRun(evidence, kind);
+                build = await OnMachineAsync(machine, $"cd ~/work/repo && git reset -q --hard {mergeCommit} && {command}", timeout, cancellationToken);
+                Keep(evidence, kind, build);
+                passed = build.ExitCode == 0 && !build.TimedOut;
+            }
         }
 
         var outcome = build.TimedOut ? "timed out" : $"exit {build.ExitCode}";
@@ -129,11 +133,17 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             _ => string.Empty,
         };
         var byAgent = agentSaid is null ? string.Empty : ", then worked on by a free agent that left its services up";
+        var openPoints = new List<string>();
+        if (!passed)
+        {
+            openPoints.Add(Tail(build.Output));
+            openPoints.AddRange(agentFailure is null ? [] : [agentFailure]);
+        }
         var claim = passed
             ? $"Pull request #{number} of {mission.Repository} at {Short(head)} builds and its tests pass on a staging machine that was restored to its reference and qualified before the job{byAgent} ({kind}){asTheBase}."
             : $"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}): {outcome}.";
         return new MissionHandOver(claim, $"Fetched at {head}; changes: {FirstLines(checkout.Output, 4)}. Output tail: {Tail(build.Output)}{(agentSaid is null ? string.Empty : $" A free agent worked on the staging machine before this last run, pushed nothing, and said: {agentSaid}")}", evidence,
-            passed ? [] : [Tail(build.Output)], Complex: false, ComplexReason: null, head);
+            openPoints, Complex: false, ComplexReason: null, head);
     }
 
     private enum BaseResult
@@ -254,6 +264,18 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
 
     private static MissionHandOver Refused(ClaimedMission mission, string reason, string? marker = null) =>
         new($"Nothing was proven for {mission.Repository}: {reason}", reason, marker is null ? [] : [marker], [reason], Complex: true, reason, Commit: null);
+
+    // The first run of a pull request stays in the audit under another name once the agent has worked: the change failed before it
+    internal static void KeepFirstRun(List<string> evidence, string kind)
+    {
+        for (var index = 0; index < evidence.Count; index++)
+        {
+            if (evidence[index].StartsWith($"{kind}:exit=", StringComparison.Ordinal))
+            {
+                evidence[index] = $"initial-{evidence[index]}";
+            }
+        }
+    }
 
     private static void Keep(List<string> evidence, string step, ShellResult result) =>
         evidence.Add(MissionEvidence.StepExit(step, result.ExitCode, result.TimedOut, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(result.Output)))));

@@ -198,13 +198,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
         var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
         // The first run of a pull request stays in the audit under another name: the change failed before the agent worked
-        for (var index = 0; index < evidence.Count; index++)
-        {
-            if (evidence[index].StartsWith($"{kind}:exit=", StringComparison.Ordinal))
-            {
-                evidence[index] = $"initial-{evidence[index]}";
-            }
-        }
+        StagingProof.KeepFirstRun(evidence, kind);
         Keep(evidence, kind, build);
         evidence.Add($"{MissionEvidence.AfterKind}{kind}");
         if (build.ExitCode != 0 || build.TimedOut)
