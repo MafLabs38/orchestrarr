@@ -81,7 +81,7 @@ internal static class MissionActEndpoints
         group.MapPost("/missions/{id}/acts/push-credential", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IPushCredentials? credentials,
             PushCredentialLedger? ledger, MissionProgress progress, ILiveNotifier live, CancellationToken ct) =>
         {
-            if (!Gate(id, runnerName(context), missions, mandates, problems, out var entry) || missions.Get(id) is not { World: World.Staging } mission || entry.PullRequest is not null)
+            if (!Gate(id, runnerName(context), missions, mandates, problems, out var entry) || missions.Get(id) is not { World: World.Staging } mission)
             {
                 return Results.NotFound();
             }
@@ -171,17 +171,11 @@ internal static class MissionActEndpoints
                 baseBranch = current.Branch;
             }
             // The frame of the mission applies to what is written, not only to what was read: the paths that the frame forbids too
-            if (repair.Branch is { } finished)
+            // The branch of an agent: it was audited at one commit, and the pull request is opened from that commit only (the agent may have pushed again after it said it had finished)
+            var finished = repair.Branch;
+            if (await branches.HeadOfAsync(repository, finished.Name, ct) is not { } atNow || !string.Equals(atNow, finished.Sha, StringComparison.Ordinal))
             {
-                // The branch of an agent: it was audited at one commit, and the pull request is opened from that commit only (the agent may have pushed again after it said it had finished)
-                if (await branches.HeadOfAsync(repository, finished.Name, ct) is not { } atNow || !string.Equals(atNow, finished.Sha, StringComparison.Ordinal))
-                {
-                    return Results.Ok(new MissionPullRequestResponse(false, 0, null, "the branch is no longer at the commit that was audited: the problem goes back to staging"));
-                }
-            }
-            else if (RepairPolicy.Refusal(repair.Files, missions.Get(id)!.Frame.ForbiddenPaths, await RepairBase.ReadAsync(branches, repository, repair.OriginalHead, repair.Files, ct)) is { } forbidden)
-            {
-                return Results.Ok(new MissionPullRequestResponse(false, 0, null, forbidden));
+                return Results.Ok(new MissionPullRequestResponse(false, 0, null, "the branch is no longer at the commit that was audited: the problem goes back to staging"));
             }
             var authorisation = await conductor.AuthoriseActAsync(id, GatedAct.OpenPullRequest, null, ct, repository);
             if (!authorisation.Allowed)
@@ -190,19 +184,9 @@ internal static class MissionActEndpoints
                 return Results.Ok(new MissionPullRequestResponse(false, 0, null, authorisation.Refusal));
             }
             var (title, body) = entry.PullRequest is { } replaced
-                ? ($"fix: repair #{replaced} so that it passes", $"Opened by Orchestrarr for pull request #{replaced}, which did not pass in staging. The change of #{replaced} is carried here with a repair of the source of the application ({repair.Files.Count} file(s)), proved in staging.")
-                : ($"fix: {Titled(entry.ProblemClass)} of {repository}", $"Opened by Orchestrarr for a problem that has no pull request ({entry.ProblemClass}). A worker agent made the change ({repair.Branch?.Paths.Count ?? 0} file(s)) in an isolated staging machine and pushed it to a branch; the control plane read that commit on the forge and audited it before this pull request was opened.");
-            OpenedPullRequest opened;
-            if (repair.Branch is { } agentBranch)
-            {
-                opened = await forge.OpenPullRequestFromBranchAsync(repository, baseBranch, agentBranch.Name, agentBranch.Sha, title, body, ct);
-            }
-            else
-            {
-                // A branch name that is new at each attempt: the same problem can be repaired again after a loop, and a name that exists is refused by the forge
-                var branch = $"{AgentBranch.RepairFolder}{problemId}-{Guid.NewGuid().ToString("N")[..6]}";
-                opened = await forge.OpenPullRequestAsync(repository, baseBranch, repair.OriginalHead, branch, repair.Files, title, body, ct);
-            }
+                ? ($"fix: repair #{replaced} so that it passes", $"Opened by Orchestrarr for pull request #{replaced}, which did not pass in staging. The change of #{replaced} is carried here with a repair made in staging by an agent ({finished.Paths.Count} file(s) changed in all), proved there.")
+                : ($"fix: {Titled(entry.ProblemClass)} of {repository}", $"Opened by Orchestrarr for a problem that has no pull request ({entry.ProblemClass}). A worker agent made the change ({finished.Paths.Count} file(s)) in an isolated staging machine and pushed it to a branch; the control plane read that commit on the forge and audited it before this pull request was opened.");
+            var opened = await forge.OpenPullRequestFromBranchAsync(repository, baseBranch, finished.Name, finished.Sha, title, body, ct);
             progress.Add(id, opened.Opened ? $"opened pull request #{opened.Number} for the repair ({Short(opened.HeadSha)})" : $"the forge refused the pull request: {opened.Error}");
             if (opened.Opened && opened.HeadSha is { } head)
             {

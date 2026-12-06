@@ -10,7 +10,7 @@ namespace Orchestrarr.MissionRunner;
 /// The work of the staging world for a pull request: the staging machine is put back to its reference, the pull request is fetched there at the commit that the mandate names,
 /// built and tested in a container, and what was seen is handed over as a dossier. The machine is put back again when the work ends (ADR 0041): the next job never works in what this one left.
 /// </summary>
-public sealed partial class StagingProof(IShell shell, MissionRunnerOptions options, RepairAgent? repair = null, ChangeProof? change = null) : IWorldWork
+public sealed partial class StagingProof(IShell shell, MissionRunnerOptions options, ChangeProof? change = null) : IWorldWork
 {
     public string World => "Staging";
 
@@ -83,36 +83,28 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", timeout, cancellationToken);
         Keep(evidence, kind, build);
         var passed = build.ExitCode == 0 && !build.TimedOut;
-        // A failure is shared only when the base and the change ran the same recipe: a change that moves the project to another one is judged on its own
-        if (!passed && baseRun.Result == BaseResult.Failed && baseRun.Kind == kind)
+        string? agentSaid = null;
+        // A change that does not pass (a failure that its unchanged base shares included, a build that timed out included) is worked by the free agent, free on the staging machine, like a developer: it finds the cause, in the code or in
+        // the machine, and either pushes a branch (the hand-over of that branch) or leaves the pull request as it is. The base is a fact told to it, never a stop (ADR 0076)
+        if (!passed && change is { IsConfigured: true })
         {
-            // What fails on the unchanged base too cannot be attributed to the change: no agent repairs the change for it, and the control plane escalates it (a person makes the staging or the base whole). The marker
-            // goes first, so that no bound on the evidence ever drops it
-            await report("The change does not pass, and neither does its unchanged base: the failure is not shown to be the change's alone");
-            evidence.Insert(0, MissionEvidence.FailedWithBase);
-            var why = $"the application's checks fail on the unchanged base too ({baseRun.Outcome}): the staging lacks something the application needs, or the base itself is broken, so the failure of the change is not shown to be the change's alone (only the exit codes are compared; the change's own output is an open point)";
-            return new MissionHandOver($"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}), and neither does its unchanged base: {why}.",
-                $"Fetched at {head}. The change: {Tail(build.Output)}. No repair was tried: a failure that the base shares is not shown to be the change's alone.", evidence,
-                [$"The unchanged base fails on the staging machine ({baseRun.Outcome}): {baseRun.LastLines}", $"The change fails too ({kind}): {Tail(build.Output)}"], Complex: true, ComplexReason: why, head);
-        }
-        // A change that does not pass is repaired by the worker agent when there is one (a build that timed out is not: nothing says what to repair)
-        if (!passed && !build.TimedOut && repair is { IsConfigured: true })
-        {
-            var repaired = await repair.TryAsync(machine, mission, command, build.Output, report, cancellationToken);
-            evidence.AddRange(repaired.Evidence);
-            if (repaired.Repaired && repaired.Tree is { } fixedTree)
+            await report("The change does not pass: a free agent works on the staging machine");
+            var mergeCommit = HeadLine().Match((await OnMachineAsync(machine, "cd ~/work/repo && echo \"HEAD $(git rev-parse HEAD)\"", timeout, cancellationToken)).Output) is { Success: true } merged ? merged.Groups[1].Value : head;
+            var work = new PullRequestWork(number, head, Tail(build.Output), baseRun.Result == BaseResult.Failed && baseRun.Kind == kind ? baseRun.LastLines : null, evidence);
+            var handed = await change.RunAsync(mission, report, cancellationToken, work);
+            if (!work.ChangedNothing)
             {
-                // What was proved is now the merge result with the repair: its tree is the artifact that the release must be
-                evidence.RemoveAll(entry => entry.StartsWith(MissionEvidence.ArtifactTree, StringComparison.Ordinal));
-                evidence.Add($"{MissionEvidence.ArtifactTree}{fixedTree}");
-                await report($"Repaired: {repaired.Files.Count} file(s) changed, and the steps pass");
-                return new MissionHandOver(
-                    $"Pull request #{number} of {mission.Repository} at {Short(head)} did not pass on the staging machine ({kind}); a worker agent repaired the source ({string.Join(", ", repaired.Files.Select(file => file.Path))}) and with that repair it builds and its tests pass.",
-                    $"Fetched at {head}; as it is, it failed: {Tail(build.Output)}. A worker agent changed {repaired.Files.Count} file(s) ({string.Join(", ", repaired.Files.Select(file => file.Path))}); the agent cannot run commands, so the runner ran the steps again itself on the repaired source, and they passed: {Tail(repaired.LastOutput)}. What the agent said: {repaired.Summary}", evidence, [], Complex: false, ComplexReason: null, head, repaired.Files);
+                return handed;
             }
-            evidence.Add("repair:none");
-            await report($"The agent could not repair it: {repaired.Summary}");
+
+            // Nothing was pushed: the pull request is proved again as it is, in a clean tree of the same merge result, on the machine as the agent left it (its services stay up)
+            agentSaid = work.Said;
+            evidence.RemoveAll(entry => entry.StartsWith($"{kind}:exit=", StringComparison.Ordinal));
+            build = await OnMachineAsync(machine, $"cd ~/work/repo && git reset -q --hard {mergeCommit} && git clean -fdxq && {command}", timeout, cancellationToken);
+            Keep(evidence, kind, build);
+            passed = build.ExitCode == 0 && !build.TimedOut;
         }
+
         var outcome = build.TimedOut ? "timed out" : $"exit {build.ExitCode}";
         await report(passed ? "Build and tests passed" : $"Build or tests failed ({outcome})");
         var asTheBase = baseRun.Result switch
@@ -124,7 +116,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var claim = passed
             ? $"Pull request #{number} of {mission.Repository} at {Short(head)} builds and its tests pass on a staging machine that was restored to its reference and qualified before the job ({kind}){asTheBase}."
             : $"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}): {outcome}.";
-        return new MissionHandOver(claim, $"Fetched at {head}; changes: {FirstLines(checkout.Output, 4)}. Output tail: {Tail(build.Output)}", evidence,
+        return new MissionHandOver(claim, $"Fetched at {head}; changes: {FirstLines(checkout.Output, 4)}. Output tail: {Tail(build.Output)}{(agentSaid is null ? string.Empty : $" A free agent worked on the staging machine before this last run, pushed nothing, and said: {agentSaid}")}", evidence,
             passed ? [] : [Tail(build.Output)], Complex: false, ComplexReason: null, head);
     }
 
@@ -207,11 +199,11 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         if (files.Contains("package.json"))
         {
             var install = files.Contains("package-lock.json") ? "npm ci" : "npm install";
-            (kind, tests) = ("node", $"docker run --rm --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:22-alpine sh -c \"{install} --no-audit --no-fund && npm test\"");
+            (kind, tests) = ("node", $"docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:22-alpine sh -c \"{install} --no-audit --no-fund && npm test\"");
         }
         else if (files.Contains("requirements.txt"))
         {
-            (kind, tests) = ("python", "docker run --rm --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app python:3.12-slim sh -c \"pip install -q -r requirements.txt pytest && python -m pytest -q\"");
+            (kind, tests) = ("python", "docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app python:3.12-slim sh -c \"pip install -q -r requirements.txt pytest && python -m pytest -q\"");
         }
         if (wholeStack)
         {

@@ -57,7 +57,7 @@ public static partial class ChangePolicy
         long total = 0;
         foreach (var file in change.Files)
         {
-            if (!RepairPolicy.IsPlainPath(file.Path))
+            if (!IsPlainPath(file.Path))
             {
                 return $"the path '{file.Path}' is not one that a change may carry";
             }
@@ -127,6 +127,12 @@ public static partial class ChangePolicy
 
     /// <summary>A file that a tool writes (a lock file), by its name: its lines are not shown to the controller, so the policy reads them itself.</summary>
     public static bool IsGenerated(string path) => GeneratedNames.Contains(path[(path.LastIndexOf('/') + 1)..], StringComparer.Ordinal);
+
+    /// <summary>A path the control plane and the runner both agree to carry: relative, plain characters, no spaces or quotes (a name that needs quoting in a script is refused, not escaped).</summary>
+    public static bool IsPlainPath(string path) => path.Length is > 0 and <= 200 && PlainPath().IsMatch(path) && !path.StartsWith('/') && !path.Split('/').Any(segment => segment is "" or "." or "..");
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9_./@+-]+$", System.Text.RegularExpressions.RegexOptions.None, 250)]
+    private static partial System.Text.RegularExpressions.Regex PlainPath();
 
     [System.Text.RegularExpressions.GeneratedRegex(@"[a-z][a-z0-9+.-]*://([^/\s""']+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
     private static partial System.Text.RegularExpressions.Regex Address();

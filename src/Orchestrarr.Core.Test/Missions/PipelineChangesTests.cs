@@ -67,12 +67,11 @@ public sealed class PipelineChangesTests
     [InlineData("Jenkinsfile")]
     [InlineData(".circleci/config.yml")]
     [InlineData("services/api/.github/workflows/ci.yml")]
-    public void A_pipeline_file_that_is_not_a_github_workflow_is_never_changed_by_either_policy(string path)
+    public void A_pipeline_file_that_is_not_a_github_workflow_is_never_changed(string path)
     {
         var change = new BranchChange("c0ffee", 0, 1, [new BranchFile(path, "modified", 2, "@@ -1,1 +1,1 @@\n-a\n+b")], FilesComplete: true);
 
         ChangePolicy.Refusal(change).Should().Contain("not a GitHub workflow");
-        RepairPolicy.Refusal([new PatchedFile(path, "b\n")], before: new Dictionary<string, string?> { [path] = "a\n" }).Should().Contain("not a GitHub workflow");
     }
 
     [Fact]
@@ -97,25 +96,6 @@ public sealed class PipelineChangesTests
         ChangePolicy.Refusal(change, PipelineChanges.ForbiddenFor(Entry("DependencyUpdate", "LibraryUpdate")), texts, texts).Should().Contain("forbidden by the frame");
         ChangePolicy.Refusal(change, PipelineChanges.ForbiddenFor(Entry("FailingCi")), texts, texts).Should().BeNull();
     }
-
-    [Fact]
-    public void A_repair_is_read_on_the_whole_pipeline_file_it_carries() =>
-        RepairPolicy.Refusal([new PatchedFile(WorkflowPath, "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    continue-on-error: true\n    steps:\n      - run: npm test\n")]).Should().Contain("job 'test'");
-
-    [Fact]
-    public void A_repair_is_judged_against_the_pipeline_file_of_the_repaired_head()
-    {
-        const string Head = "on: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n        env:\n          TOKEN: ${{ secrets.GITHUB_TOKEN }}\n";
-        var before = new Dictionary<string, string?> { [WorkflowPath] = Head };
-
-        RepairPolicy.Refusal([new PatchedFile(WorkflowPath, Head.Replace("npm test", "npm test -- --seed 1", StringComparison.Ordinal))], before: before).Should().BeNull("the secret was already read by the pull request that is repaired");
-        RepairPolicy.Refusal([new PatchedFile(WorkflowPath, Head.Replace("      - run: npm test\n        env:\n          TOKEN: ${{ secrets.GITHUB_TOKEN }}\n", string.Empty, StringComparison.Ordinal))], before: before).Should().Contain("removes 1 step");
-        RepairPolicy.Refusal([new PatchedFile(WorkflowPath, Head + "      - run: npm audit || true\n")], before: before).Should().Contain("weakens the pipeline");
-    }
-
-    [Fact]
-    public void A_repair_of_a_pipeline_that_the_forge_could_not_read_at_the_repaired_head_is_not_passed() =>
-        RepairPolicy.Refusal([new PatchedFile(".github/workflows/ci.yml", "on: push\n")], before: new Dictionary<string, string?> { [".github/workflows/ci.yml"] = null }).Should().Contain("could not be read");
 
     [Theory]
     [InlineData("NoPipeline", true)]

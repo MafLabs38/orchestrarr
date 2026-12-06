@@ -87,12 +87,6 @@ public static class MissionEvidence
     /// <summary>Written with the run on the unchanged base: the commit it ran on.</summary>
     public const string BaselineCommit = "baseline:commit=";
 
-    /// <summary>Written first by a proof in staging whose change fails and whose unchanged base fails too: what no work on the change mends. The control plane escalates it whatever the controller decided (ADR 0059).</summary>
-    public const string FailedWithBase = "proof:failed-with-base";
-
-    /// <summary>Whether the runner says that the change and its unchanged base both fail in staging.</summary>
-    public static bool FailedWithBaseIn(IEnumerable<string>? evidence) => (evidence ?? []).Contains(FailedWithBase);
-
     /// <summary>
     /// The step of a free agent's work that runs the application's checks on the default branch as it is, before the agent works (FR-WLD-13): a fact of the dossier, never a reason to stop or to escalate, since on a repair a
     /// failure before is what is expected, and a pass after is consistent with a repair, never a proof on its own (FR-MAN-6, ADR 0059).
@@ -161,14 +155,11 @@ public static class MissionEvidence
     public static string? RefusalOf(IEnumerable<string> evidence) => evidence.FirstOrDefault(entry => entry is RefusedConflict or RefusedMoved);
 }
 
-/// <summary>One file of a repair, whole: its path from the root of the repository and its text. The control plane writes it into a commit; it is never applied by anything that reads a diff.</summary>
-public sealed record PatchedFile(string Path, string Content);
-
 /// <summary>What the gateway answers when it opened the pull request that carries a repair: the head of the new branch, or why it did not.</summary>
 public sealed record MissionPullRequestResponse(bool Opened, int Number, string? Commit, string? Refusal, string? From = null);
 
 /// <summary>What a runner hands over. A value that is missing is a refusal on the control plane's side, whatever the runner sends.</summary>
-public sealed record MissionHandOver(string? Claim, string? WhatChangedAndWhy, IReadOnlyList<string>? EvidenceDigests, IReadOnlyList<string>? OpenPoints, bool Complex, string? ComplexReason, string? Commit, IReadOnlyList<PatchedFile>? Files = null, string? Branch = null,
+public sealed record MissionHandOver(string? Claim, string? WhatChangedAndWhy, IReadOnlyList<string>? EvidenceDigests, IReadOnlyList<string>? OpenPoints, bool Complex, string? ComplexReason, string? Commit, string? Branch = null,
     string? PipelineJustification = null);
 
 /// <summary>

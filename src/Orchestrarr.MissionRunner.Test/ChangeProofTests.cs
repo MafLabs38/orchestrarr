@@ -196,7 +196,6 @@ public sealed class ChangeProofTests : IDisposable
 
         dossier.Branch.Should().StartWith("agent/p-1a2b3c-").And.MatchRegex("^agent/[a-z0-9][a-z0-9-]{0,79}$");
         dossier.Commit.Should().Be(Pushed);
-        dossier.Files.Should().BeNull("the runner reads no file: the control plane reads the commit on the forge");
         dossier.EvidenceDigests.Should().Contain($"artifact:tree={Tree}").And.Contain("repair:files=2").And.Contain(digest => digest.StartsWith("change:branch=agent/", StringComparison.Ordinal) && digest.EndsWith($"@{Pushed}", StringComparison.Ordinal));
         dossier.Claim.Should().Contain("a free agent pushed agent/").And.Contain("pass");
         dossier.Complex.Should().BeFalse();
@@ -212,7 +211,6 @@ public sealed class ChangeProofTests : IDisposable
 
         MissionEvidence.BeforeHeld(dossier.EvidenceDigests).Should().Be(held);
         MissionEvidence.BaselineHeld(dossier.EvidenceDigests).Should().BeNull("the free agent's run before is not the base of a pull request: no rule of attribution reads it");
-        dossier.EvidenceDigests.Should().NotContain(MissionEvidence.FailedWithBase);
         dossier.Commit.Should().Be(Pushed, "a failure before is what a repair is about: the agent works all the same");
         dossier.WhatChangedAndWhy.Should().Contain(said);
         dossier.EvidenceDigests.Should().Contain("before:kind=node").And.Contain("after:kind=node");
@@ -253,19 +251,17 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
-    public async Task The_steps_run_on_the_commit_that_was_pushed_in_a_clean_tree_after_the_containers_of_the_agent_are_gone()
+    public async Task The_steps_run_on_the_commit_that_was_pushed_in_a_clean_tree_and_the_containers_of_the_agent_stay_up()
     {
         var machine = new Machine();
 
         _ = await Run(machine);
 
         var reset = machine.Scripts.FindIndex(script => script.Contains($"git reset -q --hard {Pushed}", StringComparison.Ordinal) && script.Contains("git clean -fdxq", StringComparison.Ordinal));
-        var removed = machine.Scripts.FindIndex(reset < 0 ? 0 : reset, script => script.Contains("docker ps -aq | xargs -r docker rm -f", StringComparison.Ordinal));
         var steps = machine.Scripts.FindIndex(script => script.Contains("npm ci", StringComparison.Ordinal) || script.Contains("docker run --rm --cap-drop", StringComparison.Ordinal));
         reset.Should().BeGreaterThan(-1);
-        reset.Should().BeLessThan(removed);
-        removed.Should().BeGreaterThan(-1);
-        steps.Should().BeGreaterThan(removed, "the steps run after the containers are gone, and after the commit is checked out");
+        steps.Should().BeGreaterThan(reset, "the steps run after the commit is checked out");
+        machine.Scripts.Skip(reset).Should().NotContain(script => script.Contains("docker ps -aq | xargs -r docker rm -f", StringComparison.Ordinal), "the services that the agent started stay up: the proof needs them (ADR 0077)");
     }
 
     [Fact]
@@ -355,7 +351,7 @@ public sealed class ChangeProofTests : IDisposable
     {
         var machine = new Machine();
         var options = Options();
-        var routed = await new StagingProof(machine.Shell(), options, null, new ChangeProof(machine.Shell(), options, Issued())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+        var routed = await new StagingProof(machine.Shell(), options, new ChangeProof(machine.Shell(), options, Issued())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
         var refused = await new StagingProof(new Machine().Shell(), options).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
         routed.Branch.Should().NotBeNullOrEmpty();
