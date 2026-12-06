@@ -544,7 +544,7 @@ public sealed class StagingProofTests
             var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
             dossier.Branch.Should().BeNull("the agent pushed nothing: the pull request is proved again as it is");
-            dossier.EvidenceDigests.Should().Contain("agent:changed-nothing;machine-kept");
+            dossier.EvidenceDigests.Should().Contain("agent:changed-nothing;machine-kept").And.Contain(digest => digest.StartsWith("machine:running=", StringComparison.Ordinal), "what the agent left running is a fact for the controller");
             dossier.Claim.Should().Contain(proofPassesAgain ? "builds and its tests pass" : "does NOT pass");
             if (proofPassesAgain)
             {

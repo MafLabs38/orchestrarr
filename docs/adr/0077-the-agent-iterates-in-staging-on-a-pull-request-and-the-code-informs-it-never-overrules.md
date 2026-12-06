@@ -17,6 +17,9 @@ CASE-20: a dependency bump fails in staging because the application's checks nee
 
 ## Consequences
 
+- **What now protects the proof** (ADR 0076 §2, where ADR 0059 §4 weighed it): the recipe overrule, `ChangePolicy` (no deletion carried, registries and agent files never), the controller reading the facts (including what the agent left running on the machine, `machine:running=`), and the forge's pipeline on the exact head before the merge. A staging pass may rest on a service that exists only in staging; the release world is the check that the change works without it.
+- **Accepted costs**: a repository whose base is broken starts an agent for each failing pull request (bounded by the approved budget of each problem, not by the repository); every staging mandate of a pull request lists `PushBranch`, including one that passes; a Dependabot pull request that the agent replaces is closed. What the controller reads of a change from a pull request is the whole of it (the bot's lines and the agent's); telling them apart is for the next vertical (frames by risk).
+
 - CASE-20 ends merged and released where it ended escalated; CASE-20b (a stack that lacks a queue) ends by the agent's own word and the controller's decision, never by a rule of the code.
 - The test containers of a proof share the network of the staging machine (`--network host`), so that the checks reach the services that the agent started there; the machine is isolated by design (ADR 0047).
 - `RepairAgent`, `RepairPolicy`, the files hand-over of a repair and `MissionEvidence.FailedWithBase` are removed; the push credential and the branch hand-over serve a pull request as they serve a problem with no pull request.

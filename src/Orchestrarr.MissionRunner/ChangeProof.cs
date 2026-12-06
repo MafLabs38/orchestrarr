@@ -197,7 +197,14 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
                 evidence, [], Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
         }
         var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
-        evidence.RemoveAll(entry => entry.StartsWith($"{kind}:exit=", StringComparison.Ordinal));
+        // The first run of a pull request stays in the audit under another name: the change failed before the agent worked
+        for (var index = 0; index < evidence.Count; index++)
+        {
+            if (evidence[index].StartsWith($"{kind}:exit=", StringComparison.Ordinal))
+            {
+                evidence[index] = $"initial-{evidence[index]}";
+            }
+        }
         Keep(evidence, kind, build);
         evidence.Add($"{MissionEvidence.AfterKind}{kind}");
         if (build.ExitCode != 0 || build.TimedOut)
@@ -210,7 +217,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         evidence.Add($"{MissionEvidence.Repair}{count}");
         await report($"The pushed commit passes the steps of the repository ({count} file(s))");
         return new MissionHandOver(
-            $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)} and the steps of the repository ({kind}) pass on it, on a staging machine that was restored to its reference and qualified before the job.",
+            $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)} and the steps of the repository ({kind}) pass on it, on a staging machine that was restored to its reference and qualified before the job and then worked on by the agent.",
             $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The agent said: {said}. The steps were run by the runner on that commit: {Last(build.Output)}{BeforeSaid(evidence)}. What the change is, the control plane reads on the forge.",
             evidence, [], Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
     }
