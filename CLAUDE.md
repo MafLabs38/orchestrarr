@@ -6,6 +6,22 @@
 
 This file is read automatically by Claude Code. It applies to every task in this repository.
 
+## 🔴 The founding philosophy: autonomous agents, as few rules as possible. Read this before anything else.
+
+> ### ***Orchestrarr orchestrates autonomous agents. The agent is the one best placed to know what to do for the action it has. Our job is to give it the hand, and to keep the rules around it to the strict minimum.***
+>
+> ***The goal is NOT a deterministic "gas factory" with a rule for every case. The goal is maximum plasticity and minimum rules: use the intelligence of the agent, let it act in the way it judges relevant, and let it iterate in staging, as a programmer does (update, see it break, ask why, analyse, fix the code or the environment, converge). If this mantra is not respected, this application is useless.***
+>
+> ***A liberal state, not an administrative one. KIS: fewer rules, fewer special paths, less code.*** (The maintainer, 2026-12-06; [ADR 0076](docs/adr/0076-orchestrarr-orchestrates-autonomous-agents-with-as-few-rules-as-possible.md), D-131. It is the first philosophy of the product and the way every rule below is read. The safety rules of rule 5 stand: an explicit approval of the operator before any work starts, no direct push, least privilege, isolation. This section governs what happens **inside the staging world once the work is approved**.)
+
+What it means in practice, for every change to this repository:
+
+- **A rule that stops, ends, refuses or escalates an agent working in staging is a defect, unless it passes this test: it protects something *outside* staging (a real secret, production, a protected branch, the review ownership, the model credential, the host and the network), or the *proof itself* (a test deleted or weakened to make a run green; the runner re-running the checks on the exact pushed commit), or it is a real bound on time and cost, the global stop or the audit trail.** Anything else is a *fact* given to the agent and to the controller, who judge. Code may inform; it does not overrule a judgement that the agent or the controller can make from facts.
+- **The agent tells the control plane what it finds; the control plane judges whether it is relevant and the work goes on.** It is not stopped to wait for a person because it found something.
+- **Do not handle every case of the figure in code.** Before writing a rule, a check, a ceiling or a "never" in a prompt, ask: *would an intelligent agent that sees the situation do the right thing by itself?* If yes, write nothing, or give it the fact.
+- **Count time and cost, not hand-overs.** An iteration is the agent's business inside its budget.
+- Some existing code breaks this principle (the staging proof escalates a failure that its base shares instead of letting an agent find the cause: CASE-20, ADR 0059). It is removed vertical by vertical, CASE-20 first, and ADR 0076 says which decisions it changes. Until then **do not add to it** (the project stage above already forbids extending the typed path). Rule 19 stays true for everything else: this test is how it is applied in staging.
+
 ## Read before any task
 
 | Document | When |
