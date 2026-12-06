@@ -61,6 +61,13 @@ node lab/e2e/run-scenario.cjs lab/scenarios/REHEARSAL.json   # same environment 
 
 A copy needs, on the control plane of the sandbox, the same declarations as its source: a line of the description, a grant, a world limit when its source has one, and its entries in the fleet of the sandbox (`samples/sandbox-fleet.sample.json`). A copy has its own Dependabot, whose pull requests are part of the load.
 
+Two conditions of the sandbox that the rehearsal does not set itself (a run that misses them fails on its first ticks, not on a defect of the product):
+
+- **Start from a store with no problem in it.** A problem that was done a moment ago hides its finding from the table for a while, and an escalated one holds its repository: the second rehearsal of a day finds none of the planted rows. Stop the control plane, delete the problems (and their missions, mandates and dossiers) from its file, start it again.
+- **The instance of CASE-14b needs its one minute.** The description of the sandbox gives `repository:<org>/ledger-worker-e` the line `budget: { minutes: 1 }` (ADR 0067); without it the slow test passes inside the default budget and the case ends merged instead of escalated.
+
+Only one mission runner may serve the sandbox: a second one restores the same machines at the same time, the hypervisor refuses the second start and the staging machines stay Down (use "Qualify again" once there is only one runner).
+
 **The forge is a shared resource** (ADR 0060): read what it costs before and after a rehearsal (`GET /api/v1/forge/usage`, and the rate limit of the token).
 
 ## The events of the forge
