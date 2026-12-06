@@ -92,6 +92,8 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             var mergeCommit = HeadLine().Match((await OnMachineAsync(machine, "cd ~/work/repo && echo \"HEAD $(git rev-parse HEAD)\"", timeout, cancellationToken)).Output) is { Success: true } merged ? merged.Groups[1].Value : head;
             // What the checks ran on the unchanged base: the recipe that a change of the agent is compared with (a change of recipe is the controller's to judge, ADR 0055)
             evidence.Add($"{MissionEvidence.BeforeKind}{baseRun.Kind ?? "none"}");
+            // The agent starts from the merge result as it is in git, not from the tree that the failing build left (what an install script of the change wrote there is not the agent's work)
+            _ = await OnMachineAsync(machine, $"cd ~/work/repo && git reset -q --hard {mergeCommit} && git clean -fdxq", timeout, cancellationToken);
             var work = new PullRequestWork(number, head, Tail(build.Output), baseRun.Result == BaseResult.Failed && baseRun.Kind == kind ? baseRun.LastLines : null, evidence);
             var handed = await change.RunAsync(mission, report, cancellationToken, work);
             if (!work.ChangedNothing)
@@ -102,7 +104,14 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             // Nothing was pushed: the pull request is proved again as it is, in a clean tree of the same merge result, on the machine as the agent left it (its services stay up)
             agentSaid = work.Said;
             evidence.Add("agent:changed-nothing;machine-kept");
-            evidence.RemoveAll(entry => entry.StartsWith($"{kind}:exit=", StringComparison.Ordinal));
+            // The first run stays in the dossier under another name: the audit shows that the change failed before the agent worked
+            for (var index = 0; index < evidence.Count; index++)
+            {
+                if (evidence[index].StartsWith($"{kind}:exit=", StringComparison.Ordinal))
+                {
+                    evidence[index] = $"initial-{evidence[index]}";
+                }
+            }
             build = await OnMachineAsync(machine, $"cd ~/work/repo && git reset -q --hard {mergeCommit} && git clean -fdxq && {command}", timeout, cancellationToken);
             Keep(evidence, kind, build);
             passed = build.ExitCode == 0 && !build.TimedOut;
