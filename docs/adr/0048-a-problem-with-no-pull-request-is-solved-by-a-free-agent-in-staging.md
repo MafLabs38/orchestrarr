@@ -41,7 +41,7 @@ The danger is **integration, not pushing**. A branch that the control plane does
 - A new power is given to the agent: **a token that writes branches** (*amended by [ADR 0057](0057-the-control-plane-justifies-the-powers-on-a-pipeline.md): the token is made by the control plane for each mission, for its one repository and an hour at most, and holds `workflows` only when the operation is about its pipeline; the runner holds no push credential*). The permission to write contents is all it has. Pushing is not the risk the maintainer sees; the rules of the repository (no bypass, a pull request and the required check) and the control plane's audit are what stand between a branch and the default branch.
 - The image of the free agent (`docker/agent-free`) is built on the staging machine when it is missing (a reset removes it), tagged with the hash of its Dockerfile, pinned by digest and by checksum, and bumped by Dependabot.
 - The staging run of the steps is **evidence for the controller, not the last guard**: the pipeline of the pull request on the forge, on the exact commit, is what the merge waits for.
-- The old path of ADR 0044 (the repair of a pull request that does not pass, which carries files) is left as it is; aligning it with this model is a later change.
+- The old path of ADR 0044 (the repair of a pull request with files) is removed by ADR 0077: the free agent works a pull request that does not pass too.
 
 ## Residual risks, accepted for the test bed
 

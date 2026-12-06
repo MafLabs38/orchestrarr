@@ -28,6 +28,8 @@ Until now the staging proof of a pull request built and tested the merge result 
 
 ## Consequences
 
+*(CASE-20 now ends merged and released and CASE-20b is decided by the controller, ADR 0077; `FailedWithBase` and the override in `DecideAsync` are removed.)*
+
 - Every proof of a pull request runs the checks twice (the base, then the change): about twice the time and the disk of the staging step.
 - CASE-20 is played by the lab: a test that needs a Redis cache, planted on the base of `ledger-worker` (the pipeline runs the cache, the staging does not), then a dependency bump; the problem is escalated in about a minute, nothing is repaired or merged.
 - CASE-20b plays it for a whole stack on `edge-stack` (2026-12-02): a worker service of the base needs a queue address that the staging does not have and stops there, so the stack of the base does not stay up, a bump of another service fails too, and the problem is escalated; nothing is repaired or merged.
