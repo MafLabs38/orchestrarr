@@ -3,7 +3,7 @@ using Orchestrarr.Core.Forge;
 namespace Orchestrarr.Core.Missions;
 
 /// <summary>
-/// What may be **integrated** when a worker agent solves a problem that has no pull request (ADR 0048). Inside the machine the agent is free: it installs, builds, tests and breaks what it needs, and no rule says how it works.
+/// What may be **integrated** when a free agent makes a change, for a problem that has no pull request or for a pull request that does not pass (ADR 0048, ADR 0077). Inside the machine the agent is free: it installs, builds, tests and breaks what it needs, and no rule says how it works.
 /// The frame is on what it hands over, because that is what reaches a repository and then production: never the files that carry secrets, the files that instruct an agent or the repository's own metadata; the pipelines are maintenance like the rest (the maintainer, 2026-11-26, ADR 0055). Whatever the
 /// agent did with the tests and the dependencies is its own judgement, and the pipelines and the controller judge it afterwards. It is read by the control plane that opens the pull request:
 /// the control plane's own reading is the one that counts.

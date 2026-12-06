@@ -133,7 +133,7 @@ internal static class MissionActEndpoints
             return Results.Ok(new { revoked });
         });
 
-        // The pull request that carries the repair of a staging runner: the gateway makes the branch and the commit itself from the files that it checked, so that the runner never holds a credential that writes to a repository
+        // The pull request that carries the repair of a staging runner: the gateway opens it from the branch that the agent pushed, at the commit that the control plane read and audited, and never opens or merges anything with the credential of the agent
         group.MapPost("/missions/{id}/acts/open-pull-request", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, IPullRequestFacts pulls, IDefaultBranchSource defaults, IBranchSource branches, IForgeActs forge,
             ProblemConductor conductor, MissionProgress progress, RepairRegistry? repairs, IDossierStore dossiers, ILiveNotifier live, CancellationToken ct) =>
         {
@@ -170,7 +170,6 @@ internal static class MissionActEndpoints
                 }
                 baseBranch = current.Branch;
             }
-            // The frame of the mission applies to what is written, not only to what was read: the paths that the frame forbids too
             // The branch of an agent: it was audited at one commit, and the pull request is opened from that commit only (the agent may have pushed again after it said it had finished)
             var finished = repair.Branch;
             if (await branches.HeadOfAsync(repository, finished.Name, ct) is not { } atNow || !string.Equals(atNow, finished.Sha, StringComparison.Ordinal))
@@ -185,7 +184,7 @@ internal static class MissionActEndpoints
             }
             var (title, body) = entry.PullRequest is { } replaced
                 ? ($"fix: repair #{replaced} so that it passes", $"Opened by Orchestrarr for pull request #{replaced}, which did not pass in staging. The change of #{replaced} is carried here with a repair made in staging by an agent ({finished.Paths.Count} file(s) changed in all), proved there.")
-                : ($"fix: {Titled(entry.ProblemClass)} of {repository}", $"Opened by Orchestrarr for a problem that has no pull request ({entry.ProblemClass}). A worker agent made the change ({finished.Paths.Count} file(s)) in an isolated staging machine and pushed it to a branch; the control plane read that commit on the forge and audited it before this pull request was opened.");
+                : ($"fix: {Titled(entry.ProblemClass)} of {repository}", $"Opened by Orchestrarr for a problem that has no pull request ({entry.ProblemClass}). A free agent made the change ({finished.Paths.Count} file(s)) in an isolated staging machine and pushed it to a branch; the control plane read that commit on the forge and audited it before this pull request was opened.");
             var opened = await forge.OpenPullRequestFromBranchAsync(repository, baseBranch, finished.Name, finished.Sha, title, body, ct);
             progress.Add(id, opened.Opened ? $"opened pull request #{opened.Number} for the repair ({Short(opened.HeadSha)})" : $"the forge refused the pull request: {opened.Error}");
             if (opened.Opened && opened.HeadSha is { } head)

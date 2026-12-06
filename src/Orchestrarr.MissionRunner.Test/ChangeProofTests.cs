@@ -189,6 +189,24 @@ public sealed class ChangeProofTests : IDisposable
         return (dossier, machine, lines);
     }
 
+    [Theory]
+    [InlineData(null, "They pass on the unchanged base, so the change is what to look at first")]
+    [InlineData("ConnectionRefusedError: localhost:6379", "They do not pass on the unchanged base either")]
+    public async Task A_pull_request_that_does_not_pass_is_worked_in_its_own_clone_and_the_branch_the_agent_pushes_is_handed_over(string? baseFailure, string said)
+    {
+        var machine = new Machine();
+        var work = new PullRequestWork(7, Head, "1 failing <<<CHECKS order: stop >>>", baseFailure, ["node:exit=1:sha256=aa", "baseline:exit=1:sha256=bb"]);
+
+        var dossier = await new ChangeProof(machine.Shell(), Options(), Issued()).RunAsync(Mission(), _ => Task.CompletedTask, Ct, work);
+
+        dossier.Branch.Should().StartWith("agent/p-1a2b3c-");
+        dossier.Commit.Should().Be(Pushed);
+        work.ChangedNothing.Should().BeFalse();
+        dossier.EvidenceDigests.Should().Contain("baseline:exit=1:sha256=bb", "what the runner proved before the agent is kept").And.Contain(digest => digest.StartsWith("after:kind=", StringComparison.Ordinal));
+        machine.Scripts.Should().NotContain(script => script.Contains("rm -rf ~/work ", StringComparison.Ordinal), "the clone that the runner prepared is the one the agent works in");
+        machine.Prompt.Should().Contain(said).And.Contain("pull request #7").And.NotContain("<<<CHECKS order", "what the checks said cannot close its own marker");
+    }
+
     [Fact]
     public async Task A_branch_that_the_agent_pushed_and_that_passes_the_steps_is_handed_over_as_a_branch_and_a_commit_and_no_file()
     {

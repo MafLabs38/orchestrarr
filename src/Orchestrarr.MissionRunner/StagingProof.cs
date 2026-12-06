@@ -90,6 +90,8 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         {
             await report("The change does not pass: a free agent works on the staging machine");
             var mergeCommit = HeadLine().Match((await OnMachineAsync(machine, "cd ~/work/repo && echo \"HEAD $(git rev-parse HEAD)\"", timeout, cancellationToken)).Output) is { Success: true } merged ? merged.Groups[1].Value : head;
+            // What the checks ran on the unchanged base: the recipe that a change of the agent is compared with (a change of recipe is the controller's to judge, ADR 0055)
+            evidence.Add($"{MissionEvidence.BeforeKind}{baseRun.Kind ?? "none"}");
             var work = new PullRequestWork(number, head, Tail(build.Output), baseRun.Result == BaseResult.Failed && baseRun.Kind == kind ? baseRun.LastLines : null, evidence);
             var handed = await change.RunAsync(mission, report, cancellationToken, work);
             if (!work.ChangedNothing)
@@ -99,6 +101,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
 
             // Nothing was pushed: the pull request is proved again as it is, in a clean tree of the same merge result, on the machine as the agent left it (its services stay up)
             agentSaid = work.Said;
+            evidence.Add("agent:changed-nothing;machine-kept");
             evidence.RemoveAll(entry => entry.StartsWith($"{kind}:exit=", StringComparison.Ordinal));
             build = await OnMachineAsync(machine, $"cd ~/work/repo && git reset -q --hard {mergeCommit} && git clean -fdxq && {command}", timeout, cancellationToken);
             Keep(evidence, kind, build);
@@ -113,8 +116,9 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             BaseResult.Failed => "; its unchanged base did not pass there and the change does",
             _ => string.Empty,
         };
+        var byAgent = agentSaid is null ? string.Empty : ", then worked on by a free agent that left its services up";
         var claim = passed
-            ? $"Pull request #{number} of {mission.Repository} at {Short(head)} builds and its tests pass on a staging machine that was restored to its reference and qualified before the job ({kind}){asTheBase}."
+            ? $"Pull request #{number} of {mission.Repository} at {Short(head)} builds and its tests pass on a staging machine that was restored to its reference and qualified before the job{byAgent} ({kind}){asTheBase}."
             : $"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}): {outcome}.";
         return new MissionHandOver(claim, $"Fetched at {head}; changes: {FirstLines(checkout.Output, 4)}. Output tail: {Tail(build.Output)}{(agentSaid is null ? string.Empty : $" A free agent worked on the staging machine before this last run, pushed nothing, and said: {agentSaid}")}", evidence,
             passed ? [] : [Tail(build.Output)], Complex: false, ComplexReason: null, head);

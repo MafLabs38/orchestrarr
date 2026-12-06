@@ -1543,15 +1543,18 @@ public sealed class MissionWorldsApiTests
     }
 
     [Theory]
-    [InlineData(".github/workflows/ci.yml")]
-    [InlineData(".env")]
-    [InlineData("CLAUDE.md")]
-    [InlineData(".npmrc")]
-    public async Task A_branch_that_changes_what_a_change_may_never_touch_is_not_integrated_and_the_reason_is_in_the_dossier_the_controller_reads(string path)
+    [InlineData(".github/workflows/ci.yml", false)]
+    [InlineData(".env", false)]
+    [InlineData("CLAUDE.md", false)]
+    [InlineData(".npmrc", false)]
+    [InlineData(".github/workflows/ci.yml", true)]
+    [InlineData(".env", true)]
+    [InlineData("CLAUDE.md", true)]
+    public async Task A_branch_that_changes_what_a_change_may_never_touch_is_not_integrated_and_the_reason_is_in_the_dossier_the_controller_reads(string path, bool pullRequest)
     {
         var forge = new FakeForge { Change = new BranchChange(Head, 0, 1, [new BranchFile(path, "added", 1, "@@\n+x")], true) };
         using var factory = new WorldsFactory(forge);
-        _ = await StartChangeProblemAsync(factory);
+        _ = pullRequest ? await StartProblemAsync(factory) : await StartChangeProblemAsync(factory);
         using var runner = Runner(factory);
         var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
 

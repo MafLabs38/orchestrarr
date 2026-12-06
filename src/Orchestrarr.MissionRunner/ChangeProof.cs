@@ -8,14 +8,7 @@ using Orchestrarr.Core.Tasks;
 namespace Orchestrarr.MissionRunner;
 
 /// <summary>
-/// The staging world for a problem that has **no pull request** (ADR 0048): a worker agent, free inside the staging machine, makes the change that solves it, **as a developer does: it commits and pushes a branch of its own to the forge**, as often
-/// as it wants, and when it says that it has finished, that branch at that commit is what is audited. The runner clones the default branch on the machine, starts the agent in a container with the tools of a developer and **a credential
-/// that the control plane made for this mission** (ADR 0057: one repository, an hour at most, renewed while the agent works and taken away when the control plane refuses; it pushes and cannot open or merge a pull request, and it may
-/// change a workflow only when the operation and its approved frame justify it, else the forge refuses the push), then asks the forge where the branch is, runs the steps of the repository on that commit as evidence, and hands over the
-/// branch and the commit. **The runner reads no file and writes no diff**: the control plane reads the commit on the forge, applies the policy of what may be integrated and judges that, never what the machine says of it.
-/// </summary>
-/// <summary>
-/// A pull request that did not pass in staging, handed to the free agent as it is (ADR 0076): the clone that the runner prepared (the merge result, at <see cref="Head"/>), what the checks said, and what the unchanged base did.
+/// A pull request that did not pass in staging, handed to the free agent as it is (ADR 0076): the clone that the runner prepared (the merge result of the pull request, whose head is <see cref="Head"/>), what the checks said, and what the unchanged base did.
 /// The agent may change the code, or the machine (start a service the checks need), or both. When it pushes no branch, <see cref="ChangedNothing"/> is set and the runner proves the pull request again on the machine as the agent left it.
 /// </summary>
 public sealed class PullRequestWork(int number, string head, string failure, string? baseFailure, IEnumerable<string> evidence)
@@ -35,6 +28,13 @@ public sealed class PullRequestWork(int number, string head, string failure, str
     public string Said { get; set; } = string.Empty;
 }
 
+/// <summary>
+/// The staging world for a change that an agent makes (ADR 0048, ADR 0077): a problem that has **no pull request**, or a pull request that did not pass (<see cref="PullRequestWork"/>). The free agent, free inside the staging machine, makes the change that solves it, **as a developer does: it commits and pushes a branch of its own to the forge**, as often
+/// as it wants, and when it says that it has finished, that branch at that commit is what is audited. The runner clones the default branch on the machine, starts the agent in a container with the tools of a developer and **a credential
+/// that the control plane made for this mission** (ADR 0057: one repository, an hour at most, renewed while the agent works and taken away when the control plane refuses; it pushes and cannot open or merge a pull request, and it may
+/// change a workflow only when the operation and its approved frame justify it, else the forge refuses the push), then asks the forge where the branch is, runs the steps of the repository on that commit as evidence, and hands over the
+/// branch and the commit. **The runner reads no file and writes no diff**: the control plane reads the commit on the forge, applies the policy of what may be integrated and judges that, never what the machine says of it.
+/// </summary>
 public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions options, IPushCredentialSource credentials, TimeProvider? time = null)
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -160,7 +160,6 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             {
                 // The change is the pull request itself and the agent left it as it is: the runner proves it again, on the machine as the agent left it (the caller does)
                 (pullRequest.ChangedNothing, pullRequest.Said) = (true, said);
-                pullRequest.Evidence.AddRange(evidence.Skip(pullRequest.Evidence.Count));
                 await report("The agent pushed no branch: the pull request is proved again as it is, on the machine as the agent left it");
                 return Unfinished(mission, "The agent changed nothing.", evidence, head);
             }

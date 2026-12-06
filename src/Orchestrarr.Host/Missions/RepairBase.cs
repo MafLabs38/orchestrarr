@@ -3,7 +3,7 @@ using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Host.Missions;
 
-/// <summary>The text, at the head that is repaired, of the files of a repair that the guards read line by line (ADR 0055): so that a repair is judged on what it adds, not on what the pull request already held.</summary>
+/// <summary>The text of the workflows that an agent's branch touches, which the policy reads as YAML (ADR 0055, ADR 0057): so that a change is judged on what it adds, not on what the repository already held.</summary>
 internal static class RepairBase
 {
     /// <summary>
@@ -14,7 +14,7 @@ internal static class RepairBase
     {
         var before = new Dictionary<string, string?>(StringComparer.Ordinal);
         var after = new Dictionary<string, string?>(StringComparer.Ordinal);
-        foreach (var path in change.Files.Select(file => file.Path).Where(path => ChangePolicy.IsPlainPath(path) && WorkflowStructure.IsWorkflow(path)).Distinct(StringComparer.Ordinal).Take(40))
+        foreach (var path in change.Files.Select(file => file.Path).Where(path => ChangePolicy.IsPlainPath(path) && WorkflowStructure.IsWorkflow(path)).Distinct(StringComparer.Ordinal).Take(ChangePolicy.MaxFiles))
         {
             switch (await branches.FileAtAsync(repository, change.MergeBase, path, cancellationToken))
             {

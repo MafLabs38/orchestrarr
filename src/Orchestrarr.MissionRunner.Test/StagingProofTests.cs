@@ -265,7 +265,7 @@ public sealed class StagingProofTests
 
         await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
-        shell.Calls.Should().Contain(call => call.Contains("--cap-drop ALL", StringComparison.Ordinal) && call.Contains("no-new-privileges", StringComparison.Ordinal) && call.Contains("--pids-limit", StringComparison.Ordinal) && call.Contains("--memory", StringComparison.Ordinal));
+        shell.Calls.Should().Contain(call => call.Contains("--cap-drop ALL", StringComparison.Ordinal) && call.Contains("--network host", StringComparison.Ordinal) && call.Contains("no-new-privileges", StringComparison.Ordinal) && call.Contains("--pids-limit", StringComparison.Ordinal) && call.Contains("--memory", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -509,8 +509,10 @@ public sealed class StagingProofTests
         public Task ReleasePushCredentialAsync(string missionId, bool keepLatest, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    [Fact]
-    public async Task A_pull_request_that_does_not_pass_is_given_to_the_free_agent_and_one_that_changes_nothing_is_proved_again_as_it_is()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_pull_request_that_does_not_pass_is_given_to_the_free_agent_and_one_that_changes_nothing_is_proved_again_on_the_machine_as_it_was_left(bool proofPassesAgain)
     {
         var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
@@ -523,14 +525,36 @@ public sealed class StagingProofTests
             var options = Options();
             options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
             var machine = Machine("package.json\n", buildExit: 1);
-            // The machine answers the proof as before; what the agent's own scripts do (build its image, write its task, run it, ask the forge for its branch) succeeds and says nothing
-            var shell = new ScriptedShell((file, arguments) => file == "ssh" && new[] { "npm test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD" }.Any(mark => arguments[^1].Contains(mark, StringComparison.Ordinal)) ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result : Ok());
+            // The machine answers the proof as before; what the agent's own scripts do (build its image, write its task, run it, ask the forge for its branch) succeeds and says nothing; the proof run again
+            // after the agent (a clean tree of the same merge result) passes or not, as the test says
+            var shell = new ScriptedShell((file, arguments) =>
+            {
+                var script = arguments[^1];
+                if (file != "ssh")
+                {
+                    return Ok();
+                }
+                if (script.Contains("git reset -q --hard", StringComparison.Ordinal))
+                {
+                    return proofPassesAgain ? Ok("4 passing") : new ShellResult(1, "1 failing", TimedOut: false);
+                }
+                return new[] { "npm test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD" }.Any(mark => script.Contains(mark, StringComparison.Ordinal)) ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result : Ok();
+            });
 
             var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
-            dossier.Claim.Should().Contain("does NOT pass");
             dossier.Branch.Should().BeNull("the agent pushed nothing: the pull request is proved again as it is");
-            shell.Calls.Where(call => call.Contains("npm test", StringComparison.Ordinal)).Should().HaveCountGreaterThanOrEqualTo(2, "the base, the pull request and the pull request again after the agent");
+            dossier.EvidenceDigests.Should().Contain("agent:changed-nothing;machine-kept");
+            dossier.Claim.Should().Contain(proofPassesAgain ? "builds and its tests pass" : "does NOT pass");
+            if (proofPassesAgain)
+            {
+                dossier.Claim.Should().Contain("left its services up");
+            }
+            shell.Calls.Count(call => call.Contains("npm test", StringComparison.Ordinal)).Should().Be(3, "the base, the pull request, and the pull request again after the agent");
+            var started = shell.Calls.FindIndex(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal));
+            started.Should().BeGreaterThan(-1, "the agent was started");
+            shell.Calls.Skip(started).Should().NotContain(call => call.Contains("docker ps -aq | xargs -r docker rm -f", StringComparison.Ordinal), "the services that the agent started stay up for the proof");
+            shell.Calls.FindIndex(call => call.Contains("git reset -q --hard", StringComparison.Ordinal)).Should().BeGreaterThan(started, "the proof again is made after the agent, in a clean tree");
         }
         finally
         {

@@ -1376,8 +1376,7 @@ public sealed class ProblemConductorTests
     [InlineData("Grant", "shared", ProblemState.InProgress)]
     [InlineData("SendBack", "shared", ProblemState.InProgress)]
     [InlineData("Grant", "base failed", ProblemState.InProgress)]
-    [InlineData("SendBack", "base failed", ProblemState.InProgress)]
-    [InlineData("Grant", "base passed", ProblemState.InProgress)]
+    [InlineData("Escalate", "shared", ProblemState.Escalated)]
     public async Task What_the_unchanged_base_did_in_staging_is_a_fact_for_the_controller_never_a_rule_of_the_code(string kind, string baseline, ProblemState expected)
     {
         var conductor = Conductor();
