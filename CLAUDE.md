@@ -6,6 +6,22 @@
 
 This file is read automatically by Claude Code. It applies to every task in this repository.
 
+## 🔴 The founding philosophy: autonomous agents, as few rules as possible. Read this before anything else.
+
+> ### ***Orchestrarr orchestrates autonomous agents. The agent is the one best placed to know what to do for the action it has. Our job is to give it the hand, and to keep the rules around it to the strict minimum.***
+>
+> ***The goal is NOT a deterministic "gas factory" with a rule for every case. The goal is maximum plasticity and minimum rules: use the intelligence of the agent, let it act in the way it judges relevant, and let it iterate in staging, as a programmer does (update, see it break, ask why, analyse, fix the code or the environment, converge). If this mantra is not respected, this application is useless.***
+>
+> ***A liberal state, not an administrative one. KIS: fewer rules, fewer special paths, less code.*** (The maintainer, 2026-12-06. It is the first philosophy of the product; nothing below overrides it.)
+
+What it means in practice, for every change to this repository:
+
+- **A rule that stops, ends, refuses or escalates an agent working in staging is a defect, unless it passes this test: it protects something *outside* staging (a real secret, production, a protected branch, the review ownership, the model credential, the host and the network), or the *proof itself* (a test deleted or weakened to make a run green; the runner re-running the checks on the exact pushed commit), or it is a real bound on time and cost, the global stop or the audit trail.** Anything else is a *fact* given to the agent and to the controller, who judge. Code may inform; it does not overrule a judgement that the agent or the controller can make from facts.
+- **The agent tells the control plane what it finds; the control plane judges whether it is relevant and the work goes on.** It is not stopped to wait for a person because it found something.
+- **Do not handle every case of the figure in code.** Before writing a rule, a check, a ceiling or a "never" in a prompt, ask: *would an intelligent agent that sees the situation do the right thing by itself?* If yes, write nothing, or give it the fact.
+- **Count time and cost, not hand-overs.** An iteration is the agent's business inside its budget.
+- The existing code that breaks this principle is listed, with the plan to remove it, in the maintainer's working plan (verticals V0 to V5; the first is CASE-20). Until it is removed, **do not add to it, and do not extend the typed, rule-by-rule path** (see the project stage above).
+
 ## Read before any task
 
 | Document | When |
