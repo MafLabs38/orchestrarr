@@ -1542,6 +1542,50 @@ public sealed class MissionWorldsApiTests
         factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds").Should().BeNull();
     }
 
+    [Fact]
+    public async Task The_check_of_the_policy_says_that_a_branch_behind_is_to_be_rebased_and_says_nothing_of_a_branch_that_is_not_at_the_commit()
+    {
+        var forge = new FakeForge { Change = new BranchChange(Head, 3, 1, [new BranchFile("src/app.js", "modified", 1, "@@\n+x")], true) };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await runner.PostAsync($"/api/v1/runner/missions/{staging}/started", null, Ct)).EnsureSuccessStatusCode();
+
+        async Task<JsonElement> CheckAsync(string commit) => (await (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{staging}/branch-check", new { branch = "agent/p-worlds-1a2b3c", commit }, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("refusal");
+
+        (await CheckAsync(AgentSha)).GetString().Should().Contain("rebase");
+        (await CheckAsync(new string('c', 40))).ValueKind.Should().Be(JsonValueKind.Null, "a branch that is not at that commit is not judged here");
+    }
+
+    [Theory]
+    [InlineData(".npmrc", "protected")]
+    [InlineData("src/app.js", null)]
+    public async Task The_policy_is_callable_before_the_hand_over_and_says_in_words_what_it_would_refuse_and_keeps_nothing(string path, string? refusal)
+    {
+        var forge = new FakeForge { Change = new BranchChange(Head, 0, 1, [new BranchFile(path, "added", 1, "@@\n+x")], true) };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await runner.PostAsync($"/api/v1/runner/missions/{staging}/started", null, Ct)).EnsureSuccessStatusCode();
+
+        var answer = await runner.PostAsJsonAsync($"/api/v1/runner/missions/{staging}/branch-check", new { branch = "agent/p-worlds-1a2b3c", commit = AgentSha }, Ct);
+
+        answer.EnsureSuccessStatusCode();
+        var said = (await answer.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("refusal");
+        if (refusal is null)
+        {
+            said.ValueKind.Should().Be(JsonValueKind.Null);
+        }
+        else
+        {
+            said.GetString().Should().Contain(refusal);
+        }
+        factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds").Should().BeNull("the check keeps nothing: the hand-over reads the branch again");
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{staging}/branch-check", new { branch = "agent/p-other-1a2b3c", commit = AgentSha }, Ct)).StatusCode.Should().Be(System.Net.HttpStatusCode.NotFound, "only the branch of this problem");
+    }
+
     [Theory]
     [InlineData(".github/workflows/ci.yml", false)]
     [InlineData(".env", false)]

@@ -7,6 +7,17 @@ namespace Orchestrarr.Host.Missions;
 internal static class RepairBase
 {
     /// <summary>
+    /// What the control plane reads of an agent's branch on the forge, the way the hand-over and the check before it both do: whether the branch is at the commit that was said, and the change against the default branch.
+    /// The change is null when the branch is not at that commit or cannot be read.
+    /// </summary>
+    internal static async Task<(bool AtCommit, BranchChange? Change)> ReadBranchAsync(IBranchSource branches, IDefaultBranchSource defaults, string repository, string branch, string commit, CancellationToken cancellationToken)
+    {
+        var atCommit = string.Equals(await branches.HeadOfAsync(repository, branch, cancellationToken), commit, StringComparison.Ordinal);
+        var current = atCommit ? await defaults.ReadAsync(repository, cancellationToken) : null;
+        return (atCommit, current is null ? null : await branches.CompareAsync(repository, current.Branch, commit, cancellationToken));
+    }
+
+    /// <summary>
     /// The texts of the workflows that a free agent's branch touches, at the merge base and at the commit it finished at (ADR 0057), for <see cref="ChangePolicy.Refusal"/> to read them as YAML: a workflow that the base does not
     /// hold is new (no text before), and one that could not be read has no text (null), which the policy refuses.
     /// </summary>

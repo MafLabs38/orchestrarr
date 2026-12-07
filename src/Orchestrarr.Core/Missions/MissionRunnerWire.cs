@@ -168,6 +168,12 @@ public sealed record MissionPullRequestResponse(bool Opened, int Number, string?
 public sealed record MissionHandOver(string? Claim, string? WhatChangedAndWhy, IReadOnlyList<string>? EvidenceDigests, IReadOnlyList<string>? OpenPoints, bool Complex, string? ComplexReason, string? Commit, string? Branch = null,
     string? PipelineJustification = null, IReadOnlyList<string>? Findings = null);
 
+/// <summary>The runner asks, before it proves a branch, whether the control plane would accept it (ADR 0081): the branch and the commit it finished at.</summary>
+public sealed record BranchCheckRequest(string Branch, string Commit);
+
+/// <summary>What the control plane says of a branch: null when it can be read as it is, else the reason in words for the agent.</summary>
+public sealed record BranchCheckResponse(string? Refusal);
+
 /// <summary>
 /// What the act gateway answers to a staging runner that asks for the credential of its free agent (ADR 0057): the token, until when it is valid and what it may do, or why none is given. The runner asks again before it expires; a
 /// refusal then (the stop, a withdrawn approval, an expired mandate) takes the credential away from the agent.

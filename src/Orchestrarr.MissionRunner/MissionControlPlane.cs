@@ -15,6 +15,9 @@ public interface IPushCredentialSource
 
     /// <summary>The control plane revokes on the forge what it made for the mission: every credential when the agent is done, or, with <paramref name="keepLatest"/>, the ones that the newest replaces once it is placed.</summary>
     Task ReleasePushCredentialAsync(string missionId, bool keepLatest, CancellationToken cancellationToken);
+
+    /// <summary>What the control plane's policy says of the branch that the agent pushed (ADR 0081): the reason in words, or null when it can be read as it is (or when this source does not check).</summary>
+    Task<string?> BranchRefusalAsync(string missionId, string branch, string commit, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 }
 
 public interface IMissionControlPlane
@@ -179,6 +182,13 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
         using var response = await _http.PostAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/acts/push-credential", content: null, cancellationToken);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<PushCredentialResponse>(MissionWire.Json, cancellationToken) ?? new PushCredentialResponse(false, "the control plane gave no answer", null, null, []);
+    }
+
+    public async Task<string?> BranchRefusalAsync(string missionId, string branch, string commit, CancellationToken cancellationToken)
+    {
+        using var response = await _http.PostAsJsonAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/branch-check", new BranchCheckRequest(branch, commit), MissionWire.Json, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<BranchCheckResponse>(MissionWire.Json, cancellationToken))?.Refusal;
     }
 
     public async Task ReleasePushCredentialAsync(string missionId, bool keepLatest, CancellationToken cancellationToken)

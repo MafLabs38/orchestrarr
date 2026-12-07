@@ -200,15 +200,13 @@ internal static partial class MissionRunnerEndpoints
                 var repository = entry.Repositories[0];
                 // What the control plane cannot accept is **not lost**: the dossier is kept with the reason as an open point, no branch is kept, and the controller (and the maintainer, on the Missions screen) read it and send the work back
                 string? refused = null;
-                var onForge = await branches.HeadOfAsync(repository, branch, ct);
-                var current = string.Equals(onForge, pushed, StringComparison.Ordinal) ? await defaults.ReadAsync(repository, ct) : null;
-                var change = current is null ? null : await branches.CompareAsync(repository, current.Branch, pushed, ct);
+                var (atCommit, change) = await RepairBase.ReadBranchAsync(branches, defaults, repository, branch, pushed, ct);
                 if (change is not null)
                 {
                     redaction = await RedactionOfAsync(entry, repository, change, secrets, ct);
                     exposure = await ExposureOfAsync(frames, repository, pushed, change, ct);
                 }
-                if (!string.Equals(onForge, pushed, StringComparison.Ordinal))
+                if (!atCommit)
                 {
                     refused = "the branch is not at the commit it was said to finish at, or cannot be read on the forge";
                 }
