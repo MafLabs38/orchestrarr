@@ -352,6 +352,9 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         }
     }
 
+    private const int ComparePageSize = 100;
+    private const int ComparePages = 3;
+
     public async Task<BranchChange?> CompareAsync(string repositoryFullName, string baseBranch, string headSha, CancellationToken cancellationToken)
     {
         if (!RepositoryName().IsMatch(repositoryFullName) || !Sha().IsMatch(headSha) || string.IsNullOrWhiteSpace(baseBranch) || baseBranch.Length > 100)
@@ -360,24 +363,42 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         }
         try
         {
-            using var comparison = await GetAsync($"repos/{repositoryFullName}/compare/{Uri.EscapeDataString(baseBranch)}...{headSha}?per_page=100", cancellationToken);
-            if (comparison is null || !comparison.RootElement.TryGetProperty("merge_base_commit", out var mergeBase) || mergeBase.GetProperty("sha").GetString() is not { Length: > 0 } baseSha)
+            // The forge lists up to 300 files, 100 a page: the pages are read until one is not full, and a list that fills the three pages may have been cut
+            var files = new List<BranchFile>();
+            string? baseSha = null;
+            var behind = 1;
+            var ahead = 0;
+            for (var page = 1; page <= ComparePages; page++)
             {
-                return null;
+                using var comparison = await GetAsync($"repos/{repositoryFullName}/compare/{Uri.EscapeDataString(baseBranch)}...{headSha}?per_page={ComparePageSize}&page={page}", cancellationToken);
+                if (comparison is null || !comparison.RootElement.TryGetProperty("merge_base_commit", out var mergeBase) || mergeBase.GetProperty("sha").GetString() is not { Length: > 0 } sha)
+                {
+                    return null;
+                }
+                var root = comparison.RootElement;
+                // The pages are one comparison: a default branch that moved between two of them leaves a list that is not whole
+                if (baseSha is not null && !string.Equals(baseSha, sha, StringComparison.Ordinal))
+                {
+                    return null;
+                }
+                baseSha = sha;
+                behind = root.TryGetProperty("behind_by", out var behindBy) ? behindBy.GetInt32() : 1;
+                ahead = root.TryGetProperty("ahead_by", out var aheadBy) ? aheadBy.GetInt32() : 0;
+                var read = root.TryGetProperty("files", out var list) && list.ValueKind == JsonValueKind.Array
+                    ? list.EnumerateArray().Select(file => new BranchFile(
+                        file.GetProperty("filename").GetString() ?? string.Empty,
+                        file.GetProperty("status").GetString() ?? string.Empty,
+                        file.TryGetProperty("changes", out var changes) && changes.TryGetInt32(out var count) ? count : 0,
+                        file.TryGetProperty("patch", out var patch) ? patch.GetString() : null,
+                        file.TryGetProperty("previous_filename", out var previous) ? previous.GetString() : null)).ToList()
+                    : [];
+                files.AddRange(read);
+                if (read.Count < ComparePageSize)
+                {
+                    break;
+                }
             }
-            var root = comparison.RootElement;
-            var files = root.TryGetProperty("files", out var list) && list.ValueKind == JsonValueKind.Array
-                ? list.EnumerateArray().Select(file => new BranchFile(
-                    file.GetProperty("filename").GetString() ?? string.Empty,
-                    file.GetProperty("status").GetString() ?? string.Empty,
-                    file.TryGetProperty("changes", out var changes) && changes.TryGetInt32(out var count) ? count : 0,
-                    file.TryGetProperty("patch", out var patch) ? patch.GetString() : null,
-                    file.TryGetProperty("previous_filename", out var previous) ? previous.GetString() : null)).ToList()
-                : [];
-            // The forge lists up to 300 files, and 100 a page here: more than that is a list that was cut
-            var behind = root.TryGetProperty("behind_by", out var behindBy) ? behindBy.GetInt32() : 1;
-            var ahead = root.TryGetProperty("ahead_by", out var aheadBy) ? aheadBy.GetInt32() : 0;
-            return new BranchChange(baseSha, behind, ahead, files, files.Count < 100);
+            return new BranchChange(baseSha!, behind, ahead, files, files.Count < ComparePages * ComparePageSize);
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
