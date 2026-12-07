@@ -25,6 +25,16 @@ function missionsOffNotice(available: boolean | undefined): Notification[] {
     : [];
 }
 
+// What an agent found beside its task is told for a day: the maintainer decides whether it is a problem to work on, nothing starts from it by itself (ADR 0079)
+function agentFindingNotices(findings: { repository: string; text: string; at: string }[]): Notification[] {
+  return findings.map((finding) => ({
+    id: `agent-finding:${finding.repository}:${finding.at}:${finding.text.slice(0, 40)}`,
+    important: false,
+    title: translate('NotificationAgentFindingTitle', { repository: finding.repository }),
+    text: translate('NotificationAgentFindingText', { text: finding.text }),
+  }));
+}
+
 // What the header's bell says, from the status of the host. They are not a log (the Activity screen is): each is a state that holds now and goes
 // away when it stops holding.
 export default function useNotifications(): Notification[] {
@@ -80,6 +90,7 @@ export default function useNotifications(): Notification[] {
       text: translate('NotificationSuspectedExposureText', { reason: exposure.reason }),
     });
   }
+  notifications.push(...agentFindingNotices(status.agentFindings));
   // A problem that nothing can act on is not a row of the decisions: it is said here, by reason, with the problems it concerns
   const byWhy = new Map<string, typeof status.notActionable>();
   for (const left of status.notActionable) {

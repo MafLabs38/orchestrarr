@@ -254,7 +254,9 @@ internal static partial class MissionRunnerEndpoints
             // The worker's own text is masked too: it read the file that holds the value (ADR 0061)
             var dossier = new Dossier(id, Cut(redaction.Mask(request.Claim)), Cut(redaction.Mask(request.WhatChangedAndWhy)), Bounded(request.EvidenceDigests), Bounded(request.OpenPoints?.Select(redaction.Mask).ToList()), request.Complex,
                 request.ComplexReason is null ? null : Cut(redaction.Mask(request.ComplexReason)), request.Commit is { } commit && CommitShape().IsMatch(commit) ? commit : null,
-                string.IsNullOrWhiteSpace(request.PipelineJustification) ? null : Cut(redaction.Mask(request.PipelineJustification)));
+                string.IsNullOrWhiteSpace(request.PipelineJustification) ? null : Cut(redaction.Mask(request.PipelineJustification)),
+                // What the agent found beside its task is its own text: masked like the rest, few and short (ADR 0079)
+                Bounded(request.Findings?.Where(finding => !string.IsNullOrWhiteSpace(finding)).Select(redaction.Mask).ToList()));
             var result = await conductor.HandOverAsync(id, dossier, ct);
             if (result.Ok && exposure is not null)
             {

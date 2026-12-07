@@ -166,7 +166,7 @@ public sealed record MissionPullRequestResponse(bool Opened, int Number, string?
 
 /// <summary>What a runner hands over. A value that is missing is a refusal on the control plane's side, whatever the runner sends.</summary>
 public sealed record MissionHandOver(string? Claim, string? WhatChangedAndWhy, IReadOnlyList<string>? EvidenceDigests, IReadOnlyList<string>? OpenPoints, bool Complex, string? ComplexReason, string? Commit, string? Branch = null,
-    string? PipelineJustification = null);
+    string? PipelineJustification = null, IReadOnlyList<string>? Findings = null);
 
 /// <summary>
 /// What the act gateway answers to a staging runner that asks for the credential of its free agent (ADR 0057): the token, until when it is valid and what it may do, or why none is given. The runner asks again before it expires; a

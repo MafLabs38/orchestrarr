@@ -122,5 +122,6 @@ export function status(
     suspectedExposures: [],
     reviewsWaiting: [],
     notActionable: [],
+    agentFindings: [],
   };
 }

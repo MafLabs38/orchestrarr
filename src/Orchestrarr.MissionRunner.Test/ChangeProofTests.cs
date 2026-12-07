@@ -86,6 +86,9 @@ public sealed class ChangeProofTests : IDisposable
         /// <summary>What the agent wrote in /out/pipeline-changes.md (null: no such file).</summary>
         public string? Justification { get; init; }
 
+        /// <summary>What the loop over /out/findings prints: each file followed by the separator line (null: no such folder).</summary>
+        public string? Findings { get; init; }
+
         /// <summary>The credentials placed on the machine for git's helper, in order.</summary>
         public List<string> Placed { get; } = [];
 
@@ -140,6 +143,10 @@ public sealed class ChangeProofTests : IDisposable
             {
                 Prompt = input;
                 return new ShellResult(0, string.Empty, false);
+            }
+            if (script.Contains("~/agentout/findings", StringComparison.Ordinal))
+            {
+                return new ShellResult(0, Findings ?? string.Empty, false);
             }
             if (script.Contains("~/agentout/pipeline-changes.md", StringComparison.Ordinal))
             {
@@ -429,6 +436,18 @@ public sealed class ChangeProofTests : IDisposable
         var now = new DateTimeOffset(2026, 11, 27, 9, 0, 0, TimeSpan.Zero);
 
         ChangeProof.RenewalDelay(now.AddMinutes(expiresInMinutes), now, everyMinutes).Should().Be(TimeSpan.FromMinutes(expectedMinutes));
+    }
+
+    [Fact]
+    public async Task What_the_agent_found_beside_its_task_is_handed_over_one_line_for_each_and_never_carries_a_token()
+    {
+        const string Separator = "----finding----";
+        var (dossier, machine, _) = await Run(new Machine { Findings = $"The health check answers early\nIt says ok before the database is up, in server.js\n{Separator}\npushed with the-git-token\n{Separator}\n\n{Separator}\n" });
+        var (silent, _, _) = await Run(new Machine());
+
+        dossier.Findings.Should().Equal("The health check answers early It says ok before the database is up, in server.js", "pushed with ***");
+        silent.Findings.Should().BeNull("no folder, nothing found");
+        machine.Prompt.Should().Contain("/out/findings").And.Contain("write it as a finding");
     }
 
     [Fact]

@@ -526,6 +526,14 @@ async function followMissions(page, known, round = scenario) {
       for (const mission of followed) lines.push(...((await apiList(page, `/api/v1/missions/${mission.id}`)).progress ?? []));
       for (const text of scenario.expect.progress) expect(lines.some((line) => line.includes(text)), `the missions said "${text}"`);
     }
+    // What an agent found beside its task, as the bell tells it (ADR 0079): the bell holds the findings of the last day
+    if ((scenario.expect?.bell ?? []).length > 0) {
+      await page.reload();
+      await page.getByRole('button', { name: /Notifications/ }).click();
+      const told = ((await page.getByRole('region', { name: /Notifications/ }).first().innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+      for (const text of scenario.expect.bell) expect(told.includes(text), `the bell says "${text}"`);
+      await page.keyboard.press('Escape').catch(() => {});
+    }
     // What the dossiers of this run's missions carry (their claim and open points): the cause of a failure, not only the fact that there was one (CASE-20b)
     if ((scenario.expect?.dossier ?? []).length > 0) {
       const texts = [];

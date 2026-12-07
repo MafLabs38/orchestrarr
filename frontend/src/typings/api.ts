@@ -33,6 +33,8 @@ export interface SystemStatus {
   reviewsWaiting: { repository: string; pullRequest: number | null }[];
   // The problems that the table leaves out because nothing can act on them, with why: told in the bell, never as rows that cannot be ticked
   notActionable: { application: string; description: string; why: CeilingReason }[];
+  // What the agents found beside their task in the last day, in their own words (ADR 0079): nothing starts from one by itself
+  agentFindings: { repository: string; text: string; at: string }[];
 }
 
 export interface RunnerStatus {

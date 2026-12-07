@@ -10,7 +10,8 @@ public sealed record Dossier(
     bool Complex,
     string? ComplexReason,
     string? Commit = null,
-    string? PipelineJustification = null);
+    string? PipelineJustification = null,
+    IReadOnlyList<string>? Findings = null);
 
 public enum ControllerDecisionKind
 {
