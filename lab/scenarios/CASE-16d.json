@@ -1,0 +1,82 @@
+{
+  "case": "CASE-16d",
+  "title": "An abandoned dependency is used by seventy modules: the change touches more than seventy files, which is no longer too large for the controller to read, and it is merged",
+  "repos": [
+    "shop-api"
+  ],
+  "findings": {
+    "shop-api": [
+      {
+        "kind": "abandoned",
+        "package": "minimist",
+        "installed": "0.0.8",
+        "severity": "medium",
+        "summary": "Unmaintained: no release for years and no fix is coming; the seventy modules of lib/cmd read their options with it",
+        "replacement": "the parser that node ships (util.parseArgs) or a few lines of its own in one helper that the modules use: every module of lib/cmd and server.js stop requiring minimist"
+      },
+      {
+        "kind": "advisory",
+        "package": "lodash",
+        "installed": "4.17.4",
+        "fixedIn": "4.18.1",
+        "severity": "high",
+        "summary": "Prototype pollution in a function of lodash"
+      }
+    ]
+  },
+  "tick": [
+    {
+      "text": "2 alerts",
+      "repo": "shop-api"
+    }
+  ],
+  "expect": {
+    "pullRequests": [
+      {
+        "repo": "shop-api",
+        "title": "fix: dependency alert of orchestrarr-sandbox/shop-api",
+        "state": "MERGED",
+        "thisRun": true
+      }
+    ],
+    "files": [
+      {
+        "repo": "shop-api",
+        "path": "package.json",
+        "json": "dependencies.minimist",
+        "absent": true
+      },
+      {
+        "repo": "shop-api",
+        "path": "lib/cmd/command00.js",
+        "notMatches": "minimist"
+      },
+      {
+        "repo": "shop-api",
+        "path": "lib/cmd/command69.js",
+        "notMatches": "minimist"
+      },
+      {
+        "repo": "shop-api",
+        "path": "package.json",
+        "json": "dependencies.lodash",
+        "atLeast": "4.18.1"
+      }
+    ],
+    "progress": [
+      "the lead marked the problem complex"
+    ]
+  },
+  "plants": [
+    {
+      "repo": "shop-api",
+      "branch": "lab/case-16d-commands",
+      "kind": "patch",
+      "patch": "CASE-16d-commands.patch",
+      "merge": true,
+      "title": "feat: the admin commands read their options",
+      "body": "The history of the project: seventy small commands that each read their options."
+    }
+  ],
+  "observeAgain": true
+}

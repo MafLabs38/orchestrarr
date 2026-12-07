@@ -246,6 +246,17 @@ public sealed class ControllerAgentTests
     }
 
     [Fact]
+    public void The_controller_reads_the_change_up_to_the_ceiling_and_not_only_the_first_four_thousand_characters()
+    {
+        var reading = "files: a.js (modified, 2 lines). Lines: " + new string('x', 30_000) + " the last line";
+        var input = Input() with { Facts = new FactsView(["a.js"], "unknown", "not applicable", [], reading) };
+
+        var request = new ControllerAgent(new FakeGateway("{}"), "m", TimeSpan.FromMinutes(1)).Build(input, "MARK");
+
+        request.UserPrompt.Should().Contain("the last line", "a change that the policy let through is read in full");
+    }
+
+    [Fact]
     public void A_change_to_a_pipeline_is_shown_with_the_workers_justification_in_the_data_and_the_control_plane_says_when_the_pipeline_is_its_only_proof()
     {
         var input = Input() with

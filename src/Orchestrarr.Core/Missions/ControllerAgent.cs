@@ -139,7 +139,7 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         text.AppendLine(CultureInvariant($"changed files (names chosen by the worker): {(input.Facts.ChangedFiles.Count == 0 ? "none" : string.Join(", ", input.Facts.ChangedFiles.Take(MaxListed).Select(Flat)))}{(input.Facts.ChangedFiles.Count > MaxListed ? $" … and {input.Facts.ChangedFiles.Count - MaxListed} more" : string.Empty)}"));
         if (input.Facts.ChangeReading is { Length: > 0 } reading)
         {
-            text.AppendLine(CultureInvariant($"the change as the control plane read it on the forge (the files and lines are the worker's own text): {Flat(reading)}"));
+            text.AppendLine(CultureInvariant($"the change as the control plane read it on the forge (the files and lines are the worker's own text): {FlatTo(reading, ChangePolicy.StatCharacters + ChangePolicy.LinesCharacters + 2_000)}"));
         }
         if (pipelines.Count > 0)
         {
@@ -353,11 +353,13 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
     private sealed record PlanAnswer(List<PlanStepAnswer>? Steps, bool? Complex, [property: JsonPropertyName("complex_reason")] string? ComplexReason, List<string>? Reasons);
 
     // A text on one line: no line break of the worker can start a line of its own in the prompt
-    private static string Flat(string value)
+    private static string Flat(string value) => FlatTo(value, MaxFieldCharacters);
+
+    private static string FlatTo(string value, int limit)
     {
         // No marker of the fence can be written by the worker either: the angle brackets that make one are spaced out
         var flat = value.ReplaceLineEndings(" ").Replace("<<<", "< < <", StringComparison.Ordinal).Replace(">>>", "> > >", StringComparison.Ordinal).Trim();
-        return flat.Length <= MaxFieldCharacters ? flat : string.Concat(flat.AsSpan(0, MaxFieldCharacters), "…");
+        return flat.Length <= limit ? flat : string.Concat(flat.AsSpan(0, limit), "…");
     }
 
     private static string CultureInvariant(FormattableString text) => text.ToString(System.Globalization.CultureInfo.InvariantCulture);
