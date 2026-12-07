@@ -2,10 +2,10 @@ using System.Globalization;
 
 namespace Orchestrarr.Core.Missions;
 
-/// <summary>The settings of the conductor: how long a mandate lasts, which paths no mission may touch, the bounds of the loop.</summary>
+/// <summary>The settings of the conductor: the ceiling of how long a mandate lasts (the approved budget of minutes is what bounds it in practice, ADR 0082), which paths no mission may touch, the bounds of the loop.</summary>
 public sealed record ConductorOptions(TimeSpan MandateLifetime, IReadOnlyList<string> ForbiddenPaths, LoopPolicy Loop)
 {
-    public static ConductorOptions Default { get; } = new(TimeSpan.FromMinutes(60), ForbiddenPathsDefaults.Floor, LoopPolicy.Default);
+    public static ConductorOptions Default { get; } = new(TimeSpan.FromHours(24), ForbiddenPathsDefaults.Floor, LoopPolicy.Default);
 }
 
 /// <summary>

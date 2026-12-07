@@ -52,6 +52,21 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         if (checkout.ExitCode != 0 || head is null || tree is null)
         {
             var conflict = checkout.Output.Contains("CONFLICT (", StringComparison.Ordinal);
+            // A conflict is work for a developer, not a stop: the free agent resolves it in the clone, where the merge waits, and pushes its own branch (ADR 0082). The commit that was approved stays a hard line: a pull request that moved is
+            // not worked on. When the agent pushes nothing the pull request is refused as it was before, so the problem ends and the line goes on
+            if (conflict && head is not null && head.Equals(mission.HeadSha, StringComparison.OrdinalIgnoreCase) && change is { IsConfigured: true })
+            {
+                await report("The pull request conflicts with its base: a free agent resolves it on the staging machine");
+                var conflicted = new PullRequestWork(number, head, Tail(checkout.Output), null, evidence) { Conflict = true };
+                var resolved = await change.RunAsync(mission, report, cancellationToken, conflicted);
+                if (resolved.Branch is not null)
+                {
+                    return resolved;
+                }
+
+                return Refused(mission, $"The pull request conflicts with its base branch and the agent that was given the conflict pushed no resolution{(conflicted.Said.Length > 0 ? $" (it said: {Tail(conflicted.Said)})" : string.Empty)}: {Tail(checkout.Output)}", MissionEvidence.RefusedConflict);
+            }
+
             return Refused(mission, $"The pull request could not be fetched and merged on the staging machine ({(conflict ? "a conflict with the base branch" : "the checkout failed")}): {Tail(checkout.Output)}", conflict ? MissionEvidence.RefusedConflict : null);
         }
         // What is built and tested is the result of the merge, and its tree names the artifact: the release must be that tree (FR-WLD-14)

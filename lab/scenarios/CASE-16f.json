@@ -1,0 +1,61 @@
+{
+  "case": "CASE-16f",
+  "title": "Two pull requests change the same files of the dependencies: when the first is merged the second conflicts with its base, a free agent resolves the conflict in staging, and both changes are merged",
+  "plants": [
+    {
+      "repo": "shop-api",
+      "branch": "lab/case-16f-lodash",
+      "kind": "npm-bump",
+      "package": "lodash",
+      "from": "4.17.4",
+      "version": "4.17.21",
+      "title": "chore(deps): Bump lodash from 4.17.4 to 4.17.21",
+      "body": "A bump that a person opened: when the other one is merged, this one conflicts with its base."
+    },
+    {
+      "repo": "shop-api",
+      "branch": "lab/case-16f-express",
+      "kind": "npm-bump",
+      "package": "express",
+      "from": "4.16.0",
+      "version": "4.16.4",
+      "title": "chore(deps): Bump express from 4.16.0 to 4.16.4",
+      "body": "A bump that a person opened: when the other one is merged, this one conflicts with its base."
+    }
+  ],
+  "tick": [
+    "4.17.21",
+    "→ 4.16.4"
+  ],
+  "expect": {
+    "files": [
+      {
+        "repo": "shop-api",
+        "path": "package.json",
+        "json": "dependencies.lodash",
+        "atLeast": "4.17.21"
+      },
+      {
+        "repo": "shop-api",
+        "path": "package.json",
+        "json": "dependencies.express",
+        "atLeast": "4.16.4"
+      }
+    ],
+    "pullRequests": [
+      {
+        "repo": "shop-api",
+        "branch": "lab/case-16f-lodash",
+        "state": "MERGED"
+      },
+      {
+        "repo": "shop-api",
+        "branch": "lab/case-16f-express",
+        "state": "CLOSED"
+      }
+    ],
+    "progress": [
+      "conflicts with its base: a free agent resolves it"
+    ]
+  }
+}

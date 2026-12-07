@@ -875,13 +875,23 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
-    public async Task A_budget_longer_than_the_lifetime_of_a_mandate_does_not_make_the_mandate_live_longer()
+    public async Task A_mandate_lives_as_long_as_the_approved_budget_of_minutes_and_not_less()
     {
         var conductor = Conductor();
 
+        var staging = await StartStaged(conductor, Entry() with { Budget = new MissionBudget(100, 3, 50) });
+
+        staging.Mandate!.ExpiresAt.Should().Be(staging.Mandate.IssuedAt + TimeSpan.FromMinutes(100), "an agent that has 100 minutes approved is not cut at the old hour");
+    }
+
+    [Fact]
+    public async Task A_budget_longer_than_the_ceiling_of_a_mandate_does_not_make_the_mandate_live_longer()
+    {
+        var conductor = Conductor(ConductorOptions.Default with { MandateLifetime = TimeSpan.FromMinutes(30) });
+
         var staging = await StartStaged(conductor, Entry() with { Budget = new MissionBudget(10_000, 3, 50) });
 
-        staging.Mandate!.ExpiresAt.Should().Be(staging.Mandate.IssuedAt + ConductorOptions.Default.MandateLifetime);
+        staging.Mandate!.ExpiresAt.Should().Be(staging.Mandate.IssuedAt + TimeSpan.FromMinutes(30));
     }
 
     [Fact]

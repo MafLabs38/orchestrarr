@@ -138,6 +138,64 @@ public sealed class StagingProofTests
         shell.Calls.Should().NotContain(call => call.Contains("docker run", StringComparison.Ordinal));
     }
 
+    private static ScriptedShell ConflictMachine(string headAtCheckout) => new((file, arguments) =>
+        file == "ssh" && arguments[^1].Contains("git clone", StringComparison.Ordinal)
+            ? new ShellResult(1, $"HEAD {headAtCheckout}\nCONFLICT (content): Merge conflict in package.json", TimedOut: false)
+            : Ok());
+
+    [Fact]
+    public async Task A_pull_request_in_conflict_is_given_to_the_free_agent_and_is_refused_as_before_when_it_pushes_nothing()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var dockerfile = Path.Combine(folder, "Dockerfile");
+            var token = Path.Combine(folder, "token");
+            await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
+            await File.WriteAllTextAsync(token, "t", Ct);
+            var options = Options();
+            options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
+            var shell = ConflictMachine(Head);
+
+            var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+            shell.Calls.Should().Contain(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal), "the conflict is given to the agent");
+            dossier.Branch.Should().BeNull();
+            dossier.EvidenceDigests.Should().Contain(MissionEvidence.RefusedConflict, "an agent that resolves nothing leaves the refusal as it was: the problem ends and the line goes on");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task A_pull_request_in_conflict_that_moved_since_it_was_approved_is_refused_and_no_agent_works_on_it()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var dockerfile = Path.Combine(folder, "Dockerfile");
+            var token = Path.Combine(folder, "token");
+            await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
+            await File.WriteAllTextAsync(token, "t", Ct);
+            var options = Options();
+            options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
+            var shell = ConflictMachine("ffffffffffffffffffffffffffffffffffffffff");
+
+            var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+            shell.Calls.Should().NotContain(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal), "the commit that was approved is a hard line");
+            dossier.EvidenceDigests.Should().Contain(MissionEvidence.RefusedConflict);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     [Fact]
     public async Task A_checkout_that_fails_for_another_reason_than_a_conflict_carries_no_marker_and_goes_to_the_controller()
     {
