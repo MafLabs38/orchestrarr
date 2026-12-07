@@ -1,0 +1,68 @@
+{
+  "case": "CASE-16g",
+  "title": "The base moves while a pull request is in flight: another pull request that touches the same files is merged after staging proved the first, so the merge conflicts; the Git world passes it back to staging, the free agent resolves it, staging proves the resolved tree and it is merged",
+  "plants": [
+    {
+      "repo": "shop-api",
+      "branch": "lab/case-16g-lodash",
+      "kind": "npm-bump",
+      "package": "lodash",
+      "from": "4.17.4",
+      "version": "4.17.21",
+      "title": "chore(deps): Bump lodash from 4.17.4 to 4.17.21",
+      "body": "A bump that a person opened: when the other one is merged, this one conflicts with its base."
+    },
+    {
+      "repo": "shop-api",
+      "branch": "lab/case-16g-express",
+      "kind": "npm-bump",
+      "package": "express",
+      "from": "4.16.0",
+      "version": "4.16.4",
+      "title": "chore(deps): Bump express from 4.16.0 to 4.16.4",
+      "body": "A bump that someone else merges while the other one is in flight."
+    }
+  ],
+  "tick": [
+    "4.17.21"
+  ],
+  "expect": {
+    "files": [
+      {
+        "repo": "shop-api",
+        "path": "package.json",
+        "json": "dependencies.lodash",
+        "atLeast": "4.17.21"
+      },
+      {
+        "repo": "shop-api",
+        "path": "package.json",
+        "json": "dependencies.express",
+        "atLeast": "4.16.4"
+      }
+    ],
+    "pullRequests": [
+      {
+        "repo": "shop-api",
+        "branch": "lab/case-16g-lodash",
+        "state": "CLOSED"
+      },
+      {
+        "repo": "shop-api",
+        "branch": "lab/case-16g-express",
+        "state": "MERGED"
+      }
+    ],
+    "progress": [
+      "passes it back to staging",
+      "conflicts with its base: a free agent resolves it"
+    ]
+  },
+  "midway": {
+    "repo": "shop-api",
+    "branch": "lab/case-16g-express",
+    "world": "Staging",
+    "state": "HandingOver"
+  },
+  "endsWithoutDone": 1
+}

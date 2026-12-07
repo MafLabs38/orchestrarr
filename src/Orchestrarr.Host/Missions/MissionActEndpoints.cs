@@ -40,6 +40,13 @@ internal static class MissionActEndpoints
                 _ = await conductor.RecordActPerformedAsync(id, GatedAct.MergePullRequest, $"{repository}#{number} found already merged as {read.MergeCommit}, at the approved head (by this gateway earlier, or not)", ct);
                 return Results.Ok(new MissionActResponse(true, null, [], Retry: false, read.MergeCommit));
             }
+            // A pull request that conflicts with its base is a matter of the Git world, which does not resolve it: it goes back to staging (ADR 0083). Read on the forge by the control plane, never said by the runner
+            if (read.Merge == MergeState.Conflicting)
+            {
+                progress.Add(id, "the pull request conflicts with its base branch: it goes back to staging to be resolved");
+                live.Publish(LiveTopics.Missions, id);
+                return Results.Ok(new MissionActResponse(false, "the pull request conflicts with its base branch", [], Retry: false, null, Conflict: true));
+            }
             var authorisation = await conductor.AuthoriseActAsync(id, GatedAct.MergePullRequest, head, ct, repository, read.BaseSha);
             if (!authorisation.Allowed)
             {
@@ -69,6 +76,15 @@ internal static class MissionActEndpoints
             {
                 var waiting = await conductor.PauseForReviewAsync(id, ct);
                 progress.Add(id, waiting.Ok ? "the merge waits for a person's review, which the repository requires: the work pauses and goes on by itself once the pull request may be merged" : $"the merge waits for a review; the conductor said: {waiting.Refusal}");
+            }
+            // The forge refused a merge that nothing else explains (no review, no check, no passing hiccup) and the pull request is behind its base: the base moved under it and it conflicts (the forge works out the merge state of a
+            // pull request lazily, so the refusal is what tells first)
+            if (!merged.Merged && !merged.ReviewRequired && !merged.ChecksPending && !merged.Transient && merged.Error is { } refusal && refusal.Contains("not mergeable", StringComparison.OrdinalIgnoreCase)
+                && await pulls.ReadAsync(repository, number, ct) is { } again && (again.Merge == MergeState.Conflicting || again.Merge == MergeState.Unknown && again.BehindBy > 0))
+            {
+                progress.Add(id, "the forge refused the merge and the pull request conflicts with its base branch (or is behind it and the forge has not worked its state out yet): it goes back to staging to be resolved");
+                live.Publish(LiveTopics.Missions, id);
+                return Results.Ok(new MissionActResponse(false, merged.Error, [], Retry: false, null, Conflict: true));
             }
             live.Publish(LiveTopics.Missions, id);
             // A forge that refuses because a check it requires has not reported yet (the pipeline of the pull request was only just queued) is a wait, not a refusal: the runner asks again

@@ -76,6 +76,15 @@ public sealed class MissionWorldsApiTests
 
         public MergeState PullMerge { get; set; } = MergeState.Unknown;
 
+        /// <summary>How many commits of the base the head lacks, as the forge says it (null: not read).</summary>
+        public int? PullBehindBy { get; set; }
+
+        /// <summary>The forge refuses the merge with its generic "not mergeable" and nothing else (a conflict, or a policy that the forge does not detail).</summary>
+        public bool NotMergeable { get; set; }
+
+        /// <summary>What the forge shows once it has refused (it works the state of a pull request out lazily).</summary>
+        public Action? AfterRefusal { get; set; }
+
         /// <summary>The head the pull request is at now, when its bot made it again (null: the head that was ticked).</summary>
         public string? BotHead { get; set; }
 
@@ -128,7 +137,7 @@ public sealed class MissionWorldsApiTests
         public string BaseRef { get; set; } = "main";
 
         public Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
-            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ["package.json"], PathsComplete: true, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMerge, Closed: Closed.Contains(number), CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
+            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ["package.json"], PathsComplete: true, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMerge, Closed: Closed.Contains(number), BehindBy: PullBehindBy, CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
 
         public Task<DefaultBranchHead?> ReadAsync(string repositoryFullName, CancellationToken cancellationToken) =>
             Task.FromResult<DefaultBranchHead?>(DefaultReadable ? new DefaultBranchHead("main", DefaultHead) : null);
@@ -171,6 +180,11 @@ public sealed class MissionWorldsApiTests
             if (MergeFailsOnTheForgesSide)
             {
                 return Task.FromResult(new MergeResult(false, null, "502: Bad Gateway", Transient: true));
+            }
+            if (NotMergeable)
+            {
+                AfterRefusal?.Invoke();
+                return Task.FromResult(new MergeResult(false, null, "405: Pull Request is not mergeable"));
             }
             if (RequiresReview)
             {
@@ -1010,9 +1024,9 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task A_refusal_marker_outside_the_staging_world_is_only_a_claim_and_ends_nothing()
+    public async Task A_moved_marker_outside_the_staging_world_is_only_a_claim_and_ends_nothing()
     {
-        // The staging is granted, then the Git world claims a refusal: the marker ends nothing there, the dossier goes to the controller, which here has no answer left, so the mission waits where it is
+        // The staging is granted, then the Git world claims a refusal that is not a conflict: the marker ends nothing there, the dossier goes to the controller, which here has no answer left, so the mission waits where it is
         using var factory = new WorldsFactory(new FakeForge(), "grant");
         _ = await StartProblemAsync(factory);
         using var runner = Runner(factory);
@@ -1020,12 +1034,65 @@ public sealed class MissionWorldsApiTests
         await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
         var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
         var git = await NextMissionAsync(factory, runner, "Git");
-        await HandOverAsync(runner, git, MergeCommit, MissionEvidence.RefusedConflict);
+        await HandOverAsync(runner, git, MergeCommit, MissionEvidence.RefusedMoved);
 
         await driver.PassAsync(Ct);
 
         factory.Services.GetRequiredService<MissionProgress>().Lines(git).Should().NotContain(line => line.Contains("the runner refused before building", StringComparison.Ordinal));
         factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.InProgress);
+    }
+
+    [Fact]
+    public async Task A_pull_request_that_conflicts_at_the_merge_is_said_by_the_gateway_and_the_problem_goes_back_to_staging()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge, "grant");
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        forge.PullMerge = MergeState.Conflicting;
+
+        var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        merge.GetProperty("conflict").GetBoolean().Should().BeTrue("the control plane read the conflict on the forge");
+        forge.Merged.Should().BeFalse("nothing was merged");
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/handover", new { claim = "conflict", whatChangedAndWhy = "not merged", evidenceDigests = new[] { MissionEvidence.RefusedConflict }, openPoints = Array.Empty<string>(), complex = false, commit = (string?)null }, Ct)).EnsureSuccessStatusCode();
+
+        await driver.PassAsync(Ct);
+
+        factory.Services.GetRequiredService<MissionProgress>().Lines(git).Should().Contain(line => line.Contains("passes it back to staging", StringComparison.Ordinal));
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.InProgress);
+        (await NextMissionAsync(factory, runner, "Staging")).Should().NotBeNullOrEmpty("a new staging mission was issued for the same problem");
+    }
+
+    [Theory]
+    [InlineData(MergeState.Unknown, 2, true)]
+    [InlineData(MergeState.Conflicting, null, true)]
+    [InlineData(MergeState.Behind, 2, false)]
+    [InlineData(MergeState.Unknown, null, false)]
+    public async Task A_merge_that_the_forge_refuses_as_not_mergeable_is_a_conflict_only_when_the_pull_request_shows_it(MergeState state, int? behind, bool conflict)
+    {
+        var forge = new FakeForge { NotMergeable = true };
+        using var factory = new WorldsFactory(forge, "grant");
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        // The state is read again after the refusal: before it, the forge has not worked it out
+        (forge.PullMerge, forge.PullBehindBy) = (MergeState.Unknown, null);
+        forge.AfterRefusal = () => (forge.PullMerge, forge.PullBehindBy) = (state, behind);
+
+        var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        merge.GetProperty("conflict").GetBoolean().Should().Be(conflict);
+        merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
     }
 
     [Fact]

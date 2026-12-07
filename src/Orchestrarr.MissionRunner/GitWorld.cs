@@ -36,6 +36,12 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
             await report("Waiting for the pipeline of the pull request before the merge");
             await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
         }
+        if (merge.Conflict)
+        {
+            // The control plane read the conflict on the forge: a conflict is for staging to resolve, and the marker only asks for that (ADR 0083)
+            await report("The pull request conflicts with its base branch: it goes back to staging");
+            return new MissionHandOver($"The pull request of {mission.Repository} conflicts with its base branch and was not merged.", "The act gateway read a conflict with the base branch on the forge: nothing was merged.", [MissionEvidence.RefusedConflict, "merge:refused"], [merge.Refusal ?? "conflict"], Complex: false, ComplexReason: null, Commit: null);
+        }
         if (!merge.Allowed || merge.Commit is not { Length: > 0 } commit)
         {
             var why = merge.Failures.Count > 0 ? string.Join(", ", merge.Failures) : merge.Refusal ?? "refused";

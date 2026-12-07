@@ -526,6 +526,62 @@ public sealed class ProblemConductorTests
         _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ControllerDecided, StringComparison.Ordinal), "the controller was not asked and decided nothing");
     }
 
+    private async Task<(ProblemConductor Conductor, ConductResult Git)> GitHandedOver(PlanEntry? entry = null, StagingDeclaration declared = StagingDeclaration.DeclaredStaging)
+    {
+        var conductor = Conductor();
+        var staging = await conductor.StartAsync(entry ?? Entry(), declared, StagingRequirement.FullStack, StagingState.BaselineProven, Ct);
+        var git = staging.Mission!.World == World.Git ? staging : await Through(conductor, staging);
+        git.Mission!.World.Should().Be(World.Git);
+        await conductor.StartedAsync(git.Mission.Id, Ct);
+        (await conductor.HandOverAsync(git.Mission.Id, DossierFor(git.Mission.Id), Ct)).Ok.Should().BeTrue();
+        return (conductor, git);
+    }
+
+    [Fact]
+    public async Task A_conflict_that_the_git_world_read_goes_back_to_staging_with_the_same_problem_and_costs_no_send_back()
+    {
+        var (conductor, git) = await GitHandedOver();
+
+        var result = await conductor.BackToStagingOnConflictAsync(git.Mission!.Id, "the pull request conflicts with its base branch", Ct);
+
+        result.Ok.Should().BeFalse("the Git mission ended: the answer says what moved, as for a fix forward");
+        result.Mission!.World.Should().Be(World.Staging);
+        result.Mission.State.Should().Be(MissionState.Mandated);
+        result.Mandate!.World.Should().Be(World.Staging);
+        _missions.Get(git.Mission.Id)!.State.Should().Be(MissionState.Ended);
+        _mandates.IsRevoked(git.Mandate!.Id).Should().BeTrue();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress, "the problem goes on");
+        _problems.Get("problem-1")!.CurrentWorld.Should().Be(World.Staging);
+        result.Mission.SendBacks.Should().Be(0, "the base moved, the worker did not fail");
+        _audit.Events.Should().Contain(entry => entry.StartsWith(MissionAuditEvents.RunnerRefused, StringComparison.Ordinal) && entry.Contains("back to staging", StringComparison.Ordinal));
+        _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ControllerDecided, StringComparison.Ordinal) && entry.Contains(git.Mission.Id, StringComparison.Ordinal), "the code passed it on, not the controller");
+    }
+
+    [Fact]
+    public async Task A_conflict_in_an_application_with_no_staging_ends_the_problem_with_the_reason()
+    {
+        var (conductor, git) = await GitHandedOver(Entry() with { Plan = Plan(World.Git, World.Release) }, StagingDeclaration.DeclaredNoStaging);
+
+        var result = await conductor.BackToStagingOnConflictAsync(git.Mission!.Id, "the pull request conflicts with its base branch", Ct);
+
+        result.Mission!.State.Should().Be(MissionState.Ended);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _problems.Get("problem-1")!.Note.Should().Contain("no staging world");
+    }
+
+    [Fact]
+    public async Task A_conflict_goes_back_only_from_a_mission_of_the_git_world_that_handed_over()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+
+        (await conductor.BackToStagingOnConflictAsync(id, "conflict", Ct)).Ok.Should().BeFalse("a mission of the staging world has its own refusal");
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress);
+    }
+
     [Fact]
     public async Task A_suspected_exposure_escalates_the_problem_and_the_trail_names_the_secret_never_a_value()
     {
