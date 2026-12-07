@@ -32,6 +32,18 @@ public sealed class SecretRedactionTests
     }
 
     [Fact]
+    public void A_file_that_is_moved_is_hidden_and_its_value_masked_like_the_file_it_was()
+    {
+        var moved = Accounting with { Path = "billing.py", Status = "renamed", PreviousPath = "accounting.py" };
+        var change = Change(moved, Test);
+
+        var reading = ChangePolicy.Reading(change, SecretRedaction.Of(change, [Place]));
+
+        reading.Should().NotContain(Value, "the lines taken out of the moved file are the ones of the named file").And.Contain(Hidden);
+        SecretRedaction.Of(change, [Place]).HidesRemovedOf("billing.py").Should().BeTrue();
+    }
+
+    [Fact]
     public void A_change_that_writes_the_value_again_is_refused_wherever_it_writes_it_and_the_value_is_masked_there()
     {
         var moved = Change(Accounting, File(".env.example", $"@@ -0,0 +1 @@\n+TOKEN={Value}"));

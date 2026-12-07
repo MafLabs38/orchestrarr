@@ -95,7 +95,12 @@ public sealed partial class SecretRedaction
         foreach (var place in named)
         {
             hidden.Add(place.Path!);
-            var file = change.Files.FirstOrDefault(candidate => string.Equals(candidate.Path, place.Path, StringComparison.Ordinal));
+            // A file that was moved is found by the path it had too (its patch holds the old lines), and its new path is hidden as well
+            var file = change.Files.FirstOrDefault(candidate => string.Equals(candidate.Path, place.Path, StringComparison.Ordinal) || string.Equals(candidate.PreviousPath, place.Path, StringComparison.Ordinal));
+            if (file is not null)
+            {
+                hidden.Add(file.Path);
+            }
             if (file is not null && place.Line is > 0 && RemovedAt(file.Patch, place.Line.Value) is { } removed)
             {
                 values.UnionWith(ValuesOf(removed));

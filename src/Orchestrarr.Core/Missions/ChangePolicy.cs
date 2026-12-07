@@ -49,7 +49,7 @@ public static partial class ChangePolicy
             return "the default branch moved since the change was made";
         }
         // What the controller reads is the only guard against a subtle line in a permitted file: a change that it could not read in full is refused, and the agent makes it smaller or in several steps
-        var readable = change.Files.Where(file => !IsGenerated(file.Path)).ToList();
+        var readable = change.Files.Where(file => !IsGenerated(file.Path) && !IsRemoval(file)).ToList();
         if (readable.Count > MaxShownFiles || readable.Sum(file => LineText(file.Patch).Length) > LinesCharacters)
         {
             return $"the change is too large for the controller to read in full (at most {MaxShownFiles} files that a tool did not write and {LinesCharacters} characters of changed lines)";
@@ -96,6 +96,11 @@ public static partial class ChangePolicy
             {
                 return $"the path '{previous}' of '{file.Path}' is not one that a change may carry";
             }
+            // A pipeline is never taken away, and a move is a way of taking it away (the pipeline at the new path is read as a pipeline only if it is still one)
+            if (file.PreviousPath is { } moved && PipelineChanges.IsPipeline(moved))
+            {
+                return $"the pipeline '{moved}' is moved to '{file.Path}': a pipeline is never taken away";
+            }
             if (string.Equals(file.Status, "renamed", StringComparison.Ordinal) && file.PreviousPath is null)
             {
                 return $"'{file.Path}' is renamed and the forge did not say from where: it cannot be judged";
@@ -116,12 +121,12 @@ public static partial class ChangePolicy
             }
             // A file with no patch is one that the forge could not show: a binary file, an empty one, or one that is too large. Nothing is integrated that nobody could read, a lock file included.
             // What takes a file away adds nothing that has to be read (a deletion, a rename that changes no line): the controller sees the path and the lines that went
-            var size = file.Patch?.Length ?? 0;
-            total += size;
             if (IsRemoval(file))
             {
                 continue;
             }
+            var size = file.Patch?.Length ?? 0;
+            total += size;
             if (IsGenerated(file.Path) && file.Patch is { } lockPatch && ForeignSource(file.Path, lockPatch) is { } foreign)
             {
                 return $"the lock file '{file.Path}' points at {foreign}, which is not a registry that this policy knows";
@@ -234,7 +239,7 @@ public static partial class ChangePolicy
     {
         ArgumentNullException.ThrowIfNull(change);
         var stat = string.Join("; ", change.Files.Take(MaxShownFiles).Select(file => $"{file.Path} ({file.Status}{(file.PreviousPath is null ? string.Empty : $" from {file.PreviousPath}")}, {file.Changes} lines)"));
-        var shown = change.Files.Where(file => !IsGenerated(file.Path) && file.Patch is { Length: > 0 }).Take(MaxShownFiles).ToList();
+        var shown = change.Files.Where(file => !IsGenerated(file.Path) && !IsRemoval(file) && file.Patch is { Length: > 0 }).Take(MaxShownFiles).ToList();
         var lines = string.Join('\n', shown.Select(file => redaction is null ? LineText(file.Patch) : LineText(file, redaction)));
         var cut = stat.Length > StatCharacters || lines.Length > LinesCharacters || change.Files.Count > MaxShownFiles;
         var statText = stat.Length > StatCharacters ? stat[..StatCharacters] : stat;

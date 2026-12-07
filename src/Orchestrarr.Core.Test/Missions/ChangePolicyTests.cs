@@ -193,7 +193,25 @@ public sealed class ChangePolicyTests
     [Fact]
     public void A_deleted_pipeline_is_a_weakened_one_and_is_refused()
     {
-        ChangePolicy.Refusal(Change(File(".github/workflows/ci.yml", "removed"))).Should().Contain("pipeline");
+        ChangePolicy.Refusal(Change(File(".github/workflows/ci.yml", "removed"))).Should().Contain("could not be read at the commit");
+    }
+
+    [Fact]
+    public void A_pipeline_is_not_taken_away_by_moving_it()
+    {
+        var moved = new BranchFile("ci.yml.old", "renamed", 0, null, ".github/workflows/ci.yml");
+        ChangePolicy.Refusal(Change(moved)).Should().Contain("is moved to").And.Contain("never taken away");
+        ChangePolicy.Refusal(Change(moved with { Path = "docs/ci.yml", PreviousPath = ".circleci/config.yml" })).Should().Contain("is moved to");
+    }
+
+    [Fact]
+    public void The_lines_of_a_deletion_are_not_counted_in_what_the_controller_reads_and_not_shown()
+    {
+        var big = string.Join('\n', Enumerable.Range(0, 2_000).Select(index => $"-line {index} of a module that goes away"));
+        var change = Change(File("src/old-module.js", "removed", 2_000, $"@@ -1,2000 +0,0 @@\n{big}"), File("src/a.js"));
+
+        ChangePolicy.Refusal(change).Should().BeNull("a module that is deleted does not have to be read in full");
+        ChangePolicy.Reading(change).Should().Contain("src/old-module.js (removed, 2000 lines)").And.NotContain("line 7 of a module").And.Contain("+b");
     }
 
     [Fact]
