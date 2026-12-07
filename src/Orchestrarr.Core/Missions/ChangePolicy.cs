@@ -28,8 +28,8 @@ public static partial class ChangePolicy
     /// <summary>Whether the path may not leave the machine: the protected paths, and the floor of the frame that no mission lifts.</summary>
     public static bool IsProtected(string path) => PathPatterns.AnyMatches(ProtectedPaths, [path]) || PathPatterns.AnyMatches(ForbiddenPathsDefaults.Floor, [path]);
 
-    /// <summary>The statuses of a file that a change may have: added or modified. A deletion or a rename is not a change that is carried (the removal of a dependency is a change to its manifest and the code that used it).</summary>
-    private static readonly string[] CarriedStatuses = ["added", "modified", "changed"];
+    /// <summary>The statuses of a file that a change may have: what a developer's change does to a file (ADR 0078). A file that was copied is not one: the forge says it when a file is added with the same content, which it does not here.</summary>
+    private static readonly string[] CarriedStatuses = ["added", "modified", "changed", "removed", "renamed"];
 
     /// <summary>
     /// Why what a branch holds cannot become a pull request, or null when it can. **The forge's own reading**, never a runner's: how many files, where (this policy and the paths that the frame of the mission forbids), what happened to each,
@@ -49,8 +49,9 @@ public static partial class ChangePolicy
             return "the default branch moved since the change was made";
         }
         // What the controller reads is the only guard against a subtle line in a permitted file: a change that it could not read in full is refused, and the agent makes it smaller or in several steps
-        var readable = change.Files.Where(file => !IsGenerated(file.Path)).ToList();
-        if (readable.Count > MaxShownFiles || readable.Sum(file => LineText(file.Patch).Length) > LinesCharacters)
+        var readable = change.Files.Where(file => !IsGenerated(file.Path) && !IsRemoval(file)).ToList();
+        // Every file but a generated one is listed to the controller by its path (a deletion included: it reads which tests went), so the count is of all of them; the lines are of the files that add something
+        if (change.Files.Count(file => !IsGenerated(file.Path)) > MaxShownFiles || readable.Sum(file => LineText(file.Patch).Length) > LinesCharacters)
         {
             return $"the change is too large for the controller to read in full (at most {MaxShownFiles} files that a tool did not write and {LinesCharacters} characters of changed lines)";
         }
@@ -91,6 +92,20 @@ public static partial class ChangePolicy
             {
                 return $"the path '{file.Path}' is protected: a change never carries the files that hold a secret, the files that instruct an agent or where the dependencies come from";
             }
+            // A file that was moved is read at both paths: what it was and what it became are both a path of the change (a protected file is not moved to a plain name, nor a plain one onto a protected name)
+            if (file.PreviousPath is { } previous && (!IsPlainPath(previous) || IsProtected(previous) || forbidden is not null && PathPatterns.AnyMatches(forbidden, [previous])))
+            {
+                return $"the path '{previous}' of '{file.Path}' is not one that a change may carry";
+            }
+            // A pipeline is never taken away, and a move is a way of taking it away (the pipeline at the new path is read as a pipeline only if it is still one)
+            if (file.PreviousPath is { } moved && PipelineChanges.IsPipeline(moved))
+            {
+                return $"the pipeline '{moved}' is moved to '{file.Path}': a pipeline is never taken away";
+            }
+            if (string.Equals(file.Status, "renamed", StringComparison.Ordinal) && file.PreviousPath is null)
+            {
+                return $"'{file.Path}' is renamed and the forge did not say from where: it cannot be judged";
+            }
             // A pipeline that the frame lets this operation change is never weakened by it (ADR 0055): a workflow read as YAML against the file before it; the image an application runs on is the controller's to read on the patch
             if (PipelineChanges.IsPipeline(file.Path) && PipelineGuard(file, before, after) is { } weakened)
             {
@@ -103,9 +118,14 @@ public static partial class ChangePolicy
             }
             if (!CarriedStatuses.Contains(file.Status, StringComparer.Ordinal))
             {
-                return $"'{file.Path}' is {file.Status}: a change is carried as added and modified files";
+                return $"'{file.Path}' is {file.Status}: a change is carried as files added, modified, removed or renamed";
             }
-            // A file with no patch is one that the forge could not show: a binary file, an empty one, or one that is too large. Nothing is integrated that nobody could read, a lock file included
+            // A file with no patch is one that the forge could not show: a binary file, an empty one, or one that is too large. Nothing is integrated that nobody could read, a lock file included.
+            // What takes a file away adds nothing that has to be read (a deletion, a rename that changes no line): the controller sees the path, the status and the size
+            if (IsRemoval(file))
+            {
+                continue;
+            }
             var size = file.Patch?.Length ?? 0;
             total += size;
             if (IsGenerated(file.Path) && file.Patch is { } lockPatch && ForeignSource(file.Path, lockPatch) is { } foreign)
@@ -119,6 +139,10 @@ public static partial class ChangePolicy
         }
         return null;
     }
+
+    // A file that is taken away, or moved without a line changed: nothing in it is added to the repository
+    private static bool IsRemoval(BranchFile file) =>
+        string.Equals(file.Status, "removed", StringComparison.Ordinal) || string.Equals(file.Status, "renamed", StringComparison.Ordinal) && file.Changes == 0;
 
     private static readonly string[] GeneratedNames = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "Pipfile.lock", "poetry.lock", "Cargo.lock", "composer.lock", "Gemfile.lock", "go.sum"];
 
@@ -215,8 +239,8 @@ public static partial class ChangePolicy
     public static string Reading(BranchChange change, SecretRedaction? redaction = null)
     {
         ArgumentNullException.ThrowIfNull(change);
-        var stat = string.Join("; ", change.Files.Take(MaxShownFiles).Select(file => $"{file.Path} ({file.Status}, {file.Changes} lines)"));
-        var shown = change.Files.Where(file => !IsGenerated(file.Path) && file.Patch is { Length: > 0 }).Take(MaxShownFiles).ToList();
+        var stat = string.Join("; ", change.Files.Take(MaxShownFiles).Select(file => $"{file.Path} ({file.Status}{(file.PreviousPath is null ? string.Empty : $" from {file.PreviousPath}")}, {file.Changes} lines)"));
+        var shown = change.Files.Where(file => !IsGenerated(file.Path) && !IsRemoval(file) && file.Patch is { Length: > 0 }).Take(MaxShownFiles).ToList();
         var lines = string.Join('\n', shown.Select(file => redaction is null ? LineText(file.Patch) : LineText(file, redaction)));
         var cut = stat.Length > StatCharacters || lines.Length > LinesCharacters || change.Files.Count > MaxShownFiles;
         var statText = stat.Length > StatCharacters ? stat[..StatCharacters] : stat;

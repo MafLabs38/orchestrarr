@@ -162,6 +162,8 @@ function pathInDir(want) {
 function checkFile(want) {
   if (want.inDir) want = { ...want, path: pathInDir(want) };
   const content = fileOnForge(want.repo, want.path);
+  // A file that the change had to take away (ADR 0078): it is no longer on the forge
+  if (want.gone) { expect(content === null, `${want.repo}/${want.path} is gone (${content === null ? 'gone' : 'still there'})`); return; }
   if (content === null) { expect(false, `${want.repo}/${want.path} exists`); return; }
   // A file that is not JSON (a compose file, a Dockerfile): a number captured by a pattern is at least a version, or a pattern is present (matches) or absent (notMatches)
   if (want.capture) {

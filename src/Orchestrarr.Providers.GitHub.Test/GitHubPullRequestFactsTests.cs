@@ -223,6 +223,19 @@ public sealed class GitHubPullRequestFactsTests
     }
 
     [Fact]
+    public async Task A_file_that_was_moved_says_where_it_came_from()
+    {
+        _routes[$"/repos/example/app/compare/develop...{Head}"] = $$"""
+            { "merge_base_commit": { "sha": "{{Base}}" }, "behind_by": 0, "ahead_by": 1,
+              "files": [ { "filename": "src/new.js", "previous_filename": "src/old.js", "status": "renamed", "changes": 0 }, { "filename": "src/gone.js", "status": "removed", "changes": 3, "patch": "@@ -1 +0,0 @@\n-a" } ] }
+            """;
+
+        var change = (await Facts().CompareAsync("example/app", "develop", Head, TestContext.Current.CancellationToken))!;
+
+        change.Files.Select(file => (file.Path, file.Status, file.PreviousPath)).Should().Equal(("src/new.js", "renamed", "src/old.js"), ("src/gone.js", "removed", null));
+    }
+
+    [Fact]
     public async Task What_cannot_be_read_or_is_not_well_formed_is_null_never_a_guess()
     {
         var token = TestContext.Current.CancellationToken;

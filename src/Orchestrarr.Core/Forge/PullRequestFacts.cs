@@ -117,8 +117,8 @@ public sealed class NoPipelineFailures : IPipelineFailures
     public Task<IReadOnlyList<string>> ReadAsync(string repositoryFullName, CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<string>>([]);
 }
 
-/// <summary>One file of what a branch changes, as the forge says it (never as a runner says it): the path, what happened to it, how many lines, and the patch when the forge gives one.</summary>
-public sealed record BranchFile(string Path, string Status, int Changes, string? Patch);
+/// <summary>One file of what a branch changes, as the forge says it (never as a runner says it): the path, what happened to it, how many lines, and the patch when the forge gives one; for a rename, the path it had.</summary>
+public sealed record BranchFile(string Path, string Status, int Changes, string? Patch, string? PreviousPath = null);
 
 /// <summary>
 /// What a branch holds on top of the default branch, read from the forge: the common commit, how far the default branch has gone since, and the files. <c>FilesComplete</c> is false when the forge cut the list.

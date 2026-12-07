@@ -168,13 +168,78 @@ public sealed class ChangePolicyTests
         ChangePolicy.Refusal(Change(File(path))).Should().Contain("not one that a change may carry");
     }
 
-    [Theory]
-    [InlineData("removed")]
-    [InlineData("renamed")]
-    [InlineData("copied")]
-    public void A_deletion_or_a_rename_is_not_a_change_that_is_carried(string status)
+    [Fact]
+    public void A_file_that_is_copied_is_not_a_change_that_is_carried()
     {
-        ChangePolicy.Refusal(Change(File("src/a.js", status))).Should().Contain("added and modified");
+        ChangePolicy.Refusal(Change(File("src/a.js", "copied"))).Should().Contain("added, modified, removed or renamed");
+    }
+
+    [Fact]
+    public void A_deletion_is_carried_even_when_the_forge_shows_no_patch_for_it()
+    {
+        ChangePolicy.Refusal(Change(File("src/wrapper.js", "removed", changes: 40, patch: "@@ -1,2 +0,0 @@\n-a\n-b"))).Should().BeNull();
+        ChangePolicy.Refusal(Change(File("src/big.js", "removed", changes: 40_000, patch: null))).Should().BeNull("what is taken away adds nothing that has to be read");
+    }
+
+    [Theory]
+    [InlineData(".env")]
+    [InlineData("CLAUDE.md")]
+    [InlineData(".npmrc")]
+    public void The_deletion_of_a_protected_file_is_still_refused(string path)
+    {
+        ChangePolicy.Refusal(Change(File(path, "removed"))).Should().Contain("protected");
+    }
+
+    [Fact]
+    public void A_deleted_pipeline_is_a_weakened_one_and_is_refused()
+    {
+        ChangePolicy.Refusal(Change(File(".github/workflows/ci.yml", "removed"))).Should().Contain("could not be read at the commit");
+    }
+
+    [Fact]
+    public void A_pipeline_is_not_taken_away_by_moving_it()
+    {
+        var moved = new BranchFile("ci.yml.old", "renamed", 0, null, ".github/workflows/ci.yml");
+        ChangePolicy.Refusal(Change(moved)).Should().Contain("is moved to").And.Contain("never taken away");
+        ChangePolicy.Refusal(Change(moved with { Path = "docs/ci.yml", PreviousPath = ".circleci/config.yml" })).Should().Contain("is moved to");
+    }
+
+    [Fact]
+    public void The_lines_of_a_deletion_are_not_counted_in_what_the_controller_reads_and_not_shown()
+    {
+        var big = string.Join('\n', Enumerable.Range(0, 2_000).Select(index => $"-line {index} of a module that goes away"));
+        var change = Change(File("src/old-module.js", "removed", 2_000, $"@@ -1,2000 +0,0 @@\n{big}"), File("src/a.js"));
+
+        ChangePolicy.Refusal(change).Should().BeNull("a module that is deleted does not have to be read in full");
+        ChangePolicy.Reading(change).Should().Contain("src/old-module.js (removed, 2000 lines)").And.NotContain("line 7 of a module").And.Contain("+b");
+    }
+
+    [Fact]
+    public void A_deletion_counts_in_the_files_the_controller_must_list()
+    {
+        var many = Enumerable.Range(0, 41).Select(index => File($"test/t{index}.js", "removed", 3, "@@ -1 +0,0 @@\n-a")).ToArray();
+
+        ChangePolicy.Refusal(Change(many)).Should().Contain("too large for the controller to read", "it could not see which tests went");
+    }
+
+    [Fact]
+    public void A_rename_is_read_at_both_paths()
+    {
+        var moved = new BranchFile("src/new.js", "renamed", 0, null, "src/old.js");
+        ChangePolicy.Refusal(Change(moved)).Should().BeNull("a rename that changes no line has no patch");
+        ChangePolicy.Refusal(Change(moved with { Changes = 3, Patch = "@@ -1 +1 @@\n-a\n+b" })).Should().BeNull();
+        ChangePolicy.Refusal(Change(moved with { PreviousPath = ".env" })).Should().Contain("not one that a change may carry", "a secret is not moved to a plain name");
+        ChangePolicy.Refusal(Change(moved with { PreviousPath = null })).Should().Contain("did not say from where");
+        ChangePolicy.Refusal(Change(moved with { Path = ".env" })).Should().Contain("protected", "a plain file is not moved onto a protected name");
+        ChangePolicy.Refusal(Change(moved), ["src/old*"]).Should().Contain("not one that a change may carry", "the frame of the mission reads the old path too");
+        ChangePolicy.Refusal(Change(moved with { Changes = 3, Patch = null })).Should().Contain("too big, or is not text", "a rename that changes lines needs its patch");
+    }
+
+    [Fact]
+    public void The_controller_reads_where_a_file_came_from()
+    {
+        ChangePolicy.Reading(Change(new BranchFile("src/new.js", "renamed", 0, null, "src/old.js"), File("src/gone.js", "removed", 5, "@@ -1 +0,0 @@\n-a")))
+            .Should().Contain("src/new.js (renamed from src/old.js, 0 lines)").And.Contain("src/gone.js (removed, 5 lines)");
     }
 
     [Fact]

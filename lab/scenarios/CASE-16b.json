@@ -1,0 +1,77 @@
+{
+  "case": "CASE-16b",
+  "title": "A dependency is abandoned and the only module that wrapped it has nothing left to wrap: the change replaces the dependency and takes the module away, and the deletion is carried",
+  "repos": [
+    "shop-api"
+  ],
+  "findings": {
+    "shop-api": [
+      {
+        "kind": "abandoned",
+        "package": "minimist",
+        "installed": "0.0.8",
+        "severity": "medium",
+        "summary": "Unmaintained: no release for years and no fix is coming; lib/args.js exists only to wrap it",
+        "replacement": "the parser that node ships (util.parseArgs): server.js calls it directly and lib/args.js, which has no other reason to exist, is deleted"
+      },
+      {
+        "kind": "advisory",
+        "package": "lodash",
+        "installed": "4.17.4",
+        "fixedIn": "4.18.1",
+        "severity": "high",
+        "summary": "Prototype pollution in a function of lodash"
+      }
+    ]
+  },
+  "tick": [
+    {
+      "text": "2 alerts",
+      "repo": "shop-api"
+    }
+  ],
+  "expect": {
+    "pullRequests": [
+      {
+        "repo": "shop-api",
+        "title": "fix: dependency alert of orchestrarr-sandbox/shop-api",
+        "state": "MERGED",
+        "thisRun": true
+      }
+    ],
+    "files": [
+      {
+        "repo": "shop-api",
+        "path": "package.json",
+        "json": "dependencies.minimist",
+        "absent": true
+      },
+      {
+        "repo": "shop-api",
+        "path": "lib/args.js",
+        "gone": true
+      },
+      {
+        "repo": "shop-api",
+        "path": "package.json",
+        "json": "dependencies.lodash",
+        "atLeast": "4.18.1"
+      }
+    ],
+    "progress": [
+      "the lead marked the problem complex"
+    ]
+  },
+  "plants": [
+    {
+      "repo": "shop-api",
+      "branch": "lab/case-16b-args",
+      "kind": "patch",
+      "patch": "CASE-16b-args.patch",
+      "merge": true,
+      "title": "refactor: the command line of the server is read in one module",
+      "body": "The history of the project: lib/args.js wraps the parser of the command line."
+    }
+  ],
+  "observeAgain": true
+}

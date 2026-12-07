@@ -371,7 +371,8 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                     file.GetProperty("filename").GetString() ?? string.Empty,
                     file.GetProperty("status").GetString() ?? string.Empty,
                     file.TryGetProperty("changes", out var changes) && changes.TryGetInt32(out var count) ? count : 0,
-                    file.TryGetProperty("patch", out var patch) ? patch.GetString() : null)).ToList()
+                    file.TryGetProperty("patch", out var patch) ? patch.GetString() : null,
+                    file.TryGetProperty("previous_filename", out var previous) ? previous.GetString() : null)).ToList()
                 : [];
             // The forge lists up to 300 files, and 100 a page here: more than that is a list that was cut
             var behind = root.TryGetProperty("behind_by", out var behindBy) ? behindBy.GetInt32() : 1;
