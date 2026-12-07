@@ -2,10 +2,10 @@ using System.Globalization;
 
 namespace Orchestrarr.Core.Missions;
 
-/// <summary>The settings of the conductor: the ceiling of how long a mandate lasts (the approved budget of minutes is what bounds it in practice, ADR 0082), which paths no mission may touch, the bounds of the loop.</summary>
-public sealed record ConductorOptions(TimeSpan MandateLifetime, IReadOnlyList<string> ForbiddenPaths, LoopPolicy Loop)
+/// <summary>The settings of the conductor: which paths no mission may touch, the bounds of the loop.</summary>
+public sealed record ConductorOptions(IReadOnlyList<string> ForbiddenPaths, LoopPolicy Loop)
 {
-    public static ConductorOptions Default { get; } = new(TimeSpan.FromHours(24), ForbiddenPathsDefaults.Floor, LoopPolicy.Default);
+    public static ConductorOptions Default { get; } = new(ForbiddenPathsDefaults.Floor, LoopPolicy.Default);
 }
 
 /// <summary>
@@ -558,8 +558,8 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             return await FailedAsync(run, "the approval has expired");
         }
-        // A mandate lives as long as the budget of minutes that the maintainer approved allows, within the bound of the control plane and of the approval (CASE-14)
-        var lifetime = TimeSpan.FromMinutes(entry.Budget.MaxMinutes) < options.MandateLifetime ? TimeSpan.FromMinutes(entry.Budget.MaxMinutes) : options.MandateLifetime;
+        // A mandate lives as long as the budget of minutes that the maintainer approved allows, within the approval (CASE-14); the whole problem is bounded by MaxTimePerProblem (ADR 0082)
+        var lifetime = TimeSpan.FromMinutes(entry.Budget.MaxMinutes);
         var expires = now + lifetime < run.Approval.ExpiresAt ? now + lifetime : run.Approval.ExpiresAt;
         var mandate = new Mandate(newId(), mission.Id, run.ProblemId, world, runners.RunnerFor(world, run.ApplicationId), WorldActs.Of(world), frame, entry.Budget, now, expires, source, run.Approval.Id, entry.ApplicationId);
         // The mandate is written to the audit trail before it exists: a power is never granted on an entry that cannot be written

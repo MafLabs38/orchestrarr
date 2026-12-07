@@ -33,8 +33,6 @@ public sealed class MissionsOptions
     /// <summary>How long a lease lives without a sign of life of its runner. Generous: a long troubleshooting is normal; only a runner that has disappeared must not keep a machine for ever.</summary>
     public int MachineLeaseMinutes { get; set; } = (int)MachineOptions.Default.LeaseTimeout.TotalMinutes;
 
-    public int MandateMinutes { get; set; } = (int)ConductorOptions.Default.MandateLifetime.TotalMinutes;
-
     /// <summary>
     /// How long a validated problem may wait in the line of its repository before it is put aside, with why, in the decisions taken (the maintainer validates it again). The wait for a turn is not work: a list of a hundred rows
     /// takes hours, and only the priority and the resources pace it (the maintainer, 2026-12-01), so the bound is a day, not the two hours of an approval that is made when the work starts.
@@ -132,7 +130,6 @@ public sealed class MissionsOptions
     /// <summary>The settings of the conductor. A bound that is not a positive number is refused at start, not corrected: a loop with no bound is the mistake to catch.</summary>
     public ConductorOptions Conductor()
     {
-        Positive(MandateMinutes, nameof(MandateMinutes));
         Positive(MaxSendBacksPerMission, nameof(MaxSendBacksPerMission));
         Positive(MaxMandatesPerProblem, nameof(MaxMandatesPerProblem));
         Positive(MaxHoursPerProblem, nameof(MaxHoursPerProblem));
@@ -146,7 +143,6 @@ public sealed class MissionsOptions
         NotNegative(BotRebaseRecheckSeconds, nameof(BotRebaseRecheckSeconds));
         NotNegative(MachineRequalifyPerHour, nameof(MachineRequalifyPerHour));
         return new ConductorOptions(
-            TimeSpan.FromMinutes(MandateMinutes),
             ForbiddenPaths ?? [.. ConductorOptions.Default.ForbiddenPaths],
             new LoopPolicy(MaxSendBacksPerMission, MaxMandatesPerProblem, TimeSpan.FromHours(MaxHoursPerProblem), MaxFixesForwardPerProblem));
     }

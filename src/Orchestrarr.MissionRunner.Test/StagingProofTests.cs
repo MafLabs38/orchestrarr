@@ -138,13 +138,40 @@ public sealed class StagingProofTests
         shell.Calls.Should().NotContain(call => call.Contains("docker run", StringComparison.Ordinal));
     }
 
-    private static ScriptedShell ConflictMachine(string headAtCheckout) => new((file, arguments) =>
-        file == "ssh" && arguments[^1].Contains("git clone", StringComparison.Ordinal)
-            ? new ShellResult(1, $"HEAD {headAtCheckout}\nCONFLICT (content): Merge conflict in package.json", TimedOut: false)
-            : Ok());
+    private static readonly string Pushed = new('b', 40);
 
-    [Fact]
-    public async Task A_pull_request_in_conflict_is_given_to_the_free_agent_and_is_refused_as_before_when_it_pushes_nothing()
+    // A staging machine on which the pull request conflicts with its base; the agent, when it runs, exits with the given code and pushes a branch or not, and the steps of the repository pass on what it pushed
+    private static ScriptedShell ConflictMachine(string headAtCheckout, bool agentPushes = false, int agentExit = 0) => new((file, arguments) =>
+    {
+        var script = arguments[^1];
+        if (file != "ssh")
+        {
+            return Ok();
+        }
+        if (script.Contains("git clone", StringComparison.Ordinal))
+        {
+            return new ShellResult(1, $"HEAD {headAtCheckout}\nCONFLICT (content): Merge conflict in package.json", TimedOut: false);
+        }
+        if (script.Contains("--name orchestrarr-agent", StringComparison.Ordinal))
+        {
+            return new ShellResult(agentExit, "I resolved the conflict and pushed.", TimedOut: false);
+        }
+        if (script.Contains("git ls-remote", StringComparison.Ordinal))
+        {
+            return Ok(agentPushes ? $"{Pushed}\trefs/heads/{script[(script.IndexOf("refs/heads/", StringComparison.Ordinal) + 11)..].Trim()}\n" : string.Empty);
+        }
+        if (script.Contains("git reset -q --hard", StringComparison.Ordinal))
+        {
+            return Ok($"TREE {Tree}\nFILES 2\n");
+        }
+        if (script.Contains("ls -1", StringComparison.Ordinal))
+        {
+            return Ok("package.json\npackage-lock.json\n");
+        }
+        return script.Contains("npm test", StringComparison.Ordinal) ? Ok("4 passing") : Ok();
+    });
+
+    private static async Task<(MissionHandOver Dossier, ScriptedShell Shell)> ConflictRun(ScriptedShell shell, bool agent = true)
     {
         var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
@@ -156,13 +183,8 @@ public sealed class StagingProofTests
             await File.WriteAllTextAsync(token, "t", Ct);
             var options = Options();
             options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
-            var shell = ConflictMachine(Head);
-
-            var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
-
-            shell.Calls.Should().Contain(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal), "the conflict is given to the agent");
-            dossier.Branch.Should().BeNull();
-            dossier.EvidenceDigests.Should().Contain(MissionEvidence.RefusedConflict, "an agent that resolves nothing leaves the refusal as it was: the problem ends and the line goes on");
+            var proof = agent ? new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())) : new StagingProof(shell, options);
+            return (await proof.RunAsync(Mission(), _ => Task.CompletedTask, Ct), shell);
         }
         finally
         {
@@ -171,29 +193,51 @@ public sealed class StagingProofTests
     }
 
     [Fact]
-    public async Task A_pull_request_in_conflict_that_moved_since_it_was_approved_is_refused_and_no_agent_works_on_it()
+    public async Task A_pull_request_in_conflict_is_given_to_the_free_agent_and_the_branch_it_pushes_is_handed_over()
     {
-        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(folder);
-        try
-        {
-            var dockerfile = Path.Combine(folder, "Dockerfile");
-            var token = Path.Combine(folder, "token");
-            await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
-            await File.WriteAllTextAsync(token, "t", Ct);
-            var options = Options();
-            options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
-            var shell = ConflictMachine("ffffffffffffffffffffffffffffffffffffffff");
+        var (dossier, shell) = await ConflictRun(ConflictMachine(Head, agentPushes: true));
 
-            var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+        shell.Calls.Should().Contain(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal));
+        dossier.Branch.Should().StartWith("agent/p1-");
+        dossier.Commit.Should().Be(Pushed);
+        dossier.EvidenceDigests.Should().NotContain(MissionEvidence.RefusedConflict);
+    }
 
-            shell.Calls.Should().NotContain(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal), "the commit that was approved is a hard line");
-            dossier.EvidenceDigests.Should().Contain(MissionEvidence.RefusedConflict);
-        }
-        finally
-        {
-            Directory.Delete(folder, recursive: true);
-        }
+    [Fact]
+    public async Task A_pull_request_in_conflict_is_refused_as_before_when_the_agent_pushes_nothing()
+    {
+        var (dossier, shell) = await ConflictRun(ConflictMachine(Head));
+
+        shell.Calls.Should().Contain(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal), "the conflict is given to the agent");
+        dossier.Branch.Should().BeNull();
+        dossier.EvidenceDigests.Should().Contain(MissionEvidence.RefusedConflict, "an agent that resolves nothing leaves the refusal as it was: the problem ends and the line goes on");
+    }
+
+    [Fact]
+    public async Task A_pull_request_in_conflict_whose_agent_did_not_finish_goes_to_the_controller_with_what_it_did_and_not_as_a_refusal()
+    {
+        var (dossier, _) = await ConflictRun(ConflictMachine(Head, agentExit: 1));
+
+        dossier.Branch.Should().BeNull();
+        dossier.EvidenceDigests.Should().NotContain(MissionEvidence.RefusedConflict).And.Contain("agent:exit=1");
+    }
+
+    [Fact]
+    public async Task A_pull_request_in_conflict_with_no_free_agent_configured_is_refused_as_before()
+    {
+        var (dossier, shell) = await ConflictRun(ConflictMachine(Head), agent: false);
+
+        shell.Calls.Should().NotContain(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal));
+        dossier.EvidenceDigests.Should().Contain(MissionEvidence.RefusedConflict);
+    }
+
+    [Fact]
+    public async Task A_pull_request_in_conflict_that_moved_since_it_was_approved_is_refused_as_moved_and_no_agent_works_on_it()
+    {
+        var (dossier, shell) = await ConflictRun(ConflictMachine("ffffffffffffffffffffffffffffffffffffffff"));
+
+        shell.Calls.Should().NotContain(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal), "the commit that was approved is a hard line");
+        dossier.EvidenceDigests.Should().Contain(MissionEvidence.RefusedMoved).And.NotContain(MissionEvidence.RefusedConflict);
     }
 
     [Fact]
