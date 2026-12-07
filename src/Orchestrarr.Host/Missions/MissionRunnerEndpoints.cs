@@ -256,11 +256,16 @@ internal static partial class MissionRunnerEndpoints
                 request.ComplexReason is null ? null : Cut(redaction.Mask(request.ComplexReason)), request.Commit is { } commit && CommitShape().IsMatch(commit) ? commit : null,
                 string.IsNullOrWhiteSpace(request.PipelineJustification) ? null : Cut(redaction.Mask(request.PipelineJustification)),
                 // What the agent found beside its task is its own text: masked like the rest, few and short (ADR 0079)
-                Bounded(request.Findings?.Where(finding => !string.IsNullOrWhiteSpace(finding)).Select(redaction.Mask).ToList()));
+                Bounded(request.Findings?.Where(finding => !string.IsNullOrWhiteSpace(finding)).Take(MaxFindings).Select(redaction.Mask).ToList()));
             var result = await conductor.HandOverAsync(id, dossier, ct);
             if (result.Ok && exposure is not null)
             {
                 result = await conductor.EscalateSuspectedExposureAsync(id, exposure, ct);
+                live.Publish(LiveTopics.Status);
+            }
+            if (result.Ok && dossier.Findings is { Count: > 0 })
+            {
+                // The bell tells the findings as they are written, not at its next reading
                 live.Publish(LiveTopics.Status);
             }
             live.Publish(LiveTopics.Missions, id);
@@ -368,6 +373,9 @@ internal static partial class MissionRunnerEndpoints
 
     [System.Text.RegularExpressions.GeneratedRegex("^[0-9a-f]{40}$", System.Text.RegularExpressions.RegexOptions.None, 250)]
     private static partial System.Text.RegularExpressions.Regex CommitShape();
+
+    // What an agent may find beside its task, as many as this (ADR 0079): the control plane holds the number, whatever the runner sends
+    private const int MaxFindings = 5;
 
     private static List<string> Bounded(IReadOnlyList<string>? values) =>
         [.. (values ?? []).Take(MaxListed).Select(value => value.Length > MaxTextLength ? value[..MaxTextLength] : value)];

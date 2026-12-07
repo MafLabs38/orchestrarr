@@ -7,7 +7,7 @@ namespace Orchestrarr.Host;
 public sealed record AgentFindingNotice(string Repository, string Text, DateTimeOffset At);
 
 /// <summary>
-/// What the bell says of the findings of the agents: those of the last day, read from the audit trail (so they survive a restart and need no store of their own). They go away as the day passes: they are told to the maintainer, who
+/// What the bell says of the findings of the agents: those of the last day, read from the latest entries of the audit trail, at most ten (so they survive a restart and need no store of their own). They go away as the day passes: they are told to the maintainer, who
 /// decides whether any is a problem to work on; nothing starts from one by itself.
 /// </summary>
 internal static class AgentFindings
@@ -29,7 +29,7 @@ internal static class AgentFindings
                 .Select(row => row.Entry)
                 .Where(entry => entry.Event == MissionAuditEvents.AgentFinding && entry.At >= since && entry.Detail is { Length: > 0 })
                 .Take(MaxShown)
-                .Select(entry => new AgentFindingNotice(missions.Get(entry.Subject) is { } mission ? mission.Frame.Repositories.FirstOrDefault() ?? mission.ApplicationId : string.Empty, entry.Detail!, entry.At))];
+                .Select(entry => new AgentFindingNotice(missions.Get(entry.Subject) is { } mission ? mission.Frame.Repositories.FirstOrDefault() ?? mission.ApplicationId : entry.Subject, entry.Detail!, entry.At))];
         }
         catch (StorageUnavailableException)
         {

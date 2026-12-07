@@ -308,7 +308,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     // What the agent wrote in ~/agentout/findings, one file for each thing found beside its task: at most five, each cut short, on one line each (ADR 0079). Its own words: data for the controller and the maintainer
     private async Task<IReadOnlyList<string>> FindingsAsync(string machine, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var read = await OnMachineAsync(machine, $"cd ~/agentout/findings 2>/dev/null && for f in $(ls -1 | head -5); do head -c 800 \"$f\"; printf '\\n{FindingSeparator}\\n'; done; true", timeout, cancellationToken);
+        var read = await OnMachineAsync(machine, $"cd ~/agentout/findings 2>/dev/null && find . -maxdepth 1 -type f | sort | head -5 | while IFS= read -r f; do head -c 800 \"$f\"; printf '\\n{FindingSeparator}\\n'; done; true", timeout, cancellationToken);
         return [.. read.Output.Split(FindingSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(text => string.Join(' ', text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))).Where(text => text.Length > 0)];
     }
 

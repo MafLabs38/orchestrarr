@@ -208,6 +208,23 @@ public sealed class MissionRunnerApiTests
     }
 
     [Fact]
+    public async Task What_an_agent_found_beside_its_task_is_kept_to_five_lines_that_are_not_blank_and_told_to_the_bell_as_it_comes()
+    {
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
+        var findings = new[] { "  ", "one", "two", "three", "four", "five", "six", "seven" };
+        var dossier = new { claim = "c", whatChangedAndWhy = "w", evidenceDigests = new[] { "d" }, openPoints = Array.Empty<string>(), complex = false, commit = Head, findings };
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover", dossier, Ct)).EnsureSuccessStatusCode();
+
+        factory.Services.GetRequiredService<IDossierStore>().Get(missionId)!.Findings.Should().Equal("one", "two", "three", "four", "five");
+        using var person = await SignedIn(factory);
+        var status = await person.GetFromJsonAsync<JsonElement>("/api/v1/system/status", Ct);
+        status.GetProperty("agentFindings").EnumerateArray().Select(notice => notice.GetProperty("text").GetString()).Should().BeEquivalentTo("one", "two", "three", "four", "five");
+    }
+
+    [Fact]
     public async Task A_controller_that_cannot_answer_is_never_a_grant_and_is_not_asked_again_at_once()
     {
         using var factory = new SandboxFactory();

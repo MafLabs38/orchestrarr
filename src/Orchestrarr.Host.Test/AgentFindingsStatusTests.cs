@@ -35,6 +35,20 @@ public sealed class AgentFindingsStatusTests
         AgentFindings.Of(null, missions, time).Should().BeEmpty("a control plane with no trail has none");
     }
 
+    [Fact]
+    public async Task A_finding_of_an_unknown_mission_names_the_mission_and_the_bell_shows_ten_at_most()
+    {
+        var audit = new InMemoryAuditLog();
+        for (var index = 0; index < 12; index++)
+        {
+            (await audit.TryRecordAsync(Finding("m-gone", $"finding {index}", TimeSpan.FromMinutes(index + 1)), TestContext.Current.CancellationToken)).Should().BeTrue();
+        }
+
+        var told = AgentFindings.Of(audit, new InMemoryMissionStore(), new FixedTime(Now));
+
+        told.Should().HaveCount(10).And.OnlyContain(notice => notice.Repository == "m-gone");
+    }
+
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
