@@ -23,7 +23,7 @@ public sealed class PullRequestWork(int number, string head, string failure, str
 
     public List<string> Evidence { get; } = [.. evidence];
 
-    /// <summary>The clone is not a merge result but a merge that waits, with conflicts to resolve (ADR 0082); <see cref="Failure"/> is then what git said.</summary>
+    /// <summary>The clone is not a merge result but a merge that waits, with conflicts to resolve (ADR 0083); <see cref="Failure"/> is then what git said.</summary>
     public bool Conflict { get; init; }
 
     public bool ChangedNothing { get; set; }

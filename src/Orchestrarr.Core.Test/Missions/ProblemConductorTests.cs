@@ -570,6 +570,34 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_conflict_does_not_go_back_when_the_grant_no_longer_reaches_the_git_world()
+    {
+        var (conductor, git) = await GitHandedOver();
+        _grants.Max = World.Staging;
+
+        var result = await conductor.BackToStagingOnConflictAsync(git.Mission!.Id, "the pull request conflicts with its base branch", Ct);
+
+        result.Mission!.State.Should().Be(MissionState.Ended);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
+        _missions.ForProblem("problem-1").Should().NotContain(mission => mission.World == World.Staging && mission.State == MissionState.Mandated, "no mandate of staging was issued on a withdrawn power");
+    }
+
+    [Fact]
+    public async Task A_conflict_that_comes_back_again_and_again_is_stopped_by_the_bound_of_the_loop()
+    {
+        var conductor = Conductor(ConductorOptions.Default with { Loop = LoopPolicy.Default with { MaxMandatesPerProblem = 2 } });
+        var staging = await StartStaged(conductor);
+        var git = await Through(conductor, staging);
+        await conductor.StartedAsync(git.Mission!.Id, Ct);
+        await conductor.HandOverAsync(git.Mission.Id, DossierFor(git.Mission.Id), Ct);
+
+        var result = await conductor.BackToStagingOnConflictAsync(git.Mission.Id, "the pull request conflicts with its base branch", Ct);
+
+        result.Ok.Should().BeFalse();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a loop that has had its mandates is a person's to look at, not an endless round of conflicts");
+    }
+
+    [Fact]
     public async Task A_conflict_goes_back_only_from_a_mission_of_the_git_world_that_handed_over()
     {
         var conductor = Conductor();

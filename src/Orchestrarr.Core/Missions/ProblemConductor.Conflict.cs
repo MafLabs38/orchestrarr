@@ -8,7 +8,7 @@ namespace Orchestrarr.Core.Missions;
 public sealed partial class ProblemConductor
 {
     /// <summary>
-    /// Takes a mission of the Git world that handed over a conflict (the control plane read it on the forge; the runner only says it) back to the staging world with the same problem, the same approval and the same budgets.
+    /// Takes a mission of the Git world that handed over a conflict (the gateway read it on the forge and told the runner, which hands it over as a marker: a claim, and a wrong one costs a round in staging that the bound of the loop limits) back to the staging world with the same problem, the same approval and the same budgets.
     /// **The code does it, not the controller**, and it can only move the work to a world with less power. An application with no staging world, or whose powers no longer reach Git, ends there with the reason.
     /// </summary>
     public async Task<ConductResult> BackToStagingOnConflictAsync(string missionId, string reason, CancellationToken cancellationToken)
@@ -33,23 +33,36 @@ public sealed partial class ProblemConductor
             {
                 return await EndAsync(run, mission, MissionEvent.EndedByController, "the powers of the problem no longer reach the Git world, or the grant was withdrawn");
             }
-            var transition = MissionMachine.Apply(mission, MissionEvent.EndedByController, options.Loop, reason: "the pull request conflicts with its base: the problem goes back to staging to resolve it");
-            if (transition.Mission is not { } ended)
+            var (ended, refusal) = await EndToReturnToStagingAsync(mission, run, "the pull request conflicts with its base: the problem goes back to staging to resolve it", MissionAuditEvents.RunnerRefused, Text($"{reason}: back to staging to resolve it"));
+            if (ended is null)
             {
-                return ConductResult.Fail(transition.Refusal ?? "refused");
+                return ConductResult.Fail(refusal ?? "refused");
             }
-            string? revoked = null;
-            unit.Atomically(() =>
-            {
-                missions.Save(ended);
-                revoked = RevokeStore(mission);
-            });
-            await TellRevokedAsync(mission, revoked);
-            await BestEffortAsync(MissionAuditEvents.RunnerRefused, missionId, Text($"{reason}: back to staging to resolve it"));
-            // What the host kept of the earlier change (a repair, the pull request that carried it) is about a base that has moved: the new proof starts again from the pull request as it is
-            restarts?.Restarted(run.ProblemId);
             var opened = await OpenAsync(run with { CurrentWorld = World.Staging }, World.Staging, MandateSource.Controller);
             return opened.Ok ? Moved(opened, "the pull request conflicts with its base: the problem goes back to staging to resolve it", []) : new ConductResult(false, opened.Refusal, opened.Failures, ended, null);
         }, cancellationToken);
+    }
+
+    /// <summary>
+    /// What a return to the staging world has in common, whatever sends the problem back (a conflict, a fix forward): the mission ends, its credentials are revoked and told, the audit trail says why, and what the host kept of the
+    /// earlier change is dropped, since the next mandate starts from the pull request or the branch as they are now.
+    /// </summary>
+    private async Task<(Mission? Ended, string? Refusal)> EndToReturnToStagingAsync(Mission mission, ProblemRun run, string reason, string auditEvent, string auditText)
+    {
+        var transition = MissionMachine.Apply(mission, MissionEvent.EndedByController, options.Loop, reason: reason);
+        if (transition.Mission is not { } ended)
+        {
+            return (null, transition.Refusal);
+        }
+        string? revoked = null;
+        unit.Atomically(() =>
+        {
+            missions.Save(ended);
+            revoked = RevokeStore(mission);
+        });
+        await TellRevokedAsync(mission, revoked);
+        await BestEffortAsync(auditEvent, mission.Id, auditText);
+        restarts?.Restarted(run.ProblemId);
+        return (ended, null);
     }
 }

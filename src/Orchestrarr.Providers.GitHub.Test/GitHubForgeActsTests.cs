@@ -59,6 +59,20 @@ public sealed class GitHubForgeActsTests
     }
 
     [Theory]
+    [InlineData("Pull Request is not mergeable", true)]
+    [InlineData("Head branch was modified. Review and try the merge again.", false)]
+    [InlineData("Required status check \"build\" has failed.", false)]
+    public async Task A_merge_the_forge_calls_not_mergeable_says_so(string message, bool notMergeable)
+    {
+        // The Host reads the pull request again before it calls that a conflict (ADR 0083): the flag is only the forge's own word
+        var handler = new Recorder(HttpStatusCode.MethodNotAllowed, $$"""{ "message": {{System.Text.Json.JsonSerializer.Serialize(message)}} }""");
+
+        var result = await Acts(handler).MergePullRequestAsync("example/shop", 7, Head, TestContext.Current.CancellationToken);
+
+        result.NotMergeable.Should().Be(notMergeable);
+    }
+
+    [Theory]
     [InlineData(HttpStatusCode.BadGateway, true)]
     [InlineData(HttpStatusCode.ServiceUnavailable, true)]
     [InlineData(HttpStatusCode.MethodNotAllowed, false)]

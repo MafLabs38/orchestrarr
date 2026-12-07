@@ -40,7 +40,7 @@ internal static class MissionActEndpoints
                 _ = await conductor.RecordActPerformedAsync(id, GatedAct.MergePullRequest, $"{repository}#{number} found already merged as {read.MergeCommit}, at the approved head (by this gateway earlier, or not)", ct);
                 return Results.Ok(new MissionActResponse(true, null, [], Retry: false, read.MergeCommit));
             }
-            // A pull request that conflicts with its base is a matter of the Git world, which does not resolve it: it goes back to staging (ADR 0083). Read on the forge by the control plane, never said by the runner
+            // A pull request that conflicts with its base is a matter of the Git world, which does not resolve it: it goes back to staging (ADR 0083). Read on the forge by the control plane, which tells the runner
             if (read.Merge == MergeState.Conflicting)
             {
                 progress.Add(id, "the pull request conflicts with its base branch: it goes back to staging to be resolved");
@@ -77,12 +77,11 @@ internal static class MissionActEndpoints
                 var waiting = await conductor.PauseForReviewAsync(id, ct);
                 progress.Add(id, waiting.Ok ? "the merge waits for a person's review, which the repository requires: the work pauses and goes on by itself once the pull request may be merged" : $"the merge waits for a review; the conductor said: {waiting.Refusal}");
             }
-            // The forge refused a merge that nothing else explains (no review, no check, no passing hiccup) and the pull request is behind its base: the base moved under it and it conflicts (the forge works out the merge state of a
-            // pull request lazily, so the refusal is what tells first)
-            if (!merged.Merged && !merged.ReviewRequired && !merged.ChecksPending && !merged.Transient && merged.Error is { } refusal && refusal.Contains("not mergeable", StringComparison.OrdinalIgnoreCase)
-                && await pulls.ReadAsync(repository, number, ct) is { } again && (again.Merge == MergeState.Conflicting || again.Merge == MergeState.Unknown && again.BehindBy > 0))
+            // The forge said the pull request is not mergeable and nothing else explains it (no review, no check, no passing hiccup): it is a conflict only if the pull request shows it. The forge works out the merge state lazily, so
+            // it is read again a few times; a refusal that the pull request does not confirm (a rule of the branch, for example) stays a refusal and is never sent back to staging
+            if (!merged.Merged && merged.NotMergeable && !merged.ReviewRequired && !merged.ChecksPending && !merged.Transient && await ConflictsAfterRefusalAsync(pulls, repository, number, ct))
             {
-                progress.Add(id, "the forge refused the merge and the pull request conflicts with its base branch (or is behind it and the forge has not worked its state out yet): it goes back to staging to be resolved");
+                progress.Add(id, "the forge refused the merge and the pull request conflicts with its base branch: it goes back to staging to be resolved");
                 live.Publish(LiveTopics.Missions, id);
                 return Results.Ok(new MissionActResponse(false, merged.Error, [], Retry: false, null, Conflict: true));
             }
@@ -298,6 +297,23 @@ internal static class MissionActEndpoints
 
     // Only a pipeline that is not over yet is worth asking again about: a red one, or any other check that failed, is final
     // A pull request that was just opened has the checks of its push and none yet of the pull request: the forge reads green while the result that counts is not known. Only a red pipeline is a reason not to wait (ADR 0055)
+    private static async Task<bool> ConflictsAfterRefusalAsync(IPullRequestFacts pulls, string repository, int number, CancellationToken ct)
+    {
+        for (var look = 0; look < 3; look++)
+        {
+            if (await pulls.ReadAsync(repository, number, ct) is not { } again)
+            {
+                return false;
+            }
+            if (again.Merge != MergeState.Unknown)
+            {
+                return again.Merge == MergeState.Conflicting;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+        }
+        return false;
+    }
+
     private static bool WaitingForPipeline(ActAuthorisation authorisation, ChecksState checks) =>
         checks is not ChecksState.Failing && authorisation.Failures.Count > 0
         && authorisation.Failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit or PreconditionFailure.CiResultNotKnown);

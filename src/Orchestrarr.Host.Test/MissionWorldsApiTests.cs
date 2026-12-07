@@ -82,6 +82,13 @@ public sealed class MissionWorldsApiTests
         /// <summary>The forge refuses the merge with its generic "not mergeable" and nothing else (a conflict, or a policy that the forge does not detail).</summary>
         public bool NotMergeable { get; set; }
 
+        /// <summary>What else the refusal says besides "not mergeable" (a ruleset says every violation at once): a check still queued, a review missing, a failure on its side.</summary>
+        public bool RefusalAlsoWaitsForChecks { get; set; }
+
+        public bool RefusalAlsoNeedsReview { get; set; }
+
+        public bool RefusalAlsoTransient { get; set; }
+
         /// <summary>What the forge shows once it has refused (it works the state of a pull request out lazily).</summary>
         public Action? AfterRefusal { get; set; }
 
@@ -184,7 +191,7 @@ public sealed class MissionWorldsApiTests
             if (NotMergeable)
             {
                 AfterRefusal?.Invoke();
-                return Task.FromResult(new MergeResult(false, null, "405: Pull Request is not mergeable"));
+                return Task.FromResult(new MergeResult(false, null, "405: Pull Request is not mergeable", RefusalAlsoWaitsForChecks, RefusalAlsoNeedsReview, RefusalAlsoTransient, NotMergeable: true));
             }
             if (RequiresReview)
             {
@@ -1071,9 +1078,9 @@ public sealed class MissionWorldsApiTests
     }
 
     [Theory]
-    [InlineData(MergeState.Unknown, 2, true)]
     [InlineData(MergeState.Conflicting, null, true)]
     [InlineData(MergeState.Behind, 2, false)]
+    [InlineData(MergeState.Unknown, 2, false)]
     [InlineData(MergeState.Unknown, null, false)]
     public async Task A_merge_that_the_forge_refuses_as_not_mergeable_is_a_conflict_only_when_the_pull_request_shows_it(MergeState state, int? behind, bool conflict)
     {
@@ -1093,6 +1100,28 @@ public sealed class MissionWorldsApiTests
 
         merge.GetProperty("conflict").GetBoolean().Should().Be(conflict);
         merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(false, false, true)]
+    public async Task A_not_mergeable_refusal_that_a_wait_a_review_or_a_hiccup_explains_is_never_a_conflict(bool checksPending, bool reviewRequired, bool transient)
+    {
+        var forge = new FakeForge { NotMergeable = true, RefusalAlsoWaitsForChecks = checksPending, RefusalAlsoNeedsReview = reviewRequired, RefusalAlsoTransient = transient };
+        using var factory = new WorldsFactory(forge, "grant");
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        // The pull request shows a conflict after the refusal, but the refusal is explained by something else
+        forge.AfterRefusal = () => forge.PullMerge = MergeState.Conflicting;
+
+        var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        merge.GetProperty("conflict").GetBoolean().Should().BeFalse();
     }
 
     [Fact]

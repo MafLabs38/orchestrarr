@@ -57,7 +57,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         if (checkout.ExitCode != 0 || head is null || tree is null)
         {
             var conflict = checkout.Output.Contains("CONFLICT (", StringComparison.Ordinal);
-            // A conflict is work for a developer, not a stop: the free agent resolves it in the clone, where the merge waits, and pushes its own branch (ADR 0082). When it pushes nothing the pull request is refused as it was
+            // A conflict is work for a developer, not a stop: the free agent resolves it in the clone, where the merge waits, and pushes its own branch (ADR 0083). When it pushes nothing the pull request is refused as it was
             // before, so the problem ends and the line goes on; when it worked and did not deliver (it ran out of time, its branch does not pass) the controller reads what it did, as for any change of the agent
             if (conflict && head is not null && change is { IsConfigured: true })
             {

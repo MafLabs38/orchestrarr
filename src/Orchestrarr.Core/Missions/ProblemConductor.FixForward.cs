@@ -31,21 +31,12 @@ public sealed partial class ProblemConductor
             return Moved(await EscalateAsync(run, mission, why), $"{why}: a person decides", failures);
         }
         var merged = dossiers.Get(mission.Id)?.Commit;
-        var transition = MissionMachine.Apply(mission, MissionEvent.EndedByController, options.Loop, reason: afterRelease ? "the release did not verify: the problem is fixed forward in staging" : FixForwardReason);
-        if (transition.Mission is not { } ended)
+        var (ended, refusal) = await EndToReturnToStagingAsync(mission, run, afterRelease ? "the release did not verify: the problem is fixed forward in staging" : FixForwardReason, MissionAuditEvents.MissionEnded,
+            Text($"{cause}{(merged is null ? "" : $" ({merged})")}{(failures.Count > 0 ? $" ({string.Join(", ", failures)})" : "")}: back to staging to fix it forward"));
+        if (ended is null)
         {
-            return ConductResult.Fail(transition.Refusal ?? "refused");
+            return ConductResult.Fail(refusal ?? "refused");
         }
-        string? revoked = null;
-        unit.Atomically(() =>
-        {
-            missions.Save(ended);
-            revoked = RevokeStore(mission);
-        });
-        await TellRevokedAsync(mission, revoked);
-        await BestEffortAsync(MissionAuditEvents.MissionEnded, mission.Id, Text($"{cause}{(merged is null ? "" : $" ({merged})")}{(failures.Count > 0 ? $" ({string.Join(", ", failures)})" : "")}: back to staging to fix it forward"));
-        // What the host held of the earlier change is about a change that is merged now
-        restarts?.Restarted(run.ProblemId);
         // What the agent is told of a failed release: the step its runner said failed, the red pipeline when that is what the facts say, else that the controller judged it; never the output of the build or of the application
         var releaseFailure = afterRelease ? ReleaseFailureFor(dossiers.Get(mission.Id), failures) : null;
         var entry = FixForwardEntry(run.Entry, merged, highest, run.FixesForward + 1, releaseFailure);
