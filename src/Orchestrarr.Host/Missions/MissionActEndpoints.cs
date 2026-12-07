@@ -75,9 +75,6 @@ internal static class MissionActEndpoints
             return Results.Ok(new MissionActResponse(merged.Merged, merged.Merged ? null : merged.Error, [], Retry: !merged.Merged && (merged.ChecksPending || merged.Transient) && !merged.ReviewRequired, merged.Commit));
         });
 
-        // The credential with which a free agent pushes its own branch (ADR 0048, ADR 0057): made by the control plane for this mission only, for its one repository and for an hour at most, after the conductor authorised the act
-        // with the power read now; it may change the pipeline files only when the operation is about them and the approved frame leaves them open. The runner asks again before it expires: the stop, a withdrawn approval or
-        // an expired mandate then refuse, and the agent can no longer push. The token goes to the runner and nowhere else: not to the audit trail, the progress or the logs
         // What the policy says of a branch that the agent pushed, asked before the runner proves it (ADR 0081): the runner gives the answer back to the agent, which mends its branch like a developer whose pull request was refused.
         // Nothing is kept and nothing is decided here: the hand-over reads the branch again, and it is the control plane's own reading that counts
         group.MapPost("/missions/{id}/branch-check", async (string id, BranchCheckRequest request, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, IBranchSource branches, IDefaultBranchSource defaults, CancellationToken ct) =>
@@ -87,8 +84,8 @@ internal static class MissionActEndpoints
                 return Results.NotFound();
             }
             var repository = entry.Repositories[0];
-            if (await branches.HeadOfAsync(repository, request.Branch, ct) is not { } onForge || !string.Equals(onForge, request.Commit, StringComparison.Ordinal) || await defaults.ReadAsync(repository, ct) is not { } current
-                || await branches.CompareAsync(repository, current.Branch, request.Commit, ct) is not { } change)
+            // A branch that is not at that commit, or that cannot be read, is not judged here: the hand-over says what it says of it
+            if (await RepairBase.ReadBranchAsync(branches, defaults, repository, request.Branch, request.Commit, ct) is not (true, { } change))
             {
                 return Results.Ok(new BranchCheckResponse(null));
             }
@@ -96,6 +93,9 @@ internal static class MissionActEndpoints
             return Results.Ok(new BranchCheckResponse(MissionRunnerEndpoints.PolicyRefusalOf(entry, mission.Frame.ForbiddenPaths, change, before, after)));
         });
 
+        // The credential with which a free agent pushes its own branch (ADR 0048, ADR 0057): made by the control plane for this mission only, for its one repository and for an hour at most, after the conductor authorised the act
+        // with the power read now; it may change the pipeline files only when the operation is about them and the approved frame leaves them open. The runner asks again before it expires: the stop, a withdrawn approval or
+        // an expired mandate then refuse, and the agent can no longer push. The token goes to the runner and nowhere else: not to the audit trail, the progress or the logs
         group.MapPost("/missions/{id}/acts/push-credential", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IPushCredentials? credentials,
             PushCredentialLedger? ledger, MissionProgress progress, ILiveNotifier live, CancellationToken ct) =>
         {

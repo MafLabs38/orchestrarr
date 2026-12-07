@@ -39,7 +39,18 @@ public sealed class ChangeProofTests : IDisposable
         /// <summary>What the policy of the control plane says of each branch that the agent pushed, in order (null, once they are used up).</summary>
         public Queue<string?> Refusals { get; } = new();
 
-        public Task<string?> BranchRefusalAsync(string missionId, string branch, string commit, CancellationToken cancellationToken) => Task.FromResult(Refusals.TryDequeue(out var refusal) ? refusal : null);
+        /// <summary>When set, the check cannot be made: the control plane does not answer.</summary>
+        public bool CheckFails { get; init; }
+
+        public Task<string?> BranchRefusalAsync(string missionId, string branch, string commit, CancellationToken cancellationToken)
+        {
+            if (CheckFails)
+            {
+                throw new HttpRequestException("no answer");
+            }
+            Refusals.TryDequeue(out var refusal);
+            return Task.FromResult(refusal);
+        }
 
         public Task ReleasePushCredentialAsync(string missionId, bool keepLatest, CancellationToken cancellationToken)
         {
@@ -255,6 +266,30 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public async Task A_control_plane_that_does_not_answer_the_policy_is_no_refusal_the_branch_is_handed_over_as_it_is()
+    {
+        var credentials = new Credentials(Credentials.Given("the-git-token", DateTimeOffset.UtcNow.AddHours(1))) { CheckFails = true };
+
+        var (dossier, machine, lines) = await Run(new Machine(), credentials: credentials);
+
+        machine.Scripts.Count(script => script.Contains("claude -p", StringComparison.Ordinal)).Should().Be(1);
+        dossier.Commit.Should().Be(Pushed);
+        lines.Should().Contain(line => line.Contains("did not answer what its policy says", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_agent_that_fails_or_pushes_nothing_is_not_asked_what_the_policy_says()
+    {
+        var credentials = Issued();
+        credentials.Refusals.Enqueue("the path '.npmrc' is protected");
+
+        _ = await Run(new Machine { AgentExit = 1 }, credentials: credentials);
+        _ = await Run(new Machine { Pushes = false }, credentials: credentials);
+
+        credentials.Refusals.Should().ContainSingle("the policy was not asked of a branch that does not exist");
+    }
+
+    [Fact]
     public async Task A_branch_that_the_policy_keeps_refusing_is_mended_twice_at_most_and_then_handed_over_for_the_control_plane_to_say_what_it_says()
     {
         var credentials = Issued();
@@ -266,6 +301,10 @@ public sealed class ChangeProofTests : IDisposable
         var (dossier, machine, _) = await Run(new Machine(), credentials: credentials);
 
         machine.Scripts.Count(script => script.Contains("claude -p", StringComparison.Ordinal)).Should().Be(3, "the first work and two rounds to mend it");
+        credentials.Asked.Should().Be(3);
+        credentials.Released.Should().Be(3);
+        dossier.EvidenceDigests.Should().Contain("agent:policy-round=2").And.NotContain("agent:policy-round=3");
+        machine.Prompts[2].Should().Contain(machine.Prompts[0]).And.NotContain("Mend it on the same branch (your work is still in ~/work/repo, on that commit) and push it again, or say in your last answer why you cannot. Your branch", "each round starts from the task, not from the one before");
         dossier.Commit.Should().Be(Pushed, "the control plane reads the branch at the hand-over and says no itself");
     }
 

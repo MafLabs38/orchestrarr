@@ -1542,6 +1542,22 @@ public sealed class MissionWorldsApiTests
         factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds").Should().BeNull();
     }
 
+    [Fact]
+    public async Task The_check_of_the_policy_says_that_a_branch_behind_is_to_be_rebased_and_says_nothing_of_a_branch_that_is_not_at_the_commit()
+    {
+        var forge = new FakeForge { Change = new BranchChange(Head, 3, 1, [new BranchFile("src/app.js", "modified", 1, "@@\n+x")], true) };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await runner.PostAsync($"/api/v1/runner/missions/{staging}/started", null, Ct)).EnsureSuccessStatusCode();
+
+        async Task<JsonElement> CheckAsync(string commit) => (await (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{staging}/branch-check", new { branch = "agent/p-worlds-1a2b3c", commit }, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("refusal");
+
+        (await CheckAsync(AgentSha)).GetString().Should().Contain("rebase");
+        (await CheckAsync(new string('c', 40))).ValueKind.Should().Be(JsonValueKind.Null, "a branch that is not at that commit is not judged here");
+    }
+
     [Theory]
     [InlineData(".npmrc", "protected")]
     [InlineData("src/app.js", null)]
