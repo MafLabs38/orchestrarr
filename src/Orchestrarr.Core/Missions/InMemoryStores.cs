@@ -30,7 +30,7 @@ public sealed class InMemoryMissionStore : IMissionStore
 /// <summary>The unit of work of the in-memory stores: the writes of one unit are not interleaved with another's (nothing here can fail half way).</summary>
 public sealed class InMemoryMissionUnit : IMissionUnit
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
 
     public void Atomically(Action work)
     {

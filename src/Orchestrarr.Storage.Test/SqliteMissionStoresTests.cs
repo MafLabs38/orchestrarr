@@ -121,7 +121,7 @@ public sealed class SqliteMissionStoresTests : IDisposable
     public void Only_the_problems_in_progress_are_listed_and_a_change_of_state_moves_a_problem_out_of_the_list()
     {
         var store = new SqliteProblemStore(_file.Open());
-        ProblemRun Run(string id, ProblemState state)
+        static ProblemRun Run(string id, ProblemState state)
         {
             var entry = new PlanEntry(id, "shop", "deprecated", "Replace", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero));
             return new ProblemRun(id, "shop", state, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), entry, World.Git, true, ApprovalOf(entry));

@@ -79,7 +79,7 @@ public sealed class WorkedOnRowsTests
         var repairs = new Orchestrarr.Host.Missions.RepairRegistry();
         repairs.Opened(PlanEntryFactory.ProblemIdOf("row-image"), 35, "head", "base");
         using var services = Services(store, repairs: repairs);
-        ProblemRow Pull(int number) => Row($"pr:o/shop#{number}") with { PullRequest = number, Source = "o/shop" };
+        static ProblemRow Pull(int number) => Row($"pr:o/shop#{number}") with { PullRequest = number, Source = "o/shop" };
 
         var rows = ProblemsEndpoints.MarkWorkedOn([Pull(35), Pull(36)], services);
 

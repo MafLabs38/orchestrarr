@@ -114,7 +114,7 @@ public sealed class HistoryConcluderTests
         var gone = new ActiveSkip("pr:example/shop#99", "lodash 1.0.0 → 1.1.0");
         var alert = new ActiveSkip("finding:repository:example/shop:FailingCi", "1");
         ActiveSkip[] skips = [gone, alert];
-        WorkItem Item(PullRequestsRead read) => new("repository:example/shop", "example/shop", "example/shop", [], Severity.Info, [], [], read);
+        static WorkItem Item(PullRequestsRead read) => new("repository:example/shop", "example/shop", "example/shop", [], Severity.Info, [], [], read);
 
         HistoryConcluder.MissingSkips(skips, [], [Item(new PullRequestsRead(PullRequestsStatus.Read, []))]).Should().BeEquivalentTo([gone, alert]);
         HistoryConcluder.MissingSkips(skips, [], [Item(new PullRequestsRead(PullRequestsStatus.Read, [], Truncated: true))]).Should().BeEquivalentTo([alert]);

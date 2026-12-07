@@ -15,7 +15,7 @@ namespace Orchestrarr.Storage;
 public sealed class SqliteKillSwitch(SqliteDatabase database, int auditCapacity, ILogger<SqliteKillSwitch>? logger = null) : IKillSwitchControl
 {
     private readonly ILogger _logger = logger ?? NullLogger<SqliteKillSwitch>.Instance;
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
 
     // An engagement that could not be saved: it holds until a release is saved
     private volatile bool _held;

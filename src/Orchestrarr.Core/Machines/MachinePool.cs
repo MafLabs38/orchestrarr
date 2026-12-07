@@ -14,7 +14,7 @@ public sealed record MachineResult(bool Ok, Machine? Machine, string? Refusal, b
 /// </summary>
 public sealed class MachinePool(IMachineStore store, TimeProvider time, MachineOptions? options = null)
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly MachineOptions _options = options ?? MachineOptions.Default;
 
     /// <summary>A machine changed: its new state (announced to the screens).</summary>

@@ -315,7 +315,7 @@ public sealed class ChangeProofTests : IDisposable
     [Fact]
     public async Task The_image_tag_follows_the_content_of_the_dockerfile()
     {
-        string Tag(Machine machine) => machine.Scripts.Single(script => script.Contains("docker build -q -t", StringComparison.Ordinal)).Split("-t ")[1].Split(' ')[0];
+        static string Tag(Machine machine) => machine.Scripts.Single(script => script.Contains("docker build -q -t", StringComparison.Ordinal)).Split("-t ")[1].Split(' ')[0];
         var first = new Machine();
         var again = new Machine();
         var other = new Machine();
