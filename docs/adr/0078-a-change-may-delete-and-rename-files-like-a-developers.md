@@ -19,5 +19,5 @@
 ## Consequences
 
 - A copy (`copied`) is still not carried: the forge does not report one for a pull request branch of this kind.
-- The size bounds of what the controller reads were unchanged here (60 files, 40 files and 8000 characters shown); [ADR 0080](0080-a-change-is-read-up-to-a-high-ceiling-and-a-branch-that-is-behind-is-a-fact.md) raises them.
+- The size bounds of what the controller reads were unchanged here (60 files, 40 files and 8000 characters shown); [ADR 0080](0080-a-change-is-read-up-to-a-ceiling-of-the-forge-and-a-branch-that-is-behind-is-made-again.md) raises them.
 - Demo: CASE-16b (an abandoned dependency whose only wrapper module is taken away).

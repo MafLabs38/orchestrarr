@@ -1,6 +1,6 @@
 {
   "case": "CASE-16d",
-  "title": "An abandoned dependency is used by seventy modules: the change touches more than seventy files, which is no longer too large for the controller to read, and it is merged",
+  "title": "An abandoned dependency is used by a hundred and thirty modules: the change touches more than a hundred files, which the control plane reads on two pages of the forge and the controller reads in full, and it is merged",
   "repos": [
     "shop-api"
   ],
@@ -11,7 +11,7 @@
         "package": "minimist",
         "installed": "0.0.8",
         "severity": "medium",
-        "summary": "Unmaintained: no release for years and no fix is coming; the seventy modules of lib/cmd read their options with it",
+        "summary": "Unmaintained: no release for years and no fix is coming; the modules of lib/cmd (a hundred and thirty of them) read their options with it",
         "replacement": "the parser that node ships (util.parseArgs) or a few lines of its own in one helper that the modules use: every module of lib/cmd and server.js stop requiring minimist"
       },
       {
@@ -48,12 +48,12 @@
       },
       {
         "repo": "shop-api",
-        "path": "lib/cmd/command00.js",
+        "path": "lib/cmd/command000.js",
         "notMatches": "minimist"
       },
       {
         "repo": "shop-api",
-        "path": "lib/cmd/command69.js",
+        "path": "lib/cmd/command129.js",
         "notMatches": "minimist"
       },
       {
@@ -75,7 +75,7 @@
       "patch": "CASE-16d-commands.patch",
       "merge": true,
       "title": "feat: the admin commands read their options",
-      "body": "The history of the project: seventy small commands that each read their options."
+      "body": "The history of the project: a hundred and thirty small commands that each read their options."
     }
   ],
   "observeAgain": true

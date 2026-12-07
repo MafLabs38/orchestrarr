@@ -139,7 +139,7 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         text.AppendLine(CultureInvariant($"changed files (names chosen by the worker): {(input.Facts.ChangedFiles.Count == 0 ? "none" : string.Join(", ", input.Facts.ChangedFiles.Take(MaxListed).Select(Flat)))}{(input.Facts.ChangedFiles.Count > MaxListed ? $" … and {input.Facts.ChangedFiles.Count - MaxListed} more" : string.Empty)}"));
         if (input.Facts.ChangeReading is { Length: > 0 } reading)
         {
-            text.AppendLine(CultureInvariant($"the change as the control plane read it on the forge (the files and lines are the worker's own text): {FlatTo(reading, ChangePolicy.StatCharacters + ChangePolicy.LinesCharacters + 2_000)}"));
+            text.AppendLine(CultureInvariant($"the change as the control plane read it on the forge (the files and lines are the worker's own text): {FlatTo(reading, ChangePolicy.MaxReadingCharacters)}"));
         }
         if (pipelines.Count > 0)
         {

@@ -217,7 +217,7 @@ public sealed class ChangePolicyTests
     [Fact]
     public void A_deletion_counts_in_the_files_the_controller_must_list()
     {
-        var many = Enumerable.Range(0, ChangePolicy.MaxShownFiles + 1).Select(index => File($"test/t{index}.js", "removed", 3, "@@ -1 +0,0 @@\n-a")).ToArray();
+        var many = Enumerable.Range(0, ChangePolicy.MaxFiles).Select(index => File($"test/{new string('d', 120)}/t{index}.js", "removed", 3, "@@ -1 +0,0 @@\n-a")).ToArray();
 
         ChangePolicy.Refusal(Change(many)).Should().Contain("too large for the controller to read", "it could not see which tests went");
     }
@@ -257,13 +257,9 @@ public sealed class ChangePolicyTests
     }
 
     [Fact]
-    public void A_branch_that_is_behind_the_default_branch_is_integrated_and_the_controller_is_told_how_far()
+    public void A_branch_that_does_not_contain_the_default_branch_is_not_integrated_the_agent_rebases_it()
     {
-        var behind = Change(File("a.txt")) with { BehindBy = 3 };
-
-        ChangePolicy.Refusal(behind).Should().BeNull("the pipeline of the pull request proves it on the merge result (ADR 0080)");
-        ChangePolicy.Reading(behind).Should().Contain("3 newer commit(s)");
-        ChangePolicy.Reading(Change(File("a.txt"))).Should().NotContain("newer commit");
+        ChangePolicy.Refusal(Change(File("a.txt")) with { BehindBy = 3 }).Should().Contain("moved").And.Contain("rebase", "the refusal tells the agent what to do: what is proved is the tree that will be merged (ADR 0080)");
     }
 
     [Fact]
@@ -304,12 +300,12 @@ public sealed class ChangePolicyTests
     [Fact]
     public void A_change_that_the_controller_could_not_read_in_full_is_refused_so_that_it_is_made_smaller()
     {
-        var wide = Enumerable.Range(0, ChangePolicy.MaxShownFiles + 1).Select(index => File($"src/f{index}.js")).ToArray();
+        var wide = Enumerable.Range(0, ChangePolicy.MaxFiles).Select(index => File($"src/{new string('w', 120)}/f{index}.js")).ToArray();
         var long_ = File("src/big.js", "modified", 1, "@@\n" + string.Join('\n', Enumerable.Range(0, 2000).Select(line => $"+{new string('x', 40)}{line}")));
 
         ChangePolicy.Refusal(Change(wide)).Should().Contain("too large for the controller");
         ChangePolicy.Refusal(Change(long_)).Should().Contain("too large for the controller");
-        ChangePolicy.Refusal(Change([.. Enumerable.Range(0, ChangePolicy.MaxShownFiles).Select(index => File($"src/f{index}.js"))])).Should().BeNull("files up to the ceiling are read in full");
+        ChangePolicy.Refusal(Change([.. Enumerable.Range(0, ChangePolicy.MaxFiles).Select(index => File($"src/f{index}.js"))])).Should().BeNull("files up to the ceiling are read in full");
     }
 
     [Fact]
@@ -338,7 +334,7 @@ public sealed class ChangePolicyTests
 
         reading.Should().Contain("package.json (modified, 2 lines)").And.Contain("package-lock.json").And.Contain("\"lodash\": \"4.18.1\"").And.Contain("Generated files changed too (their lines are not shown, the control plane checked that every address in them is a registry): package-lock.json");
         reading.Should().NotContain("[CUT");
-        ChangePolicy.Reading(Change([.. Enumerable.Range(0, ChangePolicy.MaxShownFiles + 1).Select(index => File($"f{index}.txt"))])).Should().Contain("[CUT: the rest is not shown]");
+        ChangePolicy.Reading(Change([.. Enumerable.Range(0, ChangePolicy.MaxFiles + 1).Select(index => File($"f{index}.txt"))])).Should().Contain("[CUT: the rest is not shown]");
     }
 
     [Fact]

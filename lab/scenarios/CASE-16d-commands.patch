@@ -1,910 +1,1690 @@
-diff --git a/lib/cmd/command00.js b/lib/cmd/command00.js
+diff --git a/lib/cmd/command000.js b/lib/cmd/command000.js
 new file mode 100644
-index 0000000..a34a0e5
+index 0000000..3b9fb05
 --- /dev/null
-+++ b/lib/cmd/command00.js
++++ b/lib/cmd/command000.js
 @@ -0,0 +1,7 @@
-+// Command 00 of the admin tool: reads its own options from the command line
++// Command 000 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command00', verbose: !!args.verbose, level: Number(args.level || 0) };
++  return { name: 'command000', verbose: !!args.verbose, level: Number(args.level || 0) };
 +};
-diff --git a/lib/cmd/command01.js b/lib/cmd/command01.js
+diff --git a/lib/cmd/command001.js b/lib/cmd/command001.js
 new file mode 100644
-index 0000000..a062f88
+index 0000000..472ee19
 --- /dev/null
-+++ b/lib/cmd/command01.js
++++ b/lib/cmd/command001.js
 @@ -0,0 +1,7 @@
-+// Command 01 of the admin tool: reads its own options from the command line
++// Command 001 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command01', verbose: !!args.verbose, level: Number(args.level || 1) };
++  return { name: 'command001', verbose: !!args.verbose, level: Number(args.level || 1) };
 +};
-diff --git a/lib/cmd/command02.js b/lib/cmd/command02.js
+diff --git a/lib/cmd/command002.js b/lib/cmd/command002.js
 new file mode 100644
-index 0000000..8482c61
+index 0000000..21c0df4
 --- /dev/null
-+++ b/lib/cmd/command02.js
++++ b/lib/cmd/command002.js
 @@ -0,0 +1,7 @@
-+// Command 02 of the admin tool: reads its own options from the command line
++// Command 002 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command02', verbose: !!args.verbose, level: Number(args.level || 2) };
++  return { name: 'command002', verbose: !!args.verbose, level: Number(args.level || 2) };
 +};
-diff --git a/lib/cmd/command03.js b/lib/cmd/command03.js
+diff --git a/lib/cmd/command003.js b/lib/cmd/command003.js
 new file mode 100644
-index 0000000..b6af3c2
+index 0000000..0e517a8
 --- /dev/null
-+++ b/lib/cmd/command03.js
++++ b/lib/cmd/command003.js
 @@ -0,0 +1,7 @@
-+// Command 03 of the admin tool: reads its own options from the command line
++// Command 003 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command03', verbose: !!args.verbose, level: Number(args.level || 3) };
++  return { name: 'command003', verbose: !!args.verbose, level: Number(args.level || 3) };
 +};
-diff --git a/lib/cmd/command04.js b/lib/cmd/command04.js
+diff --git a/lib/cmd/command004.js b/lib/cmd/command004.js
 new file mode 100644
-index 0000000..41d648b
+index 0000000..db7cd22
 --- /dev/null
-+++ b/lib/cmd/command04.js
++++ b/lib/cmd/command004.js
 @@ -0,0 +1,7 @@
-+// Command 04 of the admin tool: reads its own options from the command line
++// Command 004 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command04', verbose: !!args.verbose, level: Number(args.level || 4) };
++  return { name: 'command004', verbose: !!args.verbose, level: Number(args.level || 4) };
 +};
-diff --git a/lib/cmd/command05.js b/lib/cmd/command05.js
+diff --git a/lib/cmd/command005.js b/lib/cmd/command005.js
 new file mode 100644
-index 0000000..7a167d7
+index 0000000..0a87cde
 --- /dev/null
-+++ b/lib/cmd/command05.js
++++ b/lib/cmd/command005.js
 @@ -0,0 +1,7 @@
-+// Command 05 of the admin tool: reads its own options from the command line
++// Command 005 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command05', verbose: !!args.verbose, level: Number(args.level || 5) };
++  return { name: 'command005', verbose: !!args.verbose, level: Number(args.level || 5) };
 +};
-diff --git a/lib/cmd/command06.js b/lib/cmd/command06.js
+diff --git a/lib/cmd/command006.js b/lib/cmd/command006.js
 new file mode 100644
-index 0000000..138bb25
+index 0000000..102441f
 --- /dev/null
-+++ b/lib/cmd/command06.js
++++ b/lib/cmd/command006.js
 @@ -0,0 +1,7 @@
-+// Command 06 of the admin tool: reads its own options from the command line
++// Command 006 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command06', verbose: !!args.verbose, level: Number(args.level || 6) };
++  return { name: 'command006', verbose: !!args.verbose, level: Number(args.level || 6) };
 +};
-diff --git a/lib/cmd/command07.js b/lib/cmd/command07.js
+diff --git a/lib/cmd/command007.js b/lib/cmd/command007.js
 new file mode 100644
-index 0000000..66d5cca
+index 0000000..04b895b
 --- /dev/null
-+++ b/lib/cmd/command07.js
++++ b/lib/cmd/command007.js
 @@ -0,0 +1,7 @@
-+// Command 07 of the admin tool: reads its own options from the command line
++// Command 007 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command07', verbose: !!args.verbose, level: Number(args.level || 7) };
++  return { name: 'command007', verbose: !!args.verbose, level: Number(args.level || 7) };
 +};
-diff --git a/lib/cmd/command08.js b/lib/cmd/command08.js
+diff --git a/lib/cmd/command008.js b/lib/cmd/command008.js
 new file mode 100644
-index 0000000..f21e81d
+index 0000000..8970f54
 --- /dev/null
-+++ b/lib/cmd/command08.js
++++ b/lib/cmd/command008.js
 @@ -0,0 +1,7 @@
-+// Command 08 of the admin tool: reads its own options from the command line
++// Command 008 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command08', verbose: !!args.verbose, level: Number(args.level || 8) };
++  return { name: 'command008', verbose: !!args.verbose, level: Number(args.level || 8) };
 +};
-diff --git a/lib/cmd/command09.js b/lib/cmd/command09.js
+diff --git a/lib/cmd/command009.js b/lib/cmd/command009.js
 new file mode 100644
-index 0000000..7a769a7
+index 0000000..0430603
 --- /dev/null
-+++ b/lib/cmd/command09.js
++++ b/lib/cmd/command009.js
 @@ -0,0 +1,7 @@
-+// Command 09 of the admin tool: reads its own options from the command line
++// Command 009 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command09', verbose: !!args.verbose, level: Number(args.level || 9) };
++  return { name: 'command009', verbose: !!args.verbose, level: Number(args.level || 9) };
 +};
-diff --git a/lib/cmd/command10.js b/lib/cmd/command10.js
+diff --git a/lib/cmd/command010.js b/lib/cmd/command010.js
 new file mode 100644
-index 0000000..738cc88
+index 0000000..3a94922
 --- /dev/null
-+++ b/lib/cmd/command10.js
++++ b/lib/cmd/command010.js
 @@ -0,0 +1,7 @@
-+// Command 10 of the admin tool: reads its own options from the command line
++// Command 010 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command10', verbose: !!args.verbose, level: Number(args.level || 10) };
++  return { name: 'command010', verbose: !!args.verbose, level: Number(args.level || 10) };
 +};
-diff --git a/lib/cmd/command11.js b/lib/cmd/command11.js
+diff --git a/lib/cmd/command011.js b/lib/cmd/command011.js
 new file mode 100644
-index 0000000..4f4a361
+index 0000000..d6c5306
 --- /dev/null
-+++ b/lib/cmd/command11.js
++++ b/lib/cmd/command011.js
 @@ -0,0 +1,7 @@
-+// Command 11 of the admin tool: reads its own options from the command line
++// Command 011 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command11', verbose: !!args.verbose, level: Number(args.level || 11) };
++  return { name: 'command011', verbose: !!args.verbose, level: Number(args.level || 11) };
 +};
-diff --git a/lib/cmd/command12.js b/lib/cmd/command12.js
+diff --git a/lib/cmd/command012.js b/lib/cmd/command012.js
 new file mode 100644
-index 0000000..dcccccf
+index 0000000..de7cafd
 --- /dev/null
-+++ b/lib/cmd/command12.js
++++ b/lib/cmd/command012.js
 @@ -0,0 +1,7 @@
-+// Command 12 of the admin tool: reads its own options from the command line
++// Command 012 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command12', verbose: !!args.verbose, level: Number(args.level || 12) };
++  return { name: 'command012', verbose: !!args.verbose, level: Number(args.level || 12) };
 +};
-diff --git a/lib/cmd/command13.js b/lib/cmd/command13.js
+diff --git a/lib/cmd/command013.js b/lib/cmd/command013.js
 new file mode 100644
-index 0000000..9325891
+index 0000000..85bcbd9
 --- /dev/null
-+++ b/lib/cmd/command13.js
++++ b/lib/cmd/command013.js
 @@ -0,0 +1,7 @@
-+// Command 13 of the admin tool: reads its own options from the command line
++// Command 013 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command13', verbose: !!args.verbose, level: Number(args.level || 13) };
++  return { name: 'command013', verbose: !!args.verbose, level: Number(args.level || 13) };
 +};
-diff --git a/lib/cmd/command14.js b/lib/cmd/command14.js
+diff --git a/lib/cmd/command014.js b/lib/cmd/command014.js
 new file mode 100644
-index 0000000..59e4893
+index 0000000..941774a
 --- /dev/null
-+++ b/lib/cmd/command14.js
++++ b/lib/cmd/command014.js
 @@ -0,0 +1,7 @@
-+// Command 14 of the admin tool: reads its own options from the command line
++// Command 014 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command14', verbose: !!args.verbose, level: Number(args.level || 14) };
++  return { name: 'command014', verbose: !!args.verbose, level: Number(args.level || 14) };
 +};
-diff --git a/lib/cmd/command15.js b/lib/cmd/command15.js
+diff --git a/lib/cmd/command015.js b/lib/cmd/command015.js
 new file mode 100644
-index 0000000..d932180
+index 0000000..44fe2c8
 --- /dev/null
-+++ b/lib/cmd/command15.js
++++ b/lib/cmd/command015.js
 @@ -0,0 +1,7 @@
-+// Command 15 of the admin tool: reads its own options from the command line
++// Command 015 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command15', verbose: !!args.verbose, level: Number(args.level || 15) };
++  return { name: 'command015', verbose: !!args.verbose, level: Number(args.level || 15) };
 +};
-diff --git a/lib/cmd/command16.js b/lib/cmd/command16.js
+diff --git a/lib/cmd/command016.js b/lib/cmd/command016.js
 new file mode 100644
-index 0000000..ad58dc0
+index 0000000..60e340c
 --- /dev/null
-+++ b/lib/cmd/command16.js
++++ b/lib/cmd/command016.js
 @@ -0,0 +1,7 @@
-+// Command 16 of the admin tool: reads its own options from the command line
++// Command 016 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command16', verbose: !!args.verbose, level: Number(args.level || 16) };
++  return { name: 'command016', verbose: !!args.verbose, level: Number(args.level || 16) };
 +};
-diff --git a/lib/cmd/command17.js b/lib/cmd/command17.js
+diff --git a/lib/cmd/command017.js b/lib/cmd/command017.js
 new file mode 100644
-index 0000000..98b8a53
+index 0000000..c8be2e9
 --- /dev/null
-+++ b/lib/cmd/command17.js
++++ b/lib/cmd/command017.js
 @@ -0,0 +1,7 @@
-+// Command 17 of the admin tool: reads its own options from the command line
++// Command 017 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command17', verbose: !!args.verbose, level: Number(args.level || 17) };
++  return { name: 'command017', verbose: !!args.verbose, level: Number(args.level || 17) };
 +};
-diff --git a/lib/cmd/command18.js b/lib/cmd/command18.js
+diff --git a/lib/cmd/command018.js b/lib/cmd/command018.js
 new file mode 100644
-index 0000000..a727a0f
+index 0000000..0973003
 --- /dev/null
-+++ b/lib/cmd/command18.js
++++ b/lib/cmd/command018.js
 @@ -0,0 +1,7 @@
-+// Command 18 of the admin tool: reads its own options from the command line
++// Command 018 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command18', verbose: !!args.verbose, level: Number(args.level || 18) };
++  return { name: 'command018', verbose: !!args.verbose, level: Number(args.level || 18) };
 +};
-diff --git a/lib/cmd/command19.js b/lib/cmd/command19.js
+diff --git a/lib/cmd/command019.js b/lib/cmd/command019.js
 new file mode 100644
-index 0000000..67f8baf
+index 0000000..4b72a2d
 --- /dev/null
-+++ b/lib/cmd/command19.js
++++ b/lib/cmd/command019.js
 @@ -0,0 +1,7 @@
-+// Command 19 of the admin tool: reads its own options from the command line
++// Command 019 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command19', verbose: !!args.verbose, level: Number(args.level || 19) };
++  return { name: 'command019', verbose: !!args.verbose, level: Number(args.level || 19) };
 +};
-diff --git a/lib/cmd/command20.js b/lib/cmd/command20.js
+diff --git a/lib/cmd/command020.js b/lib/cmd/command020.js
 new file mode 100644
-index 0000000..ab5217c
+index 0000000..1612bb2
 --- /dev/null
-+++ b/lib/cmd/command20.js
++++ b/lib/cmd/command020.js
 @@ -0,0 +1,7 @@
-+// Command 20 of the admin tool: reads its own options from the command line
++// Command 020 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command20', verbose: !!args.verbose, level: Number(args.level || 20) };
++  return { name: 'command020', verbose: !!args.verbose, level: Number(args.level || 20) };
 +};
-diff --git a/lib/cmd/command21.js b/lib/cmd/command21.js
+diff --git a/lib/cmd/command021.js b/lib/cmd/command021.js
 new file mode 100644
-index 0000000..187ae0e
+index 0000000..d51c216
 --- /dev/null
-+++ b/lib/cmd/command21.js
++++ b/lib/cmd/command021.js
 @@ -0,0 +1,7 @@
-+// Command 21 of the admin tool: reads its own options from the command line
++// Command 021 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command21', verbose: !!args.verbose, level: Number(args.level || 21) };
++  return { name: 'command021', verbose: !!args.verbose, level: Number(args.level || 21) };
 +};
-diff --git a/lib/cmd/command22.js b/lib/cmd/command22.js
+diff --git a/lib/cmd/command022.js b/lib/cmd/command022.js
 new file mode 100644
-index 0000000..72260be
+index 0000000..670b5f5
 --- /dev/null
-+++ b/lib/cmd/command22.js
++++ b/lib/cmd/command022.js
 @@ -0,0 +1,7 @@
-+// Command 22 of the admin tool: reads its own options from the command line
++// Command 022 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command22', verbose: !!args.verbose, level: Number(args.level || 22) };
++  return { name: 'command022', verbose: !!args.verbose, level: Number(args.level || 22) };
 +};
-diff --git a/lib/cmd/command23.js b/lib/cmd/command23.js
+diff --git a/lib/cmd/command023.js b/lib/cmd/command023.js
 new file mode 100644
-index 0000000..e25b2ca
+index 0000000..b5969d5
 --- /dev/null
-+++ b/lib/cmd/command23.js
++++ b/lib/cmd/command023.js
 @@ -0,0 +1,7 @@
-+// Command 23 of the admin tool: reads its own options from the command line
++// Command 023 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command23', verbose: !!args.verbose, level: Number(args.level || 23) };
++  return { name: 'command023', verbose: !!args.verbose, level: Number(args.level || 23) };
 +};
-diff --git a/lib/cmd/command24.js b/lib/cmd/command24.js
+diff --git a/lib/cmd/command024.js b/lib/cmd/command024.js
 new file mode 100644
-index 0000000..593b45d
+index 0000000..0758c86
 --- /dev/null
-+++ b/lib/cmd/command24.js
++++ b/lib/cmd/command024.js
 @@ -0,0 +1,7 @@
-+// Command 24 of the admin tool: reads its own options from the command line
++// Command 024 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command24', verbose: !!args.verbose, level: Number(args.level || 24) };
++  return { name: 'command024', verbose: !!args.verbose, level: Number(args.level || 24) };
 +};
-diff --git a/lib/cmd/command25.js b/lib/cmd/command25.js
+diff --git a/lib/cmd/command025.js b/lib/cmd/command025.js
 new file mode 100644
-index 0000000..106a75e
+index 0000000..8e1839b
 --- /dev/null
-+++ b/lib/cmd/command25.js
++++ b/lib/cmd/command025.js
 @@ -0,0 +1,7 @@
-+// Command 25 of the admin tool: reads its own options from the command line
++// Command 025 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command25', verbose: !!args.verbose, level: Number(args.level || 25) };
++  return { name: 'command025', verbose: !!args.verbose, level: Number(args.level || 25) };
 +};
-diff --git a/lib/cmd/command26.js b/lib/cmd/command26.js
+diff --git a/lib/cmd/command026.js b/lib/cmd/command026.js
 new file mode 100644
-index 0000000..9694b7d
+index 0000000..66b6b29
 --- /dev/null
-+++ b/lib/cmd/command26.js
++++ b/lib/cmd/command026.js
 @@ -0,0 +1,7 @@
-+// Command 26 of the admin tool: reads its own options from the command line
++// Command 026 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command26', verbose: !!args.verbose, level: Number(args.level || 26) };
++  return { name: 'command026', verbose: !!args.verbose, level: Number(args.level || 26) };
 +};
-diff --git a/lib/cmd/command27.js b/lib/cmd/command27.js
+diff --git a/lib/cmd/command027.js b/lib/cmd/command027.js
 new file mode 100644
-index 0000000..3d61ac3
+index 0000000..16f586c
 --- /dev/null
-+++ b/lib/cmd/command27.js
++++ b/lib/cmd/command027.js
 @@ -0,0 +1,7 @@
-+// Command 27 of the admin tool: reads its own options from the command line
++// Command 027 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command27', verbose: !!args.verbose, level: Number(args.level || 27) };
++  return { name: 'command027', verbose: !!args.verbose, level: Number(args.level || 27) };
 +};
-diff --git a/lib/cmd/command28.js b/lib/cmd/command28.js
+diff --git a/lib/cmd/command028.js b/lib/cmd/command028.js
 new file mode 100644
-index 0000000..e670c22
+index 0000000..971dd59
 --- /dev/null
-+++ b/lib/cmd/command28.js
++++ b/lib/cmd/command028.js
 @@ -0,0 +1,7 @@
-+// Command 28 of the admin tool: reads its own options from the command line
++// Command 028 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command28', verbose: !!args.verbose, level: Number(args.level || 28) };
++  return { name: 'command028', verbose: !!args.verbose, level: Number(args.level || 28) };
 +};
-diff --git a/lib/cmd/command29.js b/lib/cmd/command29.js
+diff --git a/lib/cmd/command029.js b/lib/cmd/command029.js
 new file mode 100644
-index 0000000..7ff4c91
+index 0000000..b279d8b
 --- /dev/null
-+++ b/lib/cmd/command29.js
++++ b/lib/cmd/command029.js
 @@ -0,0 +1,7 @@
-+// Command 29 of the admin tool: reads its own options from the command line
++// Command 029 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command29', verbose: !!args.verbose, level: Number(args.level || 29) };
++  return { name: 'command029', verbose: !!args.verbose, level: Number(args.level || 29) };
 +};
-diff --git a/lib/cmd/command30.js b/lib/cmd/command30.js
+diff --git a/lib/cmd/command030.js b/lib/cmd/command030.js
 new file mode 100644
-index 0000000..919b57d
+index 0000000..2e21845
 --- /dev/null
-+++ b/lib/cmd/command30.js
++++ b/lib/cmd/command030.js
 @@ -0,0 +1,7 @@
-+// Command 30 of the admin tool: reads its own options from the command line
++// Command 030 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command30', verbose: !!args.verbose, level: Number(args.level || 30) };
++  return { name: 'command030', verbose: !!args.verbose, level: Number(args.level || 30) };
 +};
-diff --git a/lib/cmd/command31.js b/lib/cmd/command31.js
+diff --git a/lib/cmd/command031.js b/lib/cmd/command031.js
 new file mode 100644
-index 0000000..413e21e
+index 0000000..1bc4f43
 --- /dev/null
-+++ b/lib/cmd/command31.js
++++ b/lib/cmd/command031.js
 @@ -0,0 +1,7 @@
-+// Command 31 of the admin tool: reads its own options from the command line
++// Command 031 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command31', verbose: !!args.verbose, level: Number(args.level || 31) };
++  return { name: 'command031', verbose: !!args.verbose, level: Number(args.level || 31) };
 +};
-diff --git a/lib/cmd/command32.js b/lib/cmd/command32.js
+diff --git a/lib/cmd/command032.js b/lib/cmd/command032.js
 new file mode 100644
-index 0000000..a788ad7
+index 0000000..76865be
 --- /dev/null
-+++ b/lib/cmd/command32.js
++++ b/lib/cmd/command032.js
 @@ -0,0 +1,7 @@
-+// Command 32 of the admin tool: reads its own options from the command line
++// Command 032 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command32', verbose: !!args.verbose, level: Number(args.level || 32) };
++  return { name: 'command032', verbose: !!args.verbose, level: Number(args.level || 32) };
 +};
-diff --git a/lib/cmd/command33.js b/lib/cmd/command33.js
+diff --git a/lib/cmd/command033.js b/lib/cmd/command033.js
 new file mode 100644
-index 0000000..1f3f27d
+index 0000000..0529add
 --- /dev/null
-+++ b/lib/cmd/command33.js
++++ b/lib/cmd/command033.js
 @@ -0,0 +1,7 @@
-+// Command 33 of the admin tool: reads its own options from the command line
++// Command 033 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command33', verbose: !!args.verbose, level: Number(args.level || 33) };
++  return { name: 'command033', verbose: !!args.verbose, level: Number(args.level || 33) };
 +};
-diff --git a/lib/cmd/command34.js b/lib/cmd/command34.js
+diff --git a/lib/cmd/command034.js b/lib/cmd/command034.js
 new file mode 100644
-index 0000000..f5d4f65
+index 0000000..2bc22dc
 --- /dev/null
-+++ b/lib/cmd/command34.js
++++ b/lib/cmd/command034.js
 @@ -0,0 +1,7 @@
-+// Command 34 of the admin tool: reads its own options from the command line
++// Command 034 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command34', verbose: !!args.verbose, level: Number(args.level || 34) };
++  return { name: 'command034', verbose: !!args.verbose, level: Number(args.level || 34) };
 +};
-diff --git a/lib/cmd/command35.js b/lib/cmd/command35.js
+diff --git a/lib/cmd/command035.js b/lib/cmd/command035.js
 new file mode 100644
-index 0000000..80db64d
+index 0000000..ffd337b
 --- /dev/null
-+++ b/lib/cmd/command35.js
++++ b/lib/cmd/command035.js
 @@ -0,0 +1,7 @@
-+// Command 35 of the admin tool: reads its own options from the command line
++// Command 035 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command35', verbose: !!args.verbose, level: Number(args.level || 35) };
++  return { name: 'command035', verbose: !!args.verbose, level: Number(args.level || 35) };
 +};
-diff --git a/lib/cmd/command36.js b/lib/cmd/command36.js
+diff --git a/lib/cmd/command036.js b/lib/cmd/command036.js
 new file mode 100644
-index 0000000..029cf65
+index 0000000..7431460
 --- /dev/null
-+++ b/lib/cmd/command36.js
++++ b/lib/cmd/command036.js
 @@ -0,0 +1,7 @@
-+// Command 36 of the admin tool: reads its own options from the command line
++// Command 036 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command36', verbose: !!args.verbose, level: Number(args.level || 36) };
++  return { name: 'command036', verbose: !!args.verbose, level: Number(args.level || 36) };
 +};
-diff --git a/lib/cmd/command37.js b/lib/cmd/command37.js
+diff --git a/lib/cmd/command037.js b/lib/cmd/command037.js
 new file mode 100644
-index 0000000..902213f
+index 0000000..aeb984a
 --- /dev/null
-+++ b/lib/cmd/command37.js
++++ b/lib/cmd/command037.js
 @@ -0,0 +1,7 @@
-+// Command 37 of the admin tool: reads its own options from the command line
++// Command 037 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command37', verbose: !!args.verbose, level: Number(args.level || 37) };
++  return { name: 'command037', verbose: !!args.verbose, level: Number(args.level || 37) };
 +};
-diff --git a/lib/cmd/command38.js b/lib/cmd/command38.js
+diff --git a/lib/cmd/command038.js b/lib/cmd/command038.js
 new file mode 100644
-index 0000000..800c913
+index 0000000..e2017a7
 --- /dev/null
-+++ b/lib/cmd/command38.js
++++ b/lib/cmd/command038.js
 @@ -0,0 +1,7 @@
-+// Command 38 of the admin tool: reads its own options from the command line
++// Command 038 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command38', verbose: !!args.verbose, level: Number(args.level || 38) };
++  return { name: 'command038', verbose: !!args.verbose, level: Number(args.level || 38) };
 +};
-diff --git a/lib/cmd/command39.js b/lib/cmd/command39.js
+diff --git a/lib/cmd/command039.js b/lib/cmd/command039.js
 new file mode 100644
-index 0000000..0a8ab01
+index 0000000..f91f545
 --- /dev/null
-+++ b/lib/cmd/command39.js
++++ b/lib/cmd/command039.js
 @@ -0,0 +1,7 @@
-+// Command 39 of the admin tool: reads its own options from the command line
++// Command 039 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command39', verbose: !!args.verbose, level: Number(args.level || 39) };
++  return { name: 'command039', verbose: !!args.verbose, level: Number(args.level || 39) };
 +};
-diff --git a/lib/cmd/command40.js b/lib/cmd/command40.js
+diff --git a/lib/cmd/command040.js b/lib/cmd/command040.js
 new file mode 100644
-index 0000000..d6a94c5
+index 0000000..a776764
 --- /dev/null
-+++ b/lib/cmd/command40.js
++++ b/lib/cmd/command040.js
 @@ -0,0 +1,7 @@
-+// Command 40 of the admin tool: reads its own options from the command line
++// Command 040 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command40', verbose: !!args.verbose, level: Number(args.level || 40) };
++  return { name: 'command040', verbose: !!args.verbose, level: Number(args.level || 40) };
 +};
-diff --git a/lib/cmd/command41.js b/lib/cmd/command41.js
+diff --git a/lib/cmd/command041.js b/lib/cmd/command041.js
 new file mode 100644
-index 0000000..33c17c5
+index 0000000..52070a8
 --- /dev/null
-+++ b/lib/cmd/command41.js
++++ b/lib/cmd/command041.js
 @@ -0,0 +1,7 @@
-+// Command 41 of the admin tool: reads its own options from the command line
++// Command 041 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command41', verbose: !!args.verbose, level: Number(args.level || 41) };
++  return { name: 'command041', verbose: !!args.verbose, level: Number(args.level || 41) };
 +};
-diff --git a/lib/cmd/command42.js b/lib/cmd/command42.js
+diff --git a/lib/cmd/command042.js b/lib/cmd/command042.js
 new file mode 100644
-index 0000000..b21f502
+index 0000000..7b1ec63
 --- /dev/null
-+++ b/lib/cmd/command42.js
++++ b/lib/cmd/command042.js
 @@ -0,0 +1,7 @@
-+// Command 42 of the admin tool: reads its own options from the command line
++// Command 042 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command42', verbose: !!args.verbose, level: Number(args.level || 42) };
++  return { name: 'command042', verbose: !!args.verbose, level: Number(args.level || 42) };
 +};
-diff --git a/lib/cmd/command43.js b/lib/cmd/command43.js
+diff --git a/lib/cmd/command043.js b/lib/cmd/command043.js
 new file mode 100644
-index 0000000..c525314
+index 0000000..8633bc0
 --- /dev/null
-+++ b/lib/cmd/command43.js
++++ b/lib/cmd/command043.js
 @@ -0,0 +1,7 @@
-+// Command 43 of the admin tool: reads its own options from the command line
++// Command 043 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command43', verbose: !!args.verbose, level: Number(args.level || 43) };
++  return { name: 'command043', verbose: !!args.verbose, level: Number(args.level || 43) };
 +};
-diff --git a/lib/cmd/command44.js b/lib/cmd/command44.js
+diff --git a/lib/cmd/command044.js b/lib/cmd/command044.js
 new file mode 100644
-index 0000000..d3bee01
+index 0000000..be29518
 --- /dev/null
-+++ b/lib/cmd/command44.js
++++ b/lib/cmd/command044.js
 @@ -0,0 +1,7 @@
-+// Command 44 of the admin tool: reads its own options from the command line
++// Command 044 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command44', verbose: !!args.verbose, level: Number(args.level || 44) };
++  return { name: 'command044', verbose: !!args.verbose, level: Number(args.level || 44) };
 +};
-diff --git a/lib/cmd/command45.js b/lib/cmd/command45.js
+diff --git a/lib/cmd/command045.js b/lib/cmd/command045.js
 new file mode 100644
-index 0000000..983599f
+index 0000000..9e4bf82
 --- /dev/null
-+++ b/lib/cmd/command45.js
++++ b/lib/cmd/command045.js
 @@ -0,0 +1,7 @@
-+// Command 45 of the admin tool: reads its own options from the command line
++// Command 045 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command45', verbose: !!args.verbose, level: Number(args.level || 45) };
++  return { name: 'command045', verbose: !!args.verbose, level: Number(args.level || 45) };
 +};
-diff --git a/lib/cmd/command46.js b/lib/cmd/command46.js
+diff --git a/lib/cmd/command046.js b/lib/cmd/command046.js
 new file mode 100644
-index 0000000..378e8ec
+index 0000000..e2e33b4
 --- /dev/null
-+++ b/lib/cmd/command46.js
++++ b/lib/cmd/command046.js
 @@ -0,0 +1,7 @@
-+// Command 46 of the admin tool: reads its own options from the command line
++// Command 046 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command46', verbose: !!args.verbose, level: Number(args.level || 46) };
++  return { name: 'command046', verbose: !!args.verbose, level: Number(args.level || 46) };
 +};
-diff --git a/lib/cmd/command47.js b/lib/cmd/command47.js
+diff --git a/lib/cmd/command047.js b/lib/cmd/command047.js
 new file mode 100644
-index 0000000..4c24a99
+index 0000000..faf3e41
 --- /dev/null
-+++ b/lib/cmd/command47.js
++++ b/lib/cmd/command047.js
 @@ -0,0 +1,7 @@
-+// Command 47 of the admin tool: reads its own options from the command line
++// Command 047 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command47', verbose: !!args.verbose, level: Number(args.level || 47) };
++  return { name: 'command047', verbose: !!args.verbose, level: Number(args.level || 47) };
 +};
-diff --git a/lib/cmd/command48.js b/lib/cmd/command48.js
+diff --git a/lib/cmd/command048.js b/lib/cmd/command048.js
 new file mode 100644
-index 0000000..1d20365
+index 0000000..3100113
 --- /dev/null
-+++ b/lib/cmd/command48.js
++++ b/lib/cmd/command048.js
 @@ -0,0 +1,7 @@
-+// Command 48 of the admin tool: reads its own options from the command line
++// Command 048 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command48', verbose: !!args.verbose, level: Number(args.level || 48) };
++  return { name: 'command048', verbose: !!args.verbose, level: Number(args.level || 48) };
 +};
-diff --git a/lib/cmd/command49.js b/lib/cmd/command49.js
+diff --git a/lib/cmd/command049.js b/lib/cmd/command049.js
 new file mode 100644
-index 0000000..26725d2
+index 0000000..f87c066
 --- /dev/null
-+++ b/lib/cmd/command49.js
++++ b/lib/cmd/command049.js
 @@ -0,0 +1,7 @@
-+// Command 49 of the admin tool: reads its own options from the command line
++// Command 049 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command49', verbose: !!args.verbose, level: Number(args.level || 49) };
++  return { name: 'command049', verbose: !!args.verbose, level: Number(args.level || 49) };
 +};
-diff --git a/lib/cmd/command50.js b/lib/cmd/command50.js
+diff --git a/lib/cmd/command050.js b/lib/cmd/command050.js
 new file mode 100644
-index 0000000..69079b8
+index 0000000..34889ec
 --- /dev/null
-+++ b/lib/cmd/command50.js
++++ b/lib/cmd/command050.js
 @@ -0,0 +1,7 @@
-+// Command 50 of the admin tool: reads its own options from the command line
++// Command 050 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command50', verbose: !!args.verbose, level: Number(args.level || 50) };
++  return { name: 'command050', verbose: !!args.verbose, level: Number(args.level || 50) };
 +};
-diff --git a/lib/cmd/command51.js b/lib/cmd/command51.js
+diff --git a/lib/cmd/command051.js b/lib/cmd/command051.js
 new file mode 100644
-index 0000000..a39e79b
+index 0000000..54288c3
 --- /dev/null
-+++ b/lib/cmd/command51.js
++++ b/lib/cmd/command051.js
 @@ -0,0 +1,7 @@
-+// Command 51 of the admin tool: reads its own options from the command line
++// Command 051 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command51', verbose: !!args.verbose, level: Number(args.level || 51) };
++  return { name: 'command051', verbose: !!args.verbose, level: Number(args.level || 51) };
 +};
-diff --git a/lib/cmd/command52.js b/lib/cmd/command52.js
+diff --git a/lib/cmd/command052.js b/lib/cmd/command052.js
 new file mode 100644
-index 0000000..81bb203
+index 0000000..4cdcb6d
 --- /dev/null
-+++ b/lib/cmd/command52.js
++++ b/lib/cmd/command052.js
 @@ -0,0 +1,7 @@
-+// Command 52 of the admin tool: reads its own options from the command line
++// Command 052 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command52', verbose: !!args.verbose, level: Number(args.level || 52) };
++  return { name: 'command052', verbose: !!args.verbose, level: Number(args.level || 52) };
 +};
-diff --git a/lib/cmd/command53.js b/lib/cmd/command53.js
+diff --git a/lib/cmd/command053.js b/lib/cmd/command053.js
 new file mode 100644
-index 0000000..ddb8200
+index 0000000..f17394b
 --- /dev/null
-+++ b/lib/cmd/command53.js
++++ b/lib/cmd/command053.js
 @@ -0,0 +1,7 @@
-+// Command 53 of the admin tool: reads its own options from the command line
++// Command 053 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command53', verbose: !!args.verbose, level: Number(args.level || 53) };
++  return { name: 'command053', verbose: !!args.verbose, level: Number(args.level || 53) };
 +};
-diff --git a/lib/cmd/command54.js b/lib/cmd/command54.js
+diff --git a/lib/cmd/command054.js b/lib/cmd/command054.js
 new file mode 100644
-index 0000000..6a328d1
+index 0000000..3738cdf
 --- /dev/null
-+++ b/lib/cmd/command54.js
++++ b/lib/cmd/command054.js
 @@ -0,0 +1,7 @@
-+// Command 54 of the admin tool: reads its own options from the command line
++// Command 054 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command54', verbose: !!args.verbose, level: Number(args.level || 54) };
++  return { name: 'command054', verbose: !!args.verbose, level: Number(args.level || 54) };
 +};
-diff --git a/lib/cmd/command55.js b/lib/cmd/command55.js
+diff --git a/lib/cmd/command055.js b/lib/cmd/command055.js
 new file mode 100644
-index 0000000..8fa94fb
+index 0000000..cb6f4a0
 --- /dev/null
-+++ b/lib/cmd/command55.js
++++ b/lib/cmd/command055.js
 @@ -0,0 +1,7 @@
-+// Command 55 of the admin tool: reads its own options from the command line
++// Command 055 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command55', verbose: !!args.verbose, level: Number(args.level || 55) };
++  return { name: 'command055', verbose: !!args.verbose, level: Number(args.level || 55) };
 +};
-diff --git a/lib/cmd/command56.js b/lib/cmd/command56.js
+diff --git a/lib/cmd/command056.js b/lib/cmd/command056.js
 new file mode 100644
-index 0000000..4bc6957
+index 0000000..2be5d57
 --- /dev/null
-+++ b/lib/cmd/command56.js
++++ b/lib/cmd/command056.js
 @@ -0,0 +1,7 @@
-+// Command 56 of the admin tool: reads its own options from the command line
++// Command 056 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command56', verbose: !!args.verbose, level: Number(args.level || 56) };
++  return { name: 'command056', verbose: !!args.verbose, level: Number(args.level || 56) };
 +};
-diff --git a/lib/cmd/command57.js b/lib/cmd/command57.js
+diff --git a/lib/cmd/command057.js b/lib/cmd/command057.js
 new file mode 100644
-index 0000000..b5b9208
+index 0000000..93eeaaa
 --- /dev/null
-+++ b/lib/cmd/command57.js
++++ b/lib/cmd/command057.js
 @@ -0,0 +1,7 @@
-+// Command 57 of the admin tool: reads its own options from the command line
++// Command 057 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command57', verbose: !!args.verbose, level: Number(args.level || 57) };
++  return { name: 'command057', verbose: !!args.verbose, level: Number(args.level || 57) };
 +};
-diff --git a/lib/cmd/command58.js b/lib/cmd/command58.js
+diff --git a/lib/cmd/command058.js b/lib/cmd/command058.js
 new file mode 100644
-index 0000000..0dc2eeb
+index 0000000..9aac280
 --- /dev/null
-+++ b/lib/cmd/command58.js
++++ b/lib/cmd/command058.js
 @@ -0,0 +1,7 @@
-+// Command 58 of the admin tool: reads its own options from the command line
++// Command 058 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command58', verbose: !!args.verbose, level: Number(args.level || 58) };
++  return { name: 'command058', verbose: !!args.verbose, level: Number(args.level || 58) };
 +};
-diff --git a/lib/cmd/command59.js b/lib/cmd/command59.js
+diff --git a/lib/cmd/command059.js b/lib/cmd/command059.js
 new file mode 100644
-index 0000000..bba86a6
+index 0000000..c27c513
 --- /dev/null
-+++ b/lib/cmd/command59.js
++++ b/lib/cmd/command059.js
 @@ -0,0 +1,7 @@
-+// Command 59 of the admin tool: reads its own options from the command line
++// Command 059 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command59', verbose: !!args.verbose, level: Number(args.level || 59) };
++  return { name: 'command059', verbose: !!args.verbose, level: Number(args.level || 59) };
 +};
-diff --git a/lib/cmd/command60.js b/lib/cmd/command60.js
+diff --git a/lib/cmd/command060.js b/lib/cmd/command060.js
 new file mode 100644
-index 0000000..a708440
+index 0000000..e62d794
 --- /dev/null
-+++ b/lib/cmd/command60.js
++++ b/lib/cmd/command060.js
 @@ -0,0 +1,7 @@
-+// Command 60 of the admin tool: reads its own options from the command line
++// Command 060 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command60', verbose: !!args.verbose, level: Number(args.level || 60) };
++  return { name: 'command060', verbose: !!args.verbose, level: Number(args.level || 60) };
 +};
-diff --git a/lib/cmd/command61.js b/lib/cmd/command61.js
+diff --git a/lib/cmd/command061.js b/lib/cmd/command061.js
 new file mode 100644
-index 0000000..9797f9a
+index 0000000..c975af6
 --- /dev/null
-+++ b/lib/cmd/command61.js
++++ b/lib/cmd/command061.js
 @@ -0,0 +1,7 @@
-+// Command 61 of the admin tool: reads its own options from the command line
++// Command 061 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command61', verbose: !!args.verbose, level: Number(args.level || 61) };
++  return { name: 'command061', verbose: !!args.verbose, level: Number(args.level || 61) };
 +};
-diff --git a/lib/cmd/command62.js b/lib/cmd/command62.js
+diff --git a/lib/cmd/command062.js b/lib/cmd/command062.js
 new file mode 100644
-index 0000000..e64f4d4
+index 0000000..9389892
 --- /dev/null
-+++ b/lib/cmd/command62.js
++++ b/lib/cmd/command062.js
 @@ -0,0 +1,7 @@
-+// Command 62 of the admin tool: reads its own options from the command line
++// Command 062 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command62', verbose: !!args.verbose, level: Number(args.level || 62) };
++  return { name: 'command062', verbose: !!args.verbose, level: Number(args.level || 62) };
 +};
-diff --git a/lib/cmd/command63.js b/lib/cmd/command63.js
+diff --git a/lib/cmd/command063.js b/lib/cmd/command063.js
 new file mode 100644
-index 0000000..a802e94
+index 0000000..2c365f7
 --- /dev/null
-+++ b/lib/cmd/command63.js
++++ b/lib/cmd/command063.js
 @@ -0,0 +1,7 @@
-+// Command 63 of the admin tool: reads its own options from the command line
++// Command 063 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command63', verbose: !!args.verbose, level: Number(args.level || 63) };
++  return { name: 'command063', verbose: !!args.verbose, level: Number(args.level || 63) };
 +};
-diff --git a/lib/cmd/command64.js b/lib/cmd/command64.js
+diff --git a/lib/cmd/command064.js b/lib/cmd/command064.js
 new file mode 100644
-index 0000000..4561ba6
+index 0000000..40a8be0
 --- /dev/null
-+++ b/lib/cmd/command64.js
++++ b/lib/cmd/command064.js
 @@ -0,0 +1,7 @@
-+// Command 64 of the admin tool: reads its own options from the command line
++// Command 064 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command64', verbose: !!args.verbose, level: Number(args.level || 64) };
++  return { name: 'command064', verbose: !!args.verbose, level: Number(args.level || 64) };
 +};
-diff --git a/lib/cmd/command65.js b/lib/cmd/command65.js
+diff --git a/lib/cmd/command065.js b/lib/cmd/command065.js
 new file mode 100644
-index 0000000..409f106
+index 0000000..39fc7eb
 --- /dev/null
-+++ b/lib/cmd/command65.js
++++ b/lib/cmd/command065.js
 @@ -0,0 +1,7 @@
-+// Command 65 of the admin tool: reads its own options from the command line
++// Command 065 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command65', verbose: !!args.verbose, level: Number(args.level || 65) };
++  return { name: 'command065', verbose: !!args.verbose, level: Number(args.level || 65) };
 +};
-diff --git a/lib/cmd/command66.js b/lib/cmd/command66.js
+diff --git a/lib/cmd/command066.js b/lib/cmd/command066.js
 new file mode 100644
-index 0000000..0ba2c82
+index 0000000..449190a
 --- /dev/null
-+++ b/lib/cmd/command66.js
++++ b/lib/cmd/command066.js
 @@ -0,0 +1,7 @@
-+// Command 66 of the admin tool: reads its own options from the command line
++// Command 066 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command66', verbose: !!args.verbose, level: Number(args.level || 66) };
++  return { name: 'command066', verbose: !!args.verbose, level: Number(args.level || 66) };
 +};
-diff --git a/lib/cmd/command67.js b/lib/cmd/command67.js
+diff --git a/lib/cmd/command067.js b/lib/cmd/command067.js
 new file mode 100644
-index 0000000..70bc5b2
+index 0000000..9e6cff1
 --- /dev/null
-+++ b/lib/cmd/command67.js
++++ b/lib/cmd/command067.js
 @@ -0,0 +1,7 @@
-+// Command 67 of the admin tool: reads its own options from the command line
++// Command 067 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command67', verbose: !!args.verbose, level: Number(args.level || 67) };
++  return { name: 'command067', verbose: !!args.verbose, level: Number(args.level || 67) };
 +};
-diff --git a/lib/cmd/command68.js b/lib/cmd/command68.js
+diff --git a/lib/cmd/command068.js b/lib/cmd/command068.js
 new file mode 100644
-index 0000000..0a0da2e
+index 0000000..6d47519
 --- /dev/null
-+++ b/lib/cmd/command68.js
++++ b/lib/cmd/command068.js
 @@ -0,0 +1,7 @@
-+// Command 68 of the admin tool: reads its own options from the command line
++// Command 068 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command68', verbose: !!args.verbose, level: Number(args.level || 68) };
++  return { name: 'command068', verbose: !!args.verbose, level: Number(args.level || 68) };
 +};
-diff --git a/lib/cmd/command69.js b/lib/cmd/command69.js
+diff --git a/lib/cmd/command069.js b/lib/cmd/command069.js
 new file mode 100644
-index 0000000..64fe51c
+index 0000000..9da2d18
 --- /dev/null
-+++ b/lib/cmd/command69.js
++++ b/lib/cmd/command069.js
 @@ -0,0 +1,7 @@
-+// Command 69 of the admin tool: reads its own options from the command line
++// Command 069 of the admin tool: reads its own options from the command line
 +var minimist = require('minimist');
 +
 +module.exports = function (argv) {
 +  var args = minimist(argv);
-+  return { name: 'command69', verbose: !!args.verbose, level: Number(args.level || 69) };
++  return { name: 'command069', verbose: !!args.verbose, level: Number(args.level || 69) };
++};
+diff --git a/lib/cmd/command070.js b/lib/cmd/command070.js
+new file mode 100644
+index 0000000..4fbc91c
+--- /dev/null
++++ b/lib/cmd/command070.js
+@@ -0,0 +1,7 @@
++// Command 070 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command070', verbose: !!args.verbose, level: Number(args.level || 70) };
++};
+diff --git a/lib/cmd/command071.js b/lib/cmd/command071.js
+new file mode 100644
+index 0000000..222fef5
+--- /dev/null
++++ b/lib/cmd/command071.js
+@@ -0,0 +1,7 @@
++// Command 071 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command071', verbose: !!args.verbose, level: Number(args.level || 71) };
++};
+diff --git a/lib/cmd/command072.js b/lib/cmd/command072.js
+new file mode 100644
+index 0000000..27569c0
+--- /dev/null
++++ b/lib/cmd/command072.js
+@@ -0,0 +1,7 @@
++// Command 072 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command072', verbose: !!args.verbose, level: Number(args.level || 72) };
++};
+diff --git a/lib/cmd/command073.js b/lib/cmd/command073.js
+new file mode 100644
+index 0000000..0c39e8f
+--- /dev/null
++++ b/lib/cmd/command073.js
+@@ -0,0 +1,7 @@
++// Command 073 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command073', verbose: !!args.verbose, level: Number(args.level || 73) };
++};
+diff --git a/lib/cmd/command074.js b/lib/cmd/command074.js
+new file mode 100644
+index 0000000..f5f72f7
+--- /dev/null
++++ b/lib/cmd/command074.js
+@@ -0,0 +1,7 @@
++// Command 074 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command074', verbose: !!args.verbose, level: Number(args.level || 74) };
++};
+diff --git a/lib/cmd/command075.js b/lib/cmd/command075.js
+new file mode 100644
+index 0000000..5157415
+--- /dev/null
++++ b/lib/cmd/command075.js
+@@ -0,0 +1,7 @@
++// Command 075 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command075', verbose: !!args.verbose, level: Number(args.level || 75) };
++};
+diff --git a/lib/cmd/command076.js b/lib/cmd/command076.js
+new file mode 100644
+index 0000000..3cd6d86
+--- /dev/null
++++ b/lib/cmd/command076.js
+@@ -0,0 +1,7 @@
++// Command 076 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command076', verbose: !!args.verbose, level: Number(args.level || 76) };
++};
+diff --git a/lib/cmd/command077.js b/lib/cmd/command077.js
+new file mode 100644
+index 0000000..1c33b43
+--- /dev/null
++++ b/lib/cmd/command077.js
+@@ -0,0 +1,7 @@
++// Command 077 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command077', verbose: !!args.verbose, level: Number(args.level || 77) };
++};
+diff --git a/lib/cmd/command078.js b/lib/cmd/command078.js
+new file mode 100644
+index 0000000..0c3f741
+--- /dev/null
++++ b/lib/cmd/command078.js
+@@ -0,0 +1,7 @@
++// Command 078 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command078', verbose: !!args.verbose, level: Number(args.level || 78) };
++};
+diff --git a/lib/cmd/command079.js b/lib/cmd/command079.js
+new file mode 100644
+index 0000000..214747a
+--- /dev/null
++++ b/lib/cmd/command079.js
+@@ -0,0 +1,7 @@
++// Command 079 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command079', verbose: !!args.verbose, level: Number(args.level || 79) };
++};
+diff --git a/lib/cmd/command080.js b/lib/cmd/command080.js
+new file mode 100644
+index 0000000..05840dd
+--- /dev/null
++++ b/lib/cmd/command080.js
+@@ -0,0 +1,7 @@
++// Command 080 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command080', verbose: !!args.verbose, level: Number(args.level || 80) };
++};
+diff --git a/lib/cmd/command081.js b/lib/cmd/command081.js
+new file mode 100644
+index 0000000..b5f3285
+--- /dev/null
++++ b/lib/cmd/command081.js
+@@ -0,0 +1,7 @@
++// Command 081 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command081', verbose: !!args.verbose, level: Number(args.level || 81) };
++};
+diff --git a/lib/cmd/command082.js b/lib/cmd/command082.js
+new file mode 100644
+index 0000000..082315c
+--- /dev/null
++++ b/lib/cmd/command082.js
+@@ -0,0 +1,7 @@
++// Command 082 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command082', verbose: !!args.verbose, level: Number(args.level || 82) };
++};
+diff --git a/lib/cmd/command083.js b/lib/cmd/command083.js
+new file mode 100644
+index 0000000..b388e6c
+--- /dev/null
++++ b/lib/cmd/command083.js
+@@ -0,0 +1,7 @@
++// Command 083 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command083', verbose: !!args.verbose, level: Number(args.level || 83) };
++};
+diff --git a/lib/cmd/command084.js b/lib/cmd/command084.js
+new file mode 100644
+index 0000000..f9977b1
+--- /dev/null
++++ b/lib/cmd/command084.js
+@@ -0,0 +1,7 @@
++// Command 084 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command084', verbose: !!args.verbose, level: Number(args.level || 84) };
++};
+diff --git a/lib/cmd/command085.js b/lib/cmd/command085.js
+new file mode 100644
+index 0000000..736e51c
+--- /dev/null
++++ b/lib/cmd/command085.js
+@@ -0,0 +1,7 @@
++// Command 085 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command085', verbose: !!args.verbose, level: Number(args.level || 85) };
++};
+diff --git a/lib/cmd/command086.js b/lib/cmd/command086.js
+new file mode 100644
+index 0000000..3fb5515
+--- /dev/null
++++ b/lib/cmd/command086.js
+@@ -0,0 +1,7 @@
++// Command 086 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command086', verbose: !!args.verbose, level: Number(args.level || 86) };
++};
+diff --git a/lib/cmd/command087.js b/lib/cmd/command087.js
+new file mode 100644
+index 0000000..8565fb3
+--- /dev/null
++++ b/lib/cmd/command087.js
+@@ -0,0 +1,7 @@
++// Command 087 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command087', verbose: !!args.verbose, level: Number(args.level || 87) };
++};
+diff --git a/lib/cmd/command088.js b/lib/cmd/command088.js
+new file mode 100644
+index 0000000..75a61d2
+--- /dev/null
++++ b/lib/cmd/command088.js
+@@ -0,0 +1,7 @@
++// Command 088 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command088', verbose: !!args.verbose, level: Number(args.level || 88) };
++};
+diff --git a/lib/cmd/command089.js b/lib/cmd/command089.js
+new file mode 100644
+index 0000000..dcff04e
+--- /dev/null
++++ b/lib/cmd/command089.js
+@@ -0,0 +1,7 @@
++// Command 089 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command089', verbose: !!args.verbose, level: Number(args.level || 89) };
++};
+diff --git a/lib/cmd/command090.js b/lib/cmd/command090.js
+new file mode 100644
+index 0000000..b877a1f
+--- /dev/null
++++ b/lib/cmd/command090.js
+@@ -0,0 +1,7 @@
++// Command 090 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command090', verbose: !!args.verbose, level: Number(args.level || 90) };
++};
+diff --git a/lib/cmd/command091.js b/lib/cmd/command091.js
+new file mode 100644
+index 0000000..1d3b27d
+--- /dev/null
++++ b/lib/cmd/command091.js
+@@ -0,0 +1,7 @@
++// Command 091 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command091', verbose: !!args.verbose, level: Number(args.level || 91) };
++};
+diff --git a/lib/cmd/command092.js b/lib/cmd/command092.js
+new file mode 100644
+index 0000000..12f8655
+--- /dev/null
++++ b/lib/cmd/command092.js
+@@ -0,0 +1,7 @@
++// Command 092 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command092', verbose: !!args.verbose, level: Number(args.level || 92) };
++};
+diff --git a/lib/cmd/command093.js b/lib/cmd/command093.js
+new file mode 100644
+index 0000000..792d127
+--- /dev/null
++++ b/lib/cmd/command093.js
+@@ -0,0 +1,7 @@
++// Command 093 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command093', verbose: !!args.verbose, level: Number(args.level || 93) };
++};
+diff --git a/lib/cmd/command094.js b/lib/cmd/command094.js
+new file mode 100644
+index 0000000..7e2bc34
+--- /dev/null
++++ b/lib/cmd/command094.js
+@@ -0,0 +1,7 @@
++// Command 094 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command094', verbose: !!args.verbose, level: Number(args.level || 94) };
++};
+diff --git a/lib/cmd/command095.js b/lib/cmd/command095.js
+new file mode 100644
+index 0000000..0d6c710
+--- /dev/null
++++ b/lib/cmd/command095.js
+@@ -0,0 +1,7 @@
++// Command 095 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command095', verbose: !!args.verbose, level: Number(args.level || 95) };
++};
+diff --git a/lib/cmd/command096.js b/lib/cmd/command096.js
+new file mode 100644
+index 0000000..f64f15a
+--- /dev/null
++++ b/lib/cmd/command096.js
+@@ -0,0 +1,7 @@
++// Command 096 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command096', verbose: !!args.verbose, level: Number(args.level || 96) };
++};
+diff --git a/lib/cmd/command097.js b/lib/cmd/command097.js
+new file mode 100644
+index 0000000..e4c1960
+--- /dev/null
++++ b/lib/cmd/command097.js
+@@ -0,0 +1,7 @@
++// Command 097 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command097', verbose: !!args.verbose, level: Number(args.level || 97) };
++};
+diff --git a/lib/cmd/command098.js b/lib/cmd/command098.js
+new file mode 100644
+index 0000000..26858e1
+--- /dev/null
++++ b/lib/cmd/command098.js
+@@ -0,0 +1,7 @@
++// Command 098 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command098', verbose: !!args.verbose, level: Number(args.level || 98) };
++};
+diff --git a/lib/cmd/command099.js b/lib/cmd/command099.js
+new file mode 100644
+index 0000000..c8bd4e5
+--- /dev/null
++++ b/lib/cmd/command099.js
+@@ -0,0 +1,7 @@
++// Command 099 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command099', verbose: !!args.verbose, level: Number(args.level || 99) };
++};
+diff --git a/lib/cmd/command100.js b/lib/cmd/command100.js
+new file mode 100644
+index 0000000..24b7f75
+--- /dev/null
++++ b/lib/cmd/command100.js
+@@ -0,0 +1,7 @@
++// Command 100 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command100', verbose: !!args.verbose, level: Number(args.level || 100) };
++};
+diff --git a/lib/cmd/command101.js b/lib/cmd/command101.js
+new file mode 100644
+index 0000000..09c9ecf
+--- /dev/null
++++ b/lib/cmd/command101.js
+@@ -0,0 +1,7 @@
++// Command 101 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command101', verbose: !!args.verbose, level: Number(args.level || 101) };
++};
+diff --git a/lib/cmd/command102.js b/lib/cmd/command102.js
+new file mode 100644
+index 0000000..5d012cb
+--- /dev/null
++++ b/lib/cmd/command102.js
+@@ -0,0 +1,7 @@
++// Command 102 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command102', verbose: !!args.verbose, level: Number(args.level || 102) };
++};
+diff --git a/lib/cmd/command103.js b/lib/cmd/command103.js
+new file mode 100644
+index 0000000..cec6152
+--- /dev/null
++++ b/lib/cmd/command103.js
+@@ -0,0 +1,7 @@
++// Command 103 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command103', verbose: !!args.verbose, level: Number(args.level || 103) };
++};
+diff --git a/lib/cmd/command104.js b/lib/cmd/command104.js
+new file mode 100644
+index 0000000..fdc9ed7
+--- /dev/null
++++ b/lib/cmd/command104.js
+@@ -0,0 +1,7 @@
++// Command 104 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command104', verbose: !!args.verbose, level: Number(args.level || 104) };
++};
+diff --git a/lib/cmd/command105.js b/lib/cmd/command105.js
+new file mode 100644
+index 0000000..7985672
+--- /dev/null
++++ b/lib/cmd/command105.js
+@@ -0,0 +1,7 @@
++// Command 105 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command105', verbose: !!args.verbose, level: Number(args.level || 105) };
++};
+diff --git a/lib/cmd/command106.js b/lib/cmd/command106.js
+new file mode 100644
+index 0000000..4785472
+--- /dev/null
++++ b/lib/cmd/command106.js
+@@ -0,0 +1,7 @@
++// Command 106 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command106', verbose: !!args.verbose, level: Number(args.level || 106) };
++};
+diff --git a/lib/cmd/command107.js b/lib/cmd/command107.js
+new file mode 100644
+index 0000000..2af0a39
+--- /dev/null
++++ b/lib/cmd/command107.js
+@@ -0,0 +1,7 @@
++// Command 107 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command107', verbose: !!args.verbose, level: Number(args.level || 107) };
++};
+diff --git a/lib/cmd/command108.js b/lib/cmd/command108.js
+new file mode 100644
+index 0000000..e26ff41
+--- /dev/null
++++ b/lib/cmd/command108.js
+@@ -0,0 +1,7 @@
++// Command 108 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command108', verbose: !!args.verbose, level: Number(args.level || 108) };
++};
+diff --git a/lib/cmd/command109.js b/lib/cmd/command109.js
+new file mode 100644
+index 0000000..3e1afcb
+--- /dev/null
++++ b/lib/cmd/command109.js
+@@ -0,0 +1,7 @@
++// Command 109 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command109', verbose: !!args.verbose, level: Number(args.level || 109) };
++};
+diff --git a/lib/cmd/command110.js b/lib/cmd/command110.js
+new file mode 100644
+index 0000000..2655652
+--- /dev/null
++++ b/lib/cmd/command110.js
+@@ -0,0 +1,7 @@
++// Command 110 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command110', verbose: !!args.verbose, level: Number(args.level || 110) };
++};
+diff --git a/lib/cmd/command111.js b/lib/cmd/command111.js
+new file mode 100644
+index 0000000..0c78613
+--- /dev/null
++++ b/lib/cmd/command111.js
+@@ -0,0 +1,7 @@
++// Command 111 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command111', verbose: !!args.verbose, level: Number(args.level || 111) };
++};
+diff --git a/lib/cmd/command112.js b/lib/cmd/command112.js
+new file mode 100644
+index 0000000..a251cdf
+--- /dev/null
++++ b/lib/cmd/command112.js
+@@ -0,0 +1,7 @@
++// Command 112 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command112', verbose: !!args.verbose, level: Number(args.level || 112) };
++};
+diff --git a/lib/cmd/command113.js b/lib/cmd/command113.js
+new file mode 100644
+index 0000000..1424ad9
+--- /dev/null
++++ b/lib/cmd/command113.js
+@@ -0,0 +1,7 @@
++// Command 113 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command113', verbose: !!args.verbose, level: Number(args.level || 113) };
++};
+diff --git a/lib/cmd/command114.js b/lib/cmd/command114.js
+new file mode 100644
+index 0000000..a1a6cfb
+--- /dev/null
++++ b/lib/cmd/command114.js
+@@ -0,0 +1,7 @@
++// Command 114 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command114', verbose: !!args.verbose, level: Number(args.level || 114) };
++};
+diff --git a/lib/cmd/command115.js b/lib/cmd/command115.js
+new file mode 100644
+index 0000000..df351a6
+--- /dev/null
++++ b/lib/cmd/command115.js
+@@ -0,0 +1,7 @@
++// Command 115 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command115', verbose: !!args.verbose, level: Number(args.level || 115) };
++};
+diff --git a/lib/cmd/command116.js b/lib/cmd/command116.js
+new file mode 100644
+index 0000000..e685378
+--- /dev/null
++++ b/lib/cmd/command116.js
+@@ -0,0 +1,7 @@
++// Command 116 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command116', verbose: !!args.verbose, level: Number(args.level || 116) };
++};
+diff --git a/lib/cmd/command117.js b/lib/cmd/command117.js
+new file mode 100644
+index 0000000..55474d8
+--- /dev/null
++++ b/lib/cmd/command117.js
+@@ -0,0 +1,7 @@
++// Command 117 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command117', verbose: !!args.verbose, level: Number(args.level || 117) };
++};
+diff --git a/lib/cmd/command118.js b/lib/cmd/command118.js
+new file mode 100644
+index 0000000..10632e8
+--- /dev/null
++++ b/lib/cmd/command118.js
+@@ -0,0 +1,7 @@
++// Command 118 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command118', verbose: !!args.verbose, level: Number(args.level || 118) };
++};
+diff --git a/lib/cmd/command119.js b/lib/cmd/command119.js
+new file mode 100644
+index 0000000..9e696bd
+--- /dev/null
++++ b/lib/cmd/command119.js
+@@ -0,0 +1,7 @@
++// Command 119 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command119', verbose: !!args.verbose, level: Number(args.level || 119) };
++};
+diff --git a/lib/cmd/command120.js b/lib/cmd/command120.js
+new file mode 100644
+index 0000000..e9acd61
+--- /dev/null
++++ b/lib/cmd/command120.js
+@@ -0,0 +1,7 @@
++// Command 120 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command120', verbose: !!args.verbose, level: Number(args.level || 120) };
++};
+diff --git a/lib/cmd/command121.js b/lib/cmd/command121.js
+new file mode 100644
+index 0000000..abacc89
+--- /dev/null
++++ b/lib/cmd/command121.js
+@@ -0,0 +1,7 @@
++// Command 121 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command121', verbose: !!args.verbose, level: Number(args.level || 121) };
++};
+diff --git a/lib/cmd/command122.js b/lib/cmd/command122.js
+new file mode 100644
+index 0000000..8d3bd00
+--- /dev/null
++++ b/lib/cmd/command122.js
+@@ -0,0 +1,7 @@
++// Command 122 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command122', verbose: !!args.verbose, level: Number(args.level || 122) };
++};
+diff --git a/lib/cmd/command123.js b/lib/cmd/command123.js
+new file mode 100644
+index 0000000..9340c9d
+--- /dev/null
++++ b/lib/cmd/command123.js
+@@ -0,0 +1,7 @@
++// Command 123 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command123', verbose: !!args.verbose, level: Number(args.level || 123) };
++};
+diff --git a/lib/cmd/command124.js b/lib/cmd/command124.js
+new file mode 100644
+index 0000000..80f1f1e
+--- /dev/null
++++ b/lib/cmd/command124.js
+@@ -0,0 +1,7 @@
++// Command 124 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command124', verbose: !!args.verbose, level: Number(args.level || 124) };
++};
+diff --git a/lib/cmd/command125.js b/lib/cmd/command125.js
+new file mode 100644
+index 0000000..33e5718
+--- /dev/null
++++ b/lib/cmd/command125.js
+@@ -0,0 +1,7 @@
++// Command 125 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command125', verbose: !!args.verbose, level: Number(args.level || 125) };
++};
+diff --git a/lib/cmd/command126.js b/lib/cmd/command126.js
+new file mode 100644
+index 0000000..9a58ca7
+--- /dev/null
++++ b/lib/cmd/command126.js
+@@ -0,0 +1,7 @@
++// Command 126 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command126', verbose: !!args.verbose, level: Number(args.level || 126) };
++};
+diff --git a/lib/cmd/command127.js b/lib/cmd/command127.js
+new file mode 100644
+index 0000000..ca7fae0
+--- /dev/null
++++ b/lib/cmd/command127.js
+@@ -0,0 +1,7 @@
++// Command 127 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command127', verbose: !!args.verbose, level: Number(args.level || 127) };
++};
+diff --git a/lib/cmd/command128.js b/lib/cmd/command128.js
+new file mode 100644
+index 0000000..30793a7
+--- /dev/null
++++ b/lib/cmd/command128.js
+@@ -0,0 +1,7 @@
++// Command 128 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command128', verbose: !!args.verbose, level: Number(args.level || 128) };
++};
+diff --git a/lib/cmd/command129.js b/lib/cmd/command129.js
+new file mode 100644
+index 0000000..e7a86ec
+--- /dev/null
++++ b/lib/cmd/command129.js
+@@ -0,0 +1,7 @@
++// Command 129 of the admin tool: reads its own options from the command line
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  var args = minimist(argv);
++  return { name: 'command129', verbose: !!args.verbose, level: Number(args.level || 129) };
 +};

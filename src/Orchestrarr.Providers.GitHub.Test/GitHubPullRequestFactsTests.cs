@@ -262,15 +262,32 @@ public sealed class GitHubPullRequestFactsTests
     }
 
     [Fact]
-    public async Task A_list_of_a_hundred_files_may_be_cut_and_a_missing_behind_count_counts_as_behind()
+    public async Task A_list_that_fills_the_three_pages_may_have_been_cut_and_a_missing_behind_count_counts_as_behind()
     {
         var files = string.Join(",", Enumerable.Range(0, 100).Select(index => $$"""{ "filename": "f{{index}}.txt", "status": "added", "changes": 1, "patch": "@@\n+x" }"""));
-        _routes[$"/repos/example/app/compare/develop...{Head}"] = $$"""{ "merge_base_commit": { "sha": "{{Base}}" }, "ahead_by": 1, "files": [ {{files}} ] }""";
+        var page = $$"""{ "merge_base_commit": { "sha": "{{Base}}" }, "ahead_by": 1, "files": [ {{files}} ] }""";
+        _routes[$"/repos/example/app/compare/develop...{Head}"] = page;
+        _routes[$"/repos/example/app/compare/develop...{Head}?page=2"] = page;
+        _routes[$"/repos/example/app/compare/develop...{Head}?page=3"] = page;
 
         var change = (await Facts().CompareAsync("example/app", "develop", Head, TestContext.Current.CancellationToken))!;
 
-        change.FilesComplete.Should().BeFalse("a hundred is a full page: the list may have been cut");
+        change.Files.Should().HaveCount(300, "the three pages are read");
+        change.FilesComplete.Should().BeFalse("the forge lists 300 files at most: a list that fills three pages may have been cut");
         change.BehindBy.Should().Be(1, "a forge that does not say how far behind it is counts as behind");
+    }
+
+    [Fact]
+    public async Task A_change_of_more_than_a_hundred_files_is_read_on_every_page_until_one_is_not_full_and_is_complete()
+    {
+        static string Page(int from, int count) => string.Join(",", Enumerable.Range(from, count).Select(index => $$"""{ "filename": "f{{index}}.txt", "status": "added", "changes": 1, "patch": "@@\n+x" }"""));
+        _routes[$"/repos/example/app/compare/develop...{Head}"] = $$"""{ "merge_base_commit": { "sha": "{{Base}}" }, "behind_by": 0, "ahead_by": 1, "files": [ {{Page(0, 100)}} ] }""";
+        _routes[$"/repos/example/app/compare/develop...{Head}?page=2"] = $$"""{ "merge_base_commit": { "sha": "{{Base}}" }, "behind_by": 0, "ahead_by": 1, "files": [ {{Page(100, 30)}} ] }""";
+
+        var change = (await Facts().CompareAsync("example/app", "develop", Head, TestContext.Current.CancellationToken))!;
+
+        change.Files.Should().HaveCount(130).And.Contain(file => file.Path == "f129.txt");
+        change.FilesComplete.Should().BeTrue("the second page was not full: the list is whole");
     }
 
     [Fact]

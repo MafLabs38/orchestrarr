@@ -10,7 +10,8 @@ namespace Orchestrarr.Core.Missions;
 /// </summary>
 public static partial class ChangePolicy
 {
-    public const int MaxFiles = 400;
+    /// <summary>The forge lists 300 files of a comparison at most, and the controller lists them all: this is the ceiling of a change.</summary>
+    public const int MaxFiles = 300;
     /// <summary>The bounds are on the patch that the forge gives (its characters), which is what the controller and the policy read.</summary>
     public const int MaxFilePatch = 1_000_000;
     public const int MaxTotalPatch = 4_000_000;
@@ -44,12 +45,17 @@ public static partial class ChangePolicy
         {
             return $"a change carries between 1 and {MaxFiles} files";
         }
+        // The commit that is proved is the one that is merged: a branch that the default branch left behind would land as another tree than the one that staging proved, so the agent rebases it (ADR 0080)
+        if (change.BehindBy != 0)
+        {
+            return "the default branch moved since the change was made: rebase the branch onto it and push it again, the proof is of the tree that will be merged";
+        }
         // What the controller reads is the only guard against a subtle line in a permitted file: a change that it could not read in full is refused, and the agent makes it smaller or in several steps (the ceiling is high: a migration that touches a few hundred files is read)
         var readable = change.Files.Where(file => !IsGenerated(file.Path) && !IsRemoval(file)).ToList();
-        // Every file but a generated one is listed to the controller by its path (a deletion included: it reads which tests went), so the count is of all of them; the lines are of the files that add something
-        if (change.Files.Count(file => !IsGenerated(file.Path)) > MaxShownFiles || readable.Sum(file => LineText(file.Patch).Length) > LinesCharacters)
+        // The controller reads the list of every file and the changed lines of those that are not generated: a change that it could not read in full is refused, and the agent makes it smaller or in several steps
+        if (readable.Sum(file => LineText(file.Patch).Length) > LinesCharacters || Stat(change).Length > StatCharacters)
         {
-            return $"the change is too large for the controller to read in full (at most {MaxShownFiles} files that a tool did not write and {LinesCharacters} characters of changed lines)";
+            return $"the change is too large for the controller to read in full (at most {StatCharacters} characters of the list of files and {LinesCharacters} characters of changed lines)";
         }
         long total = 0;
         foreach (var file in change.Files)
@@ -224,9 +230,14 @@ public static partial class ChangePolicy
     private const string RemovedNotShown = "-[a line taken out, not shown]";
 
     /// <summary>What the controller reads of a change, at most: the files it lists, the characters of the lines it reads. A change above is refused to be made smaller; below, it is read in full.</summary>
-    internal const int StatCharacters = 30_000;
-    internal const int LinesCharacters = 60_000;
-    internal const int MaxShownFiles = 300;
+    private const int StatCharacters = 30_000;
+    private const int LinesCharacters = 60_000;
+
+    /// <summary>The most that <see cref="Reading"/> returns: the list of the files (and the generated ones named again), the changed lines, and a few sentences.</summary>
+    public const int MaxReadingCharacters = (2 * StatCharacters) + LinesCharacters + 1_000;
+
+    private static string Stat(BranchChange change) =>
+        string.Join("; ", change.Files.Select(file => $"{file.Path} ({file.Status}{(file.PreviousPath is null ? string.Empty : $" from {file.PreviousPath}")}, {file.Changes} lines)"));
 
     /// <summary>
     /// What the controller reads of a change (ADR 0048): the size of every file, then the changed lines of the files that are not generated, from the forge's patches. A cut is said. The lines are the worker's own text: the
@@ -236,15 +247,14 @@ public static partial class ChangePolicy
     public static string Reading(BranchChange change, SecretRedaction? redaction = null)
     {
         ArgumentNullException.ThrowIfNull(change);
-        var stat = string.Join("; ", change.Files.Take(MaxShownFiles).Select(file => $"{file.Path} ({file.Status}{(file.PreviousPath is null ? string.Empty : $" from {file.PreviousPath}")}, {file.Changes} lines)"));
-        var shown = change.Files.Where(file => !IsGenerated(file.Path) && !IsRemoval(file) && file.Patch is { Length: > 0 }).Take(MaxShownFiles).ToList();
+        var stat = Stat(change);
+        var shown = change.Files.Where(file => !IsGenerated(file.Path) && !IsRemoval(file) && file.Patch is { Length: > 0 }).ToList();
         var lines = string.Join('\n', shown.Select(file => redaction is null ? LineText(file.Patch) : LineText(file, redaction)));
-        var cut = stat.Length > StatCharacters || lines.Length > LinesCharacters || change.Files.Count > MaxShownFiles;
+        // A change that the policy let through is read in full: the cut is what a change that was not put through the policy would meet
+        var cut = stat.Length > StatCharacters || lines.Length > LinesCharacters || change.Files.Count > MaxFiles;
         var statText = stat.Length > StatCharacters ? stat[..StatCharacters] : stat;
         var linesText = lines.Length > LinesCharacters ? lines[..LinesCharacters] : lines;
-        // The default branch moved while the agent worked: a fact for the controller (the pull request is proved on the merge result by its own pipeline), not a refusal (ADR 0080)
-        var moved = change.BehindBy > 0 ? $" The default branch has {change.BehindBy} newer commit(s) than the one this change was made on." : string.Empty;
-        var text = $"files: {statText}.{moved} Lines: {(linesText.Length == 0 ? "none that are not generated" : linesText)}";
+        var text = $"files: {statText}. Lines: {(linesText.Length == 0 ? "none that are not generated" : linesText)}";
         var generated = change.Files.Where(file => IsGenerated(file.Path)).Select(file => file.Path).ToList();
         return $"{text}{(generated.Count > 0 ? $". Generated files changed too (their lines are not shown, the control plane checked that every address in them is a registry): {string.Join(", ", generated)}" : string.Empty)}{(cut ? " [CUT: the rest is not shown]" : string.Empty)}";
     }
