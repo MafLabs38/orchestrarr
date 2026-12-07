@@ -215,6 +215,14 @@ public sealed class ChangePolicyTests
     }
 
     [Fact]
+    public void A_deletion_counts_in_the_files_the_controller_must_list()
+    {
+        var many = Enumerable.Range(0, 41).Select(index => File($"test/t{index}.js", "removed", 3, "@@ -1 +0,0 @@\n-a")).ToArray();
+
+        ChangePolicy.Refusal(Change(many)).Should().Contain("too large for the controller to read", "it could not see which tests went");
+    }
+
+    [Fact]
     public void A_rename_is_read_at_both_paths()
     {
         var moved = new BranchFile("src/new.js", "renamed", 0, null, "src/old.js");

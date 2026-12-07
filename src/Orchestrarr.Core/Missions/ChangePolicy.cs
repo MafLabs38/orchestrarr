@@ -50,7 +50,8 @@ public static partial class ChangePolicy
         }
         // What the controller reads is the only guard against a subtle line in a permitted file: a change that it could not read in full is refused, and the agent makes it smaller or in several steps
         var readable = change.Files.Where(file => !IsGenerated(file.Path) && !IsRemoval(file)).ToList();
-        if (readable.Count > MaxShownFiles || readable.Sum(file => LineText(file.Patch).Length) > LinesCharacters)
+        // Every file but a generated one is listed to the controller by its path (a deletion included: it reads which tests went), so the count is of all of them; the lines are of the files that add something
+        if (change.Files.Count(file => !IsGenerated(file.Path)) > MaxShownFiles || readable.Sum(file => LineText(file.Patch).Length) > LinesCharacters)
         {
             return $"the change is too large for the controller to read in full (at most {MaxShownFiles} files that a tool did not write and {LinesCharacters} characters of changed lines)";
         }
@@ -120,7 +121,7 @@ public static partial class ChangePolicy
                 return $"'{file.Path}' is {file.Status}: a change is carried as files added, modified, removed or renamed";
             }
             // A file with no patch is one that the forge could not show: a binary file, an empty one, or one that is too large. Nothing is integrated that nobody could read, a lock file included.
-            // What takes a file away adds nothing that has to be read (a deletion, a rename that changes no line): the controller sees the path and the lines that went
+            // What takes a file away adds nothing that has to be read (a deletion, a rename that changes no line): the controller sees the path, the status and the size
             if (IsRemoval(file))
             {
                 continue;
