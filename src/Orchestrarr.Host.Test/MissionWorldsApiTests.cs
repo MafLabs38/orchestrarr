@@ -1116,7 +1116,6 @@ public sealed class MissionWorldsApiTests
         await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
         var git = await NextMissionAsync(factory, runner, "Git");
         (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
-        forge.PullMerge = MergeState.Unknown;
         // After the refusal the forge answers "unknown" once more, then says what it worked out
         forge.AfterRefusal = () =>
         {

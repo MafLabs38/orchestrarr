@@ -308,7 +308,10 @@ internal static class MissionActEndpoints
             {
                 return again.Merge == MergeState.Conflicting;
             }
-            await Task.Delay(wait, time, ct);
+            if (look < 2)
+            {
+                await Task.Delay(wait, time, ct);
+            }
         }
         return false;
     }

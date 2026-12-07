@@ -118,7 +118,7 @@ public sealed class MissionsOptions
     /// </summary>
     public Dictionary<string, string> BotRebaseCommands { get; set; } = new(StringComparer.OrdinalIgnoreCase) { ["dependabot[bot]"] = "@dependabot rebase" };
 
-    /// <summary>The forge works out the merge state of a pull request when it is asked, after a merge moved the base: an unknown state is read again, up to three times, after this many seconds.</summary>
+    /// <summary>The forge works out the merge state of a pull request when it is asked, after a merge moved the base: an unknown state is read again, up to three times, after this many seconds (for the pull requests of the bots, and for a merge that the forge refused as not mergeable, ADR 0083).</summary>
     public int BotRebaseUnknownWaitSeconds { get; set; } = 3;
 
     /// <summary>How often the forge is read again for a problem that waits for its bot to rebase its pull request.</summary>
