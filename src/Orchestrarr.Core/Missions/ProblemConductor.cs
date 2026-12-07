@@ -558,7 +558,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             return await FailedAsync(run, "the approval has expired");
         }
-        // A mandate lives as long as the budget of minutes that the maintainer approved allows, within the approval (CASE-14); the whole problem is bounded by MaxTimePerProblem (ADR 0082)
+        // A mandate lives as long as the budget of minutes that the maintainer approved allows, within the approval (CASE-14); the whole problem is bounded by MaxHoursPerProblem (ADR 0082)
         var lifetime = TimeSpan.FromMinutes(entry.Budget.MaxMinutes);
         var expires = now + lifetime < run.Approval.ExpiresAt ? now + lifetime : run.Approval.ExpiresAt;
         var mandate = new Mandate(newId(), mission.Id, run.ProblemId, world, runners.RunnerFor(world, run.ApplicationId), WorldActs.Of(world), frame, entry.Budget, now, expires, source, run.Approval.Id, entry.ApplicationId);
