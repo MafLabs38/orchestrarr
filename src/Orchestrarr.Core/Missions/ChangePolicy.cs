@@ -10,8 +10,8 @@ namespace Orchestrarr.Core.Missions;
 /// </summary>
 public static partial class ChangePolicy
 {
-    /// <summary>The forge lists 300 files of a comparison at most, and the controller lists them all: this is the ceiling of a change.</summary>
-    public const int MaxFiles = 300;
+    /// <summary>The forge lists 300 files of a comparison at most, and a list that fills its three pages may have been cut: so 299 files at most. The controller lists them all.</summary>
+    public const int MaxFiles = 299;
     /// <summary>The bounds are on the patch that the forge gives (its characters), which is what the controller and the policy read.</summary>
     public const int MaxFilePatch = 1_000_000;
     public const int MaxTotalPatch = 4_000_000;

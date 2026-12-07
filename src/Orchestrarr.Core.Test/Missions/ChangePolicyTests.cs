@@ -298,6 +298,20 @@ public sealed class ChangePolicyTests
     }
 
     [Fact]
+    public void The_largest_change_that_the_policy_accepts_is_read_in_full_within_the_bound_of_the_controller()
+    {
+        // A list of files just under its bound (long paths, a lock file or two) and changed lines just under theirs
+        var files = Enumerable.Range(0, 200).Select(index => File($"src/{new string('p', 100)}/f{index}.js", "modified", 1, "@@\n+" + new string('x', 290))).ToList();
+        files.Add(File("package-lock.json", "modified", 1, "@@\n+\"resolved\": \"https://registry.npmjs.org/a/-/a-1.0.0.tgz\""));
+        var change = Change([.. files]);
+
+        ChangePolicy.Refusal(change).Should().BeNull();
+        var reading = ChangePolicy.Reading(change);
+        reading.Length.Should().BeLessThanOrEqualTo(ChangePolicy.MaxReadingCharacters);
+        reading.Should().NotContain("[CUT");
+    }
+
+    [Fact]
     public void A_change_that_the_controller_could_not_read_in_full_is_refused_so_that_it_is_made_smaller()
     {
         var wide = Enumerable.Range(0, ChangePolicy.MaxFiles).Select(index => File($"src/{new string('w', 120)}/f{index}.js")).ToArray();

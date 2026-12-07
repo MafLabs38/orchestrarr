@@ -291,6 +291,17 @@ public sealed class GitHubPullRequestFactsTests
     }
 
     [Fact]
+    public async Task A_comparison_that_changes_under_the_reader_or_whose_next_page_cannot_be_read_is_not_a_list()
+    {
+        static string Page(string baseSha) => $$"""{ "merge_base_commit": { "sha": "{{baseSha}}" }, "behind_by": 0, "ahead_by": 1, "files": [ {{string.Join(",", Enumerable.Range(0, 100).Select(index => $$"""{ "filename": "f{{index}}.txt", "status": "added", "changes": 1, "patch": "@@\n+x" }"""))}} ] }""";
+        _routes[$"/repos/example/app/compare/develop...{Head}"] = Page(Base);
+
+        (await Facts().CompareAsync("example/app", "develop", Head, TestContext.Current.CancellationToken)).Should().BeNull("the second page cannot be read");
+        _routes[$"/repos/example/app/compare/develop...{Head}?page=2"] = Page("5555555555555555555555555555555555555555");
+        (await Facts().CompareAsync("example/app", "develop", Head, TestContext.Current.CancellationToken)).Should().BeNull("the merge base moved between two pages");
+    }
+
+    [Fact]
     public async Task The_commit_of_a_merge_is_judged_on_the_repositorys_own_workflows_not_on_what_another_app_reports()
     {
         const string MergeSha = "3333333333333333333333333333333333333333";

@@ -376,6 +376,11 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                     return null;
                 }
                 var root = comparison.RootElement;
+                // The pages are one comparison: a default branch that moved between two of them leaves a list that is not whole
+                if (baseSha is not null && !string.Equals(baseSha, sha, StringComparison.Ordinal))
+                {
+                    return null;
+                }
                 baseSha = sha;
                 behind = root.TryGetProperty("behind_by", out var behindBy) ? behindBy.GetInt32() : 1;
                 ahead = root.TryGetProperty("ahead_by", out var aheadBy) ? aheadBy.GetInt32() : 0;
