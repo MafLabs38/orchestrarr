@@ -286,30 +286,17 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         }, cancellationToken);
     }
 
-    // In staging, three facts of the runner's proof overrule the controller in favour of a person (ADR 0059): the change fails with its unchanged base failing too (cannot be attributed, no work on the change mends that:
-    // an end would close it as failed, blamed on the change); a grant on a change that changed the recipe of the checks (what defines them was replaced or removed, a base that could not be read counting as another recipe:
-    // out of proportion with a maintenance, ADR 0055); a grant on a change that passes where its unchanged base failed (it either mends the base or weakens the checks, and no list of file names tells the two apart)
+    // In staging, one fact of the runner's proof overrules the controller in favour of a person (ADR 0059, ADR 0077): a grant on a change that changed the recipe of the checks (what defines them was replaced or removed, a base that
+    // could not be read counting as another recipe: out of proportion with a maintenance, ADR 0055). That a change fails with its unchanged base failing too, or passes where its base failed, are facts the controller reads, not
+    // rules: the agent worked in staging like a developer and the controller judges the whole (ADR 0076)
     private (string Audit, string Why)? StagingOverrule(Mission mission, ControllerDecision decision)
     {
-        if (mission.World != World.Staging)
+        if (mission.World != World.Staging || decision.Kind != ControllerDecisionKind.Grant)
         {
             return null;
         }
-        var evidence = dossiers.Get(mission.Id)?.EvidenceDigests;
-        if (decision.Kind != ControllerDecisionKind.Escalate && MissionEvidence.FailedWithBaseIn(evidence))
-        {
-            return ("the runner says the change and its unchanged base both fail in staging", "the change and its unchanged base both fail on the staging machine: a person makes the staging or the base whole");
-        }
-        if (decision.Kind != ControllerDecisionKind.Grant)
-        {
-            return null;
-        }
-        if (MissionEvidence.RecipeChanged(evidence))
-        {
-            return ("the change changes the recipe of the checks", "the change changes the recipe of the checks (what defines them was replaced or removed): a person judges whether it mends the code or replaces what the checks run");
-        }
-        return MissionEvidence.BaselineHeld(evidence) == false
-            ? ("the change passes where its unchanged base failed in staging", "the change passes where its unchanged base failed in staging: a person judges whether it mends the base or weakens its checks")
+        return MissionEvidence.RecipeChanged(dossiers.Get(mission.Id)?.EvidenceDigests)
+            ? ("the change changes the recipe of the checks", "the change changes the recipe of the checks (what defines them was replaced or removed): a person judges whether it mends the code or replaces what the checks run")
             : null;
     }
 
@@ -570,7 +557,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         // A mandate lives as long as the budget of minutes that the maintainer approved allows, within the bound of the control plane and of the approval (CASE-14)
         var lifetime = TimeSpan.FromMinutes(entry.Budget.MaxMinutes) < options.MandateLifetime ? TimeSpan.FromMinutes(entry.Budget.MaxMinutes) : options.MandateLifetime;
         var expires = now + lifetime < run.Approval.ExpiresAt ? now + lifetime : run.Approval.ExpiresAt;
-        var mandate = new Mandate(newId(), mission.Id, run.ProblemId, world, runners.RunnerFor(world, run.ApplicationId), WorldActs.Of(world, entry), frame, entry.Budget, now, expires, source, run.Approval.Id, entry.ApplicationId);
+        var mandate = new Mandate(newId(), mission.Id, run.ProblemId, world, runners.RunnerFor(world, run.ApplicationId), WorldActs.Of(world), frame, entry.Budget, now, expires, source, run.Approval.Id, entry.ApplicationId);
         // The mandate is written to the audit trail before it exists: a power is never granted on an entry that cannot be written
         if (!await RequiredAsync(MissionAuditEvents.MandateIssued, mandate.Id, Text($"{world} for {mandate.RunnerId}, {source}, until {mandate.ExpiresAt:u}, acts {string.Join(",", mandate.Acts)}"), CancellationToken.None))
         {

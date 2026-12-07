@@ -307,7 +307,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
 
     public async Task<FileAt?> FileAtAsync(string repositoryFullName, string sha, string path, CancellationToken cancellationToken)
     {
-        if (!RepositoryName().IsMatch(repositoryFullName) || !Sha().IsMatch(sha) || !Orchestrarr.Core.Missions.RepairPolicy.IsPlainPath(path))
+        if (!RepositoryName().IsMatch(repositoryFullName) || !Sha().IsMatch(sha) || !Orchestrarr.Core.Missions.ChangePolicy.IsPlainPath(path))
         {
             return null;
         }

@@ -3,7 +3,7 @@ using Orchestrarr.Core.Forge;
 namespace Orchestrarr.Core.Missions;
 
 /// <summary>
-/// What may be **integrated** when a worker agent solves a problem that has no pull request (ADR 0048). Inside the machine the agent is free: it installs, builds, tests and breaks what it needs, and no rule says how it works.
+/// What may be **integrated** when a free agent makes a change, for a problem that has no pull request or for a pull request that does not pass (ADR 0048, ADR 0077). Inside the machine the agent is free: it installs, builds, tests and breaks what it needs, and no rule says how it works.
 /// The frame is on what it hands over, because that is what reaches a repository and then production: never the files that carry secrets, the files that instruct an agent or the repository's own metadata; the pipelines are maintenance like the rest (the maintainer, 2026-11-26, ADR 0055). Whatever the
 /// agent did with the tests and the dependencies is its own judgement, and the pipelines and the controller judge it afterwards. It is read by the control plane that opens the pull request:
 /// the control plane's own reading is the one that counts.
@@ -20,7 +20,7 @@ public static partial class ChangePolicy
     [
         ".git/**", "**/.git/**", "**/.gitmodules", "**/.gitattributes",
         // Where the dependencies come from: a registry that a change points elsewhere is a change of what is installed, not of what is asked for
-        "**/.npmrc", "**/.yarnrc*", "**/pip.conf", "**/.pypirc", "**/.netrc",
+        "**/.npmrc", "**/.yarnrc*", "**/pip.conf", "**/.pypirc", "**/.netrc", "**/NuGet.config", "**/nuget.config", "**/NuGet.Config", "**/.pnpmfile.cjs", "**/bunfig.toml", "**/.cargo/config*",
         "**/.claude/**", "**/CLAUDE.md", "**/CLAUDE.local.md", "**/AGENTS.md", "**/.cursorrules", "**/.cursor/**", "**/.mcp.json",
         "**/.env", "**/.env.*", "**/*.pem", "**/*.key", "**/*.p12", "**/*.pfx", "**/id_rsa*", "**/id_ed25519*", "**/*.enc.yaml", "**/*.enc.yml", "**/*.enc.json", "**/secrets/**", "**/credentials*",
     ];
@@ -57,7 +57,7 @@ public static partial class ChangePolicy
         long total = 0;
         foreach (var file in change.Files)
         {
-            if (!RepairPolicy.IsPlainPath(file.Path))
+            if (!IsPlainPath(file.Path))
             {
                 return $"the path '{file.Path}' is not one that a change may carry";
             }
@@ -127,6 +127,12 @@ public static partial class ChangePolicy
 
     /// <summary>A file that a tool writes (a lock file), by its name: its lines are not shown to the controller, so the policy reads them itself.</summary>
     public static bool IsGenerated(string path) => GeneratedNames.Contains(path[(path.LastIndexOf('/') + 1)..], StringComparer.Ordinal);
+
+    /// <summary>A path the control plane and the runner both agree to carry: relative, plain characters, no spaces or quotes (a name that needs quoting in a script is refused, not escaped).</summary>
+    public static bool IsPlainPath(string path) => path.Length is > 0 and <= 200 && PlainPath().IsMatch(path) && !path.StartsWith('/') && !path.Split('/').Any(segment => segment is "" or "." or "..");
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9_./@+-]+$", System.Text.RegularExpressions.RegexOptions.None, 250)]
+    private static partial System.Text.RegularExpressions.Regex PlainPath();
 
     [System.Text.RegularExpressions.GeneratedRegex(@"[a-z][a-z0-9+.-]*://([^/\s""']+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
     private static partial System.Text.RegularExpressions.Regex Address();

@@ -49,8 +49,8 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
                 current = (started, startedHead);
             }
         }
-        // A problem that is not a pull request has no pull request to read until the gateway opens the one that carries its change: what is known then is the branch that the agent finished, as the control plane read it on the forge
-        if (entry is { PullRequest: null } && current is null && entry.Repositories.Count == 1 && repairs?.PendingOf(query.ProblemId) is { Branch: { } branch } change)
+        // A change that the agent finished on a branch has no pull request to read until the gateway opens the one that carries it (and, for a pull request that did not pass, that replaces the original): what is known then is the branch that the agent finished, as the control plane read it on the forge
+        if (entry is not null && repairs?.FixOf(query.ProblemId) is null && entry.Repositories.Count == 1 && repairs?.PendingOf(query.ProblemId) is { Branch: var branch } change)
         {
             var (mayDeploy, cannotReach, frame) = await FrameAsync(repositories, query.World, branch.Sha, cancellationToken);
             return new ObservedFacts(
@@ -95,17 +95,13 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         // Once the pull request is merged, what runs is the commit that the merge made on the base branch: the commit, the checks and the tree that the later worlds are about
         var commit = read.Merged && read.MergeCommit is { } merged ? merged : read.HeadSha;
         var checks = read.Merged ? read.MergeChecks : read.Checks;
-        // Only at the crossing into the Git world (no repository is named): an act (the merge) is judged on the pipeline of the pull request that it is about, never on this declaration
-        var repairWaiting = query.Repository is null && repairs?.PendingOf(query.ProblemId) is not null && repairs.FixOf(query.ProblemId) is null;
         var (mergeMayDeploy, branchCannotReach, frameRead) = await FrameAsync(repositories, query.World, commit, cancellationToken);
         return new ObservedFacts(
             BudgetAvailable: true,
             DiffIsClean: read.PathsComplete,
-            // A repair that is not in a pull request yet has no commit for a pipeline to have run on: the pipeline of the pull request that will carry it is what the merge checks, and what the staging proved is what the release checks
-            CiGreenOnExactCommit: repairWaiting ? true : checks switch { ChecksState.Passing => true, ChecksState.Failing => false, _ => null },
+            CiGreenOnExactCommit: checks switch { ChecksState.Passing => true, ChecksState.Failing => false, _ => null },
             ArtifactIsTheOneProvedInStaging: ArtifactProvedInStaging(query.ProblemId, read),
-            // The dossier of the staging world names the commit that the repair started from, which is not the head of the pull request that carries the repair
-            WorkerClaimMatchesFacts: query.Dossier?.Commit is { } claimed && (string.Equals(claimed, commit, StringComparison.Ordinal) || string.Equals(claimed, repairs?.FixOf(query.ProblemId)?.OriginalHead, StringComparison.Ordinal)),
+            WorkerClaimMatchesFacts: query.Dossier?.Commit is { } claimed && string.Equals(claimed, commit, StringComparison.Ordinal),
             MergeMayDeploy: mergeMayDeploy,
             BranchCannotReachWriteCredentials: branchCannotReach,
             HeadCommit: commit,
@@ -166,11 +162,6 @@ internal sealed class GuardedForgeActs(IForgeActs inner, IReadOnlyList<string> a
         Allowed(repositoryFullName)
             ? inner.MergePullRequestAsync(repositoryFullName, number, expectedHeadSha, cancellationToken)
             : Task.FromResult(new MergeResult(false, null, "the gateway may not merge on this repository (Missions:SandboxMergeRepositories)"));
-
-    public Task<OpenedPullRequest> OpenPullRequestAsync(string repositoryFullName, string baseBranch, string parentSha, string branch, IReadOnlyList<PatchedFile> files, string title, string body, CancellationToken cancellationToken) =>
-        Allowed(repositoryFullName)
-            ? inner.OpenPullRequestAsync(repositoryFullName, baseBranch, parentSha, branch, files, title, body, cancellationToken)
-            : Task.FromResult(new OpenedPullRequest(false, 0, null, "the gateway may not write on this repository (Missions:SandboxMergeRepositories)"));
 
     public Task<bool> ClosePullRequestAsync(string repositoryFullName, int number, string comment, CancellationToken cancellationToken) =>
         Allowed(repositoryFullName) ? inner.ClosePullRequestAsync(repositoryFullName, number, comment, cancellationToken) : Task.FromResult(false);

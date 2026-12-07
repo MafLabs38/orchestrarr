@@ -32,7 +32,7 @@
   ],
   "expect": {
     "progress": [
-      "Repaired"
+      "free agent works on the staging machine"
     ],
     "pullRequests": [
       {

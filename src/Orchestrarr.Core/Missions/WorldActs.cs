@@ -14,11 +14,4 @@ public static class WorldActs
         World.Release => [GatedAct.Deploy],
         _ => [],
     };
-
-    /// <summary>The acts that a mandate lists for this operation in this world: a free agent pushes only for a problem that has no pull request (ADR 0048); the staging of a pull request pushes nothing.</summary>
-    public static IReadOnlyList<GatedAct> Of(World world, PlanEntry entry)
-    {
-        ArgumentNullException.ThrowIfNull(entry);
-        return world == World.Staging && entry.PullRequest is not null ? [] : Of(world);
-    }
 }

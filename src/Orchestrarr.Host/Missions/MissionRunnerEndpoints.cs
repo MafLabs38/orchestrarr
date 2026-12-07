@@ -189,9 +189,9 @@ internal static partial class MissionRunnerEndpoints
             {
                 var staged = missions.Get(id);
                 var entry = staged is null ? null : problems.Get(staged.ProblemId)?.Entry;
-                if (staged is not { World: World.Staging } || repairs is null || entry is not { PullRequest: null, Repositories.Count: 1 })
+                if (staged is not { World: World.Staging } || repairs is null || entry is not { Repositories.Count: 1 })
                 {
-                    return Results.Json(new { error = "only the staging world of a problem with no pull request hands over a branch" }, statusCode: StatusCodes.Status409Conflict);
+                    return Results.Json(new { error = "only the staging world hands over a branch" }, statusCode: StatusCodes.Status409Conflict);
                 }
                 if (!AgentBranch.Belongs(branch, staged.ProblemId) || request.Commit is not { } pushed || !CommitShape().IsMatch(pushed))
                 {
@@ -237,7 +237,7 @@ internal static partial class MissionRunnerEndpoints
                 else
                 {
                     // What is shown to the controller is what the forge says, not what the agent or the runner wrote about it
-                    repairs.KeepBranch(staged.ProblemId, change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, redaction)));
+                    repairs.KeepBranch(staged.ProblemId, entry.PullRequest is not null && entry.HeadSha is { Length: > 0 } seen ? seen : change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, redaction)));
                 }
                 if (refused is not null)
                 {
@@ -245,28 +245,6 @@ internal static partial class MissionRunnerEndpoints
                     var note = $"The control plane did not accept the branch {branch}: {refused}.";
                     request = request with { WhatChangedAndWhy = $"{note} {request.WhatChangedAndWhy}", OpenPoints = [.. request.OpenPoints ?? [], note], Commit = null };
                 }
-            }
-            // The files of a repair are the staging world's, and are checked before anything keeps them: the policy is the control plane's own, whatever the runner did
-            else if (request.Files is { Count: > 0 } files)
-            {
-                var staged = missions.Get(id);
-                var entry = staged is null ? null : problems.Get(staged.ProblemId)?.Entry;
-                if (staged is not { World: World.Staging } || repairs is null || entry is null)
-                {
-                    return Results.Json(new { error = "only the staging world hands over files" }, statusCode: StatusCodes.Status409Conflict);
-                }
-                // A pull request that did not pass is repaired against the head that the maintainer saw; a problem that has none hands over a branch, not files
-                var baseHead = entry.HeadSha;
-                if (entry.PullRequest is null || baseHead is not { Length: > 0 } || !CommitShape().IsMatch(baseHead))
-                {
-                    return Results.Json(new { error = "files are handed over only to repair a pull request, at the commit that the maintainer saw" }, statusCode: StatusCodes.Status409Conflict);
-                }
-                var refusal = RepairPolicy.Refusal(files, staged.Frame.ForbiddenPaths, await RepairBase.ReadAsync(branches, entry.Repositories[0], baseHead, files, ct));
-                if (refusal is not null)
-                {
-                    return Results.Json(new { error = refusal }, statusCode: StatusCodes.Status422UnprocessableEntity);
-                }
-                repairs.Keep(staged.ProblemId, baseHead, files);
             }
             else if (repairs is not null && missions.Get(id) is { World: World.Staging } staged)
             {

@@ -32,14 +32,6 @@ updates:
     ignore:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
-  # The image that holds the subscription token while a repair runs: its base is pinned by digest, and the bump is proposed here
-  - package-ecosystem: "docker"
-    directory: "/docker/agent"
-    schedule:
-      interval: "weekly"
-    ignore:
-      - dependency-name: "node"
-        update-types: ["version-update:semver-major"]
   # The image of the free agent of the staging machine (ADR 0048): same rule, and a docker client that is pinned in its file
   - package-ecosystem: "docker"
     directory: "/docker/agent-free"

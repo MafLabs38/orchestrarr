@@ -58,11 +58,10 @@ public sealed class PushGrantsTests
         PushGrants.For(Entry("FailingCi"), Frame(Entry("FailingCi"))).Pipelines.Should().BeTrue("the floor names other files of the forge's folder, not its workflows");
 
     [Fact]
-    public void Only_the_staging_of_a_problem_with_no_pull_request_lists_the_push_of_a_branch()
+    public void Only_the_staging_lists_the_push_of_a_branch()
     {
-        WorldActs.Of(World.Staging, Entry("FailingCi")).Should().Equal(GatedAct.PushBranch);
-        WorldActs.Of(World.Staging, Entry("DependencyUpdate", pullRequest: 7)).Should().BeEmpty("the staging of a pull request pushes nothing: the gateway carries a repair");
-        WorldActs.Of(World.Git, Entry("FailingCi")).Should().NotContain(GatedAct.PushBranch);
-        WorldActs.Of(World.Release, Entry("FailingCi")).Should().NotContain(GatedAct.PushBranch);
+        WorldActs.Of(World.Staging).Should().Equal(GatedAct.PushBranch);
+        WorldActs.Of(World.Git).Should().NotContain(GatedAct.PushBranch);
+        WorldActs.Of(World.Release).Should().NotContain(GatedAct.PushBranch);
     }
 }

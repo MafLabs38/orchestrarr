@@ -99,7 +99,7 @@ public sealed class MissionWorldsApiTests
             {
                 return Task.FromResult(new OpenedPullRequest(false, 0, null, "the branch is not at the commit that was audited"));
             }
-            Opened.Add((branch, expectedSha, []));
+            Opened.Add((branch, expectedSha));
             Texts.Add((title, body));
             PullHead = expectedSha;
             return Task.FromResult(new OpenedPullRequest(true, RepairNumber, expectedSha, null));
@@ -133,7 +133,7 @@ public sealed class MissionWorldsApiTests
         public Task<DefaultBranchHead?> ReadAsync(string repositoryFullName, CancellationToken cancellationToken) =>
             Task.FromResult<DefaultBranchHead?>(DefaultReadable ? new DefaultBranchHead("main", DefaultHead) : null);
 
-        public List<(string Branch, string Parent, IReadOnlyList<PatchedFile> Files)> Opened { get; } = [];
+        public List<(string Branch, string Parent)> Opened { get; } = [];
 
         public List<int> Closed { get; } = [];
 
@@ -141,13 +141,6 @@ public sealed class MissionWorldsApiTests
         public const int RepairNumber = 42;
 
         public static readonly string RepairHead = new('f', 40);
-
-        public Task<OpenedPullRequest> OpenPullRequestAsync(string repositoryFullName, string baseBranch, string parentSha, string branch, IReadOnlyList<PatchedFile> files, string title, string body, CancellationToken cancellationToken)
-        {
-            Opened.Add((branch, parentSha, files));
-            Texts.Add((title, body));
-            return Task.FromResult(new OpenedPullRequest(true, RepairNumber, RepairHead, null));
-        }
 
         public Task<bool> ClosePullRequestAsync(string repositoryFullName, int number, string comment, CancellationToken cancellationToken)
         {
@@ -1378,16 +1371,6 @@ public sealed class MissionWorldsApiTests
             new { claim = "pushed", whatChangedAndWhy = "a branch", evidenceDigests = new[] { $"artifact:tree={Tree}", "repair:files=1" }, openPoints = Array.Empty<string>(), complex = false, commit = commit ?? AgentSha, branch }, Ct);
     }
 
-    private static async Task<HttpResponseMessage> HandOverWithFilesAsync(HttpClient runner, string missionId, object[] files, bool start = true)
-    {
-        if (start)
-        {
-            (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
-        }
-        return await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover",
-            new { claim = "repaired", whatChangedAndWhy = "the source", evidenceDigests = new[] { $"artifact:tree={Tree}", "repair:files=1" }, openPoints = Array.Empty<string>(), complex = false, commit = Head, files }, Ct);
-    }
-
     [Fact]
     public async Task A_repair_is_carried_by_a_pull_request_that_the_gateway_opens_and_that_replaces_the_original()
     {
@@ -1397,14 +1380,14 @@ public sealed class MissionWorldsApiTests
         using var runner = Runner(factory);
         var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
 
-        (await HandOverWithFilesAsync(runner, staging, [new { path = "server.js", content = "fixed" }])).EnsureSuccessStatusCode();
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
         var git = await NextMissionAsync(factory, runner, "Git");
         (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
 
         var opened = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/open-pull-request", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
         opened.GetProperty("opened").GetBoolean().Should().BeTrue(opened.ToString());
         opened.GetProperty("number").GetInt32().Should().Be(FakeForge.RepairNumber);
-        forge.Opened.Should().ContainSingle().Which.Should().Match<(string Branch, string Parent, IReadOnlyList<PatchedFile> Files)>(made => made.Parent == Head && made.Branch.StartsWith("orchestrarr/p-worlds-", StringComparison.Ordinal) && made.Files.Single().Path == "server.js");
+        forge.Opened.Should().ContainSingle().Which.Should().Match<(string Branch, string Parent)>(made => made.Parent == AgentSha && made.Branch == "agent/p-worlds-1a2b3c");
         var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
 
         merge.GetProperty("allowed").GetBoolean().Should().BeTrue(merge.ToString());
@@ -1438,7 +1421,7 @@ public sealed class MissionWorldsApiTests
         var opened = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/open-pull-request", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
 
         opened.GetProperty("opened").GetBoolean().Should().BeTrue(opened.ToString());
-        forge.Opened.Should().ContainSingle().Which.Should().Match<(string Branch, string Parent, IReadOnlyList<PatchedFile> Files)>(made => made.Branch == "agent/p-worlds-1a2b3c" && made.Parent == AgentSha && made.Files.Count == 0);
+        forge.Opened.Should().ContainSingle().Which.Should().Match<(string Branch, string Parent)>(made => made.Branch == "agent/p-worlds-1a2b3c" && made.Parent == AgentSha);
         forge.Texts.Single().Title.Should().Be("fix: dependency update of example/shop", "the class of the problem is made into words");
         forge.Closed.Should().BeEmpty("there is no pull request to replace");
         var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
@@ -1456,7 +1439,7 @@ public sealed class MissionWorldsApiTests
 
         var pending = factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds")!;
 
-        pending.Branch!.Reading.Should().Contain("package.json (modified, 2 lines)").And.Contain("+b");
+        pending.Branch.Reading.Should().Contain("package.json (modified, 2 lines)").And.Contain("+b");
         pending.Branch.Sha.Should().Be(AgentSha);
         pending.OriginalHead.Should().Be(Head, "the commit the agent started from is the common commit that the forge reports");
     }
@@ -1560,15 +1543,18 @@ public sealed class MissionWorldsApiTests
     }
 
     [Theory]
-    [InlineData(".github/workflows/ci.yml")]
-    [InlineData(".env")]
-    [InlineData("CLAUDE.md")]
-    [InlineData(".npmrc")]
-    public async Task A_branch_that_changes_what_a_change_may_never_touch_is_not_integrated_and_the_reason_is_in_the_dossier_the_controller_reads(string path)
+    [InlineData(".github/workflows/ci.yml", false)]
+    [InlineData(".env", false)]
+    [InlineData("CLAUDE.md", false)]
+    [InlineData(".npmrc", false)]
+    [InlineData(".github/workflows/ci.yml", true)]
+    [InlineData(".env", true)]
+    [InlineData("CLAUDE.md", true)]
+    public async Task A_branch_that_changes_what_a_change_may_never_touch_is_not_integrated_and_the_reason_is_in_the_dossier_the_controller_reads(string path, bool pullRequest)
     {
         var forge = new FakeForge { Change = new BranchChange(Head, 0, 1, [new BranchFile(path, "added", 1, "@@\n+x")], true) };
         using var factory = new WorldsFactory(forge);
-        _ = await StartChangeProblemAsync(factory);
+        _ = pullRequest ? await StartProblemAsync(factory) : await StartChangeProblemAsync(factory);
         using var runner = Runner(factory);
         var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
 
@@ -1645,7 +1631,7 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task A_branch_is_handed_over_by_the_staging_world_of_a_problem_with_no_pull_request_only()
+    public async Task A_branch_is_handed_over_by_the_staging_world_only()
     {
         var forge = new FakeForge();
         using var factory = new WorldsFactory(forge);
@@ -1653,8 +1639,8 @@ public sealed class MissionWorldsApiTests
         using var runner = Runner(factory);
         var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
 
-        (await HandOverBranchAsync(runner, staging)).StatusCode.Should().Be(System.Net.HttpStatusCode.Conflict, "this problem is a pull request: it is repaired with files, not with a branch");
-        factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds").Should().BeNull();
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
+        factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds")!.OriginalHead.Should().Be(Head, "the agent pushed on top of the pull request that the maintainer saw");
     }
 
     [Fact]
@@ -1674,18 +1660,6 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task Files_are_handed_over_only_to_repair_a_pull_request()
-    {
-        var forge = new FakeForge();
-        using var factory = new WorldsFactory(forge);
-        _ = await StartChangeProblemAsync(factory);
-        using var runner = Runner(factory);
-        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
-
-        (await HandOverWithFilesAsync(runner, staging, [new { path = "package.json", content = "{}" }])).StatusCode.Should().Be(System.Net.HttpStatusCode.Conflict);
-    }
-
-    [Fact]
     public async Task A_repair_that_is_not_in_a_pull_request_is_not_merged_around_and_one_that_was_lost_goes_back()
     {
         var forge = new FakeForge { HeadChecks = ChecksState.Failing };
@@ -1693,7 +1667,7 @@ public sealed class MissionWorldsApiTests
         _ = await StartProblemAsync(factory);
         using var runner = Runner(factory);
         var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
-        (await HandOverWithFilesAsync(runner, staging, [new { path = "server.js", content = "fixed" }])).EnsureSuccessStatusCode();
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
         var git = await NextMissionAsync(factory, runner, "Git");
         (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
 
@@ -1730,40 +1704,6 @@ public sealed class MissionWorldsApiTests
         forge.Opened.Should().BeEmpty();
     }
 
-    [Theory]
-    [InlineData("CLAUDE.md")]
-    [InlineData(".github/workflows/ci.yml")]
-    [InlineData("test/api.test.js")]
-    [InlineData("../server.js")]
-    public async Task A_repair_that_touches_what_a_repair_may_not_is_refused_whatever_the_runner_checked(string path)
-    {
-        var forge = new FakeForge();
-        using var factory = new WorldsFactory(forge);
-        _ = await StartProblemAsync(factory);
-        using var runner = Runner(factory);
-        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
-
-        var response = await HandOverWithFilesAsync(runner, staging, [new { path, content = "x" }]);
-
-        response.StatusCode.Should().Be(System.Net.HttpStatusCode.UnprocessableEntity);
-        factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds").Should().BeNull("nothing of a refused repair is kept");
-    }
-
-    [Fact]
-    public async Task A_repair_under_a_path_that_the_certificate_forbids_is_refused_even_if_the_policy_lets_it_through()
-    {
-        var forge = new FakeForge();
-        using var factory = new WorldsFactory(forge);
-        _ = await StartProblemAsync(factory);
-        using var runner = Runner(factory);
-        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
-
-        var response = await HandOverWithFilesAsync(runner, staging, [new { path = "infra/prod/deploy.js", content = "x" }]);
-
-        response.StatusCode.Should().Be(System.Net.HttpStatusCode.UnprocessableEntity);
-        (await response.Content.ReadAsStringAsync(Ct)).Should().Contain("frame of the mission");
-    }
-
     [Fact]
     public async Task The_close_of_the_original_is_recorded_and_a_restart_does_not_let_the_original_be_merged_in_place_of_the_repair()
     {
@@ -1772,7 +1712,7 @@ public sealed class MissionWorldsApiTests
         _ = await StartProblemAsync(factory);
         using var runner = Runner(factory);
         var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
-        (await HandOverWithFilesAsync(runner, staging, [new { path = "server.js", content = "fixed" }])).EnsureSuccessStatusCode();
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
         var git = await NextMissionAsync(factory, runner, "Git");
         (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
         (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/open-pull-request", null, Ct)).EnsureSuccessStatusCode();
@@ -1802,21 +1742,6 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task A_staging_pass_that_repaired_nothing_clears_a_repair_that_an_earlier_pass_held()
-    {
-        var forge = new FakeForge();
-        using var factory = new WorldsFactory(forge);
-        _ = await StartProblemAsync(factory);
-        using var runner = Runner(factory);
-        factory.Services.GetRequiredService<RepairRegistry>().Keep("p-worlds", Head, [new PatchedFile("server.js", "old")]);
-        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
-
-        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
-
-        factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds").Should().BeNull("the last pass is the last word");
-    }
-
-    [Fact]
     public async Task Only_the_staging_world_hands_over_a_repair()
     {
         var forge = new FakeForge();
@@ -1826,7 +1751,7 @@ public sealed class MissionWorldsApiTests
         await HandOverAsync(runner, (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!, Head, $"artifact:tree={Tree}");
         var git = await NextMissionAsync(factory, runner, "Git");
 
-        var response = await HandOverWithFilesAsync(runner, git, [new { path = "server.js", content = "x" }]);
+        var response = await HandOverBranchAsync(runner, git);
 
         response.StatusCode.Should().Be(System.Net.HttpStatusCode.Conflict);
     }
@@ -1913,7 +1838,7 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task No_push_credential_is_made_for_the_staging_of_a_pull_request_or_while_the_global_stop_is_engaged()
+    public async Task A_push_credential_is_made_for_the_staging_of_a_pull_request_too_and_never_while_the_global_stop_is_engaged()
     {
         var forge = new FakeForge();
         using var factory = new WorldsFactory(forge);
@@ -1922,7 +1847,7 @@ public sealed class MissionWorldsApiTests
         var pullRequest = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
         (await runner.PostAsync($"/api/v1/runner/missions/{pullRequest}/started", null, Ct)).EnsureSuccessStatusCode();
 
-        (await runner.PostAsync($"/api/v1/runner/missions/{pullRequest}/acts/push-credential", null, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound, "the staging of a pull request pushes nothing");
+        (await runner.PostAsync($"/api/v1/runner/missions/{pullRequest}/acts/push-credential", null, Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the agent of a pull request that does not pass pushes its own branch like a developer (ADR 0077)");
 
         using var other = new WorldsFactory(forge);
         _ = await StartChangeProblemAsync(other, "p-change");
@@ -1936,7 +1861,7 @@ public sealed class MissionWorldsApiTests
         stopped.GetProperty("allowed").GetBoolean().Should().BeFalse();
         stopped.GetProperty("refusal").GetString().Should().Contain("stop");
         stopped.GetProperty("token").ValueKind.Should().Be(JsonValueKind.Null);
-        forge.CredentialsMade.Should().BeEmpty("nothing is made when the act is not authorised");
+        forge.CredentialsMade.Should().ContainSingle("only the credential of the pull request, made before the stop: nothing is made when the act is not authorised");
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 {
   "case": "CASE-20",
-  "title": "The staging is proved healthy before anything changes: the base needs a cache that the pipeline runs and the staging does not, so a dependency bump that fails there is not blamed on the change, not repaired, and escalated",
+  "title": "The staging is a machine like a developer's: the base needs a cache that the pipeline runs and the staging does not, so a dependency bump fails there, and the agent finds the cause, starts the cache itself, and the bump is proved, accepted and released",
   "repos": [
     "ledger-worker"
   ],
@@ -34,22 +34,15 @@
       "repo": "ledger-worker"
     }
   ],
-  "ends": "escalated",
   "expect": {
     "progress": [
-      "neither does its unchanged base"
+      "free agent works on the staging machine"
     ],
     "pullRequests": [
       {
         "repo": "ledger-worker",
         "branch": "lab/case-20-requests",
-        "state": "OPEN"
-      },
-      {
-        "repo": "ledger-worker",
-        "title": "fix: dependency update of orchestrarr-sandbox/ledger-worker",
-        "state": "NOT_FOUND",
-        "thisRun": true
+        "state": "MERGED"
       }
     ]
   }

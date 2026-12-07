@@ -27,7 +27,6 @@ public static class MissionRunnerProgram
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton<IShell, ProcessShell>();
-        builder.Services.AddSingleton<RepairAgent>();
         builder.Services.AddSingleton<MachineQualifier>();
         builder.Services.AddSingleton<ChangeProof>();
         builder.Services.AddSingleton<IWorldWork, StagingProof>();

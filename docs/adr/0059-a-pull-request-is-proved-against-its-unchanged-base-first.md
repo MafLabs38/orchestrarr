@@ -1,6 +1,7 @@
 # 0059 — A pull request is proved against its unchanged base first, and a failure the base shares is not the change's
 
 - **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Amended by**: [ADR 0077](0077-the-agent-iterates-in-staging-on-a-pull-request-and-the-code-informs-it-never-overrules.md): points 3 and 4 are superseded; the unchanged base is a fact for the controller and for the agent, never a rule that escalates.
 - **Date**: 2026-11-28
 - **Spec**: D-113 ([SPEC.md](../SPEC.md)), FR-MAN-6, FR-WLD-14 and FR-STG-5 ([FUNCTIONAL.md](../FUNCTIONAL.md)), CASE-20 ([USE-CASES.md](../USE-CASES.md)). Carries out the maintainer's rule of FR-MAN-6: the runner's proof starts by running the application's checks on the unchanged code, and a failure in staging is blamed on the change only if that first run passed.
 
@@ -26,6 +27,8 @@ Until now the staging proof of a pull request built and tested the merge result 
 - Every pull request on a base that fails in staging is escalated on its own: nothing parks them or remembers the staging as broken (FR-STG-3; where that verdict lives is an open point of FUNCTIONAL §11).
 
 ## Consequences
+
+*(CASE-20 now ends merged and released and CASE-20b is decided by the controller, ADR 0077; `FailedWithBase` and the override in `DecideAsync` are removed.)*
 
 - Every proof of a pull request runs the checks twice (the base, then the change): about twice the time and the disk of the staging step.
 - CASE-20 is played by the lab: a test that needs a Redis cache, planted on the base of `ledger-worker` (the pipeline runs the cache, the staging does not), then a dependency bump; the problem is escalated in about a minute, nothing is repaired or merged.

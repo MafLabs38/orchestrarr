@@ -4,7 +4,7 @@ using Orchestrarr.Core.Missions;
 namespace Orchestrarr.Host.Missions;
 
 /// <summary>A repair that a staging runner made and handed over, waiting for the gateway to put it in a pull request.</summary>
-internal sealed record PendingRepair(string OriginalHead, IReadOnlyList<PatchedFile> Files, PendingBranch? Branch = null);
+internal sealed record PendingRepair(string OriginalHead, PendingBranch Branch);
 
 /// <summary>
 /// The branch of a worker agent that says it has finished (ADR 0048), as the control plane read it on the forge: its name, the commit it was audited at, the paths it changes and what the controller reads of it. The pull request
@@ -16,7 +16,7 @@ internal sealed record PendingBranch(string Name, string Sha, IReadOnlyList<stri
 internal sealed record FixPullRequest(int Number, string Head, string OriginalHead);
 
 /// <summary>
-/// What the control plane keeps of the repairs (ADR 0044), in memory: the files of a repair (checked against the policy before they are kept) and the pull request that the gateway opened for them. In memory because the test bed is, and
+/// What the control plane keeps of the repairs (ADR 0044, ADR 0076), in memory: the branch of an agent that finished (read on the forge and checked against the policy before it is kept) and the pull request that the gateway opened for it. In memory because the test bed is, and
 /// because a repair that is lost is made again by the loop of the problem, not trusted from a store that nobody can check. A problem has one repair at a time.
 /// </summary>
 internal sealed class RepairRegistry : IProblemRestarts
@@ -24,17 +24,10 @@ internal sealed class RepairRegistry : IProblemRestarts
     private readonly ConcurrentDictionary<string, PendingRepair> _pending = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, FixPullRequest> _fixes = new(StringComparer.Ordinal);
 
-    /// <summary>Keeps the files of a repair. A new repair of the same problem replaces the old one and forgets the pull request of the old one: it is a new run.</summary>
-    public void Keep(string problemId, string originalHead, IReadOnlyList<PatchedFile> files)
-    {
-        _pending[problemId] = new PendingRepair(originalHead, files);
-        _fixes.TryRemove(problemId, out _);
-    }
-
     /// <summary>Keeps the branch of an agent that finished, read from the forge: a new one replaces the old one and forgets the pull request of the old one.</summary>
     public void KeepBranch(string problemId, string originalHead, PendingBranch branch)
     {
-        _pending[problemId] = new PendingRepair(originalHead, [], branch);
+        _pending[problemId] = new PendingRepair(originalHead, branch);
         _fixes.TryRemove(problemId, out _);
     }
 

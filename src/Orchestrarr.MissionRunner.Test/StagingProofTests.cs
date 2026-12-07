@@ -19,6 +19,9 @@ public sealed class StagingProofTests
             Calls.Add($"{file} {string.Join(' ', arguments)}");
             return Task.FromResult(answer(file, arguments));
         }
+
+        // Left to the default of the interface (a shell that takes no input) unless a test needs the input: the answer is the same
+        public Task<ShellResult> RunAsync(string file, IReadOnlyList<string> arguments, string input, TimeSpan timeout, CancellationToken cancellationToken) => RunAsync(file, arguments, timeout, cancellationToken);
     }
 
     private static MissionRunnerOptions Options(string? lab = "/lab/lab.sh") => new() { StagingMachine = "staging-1", LabTool = lab, Repositories = ["example/*"] };
@@ -262,7 +265,7 @@ public sealed class StagingProofTests
 
         await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
-        shell.Calls.Should().Contain(call => call.Contains("--cap-drop ALL", StringComparison.Ordinal) && call.Contains("no-new-privileges", StringComparison.Ordinal) && call.Contains("--pids-limit", StringComparison.Ordinal) && call.Contains("--memory", StringComparison.Ordinal));
+        shell.Calls.Should().Contain(call => call.Contains("--cap-drop ALL", StringComparison.Ordinal) && call.Contains("--network host", StringComparison.Ordinal) && call.Contains("no-new-privileges", StringComparison.Ordinal) && call.Contains("--pids-limit", StringComparison.Ordinal) && call.Contains("--memory", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -437,23 +440,6 @@ public sealed class StagingProofTests
         StagingProof.Recipe(new HashSet<string> { file }).Kind.Should().Be(kind);
 
     [Fact]
-    public async Task A_change_that_does_not_pass_is_repaired_by_the_agent_and_the_dossier_carries_the_files_and_the_tree_of_the_repaired_state()
-    {
-        var repaired = new string('6', 40);
-        var shell = new RepairingShell(Tree, repaired);
-        var options = Options();
-        options.Repair = new RepairSettings { DockerfileFile = WriteTemp("FROM scratch"), TokenFile = WriteTemp("token"), Attempts = 1 };
-
-        var dossier = await new StagingProof(shell, options, new RepairAgent(shell, options)).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
-
-        dossier.Claim.Should().Contain("did not pass").And.Contain("worker agent repaired").And.Contain("server.js");
-        dossier.Files.Should().ContainSingle().Which.Path.Should().Be("server.js");
-        dossier.EvidenceDigests.Should().Contain($"artifact:tree={repaired}").And.NotContain($"artifact:tree={Tree}", "the artifact is the repaired state");
-        dossier.WhatChangedAndWhy.Should().Contain("the runner ran the steps again itself").And.Contain("4 passing");
-        dossier.Commit.Should().Be(Head, "the repair starts from the commit that was approved");
-    }
-
-    [Fact]
     public async Task The_checks_run_first_on_the_unchanged_base_in_a_tree_of_their_own_and_their_result_is_kept()
     {
         var shell = Machine("package.json\n");
@@ -470,31 +456,11 @@ public sealed class StagingProofTests
     }
 
     [Fact]
-    public async Task A_failure_that_the_unchanged_base_shares_is_not_the_changes_and_no_agent_repairs_it()
-    {
-        var shell = new RepairingShell(Tree, new string('6', 40), baseFails: true);
-        var options = Options();
-        options.Repair = new RepairSettings { DockerfileFile = WriteTemp("FROM scratch"), TokenFile = WriteTemp("token"), Attempts = 1 };
-
-        var dossier = await new StagingProof(shell, options, new RepairAgent(shell, options)).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
-
-        MissionEvidence.BaselineHeld(dossier.EvidenceDigests).Should().BeFalse();
-        dossier.Claim.Should().Contain("neither does its unchanged base");
-        dossier.OpenPoints.Should().HaveCount(2).And.Contain(point => point.Contains("localhost:6379")).And.Contain(point => point.StartsWith("The change fails too", StringComparison.Ordinal));
-        dossier.EvidenceDigests![0].Should().Be(MissionEvidence.FailedWithBase, "first, so that no bound on the evidence drops it");
-        dossier.Complex.Should().BeTrue("a person makes the staging or the base whole");
-        dossier.EvidenceDigests.Should().Contain(MissionEvidence.FailedWithBase, "the control plane overrules a grant on it");
-        dossier.Files.Should().BeNull();
-        shell.AgentRan.Should().BeFalse("a failure the base shares is not repaired on the change");
-    }
-
-    [Fact]
     public async Task A_change_that_passes_where_its_base_failed_is_said_so_and_a_base_that_timed_out_failed()
     {
         var dossier = await new StagingProof(Machine("package.json\n", baseExit: 1), Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
         dossier.Claim.Should().Contain("its unchanged base did not pass there and the change does");
-        dossier.EvidenceDigests.Should().NotContain(MissionEvidence.FailedWithBase);
         dossier.OpenPoints.Should().BeEmpty();
         MissionEvidence.BaselineHeld(["baseline:exit=timeout:sha256=00"]).Should().BeFalse();
         MissionEvidence.BaselineHeld(["node:exit=0:sha256=00"]).Should().BeNull("a proof that did not run the base says nothing of it");
@@ -532,96 +498,111 @@ public sealed class StagingProofTests
         var newProject = await new StagingProof(Machine("package.json\n", buildExit: 1, baseFiles: "README.md\n"), Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
         MissionEvidence.BaselineHeld(newProject.EvidenceDigests).Should().BeNull("the base has nothing to build: its recipe is its own");
-        newProject.EvidenceDigests.Should().NotContain(MissionEvidence.FailedWithBase);
         newProject.Claim.Should().Contain("does NOT pass");
     }
 
-    [Fact]
-    public async Task A_base_that_times_out_failed_whatever_its_exit_code_says()
+    private sealed class Credential : IPushCredentialSource
     {
-        var shell = new RepairingShell(Tree, new string('6', 40), baseTimesOut: true);
-        var options = Options();
-        options.Repair = new RepairSettings { DockerfileFile = WriteTemp("FROM scratch"), TokenFile = WriteTemp("token"), Attempts = 1 };
+        public Task<PushCredentialResponse> PushCredentialAsync(string missionId, CancellationToken cancellationToken) =>
+            Task.FromResult(new PushCredentialResponse(true, null, "the-token", DateTimeOffset.UtcNow.AddHours(1), ["contents:write"]));
 
-        var dossier = await new StagingProof(shell, options, new RepairAgent(shell, options)).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
-
-        dossier.EvidenceDigests.Should().Contain(entry => entry.StartsWith("baseline:exit=timeout:", StringComparison.Ordinal));
-        dossier.EvidenceDigests.Should().Contain(MissionEvidence.FailedWithBase);
-        shell.AgentRan.Should().BeFalse();
+        public Task ReleasePushCredentialAsync(string missionId, bool keepLatest, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
-    [Fact]
-    public async Task Without_an_agent_or_with_a_build_that_timed_out_nothing_is_repaired()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_pull_request_that_does_not_pass_is_given_to_the_free_agent_and_one_that_changes_nothing_is_proved_again_on_the_machine_as_it_was_left(bool proofPassesAgain)
     {
-        var shell = Machine("package.json\n", buildExit: 1);
-
-        var plain = await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
-
-        plain.Files.Should().BeNull();
-        plain.Claim.Should().Contain("does NOT pass");
-    }
-
-    private static string WriteTemp(string content)
-    {
-        var path = Path.GetTempFileName();
-        File.WriteAllText(path, content);
-        return path;
-    }
-
-    // A staging machine on which the first build fails, the agent changes server.js, and the steps then pass
-    private sealed class RepairingShell(string firstTree, string repairedTree, bool baseFails = false, bool baseTimesOut = false) : IShell
-    {
-        private bool _agentRan;
-
-        public bool AgentRan => _agentRan;
-
-        public Task<ShellResult> RunAsync(string file, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken) => RunAsync(file, arguments, null!, timeout, cancellationToken);
-
-        public Task<ShellResult> RunAsync(string file, IReadOnlyList<string> arguments, string input, TimeSpan timeout, CancellationToken cancellationToken)
+        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
         {
-            if (file != "ssh")
+            var dockerfile = Path.Combine(folder, "Dockerfile");
+            var token = Path.Combine(folder, "token");
+            await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
+            await File.WriteAllTextAsync(token, "t", Ct);
+            var options = Options();
+            options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
+            var machine = Machine("package.json\n", buildExit: 1);
+            // The machine answers the proof as before; what the agent's own scripts do (build its image, write its task, run it, ask the forge for its branch) succeeds and says nothing; the proof run again
+            // after the agent (a clean tree of the same merge result) passes or not, as the test says
+            var shell = new ScriptedShell((file, arguments) =>
             {
-                return Task.FromResult(new ShellResult(0, string.Empty, TimedOut: false));
-            }
-            var script = arguments[^1];
-            if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
-            {
-                return Task.FromResult(new ShellResult(0, $"BASE {new string('b', 40)}\npackage.json\n", TimedOut: false));
-            }
-            if (script.Contains("git clone", StringComparison.Ordinal))
-            {
-                return Task.FromResult(new ShellResult(0, $"HEAD {new string('a', 40)}\nTREE {firstTree}\n", TimedOut: false));
-            }
-            if (script.Contains("ls -1", StringComparison.Ordinal))
-            {
-                return Task.FromResult(new ShellResult(0, "package.json\n", TimedOut: false));
-            }
-            if (script.Contains("~/work/base", StringComparison.Ordinal))
-            {
-                if (baseTimesOut)
+                var script = arguments[^1];
+                if (file != "ssh")
                 {
-                    return Task.FromResult(new ShellResult(0, "still waiting for the cache", TimedOut: true));
+                    return Ok();
                 }
-                return Task.FromResult(baseFails ? new ShellResult(1, "ConnectionRefusedError: localhost:6379", TimedOut: false) : new ShellResult(0, "4 passing", TimedOut: false));
-            }
-            if (script.Contains("docker run --rm -i", StringComparison.Ordinal))
+                if (script.Contains("git reset -q --hard", StringComparison.Ordinal))
+                {
+                    return proofPassesAgain ? Ok("4 passing") : new ShellResult(1, "1 failing", TimedOut: false);
+                }
+                return new[] { "npm test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD" }.Any(mark => script.Contains(mark, StringComparison.Ordinal)) ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result : Ok();
+            });
+
+            var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+            dossier.Branch.Should().BeNull("the agent pushed nothing: the pull request is proved again as it is");
+            dossier.EvidenceDigests.Should().Contain("agent:changed-nothing;machine-kept").And.Contain(digest => digest.StartsWith("machine:running=", StringComparison.Ordinal), "what the agent left running is a fact for the controller");
+            dossier.Claim.Should().Contain(proofPassesAgain ? "builds and its tests pass" : "does NOT pass");
+            if (proofPassesAgain)
             {
-                _agentRan = true;
-                return Task.FromResult(new ShellResult(0, "I changed server.js", TimedOut: false));
+                dossier.Claim.Should().Contain("left its services up");
             }
-            if (script.Contains("-newer", StringComparison.Ordinal))
-            {
-                return Task.FromResult(new ShellResult(0, "server.js\n", TimedOut: false));
-            }
-            if (script.Contains("base64 -w0", StringComparison.Ordinal))
-            {
-                return Task.FromResult(new ShellResult(0, $"FILE server.js {Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("fixed();"))}\nTREE {repairedTree}\n", TimedOut: false));
-            }
-            if (script.Contains("npm test", StringComparison.Ordinal))
-            {
-                return Task.FromResult(_agentRan ? new ShellResult(0, "4 passing", TimedOut: false) : new ShellResult(1, "TypeError: Missing parameter name", TimedOut: false));
-            }
-            return Task.FromResult(new ShellResult(0, string.Empty, TimedOut: false));
+            shell.Calls.Count(call => call.Contains("npm test", StringComparison.Ordinal)).Should().Be(3, "the base, the pull request, and the pull request again after the agent");
+            var started = shell.Calls.FindIndex(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal));
+            started.Should().BeGreaterThan(-1, "the agent was started");
+            shell.Calls.Skip(started).Should().NotContain(call => call.Contains("docker ps -aq | xargs -r docker rm -f", StringComparison.Ordinal), "the services that the agent started stay up for the proof");
+            shell.Calls.FindIndex(call => call.Contains("git reset -q --hard", StringComparison.Ordinal)).Should().BeLessThan(started, "the agent starts from the merge result as git has it, not from what the failing build left");
+            var again = shell.Calls.FindLastIndex(call => call.Contains("git reset -q --hard", StringComparison.Ordinal));
+            again.Should().BeGreaterThan(started, "the proof again is made after the agent");
+            shell.Calls[again].Should().Contain("git clean -fdxq", "in a tree cleaned of what the agent left there");
+            dossier.EvidenceDigests.Should().Contain(digest => digest.StartsWith("initial-node:exit=1", StringComparison.Ordinal), "the first run stays in the audit");
+            dossier.EvidenceDigests.Should().Contain("before:kind=node", "the recipe of the unchanged base is written before the agent works").And.Contain("agent:exit=0").And.Contain("change:none");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private sealed class RefusingCredential : IPushCredentialSource
+    {
+        public Task<PushCredentialResponse> PushCredentialAsync(string missionId, CancellationToken cancellationToken) =>
+            Task.FromResult(new PushCredentialResponse(false, "the mission was stopped", null, null, []));
+
+        public Task ReleasePushCredentialAsync(string missionId, bool keepLatest, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task A_pull_request_whose_agent_cannot_work_is_handed_over_failing_with_its_evidence_and_the_reason()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var dockerfile = Path.Combine(folder, "Dockerfile");
+            var token = Path.Combine(folder, "token");
+            await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
+            await File.WriteAllTextAsync(token, "t", Ct);
+            var options = Options();
+            options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
+            var machine = Machine("package.json\n", buildExit: 1);
+            var shell = new ScriptedShell((file, arguments) =>
+                file == "ssh" && new[] { "npm test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD" }.Any(mark => arguments[^1].Contains(mark, StringComparison.Ordinal))
+                    ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result
+                    : Ok());
+
+            var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new RefusingCredential())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+            dossier.Claim.Should().Contain("does NOT pass", "the failure of the checks is not lost behind the refusal of the agent's side");
+            dossier.EvidenceDigests.Should().Contain("before:kind=node").And.Contain(digest => digest.StartsWith("node:exit=1", StringComparison.Ordinal));
+            dossier.OpenPoints.Should().Contain(point => point.Contains("the mission was stopped", StringComparison.Ordinal), "the reason the agent did not work is an open point");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
         }
     }
 }
