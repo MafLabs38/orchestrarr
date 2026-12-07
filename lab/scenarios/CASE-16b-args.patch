@@ -1,0 +1,28 @@
+diff --git a/lib/args.js b/lib/args.js
+new file mode 100644
+index 0000000..e59b327
+--- /dev/null
++++ b/lib/args.js
+@@ -0,0 +1,6 @@
++// The one place that reads the command line of the server: it knows which parser is used
++var minimist = require('minimist');
++
++module.exports = function (argv) {
++  return minimist(argv);
++};
+diff --git a/server.js b/server.js
+index ef3636e..4bcfdf1 100644
+--- a/server.js
++++ b/server.js
+@@ -1,9 +1,9 @@
+ var express = require('express');
+ var _ = require('lodash');
+-var minimist = require('minimist');
++var parseArgs = require('./lib/args');
+ var items = require('./lib/items');
+ 
+-var args = minimist(process.argv.slice(2));
++var args = parseArgs(process.argv.slice(2));
+ var PORT = args.port || process.env.PORT || 3000;
+ var unusedSetting = 'never read';
+ var app = express();
