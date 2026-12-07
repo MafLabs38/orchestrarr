@@ -11,8 +11,8 @@
         "package": "minimist",
         "installed": "0.0.8",
         "severity": "medium",
-        "summary": "Unmaintained: no release for years and no fix is coming",
-        "replacement": "the parser that node ships (util.parseArgs): lib/args.js, which only wrapped minimist, then has nothing left to wrap and is taken away, the server calling the parser directly"
+        "summary": "Unmaintained: no release for years and no fix is coming; lib/args.js exists only to wrap it",
+        "replacement": "the parser that node ships (util.parseArgs): server.js calls it directly and lib/args.js, which has no other reason to exist, is deleted"
       },
       {
         "kind": "advisory",
