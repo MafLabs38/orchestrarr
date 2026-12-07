@@ -173,4 +173,10 @@ public sealed record MissionHandOver(string? Claim, string? WhatChangedAndWhy, I
 /// refusal then (the stop, a withdrawn approval, an expired mandate) takes the credential away from the agent.
 /// </summary>
 /// <c>Retry</c> says that the act was authorised and only the forge did not make the credential now: the one in place is kept and the runner asks again later.
+/// <summary>The runner asks, before it proves a branch, whether the control plane would accept it (ADR 0081): the branch and the commit it finished at.</summary>
+public sealed record BranchCheckRequest(string Branch, string Commit);
+
+/// <summary>What the control plane says of a branch: null when it can be read as it is, else the reason in words for the agent.</summary>
+public sealed record BranchCheckResponse(string? Refusal);
+
 public sealed record PushCredentialResponse(bool Allowed, string? Refusal, string? Token, DateTimeOffset? ExpiresAt, IReadOnlyList<string> Permissions, bool Retry = false);

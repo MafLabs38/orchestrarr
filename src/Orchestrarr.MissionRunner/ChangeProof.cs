@@ -107,45 +107,61 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         {
             return Refused(mission, "The token file of the subscription is empty.");
         }
-        // The credential that pushes is the control plane's to give, for this mission: it read the operation and its approved frame (ADR 0057)
-        var credential = await credentials.PushCredentialAsync(mission.MissionId, cancellationToken);
-        if (!credential.Allowed || credential.Token is not { Length: > 0 } gitToken || credential.ExpiresAt is not { } expiresAt)
-        {
-            return Refused(mission, $"The control plane gave no credential to push the agent's branch: {credential.Refusal ?? "no reason was given"}.");
-        }
-        var issued = new List<string> { gitToken };
         // A branch name that is new at each try: a name that exists is another try's
         var agentBranch = AgentBranch.Create(mission.ProblemId, Guid.NewGuid().ToString("N")[..6]);
-        var written = await OnMachineAsync(machine, "cat > ~/agentin/prompt.txt", quick, cancellationToken, input: Prompt(mission, head, branch, agentBranch, pullRequest));
-        var configured = written.ExitCode != 0 ? written : await OnMachineAsync(machine, "cat > ~/agentin/setup.sh", quick, cancellationToken, input: GitSetup(settings));
-        configured = configured.ExitCode != 0 ? configured : await PlaceAsync(machine, gitToken, cancellationToken);
-        if (configured.ExitCode != 0)
-        {
-            return Refused(mission, $"The task of the agent could not be written on the machine: {Last(configured.Output)}");
-        }
-        await report($"The control plane gave the agent a credential that pushes to {mission.Repository} only ({string.Join(", ", credential.Permissions)}), until {expiresAt:HH:mm} UTC");
-
-        await report("The free agent works on the staging machine");
-        ShellResult run;
-        using (var renewal = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
-        {
-            var renewing = RenewAsync(mission, machine, expiresAt, issued, report, renewal.Token);
-            run = await OnMachineAsync(machine, AgentScript(settings, tag), TimeSpan.FromMinutes(settings.FreeTimeoutMinutes), cancellationToken, input: token + "\n");
-            await renewal.CancelAsync();
-            await renewing;
-        }
-        // The credential leaves the machine with the agent, and is revoked on the forge: what follows reads the forge without one
-        _ = await OnMachineAsync(machine, "rm -f ~/agentin/git-token", quick, cancellationToken);
-        try
-        {
-            await credentials.ReleasePushCredentialAsync(mission.MissionId, keepLatest: false, cancellationToken);
-        }
-        catch (Exception failure) when (failure is HttpRequestException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
-        {
-            await report("The control plane could not be told that the agent is done: its credential is revoked when the mission ends, or expires within the hour");
-        }
+        var issued = new List<string>();
         // What the agent said is its own words, kept short; the tokens are never in what comes back
         string Scrubbed(string text) => issued.Aggregate(text.Replace(token, "***", StringComparison.Ordinal), (output, secret) => output.Replace(secret, "***", StringComparison.Ordinal));
+        var promptText = Prompt(mission, head, branch, agentBranch, pullRequest);
+        ShellResult run = default!;
+        // The agent works, pushes its branch, and the control plane says whether it would accept it: a refusal goes back to the same agent, which mends its branch on the machine where its work is, like a developer
+        // whose pull request was refused (ADR 0081). The rounds are not send-backs of the controller: they are the agent's own iterations
+        for (var round = 0; round <= MaxPolicyRounds; round++)
+        {
+            // The credential that pushes is the control plane's to give, for this mission: it read the operation and its approved frame (ADR 0057)
+            var credential = await credentials.PushCredentialAsync(mission.MissionId, cancellationToken);
+            if (!credential.Allowed || credential.Token is not { Length: > 0 } gitToken || credential.ExpiresAt is not { } expiresAt)
+            {
+                return Refused(mission, $"The control plane gave no credential to push the agent's branch: {credential.Refusal ?? "no reason was given"}.");
+            }
+            issued.Add(gitToken);
+            var written = await OnMachineAsync(machine, "cat > ~/agentin/prompt.txt", quick, cancellationToken, input: promptText);
+            var configured = written.ExitCode != 0 ? written : await OnMachineAsync(machine, "cat > ~/agentin/setup.sh", quick, cancellationToken, input: GitSetup(settings));
+            configured = configured.ExitCode != 0 ? configured : await PlaceAsync(machine, gitToken, cancellationToken);
+            if (configured.ExitCode != 0)
+            {
+                return Refused(mission, $"The task of the agent could not be written on the machine: {Last(configured.Output)}");
+            }
+            await report($"The control plane gave the agent a credential that pushes to {mission.Repository} only ({string.Join(", ", credential.Permissions)}), until {expiresAt:HH:mm} UTC");
+
+            await report(round == 0 ? "The free agent works on the staging machine" : "The free agent mends its branch on the staging machine");
+            using (var renewal = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
+            {
+                var renewing = RenewAsync(mission, machine, expiresAt, issued, report, renewal.Token);
+                run = await OnMachineAsync(machine, AgentScript(settings, tag), TimeSpan.FromMinutes(settings.FreeTimeoutMinutes), cancellationToken, input: token + "\n");
+                await renewal.CancelAsync();
+                await renewing;
+            }
+            // The credential leaves the machine with the agent, and is revoked on the forge: what follows reads the forge without one
+            _ = await OnMachineAsync(machine, "rm -f ~/agentin/git-token", quick, cancellationToken);
+            try
+            {
+                await credentials.ReleasePushCredentialAsync(mission.MissionId, keepLatest: false, cancellationToken);
+            }
+            catch (Exception failure) when (failure is HttpRequestException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                await report("The control plane could not be told that the agent is done: its credential is revoked when the mission ends, or expires within the hour");
+            }
+            if (run.ExitCode != 0 || run.TimedOut || round >= MaxPolicyRounds || await PushedHeadAsync(machine, agentBranch, quick, cancellationToken) is not { } finished
+                || await credentials.BranchRefusalAsync(mission.MissionId, agentBranch, finished, cancellationToken) is not { Length: > 0 } refusal)
+            {
+                break;
+            }
+            // What the policy says is data for the agent, in the words of the policy: it is what the control plane will read again at the hand-over
+            evidence.Add($"{MissionEvidence.AgentPrefix}policy-round={round + 1}");
+            await report($"The control plane would not accept the branch ({refusal}): the agent is asked to mend it");
+            promptText = $"{Prompt(mission, head, branch, agentBranch, pullRequest)}Your branch {agentBranch} is at {finished} on the remote, and the control plane read it and would not accept it: {refusal.ReplaceLineEndings(" ")} Mend it on the same branch (your work is still in ~/work/repo, on that commit) and push it again, or say in your last answer why you cannot. ";
+        }
         var said = Last(Scrubbed(run.Output));
         // Why it changed the pipeline, in its own words (ADR 0057): the control plane requires it when the change touches a pipeline file, and the controller checks it against the lines
         var explained = await OnMachineAsync(machine, "head -c 4000 ~/agentout/pipeline-changes.md 2>/dev/null; true", quick, cancellationToken);
@@ -305,6 +321,16 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     }
 
     private const string FindingSeparator = "----finding----";
+
+    // How many times the agent is asked to mend a branch that the policy would not accept, in the same try (ADR 0081)
+    private const int MaxPolicyRounds = 2;
+
+    // Where the agent's branch is on the forge, asked of the forge (its word that it pushed is not the branch)
+    private async Task<string?> PushedHeadAsync(string machine, string agentBranch, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var remote = await OnMachineAsync(machine, $"cd ~/work/repo && git ls-remote origin refs/heads/{agentBranch}", timeout, cancellationToken);
+        return remote.ExitCode == 0 && RemoteHead().Match(remote.Output) is { Success: true } found ? found.Groups[1].Value : null;
+    }
 
     // What the agent wrote in ~/agentout/findings, one file for each thing found beside its task: at most five, each cut short, on one line each (ADR 0079). Its own words: data for the controller and the maintainer
     private async Task<IReadOnlyList<string>> FindingsAsync(string machine, TimeSpan timeout, CancellationToken cancellationToken)
