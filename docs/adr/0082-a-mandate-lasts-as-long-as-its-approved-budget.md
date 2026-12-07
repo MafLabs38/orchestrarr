@@ -1,0 +1,18 @@
+# 0082: A mandate lasts as long as its approved budget
+
+- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Date**: 2026-12-07
+- **Spec**: D-137 ([SPEC.md](../SPEC.md)). Applies [ADR 0076](0076-orchestrarr-orchestrates-autonomous-agents-with-as-few-rules-as-possible.md) (fifth vertical of the plan of 2026-12-06): no rule of the code stops the agent in staging without a reason that lies outside staging.
+
+## Context
+
+A mandate lived at most 60 minutes (`Missions:MandateMinutes`), whatever the budget of minutes that the maintainer approved: an agent that was given two hours was cut at one by a number of the control plane that nobody had chosen for it. It was also a second time limit next to `MaxHoursPerProblem`, which ends the whole problem (six hours by default).
+
+## Decision
+
+**A mandate lasts exactly as long as the approved budget of minutes**, within the approval it falls inside. The 60-minute cap and `Missions:MandateMinutes` are removed; `MaxHoursPerProblem` is what bounds a problem whose budget was mistyped. The agent's own time in one run (`MissionRunner:Repair:FreeTimeoutMinutes`) is the runner's setting and is unchanged.
+
+## Consequences
+
+- A deployment that still sets `Missions:MandateMinutes` is not harmed: the key is ignored.
+- **Not here: a conflict with the base.** It was considered (a free agent resolving it in staging) and left out on purpose: a conflict is a matter of the Git world, where the base moves and where a merge can conflict after staging has proved the change. It is a vertical of its own, with the maintainer's decision first: the Git world owns the conflict, an agent resolves it, and the resolved tree goes back through staging, because the merged tree must be the proved tree (FR-WLD-14). ADR 0049 stands.

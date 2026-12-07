@@ -875,13 +875,13 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
-    public async Task A_budget_longer_than_the_lifetime_of_a_mandate_does_not_make_the_mandate_live_longer()
+    public async Task A_mandate_lives_as_long_as_the_approved_budget_of_minutes_and_not_less()
     {
         var conductor = Conductor();
 
-        var staging = await StartStaged(conductor, Entry() with { Budget = new MissionBudget(10_000, 3, 50) });
+        var staging = await StartStaged(conductor, Entry() with { Budget = new MissionBudget(100, 3, 50) });
 
-        staging.Mandate!.ExpiresAt.Should().Be(staging.Mandate.IssuedAt + ConductorOptions.Default.MandateLifetime);
+        staging.Mandate!.ExpiresAt.Should().Be(staging.Mandate.IssuedAt + TimeSpan.FromMinutes(100), "an agent that has 100 minutes approved is not cut at the old hour");
     }
 
     [Fact]
@@ -1749,7 +1749,7 @@ public sealed class ProblemConductorTests
     [Fact]
     public async Task When_the_loop_is_over_its_bound_the_way_back_ends_the_problem_and_the_answer_still_carries_the_mission_that_ended()
     {
-        var conductor = Conductor(new ConductorOptions(TimeSpan.FromMinutes(60), ForbiddenPathsDefaults.Floor, new LoopPolicy(3, 3, TimeSpan.FromHours(6))));
+        var conductor = Conductor(new ConductorOptions(ForbiddenPathsDefaults.Floor, new LoopPolicy(3, 3, TimeSpan.FromHours(6))));
 
         var result = await ReleaseThatFails(conductor, staged: true);
 
