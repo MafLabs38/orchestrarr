@@ -11,6 +11,7 @@ const events: Record<string, { key: Parameters<typeof translate>[0]; kind: Kind 
   'mandate.issued': { key: 'StepMandateIssued', kind: kinds.DEFAULT },
   'mandate.revoked': { key: 'StepMandateRevoked', kind: kinds.DEFAULT },
   'mission.handed-over': { key: 'StepHandedOver', kind: kinds.INFO },
+  'agent.finding': { key: 'StepAgentFinding', kind: kinds.PINK },
   'controller.decided': { key: 'StepDecided', kind: kinds.PURPLE },
   'mission.sent-back': { key: 'StepSentBack', kind: kinds.WARNING },
   'mission.accepted': { key: 'StepAccepted', kind: kinds.SUCCESS },

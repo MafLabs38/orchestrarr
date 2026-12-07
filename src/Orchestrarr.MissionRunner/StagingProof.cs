@@ -84,6 +84,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         Keep(evidence, kind, build);
         var passed = build.ExitCode == 0 && !build.TimedOut;
         string? agentSaid = null, agentFailure = null;
+        IReadOnlyList<string>? findings = null;
         // A change that does not pass (a failure that its unchanged base shares included, a build that timed out included) is worked by the free agent, free on the staging machine, like a developer: it finds the cause, in the code or in
         // the machine, and either pushes a branch (the hand-over of that branch) or leaves the pull request as it is. The base is a fact told to it, never a stop (ADR 0076)
         if (!passed && change is { IsConfigured: true })
@@ -101,6 +102,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
                 return handed;
             }
 
+            findings = handed.Findings;
             // What the agent's side says of its own work (its exit, that it changed nothing) is kept whatever happens next; its copies of the proof's entries are not (they would mix two runs)
             evidence.AddRange((handed.EvidenceDigests ?? []).Where(entry => entry.StartsWith(MissionEvidence.AgentPrefix, StringComparison.Ordinal) || entry.StartsWith(MissionEvidence.ChangeBranch, StringComparison.Ordinal) || entry == MissionEvidence.ChangeNone).ToList());
             if (!work.ChangedNothing)
@@ -146,7 +148,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             ? $"Pull request #{number} of {mission.Repository} at {Short(head)} builds and its tests pass on a staging machine that was restored to its reference and qualified before the job{byAgent} ({kind}){asTheBase}."
             : $"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}): {outcome}.";
         return new MissionHandOver(claim, $"Fetched at {head}; changes: {FirstLines(checkout.Output, 4)}. Output tail: {Tail(build.Output)}{(agentSaid is null ? string.Empty : $" A free agent worked on the staging machine before this last run, pushed nothing, and said: {agentSaid}")}", evidence,
-            openPoints, Complex: false, ComplexReason: null, head);
+            openPoints, Complex: false, ComplexReason: null, head, Findings: findings);
     }
 
     private enum BaseResult

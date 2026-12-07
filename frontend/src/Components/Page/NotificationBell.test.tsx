@@ -119,6 +119,29 @@ describe('NotificationBell', () => {
     expect(screen.getByText(/revoke the secret where it was issued.*SONAR_TOKEN/)).toBeInTheDocument();
   });
 
+  it('tells what an agent found beside its task, in its own words, and as not important', async () => {
+    stubApi({
+      '/api/v1/system/status': {
+        ...statusWith(),
+        agentFindings: [
+          {
+            repository: 'example/shop',
+            text: 'the health check answers before the database is up',
+            at: '2026-12-07T10:00:00Z',
+          },
+        ],
+      },
+    });
+    renderWithProviders(<NotificationBell />);
+
+    const bell = await screen.findByRole('button', { name: 'Notifications (1)' });
+    expect(bell).not.toHaveTextContent('!');
+    await userEvent.click(bell);
+
+    expect(screen.getByText('An agent found something at example/shop')).toBeInTheDocument();
+    expect(screen.getByText(/health check answers before the database is up/)).toBeInTheDocument();
+  });
+
   it("tells a merge that waits for the maintainer's review, as important, with the pull request to review", async () => {
     stubApi({
       '/api/v1/system/status': { ...statusWith(), reviewsWaiting: [{ repository: 'example/shop', pullRequest: 7 }] },

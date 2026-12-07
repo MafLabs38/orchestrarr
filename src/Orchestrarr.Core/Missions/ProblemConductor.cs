@@ -225,6 +225,10 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             if (result.Ok)
             {
                 await BestEffortAsync(MissionAuditEvents.MissionHandedOver, missionId, Text($"complex: {dossier.Complex}"));
+                foreach (var finding in dossier.Findings ?? [])
+                {
+                    await BestEffortAsync(MissionAuditEvents.AgentFinding, missionId, finding);
+                }
             }
             return result;
         }, cancellationToken);

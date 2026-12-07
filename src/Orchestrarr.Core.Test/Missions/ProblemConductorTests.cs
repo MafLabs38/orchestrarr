@@ -560,6 +560,19 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task What_the_worker_found_beside_its_task_is_written_in_the_trail_once_for_each_and_decides_nothing()
+    {
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor)).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+
+        (await conductor.HandOverAsync(id, DossierFor(id) with { Findings = ["the health check answers too early", "a test is skipped for good"] }, Ct)).Ok.Should().BeTrue();
+
+        _audit.Events.Should().Contain($"agent.finding {id} the health check answers too early").And.Contain($"agent.finding {id} a test is skipped for good");
+        (await conductor.DecideAsync(id, Grant(), Ct)).Ok.Should().BeTrue("a finding is not part of the change: the decision is the same");
+    }
+
+    [Fact]
     public async Task A_decision_without_reasons_or_on_a_mission_that_did_not_hand_over_is_refused()
     {
         var conductor = Conductor();

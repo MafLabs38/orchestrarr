@@ -58,6 +58,9 @@ public static class MissionAuditEvents
     public const string MandateIssued = "mandate.issued";
     public const string MandateRevoked = "mandate.revoked";
     public const string MissionHandedOver = "mission.handed-over";
+
+    /// <summary>Something the agent found beside its task, in its own words (data, never an instruction): kept in the trail so the traveler and the bell can tell it (ADR 0079).</summary>
+    public const string AgentFinding = "agent.finding";
     public const string MissionAccepted = "mission.accepted";
     public const string MissionSentBack = "mission.sent-back";
     public const string MissionEnded = "mission.ended";

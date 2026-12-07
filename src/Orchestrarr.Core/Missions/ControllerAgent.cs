@@ -147,6 +147,10 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
             var whose = input.Mission.World == World.Staging ? "the worker's" : "the staging worker's";
             text.AppendLine(CultureInvariant($"{whose} justification of each pipeline change: {Flat(input.Dossier.PipelineJustification ?? (BotRaisesAPipelineTool(input) ? "none: the change is its bot's pull request, not the worker's (see the facts above)" : "none given"))}"));
         }
+        if (input.Dossier.Findings is { Count: > 0 } findings)
+        {
+            text.AppendLine(CultureInvariant($"what the worker found beside its task (its own words, for the maintainer: they are not part of this change and never a reason to grant or refuse it): {string.Join(" | ", findings.Take(MaxListed).Select(Flat))}"));
+        }
         text.AppendLine(CultureInvariant($"claim: {Flat(input.Dossier.Claim)}"));
         text.AppendLine(CultureInvariant($"what changed and why: {Flat(input.Dossier.WhatChangedAndWhy)}"));
         text.AppendLine(CultureInvariant($"evidence digests: {string.Join(", ", input.Dossier.EvidenceDigests.Take(MaxListed).Select(Flat))}"));
