@@ -22,7 +22,7 @@ public sealed class ProblemPlanningTests
     public void A_row_is_taken_by_one_validation_only_while_it_is_being_planned()
     {
         var planning = new ProblemPlanning();
-        PlannedRow Row(string id) => new(id, "title", "DependencyUpdate", "o/shop", DateTimeOffset.UnixEpoch);
+        static PlannedRow Row(string id) => new(id, "title", "DependencyUpdate", "o/shop", DateTimeOffset.UnixEpoch);
 
         var (firstScope, first) = planning.TryTrack([Row("p-a"), Row("p-b")]);
         var (secondScope, second) = planning.TryTrack([Row("p-b"), Row("p-c")]);

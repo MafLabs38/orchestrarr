@@ -10,7 +10,7 @@ public sealed record QueuedProblem(string RowId, PlanEntry Entry, DateTimeOffset
 /// </summary>
 public sealed class ProblemQueue
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly List<QueuedProblem> _waiting = [];
 
     /// <summary>Puts a problem at the end of the line of its repository. Returns false when the same problem already waits.</summary>

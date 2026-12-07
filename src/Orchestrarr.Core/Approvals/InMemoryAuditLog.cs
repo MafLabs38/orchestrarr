@@ -11,7 +11,7 @@ public sealed class InMemoryAuditLog(int capacity = InMemoryAuditLog.DefaultCapa
     public const int DefaultCapacity = StoreLimits.MemoryAudit;
 
     private readonly int _capacity = int.IsNegative(capacity) ? throw new ArgumentOutOfRangeException(nameof(capacity), "The capacity cannot be negative.") : capacity;
-    private readonly object _lock = new();
+    private readonly Lock _lock = new();
     // What the trail holds from the start (the creation of the store); none of it is a refusal
     private readonly List<AuditEntry> _entries = [.. initial ?? []];
     private int _refusals;

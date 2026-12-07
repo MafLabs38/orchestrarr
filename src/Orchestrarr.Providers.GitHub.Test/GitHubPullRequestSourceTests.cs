@@ -41,7 +41,7 @@ public sealed class GitHubPullRequestSourceTests
     public void Checks_that_cannot_run_for_a_bot_are_not_a_failure_of_the_code_but_any_other_failure_is()
     {
         var needSecrets = new[] { "sonarqube", "ai-review*" };
-        GitHubCheckRun Run(string name, string conclusion) => new("completed", conclusion, name);
+        static GitHubCheckRun Run(string name, string conclusion) => new("completed", conclusion, name);
 
         GitHubPullRequestSource.ChecksOf([Run("lint", "success"), Run("sonarqube", "failure"), Run("ai-review (quality-reviewer)", "failure")], needSecrets).Should().Be(ChecksState.NotRun);
         GitHubPullRequestSource.ChecksOf([Run("lint", "failure"), Run("sonarqube", "failure")], needSecrets).Should().Be(ChecksState.Failing, "one real failure is a failure");

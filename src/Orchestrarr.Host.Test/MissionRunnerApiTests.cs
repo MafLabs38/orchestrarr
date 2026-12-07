@@ -381,7 +381,7 @@ public sealed class MissionRunnerApiTests
     {
         using var factory = new SandboxFactory();
         var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
-        PlanEntry Entry(string id) => new(id, "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        static PlanEntry Entry(string id) => new(id, "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
 
         approvals.Prepare(Entry("p-a"), "alice");
         approvals.Prepare(Entry("p-b"), "alice");

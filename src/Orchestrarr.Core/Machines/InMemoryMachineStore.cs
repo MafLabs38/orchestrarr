@@ -3,7 +3,7 @@ namespace Orchestrarr.Core.Machines;
 /// <summary>The machines in memory: for tests, and for a control plane without the SQLite file.</summary>
 public sealed class InMemoryMachineStore : IMachineStore
 {
-    private readonly object _gate = new();
+    private readonly Lock _gate = new();
     private readonly Dictionary<string, Machine> _machines = new(StringComparer.Ordinal);
     private readonly List<MachineTransition> _transitions = [];
 

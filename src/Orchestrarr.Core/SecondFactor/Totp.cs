@@ -38,9 +38,9 @@ public static class Totp
         {
             TotpAlgorithm.Sha256 => HMACSHA256.HashData(secret, counter, hash),
             TotpAlgorithm.Sha512 => HMACSHA512.HashData(secret, counter, hash),
-#pragma warning disable CA5350 // RFC 6238 with SHA-1 is what authenticator apps implement; the code is a 6-digit value that is good for thirty seconds
+#pragma warning disable CA5350, S4790 // RFC 6238 with SHA-1 is what authenticator apps implement; the code is a 6-digit value that is good for thirty seconds
             _ => HMACSHA1.HashData(secret, counter, hash),
-#pragma warning restore CA5350
+#pragma warning restore CA5350, S4790
         };
 
         // Dynamic truncation (RFC 4226 section 5.3)
