@@ -14,7 +14,7 @@ internal static class MissionActEndpoints
     public static void MapMissionActRoutes(this RouteGroupBuilder group, Func<HttpContext, string> runnerName)
     {
         group.MapPost("/missions/{id}/acts/merge", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, IPullRequestFacts pulls, IForgeActs forge,
-            ProblemConductor conductor, MissionProgress progress, RepairRegistry? repairs, IDossierStore dossiers, ILiveNotifier live, CancellationToken ct) =>
+            ProblemConductor conductor, MissionProgress progress, RepairRegistry? repairs, IDossierStore dossiers, ILiveNotifier live, MissionsOptions settings, TimeProvider time, CancellationToken ct) =>
         {
             if (!Gate(id, runnerName(context), missions, mandates, problems, out var entry) || Effective(repairs, missions.Get(id)!.ProblemId, entry) is not var (number, head))
             {
@@ -79,7 +79,7 @@ internal static class MissionActEndpoints
             }
             // The forge said the pull request is not mergeable and nothing else explains it (no review, no check, no passing hiccup): it is a conflict only if the pull request shows it. The forge works out the merge state lazily, so
             // it is read again a few times; a refusal that the pull request does not confirm (a rule of the branch, for example) stays a refusal and is never sent back to staging
-            if (!merged.Merged && merged.NotMergeable && !merged.ReviewRequired && !merged.ChecksPending && !merged.Transient && await ConflictsAfterRefusalAsync(pulls, repository, number, ct))
+            if (!merged.Merged && merged.NotMergeable && !merged.ReviewRequired && !merged.ChecksPending && !merged.Transient && await ConflictsAfterRefusalAsync(pulls, repository, number, TimeSpan.FromSeconds(Math.Max(0, settings.BotRebaseUnknownWaitSeconds)), time, ct))
             {
                 progress.Add(id, "the forge refused the merge and the pull request conflicts with its base branch: it goes back to staging to be resolved");
                 live.Publish(LiveTopics.Missions, id);
@@ -295,9 +295,8 @@ internal static class MissionActEndpoints
         return true;
     }
 
-    // Only a pipeline that is not over yet is worth asking again about: a red one, or any other check that failed, is final
-    // A pull request that was just opened has the checks of its push and none yet of the pull request: the forge reads green while the result that counts is not known. Only a red pipeline is a reason not to wait (ADR 0055)
-    private static async Task<bool> ConflictsAfterRefusalAsync(IPullRequestFacts pulls, string repository, int number, CancellationToken ct)
+    // The forge works out the merge state of a pull request when it is asked: an unknown state is read again, up to three times, after the same wait as for the pull requests of the bots (ADR 0083)
+    private static async Task<bool> ConflictsAfterRefusalAsync(IPullRequestFacts pulls, string repository, int number, TimeSpan wait, TimeProvider time, CancellationToken ct)
     {
         for (var look = 0; look < 3; look++)
         {
@@ -309,11 +308,13 @@ internal static class MissionActEndpoints
             {
                 return again.Merge == MergeState.Conflicting;
             }
-            await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+            await Task.Delay(wait, time, ct);
         }
         return false;
     }
 
+    // Only a pipeline that is not over yet is worth asking again about: a red one, or any other check that failed, is final
+    // A pull request that was just opened has the checks of its push and none yet of the pull request: the forge reads green while the result that counts is not known. Only a red pipeline is a reason not to wait (ADR 0055)
     private static bool WaitingForPipeline(ActAuthorisation authorisation, ChecksState checks) =>
         checks is not ChecksState.Failing && authorisation.Failures.Count > 0
         && authorisation.Failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit or PreconditionFailure.CiResultNotKnown);

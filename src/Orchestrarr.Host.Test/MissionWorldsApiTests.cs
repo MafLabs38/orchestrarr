@@ -76,6 +76,9 @@ public sealed class MissionWorldsApiTests
 
         public MergeState PullMerge { get; set; } = MergeState.Unknown;
 
+        /// <summary>The merge states that the next readings show, one each, before <see cref="PullMerge"/> (the forge works the state out lazily).</summary>
+        public Queue<MergeState> PullMergeReadings { get; } = new();
+
         /// <summary>How many commits of the base the head lacks, as the forge says it (null: not read).</summary>
         public int? PullBehindBy { get; set; }
 
@@ -144,7 +147,7 @@ public sealed class MissionWorldsApiTests
         public string BaseRef { get; set; } = "main";
 
         public Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
-            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ["package.json"], PathsComplete: true, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMerge, Closed: Closed.Contains(number), BehindBy: PullBehindBy, CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
+            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ["package.json"], PathsComplete: true, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMergeReadings.TryDequeue(out var reading) ? reading : PullMerge, Closed: Closed.Contains(number), BehindBy: PullBehindBy, CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
 
         public Task<DefaultBranchHead?> ReadAsync(string repositoryFullName, CancellationToken cancellationToken) =>
             Task.FromResult<DefaultBranchHead?>(DefaultReadable ? new DefaultBranchHead("main", DefaultHead) : null);
@@ -1100,6 +1103,30 @@ public sealed class MissionWorldsApiTests
 
         merge.GetProperty("conflict").GetBoolean().Should().Be(conflict);
         merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_merge_state_that_the_forge_has_not_worked_out_yet_is_read_again_before_a_refusal_is_called_a_conflict()
+    {
+        var forge = new FakeForge { NotMergeable = true };
+        using var factory = new WorldsFactory(forge, "grant");
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        forge.PullMerge = MergeState.Unknown;
+        // After the refusal the forge answers "unknown" once more, then says what it worked out
+        forge.AfterRefusal = () =>
+        {
+            forge.PullMergeReadings.Enqueue(MergeState.Unknown);
+            forge.PullMergeReadings.Enqueue(MergeState.Conflicting);
+        };
+
+        var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        merge.GetProperty("conflict").GetBoolean().Should().BeTrue();
     }
 
     [Theory]

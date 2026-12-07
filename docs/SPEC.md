@@ -415,10 +415,10 @@ User interface, deferred: the light theme (its accent text color is ready, nothi
 | 2026-12-04 | v0.70: the routing of a mission that failed a check is one ordered list of rules (`RouteOf`), and the three overrides of the code in staging (the base fails too, a change of the recipe of the checks, a change that passes where the base failed) are one function; no behaviour changes (the maintainer chose to keep the send-back of a failed check, 2026-12-04); the controller's instruction is shorter and says once that the code hands these to a person (it no longer repeats the rule for the free agent) |
 | 2026-12-04 | v0.71: an approval is a stored record of the signed-in account and a mandate a record without a signature; the approval authority apart, the signatures, the nonce, the withdrawal list and the standing rule's kind are removed (D-127, ADR 0072; the maintainer chose option 1 on 2026-12-04); the second factor is kept and not wired to the validation of the missions |
 | 2026-12-04 | v0.72: a backup that does not work is a problem of its own, repaired in staging and proved on the deployment by a check that the repository declares (D-128, ADR 0073, CASE-18); the maintainer chose option A on 2026-12-04 |
-| 2026-12-07 | v0.79: a change is read up to the ceiling of the forge, a branch behind is made again (D-135, ADR 0080) |
-| 2026-12-07 | v0.80: the policy is callable, a refused branch is mended by the same agent (D-136, ADR 0081) |
-| 2026-12-07 | v0.81: a mandate lasts as long as its approved budget (D-137, ADR 0082) |
 | 2026-12-07 | v0.82: a conflict goes back to staging, where the agent resolves it (D-138, ADR 0083) |
+| 2026-12-07 | v0.81: a mandate lasts as long as its approved budget (D-137, ADR 0082) |
+| 2026-12-07 | v0.80: the policy is callable, a refused branch is mended by the same agent (D-136, ADR 0081) |
+| 2026-12-07 | v0.79: a change is read up to the ceiling of the forge, a branch behind is made again (D-135, ADR 0080) |
 | 2026-12-07 | v0.78: what an agent finds beside its task is written down and told (D-134, ADR 0079) |
 | 2026-12-07 | v0.77: a change may delete and rename files (D-133, ADR 0078) |
 | 2026-12-06 | v0.76: the agent iterates in staging on a pull request, the code informs and never overrules (D-132, ADR 0077) |

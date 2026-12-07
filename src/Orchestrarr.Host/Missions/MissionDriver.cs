@@ -194,7 +194,7 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             await EndRefusedAsync(mission, refusal, cancellationToken);
             return;
         }
-        // A conflict that the gateway read on the forge at the merge and the runner passed on is the Git world's to pass on (the marker is a claim of the runner: a wrong one costs a round in staging, which the bound of the loop limits, ADR 0083): the problem goes back to staging, where the free agent resolves it and the runner proves the resolved tree again (ADR 0083)
+        // A conflict that the gateway read on the forge at the merge and the runner passed on is the Git world's to pass on (the marker is a claim of the runner: a wrong one costs a round in staging, which the bound of the loop limits): the problem goes back to staging, where the free agent resolves it and the runner proves the resolved tree again (ADR 0083)
         if (mission.World == World.Git && MissionEvidence.RefusalOf(dossier.EvidenceDigests) == MissionEvidence.RefusedConflict)
         {
             progress.Add(mission.Id, "the pull request conflicts with its base: the Git world passes it back to staging");
