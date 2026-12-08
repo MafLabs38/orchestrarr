@@ -157,7 +157,6 @@ public static partial class ChangePolicy
     [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9_./@+-]+$", System.Text.RegularExpressions.RegexOptions.None, 250)]
     private static partial System.Text.RegularExpressions.Regex PlainPath();
 
-
     // The host of the first address that the lines ADDED to a lock file name and that is not a registry, or null when they all are
     private static readonly string[] NpmFamily = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"];
 
@@ -209,7 +208,7 @@ public static partial class ChangePolicy
     }
 
     /// <summary>
-    /// What the control plane read in the change that the controller must weigh and that no rule refuses (ADR 0084): what the change takes out of a pipeline (read as YAML), a pipeline file of another forge that it changes, and
+    /// What the control plane read in the change that the controller must weigh and that no rule refuses (ADR 0084): what the change takes out of a GitHub workflow (read as YAML), and
     /// the tests that it removes or skips. Facts, never verdicts: a developer does these things for good reasons, and the controller judges the reason. At most a few, so that they stay readable.
     /// </summary>
     public static IReadOnlyList<string> Observations(BranchChange change, IReadOnlyDictionary<string, string?>? before = null, IReadOnlyDictionary<string, string?>? after = null)
