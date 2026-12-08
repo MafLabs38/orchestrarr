@@ -2,7 +2,7 @@
 
 - **Status**: proposed (accepted when the pull request that carries it is merged)
 - **Date**: 2026-12-08
-- **Amends**: [ADR 0083](0083-a-conflict-goes-back-to-staging-where-the-agent-resolves-it.md) and the fix forward of a failed release ([ADR 0055](0055-the-flow-is-a-fab-lots-routes-machines-and-rules-that-keep-it-moving.md))
+- **Amends**: the fix forward of a failed release ([ADR 0055](0055-the-flow-is-a-fab-lots-routes-machines-and-rules-that-keep-it-moving.md)) and the declared check of [ADR 0073](0073-a-backup-that-does-not-work-is-repaired-and-proved-by-a-check-the-repository-declares.md) (which only the release runner read)
 - **Spec**: D-141 ([SPEC.md](../SPEC.md)). Applies [ADR 0076](0076-orchestrarr-orchestrates-autonomous-agents-with-as-few-rules-as-possible.md): an agent that iterates like a developer is given what a developer would run.
 
 ## Context
@@ -15,6 +15,7 @@ When a release fails at the check that the description declares for the deployme
 
 ## Consequences
 
+- **`promote.verify` is now read by the agent.** It must not hold a secret: it refers to one by the name of a variable, never by its value. The command is in the agent's prompt and in the trace of the mission. ADR 0073 §5 already accepts that the check is a gate and not an independent proof, since what it runs may be code the agent changed; showing it adds no power to write, only the means to run it.
 - A repair that passes in staging but breaks what the maintainer declared is mended by the same loop, in staging, with the means to see it.
 - The command is the maintainer's own text (one line of at most 500 characters, kept by the description); nothing the agent wrote is quoted.
 - CASE-18 allows one fix forward (`endsWithoutDone`): a first try that the release refuses and a second that holds is what a developer does.

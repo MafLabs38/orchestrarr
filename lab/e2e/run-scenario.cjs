@@ -344,7 +344,7 @@ async function tickAndValidate(page, ticks) {
 
 // Follows the missions this validation created until the expected pull requests are in their final state and released, or one ends
 // "lastWorld": the world where the chain ends when the application is not deployed by the product (a compose stack is merged, not deployed): Git; the release world by default
-// "endsWithoutDone": how many missions may end without being done in this round (a problem that the control plane ends at once, such as a pull request that conflicts with its base)
+// "endsWithoutDone": how many missions may end without being done in this round (a problem that the control plane ends at once, such as a pull request that conflicts with its base, or a release that the repository's own check refuses and that is then fixed forward)
 // "ends": "escalated": the round ends well when its problem is escalated to a person (the agent cannot solve it): nothing goes on, and what it merged is what the round expects (nothing, by default)
 // A rehearsal: every problem of this validation goes on until it is closed, escalated, failed or set aside, and no mission is still going; then each instance is judged on its own
 const ENDED = new Set(['closed', 'escalated', 'failed', 'setAside']);

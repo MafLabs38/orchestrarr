@@ -1446,6 +1446,17 @@ public sealed class ProblemConductorTests
             .And.Contain("ORCH_CONTAINER").And.Contain("ORCH_PORT").And.NotContain(injected);
     }
 
+    [Fact]
+    public async Task A_failed_check_with_nothing_declared_adds_no_word_about_a_check()
+    {
+        var conductor = Conductor();
+        var release = await ReleaseHandedOver(conductor, DossierFor("x") with { EvidenceDigests = ["deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb", "datacheck:exit=1:sha256=cc"] });
+
+        await conductor.DecideAsync(release.Id, Grant(), Ct);
+
+        _problems.Get("problem-1")!.Entry.Plan!.Steps[0].Instruction.Should().NotContain("declared by its maintainer");
+    }
+
     [Theory]
     [InlineData("deploy:exit=1:sha256=aa")]
     [InlineData("verify:exit=1:sha256=bb")]
