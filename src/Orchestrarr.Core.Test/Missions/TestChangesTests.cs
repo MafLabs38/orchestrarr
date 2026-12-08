@@ -71,6 +71,13 @@ public sealed class TestChangesTests
     }
 
     [Theory]
+    [InlineData("  xit('a', () => {})")]
+    [InlineData("  fit('a', () => {})")]
+    [InlineData("xdescribe('a', () => {")]
+    public void The_x_and_f_forms_of_the_javascript_runners_are_said(string line) =>
+        TestChanges.Of("src/cart.spec.js", "modified", [line]).Should().Contain("skipped or the only one run");
+
+    [Theory]
     [InlineData("    model.fit(x, y)")]
     [InlineData("    pd.merge(a, b)")]
     public void A_line_that_only_looks_like_a_skip_is_not_one(string line) =>

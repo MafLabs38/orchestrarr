@@ -157,8 +157,6 @@ public static partial class ChangePolicy
     [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9_./@+-]+$", System.Text.RegularExpressions.RegexOptions.None, 250)]
     private static partial System.Text.RegularExpressions.Regex PlainPath();
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"[a-z][a-z0-9+.-]*://([^/?#\\\s""']+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
-    private static partial System.Text.RegularExpressions.Regex Address();
 
     // The host of the first address that the lines ADDED to a lock file name and that is not a registry, or null when they all are
     private static readonly string[] NpmFamily = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"];
