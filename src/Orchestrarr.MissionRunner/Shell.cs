@@ -16,7 +16,7 @@ public interface IShell
 
 public sealed class ProcessShell : IShell
 {
-    private const int MaxOutputCharacters = 200_000;
+    private const int MaxOutputCharacters = 4_000_000;
 
     public Task<ShellResult> RunAsync(string file, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken) => RunCoreAsync(file, arguments, null, timeout, cancellationToken);
 

@@ -84,6 +84,8 @@ public sealed class ChangeProofTests : IDisposable
     {
         /// <summary>What the forge answers to the question where the branch is: nothing when the agent pushed none.</summary>
         public bool Pushes { get; set; } = true;
+
+        public string? AgentOutput { get; set; }
         public int AgentExit { get; set; }
         public int BuildExit { get; set; }
 
@@ -185,7 +187,7 @@ public sealed class ChangeProofTests : IDisposable
             if (script.Contains("claude -p", StringComparison.Ordinal))
             {
                 AgentInput = input;
-                return new ShellResult(AgentExit, LeakTokens ? "pushed with the-git-token, renewed-token and the-token" : "I updated lodash, ran the tests and pushed.", false);
+                return new ShellResult(AgentExit, AgentOutput ?? (LeakTokens ? "pushed with the-git-token, renewed-token and the-token" : "I updated lodash, ran the tests and pushed."), false);
             }
             if (script.Contains("git ls-remote", StringComparison.Ordinal))
             {
@@ -444,6 +446,17 @@ public sealed class ChangeProofTests : IDisposable
 
         Tag(first).Should().Be(Tag(again), "the same Dockerfile is the same image");
         Tag(other).Should().NotBe(Tag(first), "another Dockerfile is another image");
+    }
+
+    [Fact]
+    public async Task The_agent_is_asked_for_its_whole_conversation_and_what_it_said_is_read_from_the_end_of_it()
+    {
+        var stream = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"docker run redis\"}}]}}\n{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"Redis runs, nothing to push.\"}";
+
+        var (dossier, machine, _) = await Run(new Machine { Pushes = false, AgentOutput = stream });
+
+        machine.Scripts.Single(script => script.Contains("claude -p", StringComparison.Ordinal)).Should().Contain("--output-format stream-json --verbose");
+        dossier.Claim.Should().Contain("Redis runs, nothing to push.").And.NotContain("\"type\"");
     }
 
     [Fact]

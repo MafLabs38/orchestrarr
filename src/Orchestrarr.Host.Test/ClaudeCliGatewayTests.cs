@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using Microsoft.Extensions.Logging;
 using Orchestrarr.Core.Missions;
+using Orchestrarr.Core.Traces;
 using Orchestrarr.Host.Agents;
 
 namespace Orchestrarr.Host.Test;
@@ -53,6 +54,52 @@ public sealed class ClaudeCliGatewayTests : IDisposable
         {
             Environment.SetEnvironmentVariable("ORCHESTRARR_TEST_SECRET", null);
         }
+    }
+
+    private sealed class Recorder : ITraceLog
+    {
+        public List<(string Subject, string Kind, string Text)> Written { get; } = [];
+
+        public void Write(string subject, string kind, string text) => Written.Add((subject, kind, text));
+    }
+
+    [Fact]
+    public async Task What_the_agent_was_asked_and_answered_is_kept_whole_in_the_trace_of_its_subject()
+    {
+        var traces = new Recorder();
+        var command = Script("cat >/dev/null\necho '{\"decision\":\"escalate\",\"reasons\":[\"a long reason that must not be cut\"]}'\n");
+        var request = Request() with { Subject = "m-42", Role = "controller" };
+
+        var reply = await new ClaudeCliGateway(new AgentsOptions { Command = command }, null, traces).RunAsync(request, TestContext.Current.CancellationToken);
+
+        reply.Ok.Should().BeTrue();
+        var (subject, kind, text) = traces.Written.Should().ContainSingle().Subject;
+        (subject, kind).Should().Be(("m-42", "controller"));
+        text.Should().Contain("the system prompt").And.Contain("the user prompt").And.Contain("a long reason that must not be cut").And.Contain("model model-x");
+    }
+
+    [Fact]
+    public async Task A_credential_in_the_prompt_or_the_answer_never_reaches_the_file_of_the_trace()
+    {
+        var root = Path.Combine(_folder, "traces");
+        var command = Script("cat >/dev/null\necho 'the key is ghp_abcdefghijklmnopqrstuvwxyz0123'\n");
+        var request = Request() with { Subject = "m-43", Role = "controller", UserPrompt = "found sk-ant-oat01-abcdefghijklmnopqrstuvwxyz in a log" };
+
+        _ = await new ClaudeCliGateway(new AgentsOptions { Command = command }, null, new FileTraceLog(new TraceOptions { Directory = root })).RunAsync(request, TestContext.Current.CancellationToken);
+
+        var written = await File.ReadAllTextAsync(Directory.GetFiles(root, "m-43.log", SearchOption.AllDirectories).Single(), TestContext.Current.CancellationToken);
+        written.Should().Contain("***").And.NotContain("ghp_abcdef").And.NotContain("sk-ant-oat01");
+    }
+
+    [Fact]
+    public async Task A_run_with_no_answer_is_traced_with_its_reason()
+    {
+        var traces = new Recorder();
+        var command = Script("cat >/dev/null\nexit 3\n");
+
+        _ = await new ClaudeCliGateway(new AgentsOptions { Command = command }, null, traces).RunAsync(Request(), TestContext.Current.CancellationToken);
+
+        traces.Written.Single().Text.Should().Contain("no answer: the agent program ended with code 3");
     }
 
     [Fact]

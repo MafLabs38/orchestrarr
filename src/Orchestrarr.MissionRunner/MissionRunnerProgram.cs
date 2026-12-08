@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Orchestrarr.Core.Traces;
 
 namespace Orchestrarr.MissionRunner;
 
@@ -26,7 +27,10 @@ public static class MissionRunnerProgram
         }
         var builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton(options);
-        builder.Services.AddSingleton<IShell, ProcessShell>();
+        // What the commands print, and what the agent says and does, is kept in the trace of the mission (ADR 0085)
+        var traces = configuration.GetSection(TraceOptions.SectionName).Get<TraceOptions>() ?? new TraceOptions();
+        builder.Services.AddSingleton(traces).AddSingleton<ITraceLog>(new FileTraceLog(traces));
+        builder.Services.AddSingleton<IShell>(provider => new TracingShell(new ProcessShell(), provider.GetRequiredService<ITraceLog>()));
         builder.Services.AddSingleton<MachineQualifier>();
         builder.Services.AddSingleton<ChangeProof>();
         builder.Services.AddSingleton<IWorldWork, StagingProof>();
