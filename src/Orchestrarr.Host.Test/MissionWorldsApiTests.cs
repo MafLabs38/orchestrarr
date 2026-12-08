@@ -1664,6 +1664,38 @@ public sealed class MissionWorldsApiTests
         factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds")!.Branch.Reading.Should().Contain("Observed by the control plane").And.Contain("src/cart.test.ts: removes a test file");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_registries_that_the_description_of_the_repository_declares_are_read_at_the_hand_over_and_at_the_check_of_the_policy(bool declares)
+    {
+        const string Lock = "@@ -1 +1 @@\n-  \"resolved\": \"https://registry.npmjs.org/a.tgz\"\n+  \"resolved\": \"https://packages.example.org/a.tgz\"";
+        var forge = new FakeForge { Change = new BranchChange(Head, 0, 1, [new BranchFile("package-lock.json", "modified", 2, Lock)], true) };
+        var catalog = ApplicationCatalog.Parse(declares
+            ? """{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "dependencies": { "registries": [ "packages.example.org" ] } } ] }"""
+            : """{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop" } ] }""");
+        using var factory = new WorldsFactory(forge) { Catalog = catalog };
+        _ = await StartChangeProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await runner.PostAsync($"/api/v1/runner/missions/{staging}/started", null, Ct)).EnsureSuccessStatusCode();
+
+        var check = await runner.PostAsJsonAsync($"/api/v1/runner/missions/{staging}/branch-check", new { branch = "agent/p-worlds-1a2b3c", commit = AgentSha }, Ct);
+        var said = (await check.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("refusal");
+        (await HandOverBranchAsync(runner, staging, start: false)).EnsureSuccessStatusCode();
+
+        if (declares)
+        {
+            said.ValueKind.Should().Be(JsonValueKind.Null);
+            DossierOf(factory, staging).Should().NotContain("did not accept the branch");
+        }
+        else
+        {
+            said.GetString().Should().Contain("not a registry");
+            DossierOf(factory, staging).Should().Contain("did not accept the branch").And.Contain("not a registry");
+        }
+    }
+
     [Fact]
     public async Task A_change_that_the_forge_cannot_show_is_not_lost_either()
     {

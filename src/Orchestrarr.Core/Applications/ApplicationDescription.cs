@@ -145,7 +145,7 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             RegistriesOf(raw));
     }
 
-    // The registries, other than the public ones, that a repository takes its dependencies from (ADR 0084): host names only, said of a repository; an address, a path or a wildcard is a mistake said at the start
+    // The registries, other than the public ones, that a repository takes its dependencies from (ADR 0084): host names only (no port, no IP address), said of a repository; an address, a path or a wildcard is a mistake said at the start
     private static List<string>? RegistriesOf(RawApplication raw)
     {
         if (raw.Dependencies?.Registries is not { Count: > 0 } hosts)
@@ -158,7 +158,7 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
         }
         if (hosts.Count > MaxRegistries || hosts.Any(host => host is null || !RegistryHost().IsMatch(host)))
         {
-            throw new InvalidOperationException($"The dependencies.registries of '{raw.Id}' are at most {MaxRegistries} host names (like registry.example.org), not addresses.");
+            throw new InvalidOperationException($"The dependencies.registries of '{raw.Id}' are at most {MaxRegistries} host names (like registry.example.org): no scheme, no port, no path, no IP address.");
         }
         return [.. hosts.Select(host => host.ToLowerInvariant()).Distinct(StringComparer.Ordinal)];
     }
@@ -166,7 +166,7 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
     /// <summary>The most registries that one repository may declare.</summary>
     public const int MaxRegistries = 10;
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+(:[0-9]{1,5})?$", System.Text.RegularExpressions.RegexOptions.None, 250)]
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?!\d+(\.\d+)*$)[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+$", System.Text.RegularExpressions.RegexOptions.None, 250)]
     private static partial System.Text.RegularExpressions.Regex RegistryHost();
 
     // The data a deployment carries (CASE-12): a backup is of no use without the way to load it, and a restore without a backup has nothing to load; written together, on a repository

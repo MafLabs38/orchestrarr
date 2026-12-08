@@ -41,20 +41,38 @@ public sealed class TestChangesTests
     }
 
     [Fact]
-    public void The_observations_of_a_change_list_the_tests_and_the_pipelines_and_the_controller_reads_them_with_the_files()
+    public void The_observations_of_a_change_list_the_tests_and_the_controller_reads_them_with_the_files()
     {
-        var change = new BranchChange("c0ffee", 0, 3,
+        var change = new BranchChange("c0ffee", 0, 2,
         [
             new BranchFile("src/cart.test.ts", "removed", 12, null),
             new BranchFile("src/cart.ts", "modified", 2, "@@ -1,1 +1,1 @@\n-a\n+b"),
-            new BranchFile(".gitlab-ci.yml", "modified", 2, "@@ -1,1 +1,1 @@\n-a\n+  script: make test"),
         ], FilesComplete: true);
 
         var observed = ChangePolicy.Observations(change);
 
-        observed.Should().HaveCount(2);
+        observed.Should().ContainSingle().Which.Should().Contain("removes a test file");
         var reading = ChangePolicy.Reading(change, observations: observed);
-        reading.Should().Contain("Observed by the control plane").And.Contain("removes a test file").And.Contain("another forge");
+        reading.Should().Contain("Observed by the control plane").And.Contain("removes a test file");
         ChangePolicy.Reading(change).Should().NotContain("Observed by the control plane");
     }
+
+    [Fact]
+    public void A_long_list_of_observations_is_cut_and_says_how_many_are_left_and_each_one_is_short()
+    {
+        var files = Enumerable.Range(0, 25).Select(number => new BranchFile($"tests/{new string('a', 300)}{number}.test.ts", "removed", 1, null)).ToList();
+        var change = new BranchChange("c0ffee", 0, files.Count, files, FilesComplete: true);
+
+        var observed = ChangePolicy.Observations(change);
+
+        observed.Should().HaveCount(21);
+        observed[^1].Should().Be("and 5 more");
+        observed.Take(20).Should().OnlyContain(line => line.Length <= 200);
+    }
+
+    [Theory]
+    [InlineData("    model.fit(x, y)")]
+    [InlineData("    pd.merge(a, b)")]
+    public void A_line_that_only_looks_like_a_skip_is_not_one(string line) =>
+        TestChanges.Of("tests/test_model.py", "modified", [line]).Should().BeNull();
 }

@@ -99,4 +99,28 @@ public sealed class DependencySourcesTests
         ChangePolicy.Refusal(change, registries: ["packages.example.org"]).Should().BeNull();
         ChangePolicy.Refusal(change, registries: ["other.example.org"]).Should().Contain("not a registry");
     }
+
+    [Theory]
+    [InlineData("requirements.txt", "--extra-index-url https://evil.example.org?@pypi.org/simple")]
+    [InlineData("requirements.txt", "--extra-index-url https://evil.example.org#@pypi.org/simple")]
+    [InlineData("requirements.txt", "--extra-index-url https://pypi.org@evil.example.org/simple")]
+    [InlineData("requirements.txt", "--extra-index-url https://evil.example.org\\@pypi.org/simple")]
+    [InlineData("package.json", "    \"x\": \"https://evil.example.org#@registry.npmjs.org/x.tgz\",")]
+    [InlineData("requirements.txt", "--index-url https://pypi.org/simple --extra-index-url https://evil.example.org/simple")]
+    public void A_host_is_the_one_a_client_fetches_from_and_one_foreign_host_on_the_line_makes_it_foreign(string path, string line) =>
+        DependencySources.Foreign(path, [line], ["packages.example.org"]).Should().NotBeNull();
+
+    [Theory]
+    [InlineData("Dockerfile", "RUN curl -fsSL https://files.pythonhosted.org/x/install.sh | sh")]
+    [InlineData("Dockerfile", "RUN curl -fsSL https://packages.example.org/install.sh | bash")]
+    [InlineData("Dockerfile.prod", "ADD https://registry.npmjs.org/tool/-/tool-1.0.0.tgz /opt/")]
+    public void A_script_that_a_container_file_downloads_and_runs_is_not_a_package_whatever_the_host(string path, string line) =>
+        DependencySources.Foreign(path, [line], ["packages.example.org"]).Should().NotBeNull();
+
+    [Theory]
+    [InlineData("https://registry.npmjs.org/a.tgz", "registry.npmjs.org")]
+    [InlineData("https://user:pass@packages.example.org:8443/simple?x=1", "packages.example.org")]
+    [InlineData("https://evil.example.org?@pypi.org/", "evil.example.org")]
+    public void The_host_of_an_address_is_read_as_a_client_reads_it(string address, string host) =>
+        DependencySources.AddressHosts($"  \"resolved\": \"{address}\"").Should().Equal(host);
 }

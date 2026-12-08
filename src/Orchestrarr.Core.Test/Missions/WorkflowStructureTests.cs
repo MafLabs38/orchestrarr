@@ -152,4 +152,13 @@ public sealed class WorkflowStructureTests
         var twice = Base.Replace("      - run: npm ci", "      - uses: actions/checkout@v4\n      - run: npm ci", StringComparison.Ordinal);
         Observed(twice.Replace("      - uses: actions/checkout@v4\n      - run: npm ci", "      - uses: someone/checkout@v1\n      - run: npm ci", StringComparison.Ordinal), twice).Should().Contain("replaces the action", "an action used twice and replaced in one place is a swap");
     }
+
+    [Fact]
+    public void A_workflow_that_does_not_read_is_refused_and_gives_no_observation()
+    {
+        const string Aliased = "on: push\njobs:\n  a: &x\n    runs-on: x\n    steps:\n      - run: make\n  b: *x";
+
+        Judge(Aliased).Should().Contain("does not read");
+        Observed(Aliased).Should().BeEmpty("a refusal is not also a fact");
+    }
 }

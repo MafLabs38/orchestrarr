@@ -30,15 +30,37 @@ public static partial class DependencySources
             return null;
         }
         var npm = name == "package.json";
-        var line = lines.FirstOrDefault(candidate => rule.IsMatch(candidate) && !(npm && NpmMetadata.Any(key => candidate.TrimStart().StartsWith($"\"{key}\"", StringComparison.Ordinal))) && !FromRegistries(candidate, registries));
+        // A registry is where a manifest may fetch a package from; a script that a container file downloads and runs is not a package, whatever host it comes from
+        var container = IsContainerFile(name);
+        var line = lines.FirstOrDefault(candidate => rule.IsMatch(candidate) && !(npm && NpmMetadata.Any(key => candidate.TrimStart().StartsWith($"\"{key}\"", StringComparison.Ordinal))) && (container || !FromRegistries(candidate, registries)));
         return line is null ? null : $"'{path}' fetches something from outside a registry ({Shown(line)}): a maintenance takes its dependencies from the registry of its ecosystem";
     }
+
+    /// <summary>The hosts that a lock file or a manifest may fetch from: the registries of the ecosystems, and the ones that the description of the repository declares (ADR 0084). A file that a change points elsewhere is a change of what is installed.</summary>
+    private static readonly string[] Registries = ["registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io", "repo.packagist.org", "rubygems.org"];
+
+    /// <summary>The hosts of the addresses that a line names, as a client reads them: the address ends at the first <c>/</c>, <c>?</c>, <c>#</c> or <c>\</c>, what comes before an <c>@</c> is a user and not a host, and a port is not part of the host.</summary>
+    public static IReadOnlyList<string> AddressHosts(string line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        return [.. Address().Matches(line).Select(address => address.Groups[1].Value.Split('@')[^1].Split(':')[0])];
+    }
+
+    /// <summary>Whether a host is a registry: one of the ecosystems, or one that the description of the repository declares (ADR 0084).</summary>
+    public static bool IsRegistry(string host, IReadOnlyList<string>? declared)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        return Registries.Contains(host, StringComparer.OrdinalIgnoreCase) || declared is not null && declared.Contains(host, StringComparer.OrdinalIgnoreCase);
+    }
+
+    [GeneratedRegex(@"[a-z][a-z0-9+.-]*://([^/?#\\\s""']+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, 250)]
+    private static partial Regex Address();
 
     // A line that names registries only, the ones of the ecosystems or the ones that the repository declares (ADR 0084), and no repository, no path: a mirror or a private registry is where the dependencies of that repository come from
     private static bool FromRegistries(string line, IReadOnlyList<string>? declared)
     {
-        var hosts = ChangePolicy.AddressHosts(line);
-        return hosts.Count > 0 && !NotARegistry().IsMatch(line) && hosts.All(host => ChangePolicy.IsRegistry(host, declared));
+        var hosts = AddressHosts(line);
+        return hosts.Count > 0 && !NotARegistry().IsMatch(line) && hosts.All(host => IsRegistry(host, declared));
     }
 
     // What no registry vouches for, whatever the host: a repository, a local path, an editable install
@@ -75,9 +97,12 @@ public static partial class DependencySources
         "Directory.Packages.props" or "Directory.Build.props" => NuGet(),
         _ when name.StartsWith("requirements", StringComparison.Ordinal) && name.EndsWith(".txt", StringComparison.Ordinal) => Pip(),
         _ when name.EndsWith(".csproj", StringComparison.Ordinal) => NuGet(),
-        _ when name.StartsWith("Dockerfile", StringComparison.Ordinal) || name.StartsWith("Containerfile", StringComparison.Ordinal) || name.EndsWith(".Dockerfile", StringComparison.Ordinal) => PipedScript(),
+        _ when IsContainerFile(name) => PipedScript(),
         _ => null,
     };
+
+    private static bool IsContainerFile(string name) =>
+        name.StartsWith("Dockerfile", StringComparison.Ordinal) || name.StartsWith("Containerfile", StringComparison.Ordinal) || name.EndsWith(".Dockerfile", StringComparison.Ordinal);
 
     private static string Shown(string line)
     {

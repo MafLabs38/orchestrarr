@@ -48,6 +48,6 @@ public static partial class TestChanges
     private static partial Regex TestName();
 
     // What each framework writes to leave a test out or to run only one: a skip or only call, the x and f forms of the JavaScript runners, the skip marks of Python, xUnit, Go and the JVM
-    [GeneratedRegex(@"\.(skip|only)\(|\b(xit|xtest|xdescribe|fit|fdescribe)\(|@pytest\.mark\.(skip|xfail)|@unittest\.skip|\bpytest\.skip\(|\[\s*(Fact|Theory)\s*\([^)]*Skip\s*=|\bt\.Skip(Now)?\(|@Disabled\b|@Ignore\b", RegexOptions.CultureInvariant, 250)]
+    [GeneratedRegex(@"\.(skip|only)\(|^\s*(xit|xtest|xdescribe|fit|fdescribe)\(|@pytest\.mark\.(skip|xfail)|@unittest\.skip|\bpytest\.skip\(|\[\s*(Fact|Theory)\s*\([^)]*Skip\s*=|\bt\.Skip(Now)?\(|@Disabled\b|@Ignore\b", RegexOptions.CultureInvariant, 250)]
     private static partial Regex Skips();
 }

@@ -148,9 +148,6 @@ public static partial class ChangePolicy
 
     private static readonly string[] GeneratedNames = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "Pipfile.lock", "poetry.lock", "Cargo.lock", "composer.lock", "Gemfile.lock", "go.sum"];
 
-    /// <summary>The hosts that a lock file may fetch from: the registries of the ecosystems, and the ones that the description of the repository declares (ADR 0084). A lock file that a change points elsewhere is a change of what is installed.</summary>
-    private static readonly string[] Registries = ["registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io", "repo.packagist.org", "rubygems.org"];
-
     /// <summary>A file that a tool writes (a lock file), by its name: its lines are not shown to the controller, so the policy reads them itself.</summary>
     public static bool IsGenerated(string path) => GeneratedNames.Contains(path[(path.LastIndexOf('/') + 1)..], StringComparer.Ordinal);
 
@@ -160,7 +157,7 @@ public static partial class ChangePolicy
     [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9_./@+-]+$", System.Text.RegularExpressions.RegexOptions.None, 250)]
     private static partial System.Text.RegularExpressions.Regex PlainPath();
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"[a-z][a-z0-9+.-]*://([^/\s""']+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
+    [System.Text.RegularExpressions.GeneratedRegex(@"[a-z][a-z0-9+.-]*://([^/?#\\\s""']+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
     private static partial System.Text.RegularExpressions.Regex Address();
 
     // The host of the first address that the lines ADDED to a lock file name and that is not a registry, or null when they all are
@@ -179,7 +176,7 @@ public static partial class ChangePolicy
         // Only the lines that say where a package comes from (a funding link or a homepage is not where it is fetched from)
         foreach (var line in addedLines.Where(line => everything || line.Contains("resolved", StringComparison.Ordinal) || line.Contains("tarball", StringComparison.Ordinal) || line.Contains("resolution", StringComparison.Ordinal)))
         {
-            if (AddressHosts(line).FirstOrDefault(host => !IsRegistry(host, registries)) is { } foreign)
+            if (DependencySources.AddressHosts(line).FirstOrDefault(host => !DependencySources.IsRegistry(host, registries)) is { } foreign)
             {
                 return foreign;
             }
@@ -187,23 +184,15 @@ public static partial class ChangePolicy
         return null;
     }
 
-    /// <summary>The hosts of the addresses that a line names (without a user or a port).</summary>
-    public static IReadOnlyList<string> AddressHosts(string line) =>
-        [.. Address().Matches(line).Select(address => address.Groups[1].Value.Split('@')[^1].Split(':')[0])];
-
-    /// <summary>Whether a host is a registry: one of the ecosystems, or one that the description of the repository declares (ADR 0084).</summary>
-    public static bool IsRegistry(string host, IReadOnlyList<string>? declared) =>
-        Registries.Contains(host, StringComparer.OrdinalIgnoreCase) || declared is not null && declared.Any(registry => string.Equals(registry.Split(':')[0], host, StringComparison.OrdinalIgnoreCase));
-
     private static string? Text(IReadOnlyDictionary<string, string?>? texts, string path) => texts is not null && texts.TryGetValue(path, out var text) ? text : null;
 
-    // A pipeline file that the frame lets this operation change: a GitHub workflow is read as YAML at the commit and at the merge base (a text that could not be read is not judged as if it were fine); a pipeline file of another
-    // forge is read for the lines that it adds, as text (ADR 0084)
+    // A pipeline file that the frame lets this operation change: a GitHub workflow is read as YAML at the commit and at the merge base (a text that could not be read is not judged as if it were fine); any other pipeline file is a person's, its secrets and its failures
+    // are not a syntax that the code knows (ADR 0084)
     private static string? PipelineGuard(BranchFile file, IReadOnlyDictionary<string, string?>? before, IReadOnlyDictionary<string, string?>? after)
     {
-        if (!WorkflowStructure.IsWorkflow(file.Path))
+        if (PipelineChanges.NotAWorkflow(file.Path) is { } other)
         {
-            return PipelineChanges.Guard(file.Path, null, string.Empty, [.. AddedLines(file.Patch)]);
+            return other;
         }
         if (after is null || !after.TryGetValue(file.Path, out var now) || now is null)
         {
@@ -233,17 +222,21 @@ public static partial class ChangePolicy
         {
             if (PipelineChanges.IsPipeline(file.Path))
             {
-                found.AddRange(PipelineChanges.Observations(file.Path, Text(before, file.Path), Text(after, file.Path)));
+                found.AddRange(PipelineChanges.Observations(file.Path, Text(before, file.Path), Text(after, file.Path)).Select(Shortened));
             }
             if (TestChanges.Of(file.Path, file.Status, AddedLines(file.Patch)) is { } test)
             {
-                found.Add(test);
+                found.Add(Shortened(test));
             }
         }
         return found.Count > MaxObservations ? [.. found.Take(MaxObservations), $"and {found.Count - MaxObservations} more"] : found;
     }
 
+    // What the control plane says is short, whatever names the agent chose (a path, a job or an action of its own): the cut keeps the reading inside what the controller is shown
     private const int MaxObservations = 20;
+    private const int MaxObservationCharacters = 200;
+
+    private static string Shortened(string text) => text.Length > MaxObservationCharacters ? text[..MaxObservationCharacters] : text;
 
     private static IEnumerable<string> AddedLines(string? patch) =>
         (patch ?? string.Empty).Split('\n').Where(line => line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal)).Select(line => line[1..]);
@@ -263,7 +256,7 @@ public static partial class ChangePolicy
     private const int LinesCharacters = 60_000;
 
     /// <summary>The most that <see cref="Reading"/> returns: the list of the files (and the generated ones named again), the changed lines, and a few sentences.</summary>
-    public const int MaxReadingCharacters = (2 * StatCharacters) + LinesCharacters + 1_000;
+    public const int MaxReadingCharacters = (2 * StatCharacters) + LinesCharacters + (MaxObservations + 1) * MaxObservationCharacters + 1_000;
 
     private static string Stat(BranchChange change) =>
         string.Join("; ", change.Files.Select(file => $"{file.Path} ({file.Status}{(file.PreviousPath is null ? string.Empty : $" from {file.PreviousPath}")}, {file.Changes} lines)"));

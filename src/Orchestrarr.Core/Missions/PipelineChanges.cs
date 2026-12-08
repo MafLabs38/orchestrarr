@@ -53,25 +53,23 @@ public static partial class PipelineChanges
 
     /// <summary>
     /// Why a change of a pipeline file weakens it, or null (ADR 0055, ADR 0057, ADR 0084). **The pure cases only**: a GitHub workflow is **read as YAML and compared with the file before it** (<see cref="WorkflowStructure.Weakening"/>:
-    /// a step or a job that cannot fail, a wider token, a trigger with the base's credentials), and the lines it adds are read for the one thing that only text says (a shell command made to succeed, a secret read), in a pipeline
-    /// file of any forge. What a change takes out of a pipeline is <see cref="Observations"/>, read by the controller.
+    /// a step or a job that cannot fail, a wider token, a trigger with the base's credentials), and the lines it adds are read for the one thing that only text says (a shell command made to succeed, a secret read). A pipeline file
+    /// of another forge is not read here and is never changed by the control plane: it is a person's. What a change takes out of a workflow is <see cref="Observations"/>, read by the controller.
     /// </summary>
     public static string? Guard(string path, string? before, string after, IReadOnlyList<string> addedLines)
     {
         ArgumentNullException.ThrowIfNull(after);
         ArgumentNullException.ThrowIfNull(addedLines);
-        return (WorkflowStructure.IsWorkflow(path) ? WorkflowStructure.Weakening(path, before, after) : null) ?? Matched(path, addedLines);
+        return NotAWorkflow(path) ?? WorkflowStructure.Weakening(path, before, after) ?? Matched(path, addedLines);
     }
 
-    /// <summary>What a change takes out of a pipeline or changes of when it runs, as facts for the controller (ADR 0084): a workflow is read as YAML, a pipeline file of another forge is only said to be changed.</summary>
-    public static IReadOnlyList<string> Observations(string path, string? before, string? after)
-    {
-        if (!WorkflowStructure.IsWorkflow(path))
-        {
-            return [$"{path}: a pipeline file of another forge than GitHub is changed (it is not read as structure, only for what its added lines run)"];
-        }
-        return after is null ? [] : WorkflowStructure.Observations(path, before, after);
-    }
+    /// <summary>Why a pipeline file that is not a GitHub workflow is not changed, or null when it is one: only a workflow is read as what it is, the others are a person's decision.</summary>
+    public static string? NotAWorkflow(string path) =>
+        WorkflowStructure.IsWorkflow(path) ? null : $"the pipeline file '{path}' is not a GitHub workflow: the control plane changes workflows only, read as YAML; any other pipeline file is a person's decision";
+
+    /// <summary>What a change takes out of a GitHub workflow or changes of when it runs, as facts for the controller (ADR 0084).</summary>
+    public static IReadOnlyList<string> Observations(string path, string? before, string? after) =>
+        WorkflowStructure.IsWorkflow(path) && after is not null ? WorkflowStructure.Observations(path, before, after) : [];
 
     private static string? Matched(string path, IEnumerable<string> addedLines)
     {
