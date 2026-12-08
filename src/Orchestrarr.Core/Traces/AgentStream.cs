@@ -11,6 +11,9 @@ public sealed record AgentStream(string FinalText, string Transcript, int Turns)
 {
     private const int MaxItemCharacters = 4000;
 
+    /// <summary>What the agent program is asked for so that its whole conversation can be kept; the runner puts it in the command and the trace reads the output by it.</summary>
+    public const string Flags = "--output-format stream-json --verbose";
+
     public static AgentStream Read(string output)
     {
         ArgumentNullException.ThrowIfNull(output);
@@ -49,7 +52,7 @@ public sealed record AgentStream(string FinalText, string Transcript, int Turns)
                 transcript.AppendLine(line);
             }
         }
-        return new AgentStream(final ?? lastSaid ?? output.Trim(), transcript.ToString(), turns);
+        return new AgentStream(!string.IsNullOrEmpty(final) ? final : lastSaid ?? output.Trim(), transcript.ToString(), turns);
     }
 
     private static string? Assistant(JsonElement root, StringBuilder transcript)

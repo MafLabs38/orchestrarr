@@ -73,9 +73,9 @@ public sealed class ClaudeCliGateway(AgentsOptions options, ILogger<ClaudeCliGat
     /// <summary>Runs the request, and keeps what was asked and what was answered in the trace of its subject (ADR 0085): the decision of an agent is read afterwards from there, whole.</summary>
     public async Task<AgentReply> RunAsync(AgentRequest request, CancellationToken cancellationToken)
     {
-        var started = DateTimeOffset.UtcNow;
+        var clock = Stopwatch.StartNew();
         var reply = await RunProgramAsync(request, cancellationToken);
-        var seconds = (DateTimeOffset.UtcNow - started).TotalSeconds;
+        var seconds = clock.Elapsed.TotalSeconds;
         _traces.Write(request.Subject ?? "unnamed", request.Role ?? "agent",
             $"model {request.Model}, {seconds:0.0} s, {(reply.Ok ? "answered" : "no answer: " + reply.Failure)}{Environment.NewLine}--- system prompt{Environment.NewLine}{request.SystemPrompt}{Environment.NewLine}--- prompt{Environment.NewLine}{request.UserPrompt}{Environment.NewLine}--- answer{Environment.NewLine}{reply.Text}");
         return reply;

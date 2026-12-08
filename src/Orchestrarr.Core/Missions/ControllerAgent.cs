@@ -158,7 +158,7 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         text.AppendLine(CultureInvariant($"open points: {string.Join(" | ", input.Dossier.OpenPoints.Take(MaxListed).Select(Flat))}"));
         text.AppendLine(CultureInvariant($"marked complex by the worker: {input.Dossier.Complex} {Flat(input.Dossier.ComplexReason ?? string.Empty)}"));
         text.AppendLine(CultureInvariant($"<<<END {mark}>>>"));
-        return new AgentRequest(SystemPrompt, text.ToString(), model, timeout, input.Mission.Id, "controller");
+        return new AgentRequest(SystemPrompt, text.ToString(), model, timeout, $"{input.Mission.World}-{input.Mission.Id}", "controller");
     }
 
     // The nature is the control plane's reading of the row (the table), and a pull request number says it is an operation on a bot's pull request (the others are not followed, ADR 0055)

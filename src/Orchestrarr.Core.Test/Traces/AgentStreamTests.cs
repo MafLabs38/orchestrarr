@@ -52,4 +52,12 @@ public sealed class AgentStreamTests
 
         AgentStream.Read(line).Transcript.Should().Contain("[cut: 9000 characters]");
     }
+
+    [Fact]
+    public void A_result_with_no_text_leaves_what_the_agent_said_last()
+    {
+        var stream = AgentStream.Read("{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"I ran out of turns\"}]}}\n{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"num_turns\":50}");
+
+        stream.FinalText.Should().Be("I ran out of turns");
+    }
 }

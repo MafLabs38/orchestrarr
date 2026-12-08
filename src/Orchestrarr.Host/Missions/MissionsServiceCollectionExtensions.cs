@@ -24,6 +24,8 @@ internal static class MissionsServiceCollectionExtensions
         var controllerTimeout = agents.ControllerTimeoutSeconds >= 10 ? TimeSpan.FromSeconds(agents.ControllerTimeoutSeconds) : throw new InvalidOperationException($"Agents:ControllerTimeoutSeconds must be at least 10 seconds, not {agents.ControllerTimeoutSeconds}.");
         // What the agents are asked and answer is kept, bounded in age and size (ADR 0085)
         var traces = configuration.GetSection(TraceOptions.SectionName).Get<TraceOptions>() ?? new TraceOptions();
+        // Beside the database, in the volume that is kept (a container's own folders are not), unless a folder is named
+        traces.Directory ??= storage is SqliteStorage database ? Path.Combine(Path.GetDirectoryName(database.Path) ?? ".", "traces") : null;
         services.AddSingleton(traces).AddSingleton<ITraceLog>(provider => new FileTraceLog(traces, lost: kind => provider.GetRequiredService<ILogger<FileTraceLog>>().LogWarning("A trace could not be written ({Kind})", kind)));
         services.AddSingleton(agents).AddSingleton<IAgentGateway>(provider => agents.Enabled ? new ClaudeCliGateway(agents, provider.GetRequiredService<ILogger<ClaudeCliGateway>>(), provider.GetRequiredService<ITraceLog>()) : new DisabledGateway())
             .AddSingleton(provider => new ControllerAgent(provider.GetRequiredService<IAgentGateway>(), agents.ControllerModel, controllerTimeout))

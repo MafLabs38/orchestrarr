@@ -57,7 +57,7 @@ public sealed class TracingShell(IShell inner, ITraceLog traces) : IShell
 
     private static string Describe(string command, bool hasInput, ShellResult result, TimeSpan took)
     {
-        var output = command.Contains("stream-json", StringComparison.Ordinal) ? AgentStream.Read(result.Output).Transcript : result.Output;
+        var output = command.Contains(AgentStream.Flags, StringComparison.Ordinal) ? AgentStream.Read(result.Output).Transcript : result.Output;
         return $"$ {Cut(command)}{(hasInput ? "   (with an input that is not kept)" : string.Empty)}{Environment.NewLine}exit {result.ExitCode}{(result.TimedOut ? ", timed out" : string.Empty)}, {took.TotalSeconds:0.0} s{Environment.NewLine}{output}";
     }
 

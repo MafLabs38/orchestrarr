@@ -79,6 +79,19 @@ public sealed class ClaudeCliGatewayTests : IDisposable
     }
 
     [Fact]
+    public async Task A_credential_in_the_prompt_or_the_answer_never_reaches_the_file_of_the_trace()
+    {
+        var root = Path.Combine(_folder, "traces");
+        var command = Script("cat >/dev/null\necho 'the key is ghp_abcdefghijklmnopqrstuvwxyz0123'\n");
+        var request = Request() with { Subject = "m-43", Role = "controller", UserPrompt = "found sk-ant-oat01-abcdefghijklmnopqrstuvwxyz in a log" };
+
+        _ = await new ClaudeCliGateway(new AgentsOptions { Command = command }, null, new FileTraceLog(new TraceOptions { Directory = root })).RunAsync(request, TestContext.Current.CancellationToken);
+
+        var written = await File.ReadAllTextAsync(Directory.GetFiles(root, "m-43.log", SearchOption.AllDirectories).Single(), TestContext.Current.CancellationToken);
+        written.Should().Contain("***").And.NotContain("ghp_abcdef").And.NotContain("sk-ant-oat01");
+    }
+
+    [Fact]
     public async Task A_run_with_no_answer_is_traced_with_its_reason()
     {
         var traces = new Recorder();

@@ -49,7 +49,7 @@ public sealed class NoTraceLog : ITraceLog
     }
 }
 
-/// <summary>One text file for each subject, in a folder of days; secrets are taken out before anything is written; old and large traces are removed.</summary>
+/// <summary>One text file for each subject, in a folder of days; secrets are taken out before anything is written; old and large traces are removed (only the files this log wrote).</summary>
 public sealed partial class FileTraceLog(TraceOptions options, TimeProvider? time = null, Action<string>? lost = null) : ITraceLog
 {
     private readonly Lock _gate = new();
@@ -110,7 +110,9 @@ public sealed partial class FileTraceLog(TraceOptions options, TimeProvider? tim
         {
             return;
         }
-        var files = new DirectoryInfo(root).EnumerateFiles("*.log", SearchOption.AllDirectories).OrderBy(file => file.LastWriteTimeUtc).ToList();
+        // Only what this log wrote: the folders of the days (yyyyMMdd) directly under the root, and the .log files in them. A folder that holds other things (a shared log folder) keeps them
+        var days = new DirectoryInfo(root).EnumerateDirectories().Where(day => DayFolder().IsMatch(day.Name)).ToList();
+        var files = days.SelectMany(day => day.EnumerateFiles("*.log")).OrderBy(file => file.LastWriteTimeUtc).ToList();
         var limit = now - TimeSpan.FromHours(options.RetentionHours);
         var total = files.Sum(file => file.Length);
         var cap = (long)options.MaxMegabytes * 1024 * 1024;
@@ -123,7 +125,7 @@ public sealed partial class FileTraceLog(TraceOptions options, TimeProvider? tim
             total -= file.Length;
             file.Delete();
         }
-        foreach (var empty in new DirectoryInfo(root).EnumerateDirectories().Where(day => !day.EnumerateFileSystemInfos().Any()))
+        foreach (var empty in days.Where(day => !day.EnumerateFileSystemInfos().Any()))
         {
             empty.Delete();
         }
@@ -140,7 +142,25 @@ public sealed partial class FileTraceLog(TraceOptions options, TimeProvider? tim
     }
 
     /// <summary>A trace is read by people and agents: the shapes of the credentials that a command or an agent may have printed are taken out, whoever wrote them.</summary>
-    public static string Scrub(string text) => text is null ? string.Empty : Credentials().Replace(text, "***");
+    public static string Scrub(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return string.Empty;
+        }
+        try
+        {
+            return Credentials().Replace(text, "***");
+        }
+        catch (RegexMatchTimeoutException)
+        {
+            // A text that cannot be read in time is never written as it is: it could hold what the pattern did not reach
+            return "[not kept: the text could not be scrubbed in time]";
+        }
+    }
+
+    [GeneratedRegex(@"^\d{8}$", RegexOptions.None, 250)]
+    private static partial Regex DayFolder();
 
     [GeneratedRegex(@"[^A-Za-z0-9._-]", RegexOptions.None, 250)]
     private static partial Regex UnsafeCharacters();

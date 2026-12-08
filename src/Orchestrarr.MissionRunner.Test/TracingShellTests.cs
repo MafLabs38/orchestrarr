@@ -77,15 +77,30 @@ public sealed class TracingShellTests
     }
 
     [Fact]
-    public void Two_missions_that_run_side_by_side_keep_their_own_subject()
+    public async Task Two_missions_that_run_side_by_side_keep_their_own_subject()
     {
-        string? inside = null;
-        using (TraceScope.Begin("Git-m2"))
+        var traces = new Recorder();
+        var inner = Substitute.For<IShell>();
+        inner.RunAsync(Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(async call =>
         {
-            inside = TraceScope.Subject;
+            await Task.Delay(30, Ct);
+            return new ShellResult(0, "out of " + call.Arg<IReadOnlyList<string>>()[0], false);
+        });
+        var shell = new TracingShell(inner, traces);
+
+        async Task Mission(string subject)
+        {
+            using (TraceScope.Begin(subject))
+            {
+                await Task.Yield();
+                _ = await shell.RunAsync("ssh", [subject], TimeSpan.FromMinutes(1), Ct);
+            }
         }
 
-        inside.Should().Be("Git-m2");
+        await Task.WhenAll(Mission("Staging-a"), Mission("Git-b"));
+
+        traces.Written.Should().HaveCount(2);
+        traces.Written.Should().OnlyContain(block => block.Text.Contains("out of " + block.Subject, StringComparison.Ordinal), "each block lands in the trace of the mission it belongs to");
         TraceScope.Subject.Should().Be("runner");
     }
 }

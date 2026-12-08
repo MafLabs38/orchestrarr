@@ -47,6 +47,24 @@ public sealed class FileTraceLogTests : IDisposable
     }
 
     [Fact]
+    public void Cleaning_removes_only_what_the_log_wrote_a_folder_shared_with_other_files_keeps_them()
+    {
+        var clock = new FakeTime(new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.Zero));
+        var foreign = Path.Combine(_root, "app.log");
+        File.WriteAllText(foreign, "not a trace");
+        File.SetLastWriteTimeUtc(foreign, clock.GetUtcNow().UtcDateTime.AddDays(-30));
+        var otherFolder = Directory.CreateDirectory(Path.Combine(_root, "nginx"));
+        File.WriteAllText(Path.Combine(otherFolder.FullName, "access.log"), "not a trace either");
+        File.SetLastWriteTimeUtc(Path.Combine(otherFolder.FullName, "access.log"), clock.GetUtcNow().UtcDateTime.AddDays(-30));
+        var log = new FileTraceLog(Options(hours: 24), clock);
+
+        log.Write("m", "shell", "x");
+
+        File.Exists(foreign).Should().BeTrue();
+        File.Exists(Path.Combine(otherFolder.FullName, "access.log")).Should().BeTrue();
+    }
+
+    [Fact]
     public void An_old_trace_is_removed_at_the_next_write()
     {
         var clock = new FakeTime(new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.Zero));

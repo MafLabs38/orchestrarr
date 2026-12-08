@@ -463,7 +463,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         "read -r CLAUDE_CODE_OAUTH_TOKEN && export CLAUDE_CODE_OAUTH_TOKEN && "
         + "{ docker rm -f orchestrarr-agent >/dev/null 2>&1 || true; } && "
         + $"docker run --rm -i --name orchestrarr-agent --user 0 --memory 7g --cpus 3 -e CLAUDE_CODE_OAUTH_TOKEN -e IS_SANDBOX=1 -v ~/work/repo:/work -v ~/agentin:/in:ro -v ~/agentout:/out -v /run/user/$(id -u)/docker.sock:/var/run/docker.sock -w /work {image} "
-        + $"sh -c 'sh /in/setup.sh && exec claude -p \"$(cat /in/prompt.txt)\" --model {settings.Model} --dangerously-skip-permissions --strict-mcp-config --setting-sources user --output-format stream-json --verbose --max-turns {settings.FreeMaxTurns.ToString(CultureInfo.InvariantCulture)}'";
+        + $"sh -c 'sh /in/setup.sh && exec claude -p \"$(cat /in/prompt.txt)\" --model {settings.Model} --dangerously-skip-permissions --strict-mcp-config --setting-sources user {AgentStream.Flags} --max-turns {settings.FreeMaxTurns.ToString(CultureInfo.InvariantCulture)}'";
 
     // What git needs in the agent's container to push a branch: who it is, and the credential given to git by a helper that is for the forge's host only (a clone from any other host never receives it), read from the file that the
     // runner keeps up to date, so that the credential is in no command line
