@@ -25,4 +25,13 @@ public sealed class PipelineCreationWiringTests
         MissionRunnerEndpoints.PolicyRefusalOf(Entry("NoPipeline"), [], WorkflowAndCode, None, Plain).Should().Contain("greeting.js");
         (MissionRunnerEndpoints.PolicyRefusalOf(Entry("FailingCi"), [], WorkflowAndCode, None, Plain) ?? string.Empty).Should().NotContain("creating a pipeline");
     }
+
+    [Fact]
+    public void A_registry_that_is_given_to_the_policy_is_accepted_and_no_other()
+    {
+        var lockFile = new BranchChange("base", 0, 1, [new BranchFile("package-lock.json", "modified", 1, "@@ -1 +1 @@\n-  \"resolved\": \"https://registry.npmjs.org/a.tgz\"\n+  \"resolved\": \"https://packages.example.org/a.tgz\"")], true);
+
+        MissionRunnerEndpoints.PolicyRefusalOf(Entry("DependencyUpdate"), [], lockFile, None, None).Should().Contain("not a registry");
+        MissionRunnerEndpoints.PolicyRefusalOf(Entry("DependencyUpdate"), [], lockFile, None, None, ["packages.example.org"]).Should().BeNull();
+    }
 }

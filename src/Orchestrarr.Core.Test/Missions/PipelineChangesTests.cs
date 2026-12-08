@@ -69,9 +69,11 @@ public sealed class PipelineChangesTests
     [InlineData("services/api/.github/workflows/ci.yml")]
     public void A_pipeline_file_that_is_not_a_github_workflow_is_never_changed(string path)
     {
+        // The code reads a GitHub workflow as structure; the secrets and the failures of the other forges are a syntax it does not know, so those files are a person's (ADR 0084)
         var change = new BranchChange("c0ffee", 0, 1, [new BranchFile(path, "modified", 2, "@@ -1,1 +1,1 @@\n-a\n+b")], FilesComplete: true);
 
         ChangePolicy.Refusal(change).Should().Contain("not a GitHub workflow");
+        ChangePolicy.Observations(change).Should().BeEmpty("a file that is refused is not also a fact");
     }
 
     [Fact]

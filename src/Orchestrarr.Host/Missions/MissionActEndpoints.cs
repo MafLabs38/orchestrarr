@@ -105,7 +105,7 @@ internal static class MissionActEndpoints
                 return Results.Ok(new BranchCheckResponse(null));
             }
             var (before, after) = await RepairBase.WorkflowsAsync(branches, repository, change, request.Commit, ct);
-            return Results.Ok(new BranchCheckResponse(MissionRunnerEndpoints.PolicyRefusalOf(entry, mission.Frame.ForbiddenPaths, change, before, after)));
+            return Results.Ok(new BranchCheckResponse(MissionRunnerEndpoints.PolicyRefusalOf(entry, mission.Frame.ForbiddenPaths, change, before, after, MissionRunnerEndpoints.RegistriesOf(context, entry))));
         });
 
         // The credential with which a free agent pushes its own branch (ADR 0048, ADR 0057): made by the control plane for this mission only, for its one repository and for an hour at most, after the conductor authorised the act

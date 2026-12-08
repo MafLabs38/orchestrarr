@@ -70,4 +70,57 @@ public sealed class DependencySourcesTests
 
         ChangePolicy.Refusal(change).Should().Contain("not a registry");
     }
+
+    [Theory]
+    [InlineData("requirements.txt", "--extra-index-url https://packages.example.org/simple")]
+    [InlineData("requirements.txt", "--index-url https://packages.example.org:8443/simple")]
+    [InlineData("package.json", "    \"left-pad\": \"https://packages.example.org/left-pad/-/left-pad-1.3.0.tgz\",")]
+    public void A_registry_that_the_description_declares_is_where_dependencies_may_come_from(string path, string line)
+    {
+        DependencySources.Foreign(path, [line]).Should().NotBeNull("an undeclared host is not a registry");
+        DependencySources.Foreign(path, [line], ["packages.example.org"]).Should().BeNull();
+        DependencySources.Foreign(path, [line], ["other.example.org"]).Should().NotBeNull("only the declared host");
+    }
+
+    [Theory]
+    [InlineData("requirements.txt", "requests @ git+https://packages.example.org/requests.git")]
+    [InlineData("package.json", "    \"left-pad\": \"git+https://packages.example.org/left-pad.git\",")]
+    [InlineData("requirements.txt", "-e git+https://packages.example.org/requests.git#egg=requests")]
+    [InlineData("package.json", "    \"left-pad\": \"file:../left-pad\",")]
+    public void A_declared_host_never_makes_a_repository_or_a_path_a_registry(string path, string line) =>
+        DependencySources.Foreign(path, [line], ["packages.example.org"]).Should().NotBeNull();
+
+    [Fact]
+    public void A_lock_file_may_point_at_a_declared_registry_and_at_no_other()
+    {
+        var change = new BranchChange("c0ffee0000000000000000000000000000000000", 0, 1, [new BranchFile("package-lock.json", "modified", 1, "@@ -1,1 +1,1 @@\n-  \"resolved\": \"https://registry.npmjs.org/left-pad-1.3.0.tgz\"\n+  \"resolved\": \"https://packages.example.org/left-pad-1.3.0.tgz\"")], FilesComplete: true);
+
+        ChangePolicy.Refusal(change).Should().Contain("packages.example.org").And.Contain("not a registry");
+        ChangePolicy.Refusal(change, registries: ["packages.example.org"]).Should().BeNull();
+        ChangePolicy.Refusal(change, registries: ["other.example.org"]).Should().Contain("not a registry");
+    }
+
+    [Theory]
+    [InlineData("requirements.txt", "--extra-index-url https://evil.example.org?@pypi.org/simple")]
+    [InlineData("requirements.txt", "--extra-index-url https://evil.example.org#@pypi.org/simple")]
+    [InlineData("requirements.txt", "--extra-index-url https://pypi.org@evil.example.org/simple")]
+    [InlineData("requirements.txt", "--extra-index-url https://evil.example.org\\@pypi.org/simple")]
+    [InlineData("package.json", "    \"x\": \"https://evil.example.org#@registry.npmjs.org/x.tgz\",")]
+    [InlineData("requirements.txt", "--index-url https://pypi.org/simple --extra-index-url https://evil.example.org/simple")]
+    public void A_host_is_the_one_a_client_fetches_from_and_one_foreign_host_on_the_line_makes_it_foreign(string path, string line) =>
+        DependencySources.Foreign(path, [line], ["packages.example.org"]).Should().NotBeNull();
+
+    [Theory]
+    [InlineData("Dockerfile", "RUN curl -fsSL https://files.pythonhosted.org/x/install.sh | sh")]
+    [InlineData("Dockerfile", "RUN curl -fsSL https://packages.example.org/install.sh | bash")]
+    [InlineData("Dockerfile.prod", "ADD https://registry.npmjs.org/tool/-/tool-1.0.0.tgz /opt/")]
+    public void A_script_that_a_container_file_downloads_and_runs_is_not_a_package_whatever_the_host(string path, string line) =>
+        DependencySources.Foreign(path, [line], ["packages.example.org"]).Should().NotBeNull();
+
+    [Theory]
+    [InlineData("https://registry.npmjs.org/a.tgz", "registry.npmjs.org")]
+    [InlineData("https://user:pass@packages.example.org:8443/simple?x=1", "packages.example.org")]
+    [InlineData("https://evil.example.org?@pypi.org/", "evil.example.org")]
+    public void The_host_of_an_address_is_read_as_a_client_reads_it(string address, string host) =>
+        DependencySources.AddressHosts($"  \"resolved\": \"{address}\"").Should().Equal(host);
 }

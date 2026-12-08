@@ -312,6 +312,20 @@ public sealed class ChangePolicyTests
     }
 
     [Fact]
+    public void The_observations_of_the_largest_change_are_counted_in_the_bound_of_the_controllers_reading()
+    {
+        // The same change, and the most that the control plane may say of it: twenty facts of two hundred characters and the line that counts the rest
+        var files = Enumerable.Range(0, 200).Select(index => File($"src/{new string('p', 100)}/f{index}.js", "modified", 1, "@@\n+" + new string('x', 290))).ToList();
+        var change = Change([.. files]);
+        var observations = Enumerable.Range(0, 20).Select(_ => new string('o', 200)).Append("and 5 more").ToList();
+
+        var reading = ChangePolicy.Reading(change, observations: observations);
+
+        reading.Length.Should().BeLessThanOrEqualTo(ChangePolicy.MaxReadingCharacters);
+        reading.Should().Contain("Observed by the control plane");
+    }
+
+    [Fact]
     public void A_change_that_the_controller_could_not_read_in_full_is_refused_so_that_it_is_made_smaller()
     {
         var wide = Enumerable.Range(0, ChangePolicy.MaxFiles).Select(index => File($"src/{new string('w', 120)}/f{index}.js")).ToArray();

@@ -223,7 +223,7 @@ internal static partial class MissionRunnerEndpoints
                 {
                     refused = "the places of the exposed secret cannot be read again: the change is not judged without them";
                 }
-                else if (await RepairBase.WorkflowsAsync(branches, repository, change, pushed, ct) is var (before, after) && PolicyRefusalOf(entry, staged.Frame.ForbiddenPaths, change, before, after) is { } policy)
+                else if (await RepairBase.WorkflowsAsync(branches, repository, change, pushed, ct) is var (before, after) && PolicyRefusalOf(entry, staged.Frame.ForbiddenPaths, change, before, after, RegistriesOf(context, entry)) is { } policy)
                 {
                     refused = policy;
                 }
@@ -235,7 +235,7 @@ internal static partial class MissionRunnerEndpoints
                 else
                 {
                     // What is shown to the controller is what the forge says, not what the agent or the runner wrote about it
-                    repairs.KeepBranch(staged.ProblemId, entry.PullRequest is not null && entry.HeadSha is { Length: > 0 } seen ? seen : change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, redaction)));
+                    repairs.KeepBranch(staged.ProblemId, entry.PullRequest is not null && entry.HeadSha is { Length: > 0 } seen ? seen : change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, redaction, ChangePolicy.Observations(change, before, after))));
                 }
                 if (refused is not null)
                 {
@@ -360,8 +360,12 @@ internal static partial class MissionRunnerEndpoints
     private const int MaxTextLength = 2000;
 
     // What the policy refuses of a branch: the creation of a pipeline carries new files only, where a pipeline lives (ADR 0071); any other operation reads its change as before
-    internal static string? PolicyRefusalOf(PlanEntry entry, IEnumerable<string> forbidden, BranchChange change, IReadOnlyDictionary<string, string?> before, IReadOnlyDictionary<string, string?> after) =>
-        ChangePolicy.Refusal(change, forbidden, before, after, PipelineChanges.CreatesPipeline(entry) ? PipelineChanges.NewPipelinePaths : null);
+    internal static string? PolicyRefusalOf(PlanEntry entry, IEnumerable<string> forbidden, BranchChange change, IReadOnlyDictionary<string, string?> before, IReadOnlyDictionary<string, string?> after, IReadOnlyList<string>? registries = null) =>
+        ChangePolicy.Refusal(change, forbidden, before, after, PipelineChanges.CreatesPipeline(entry) ? PipelineChanges.NewPipelinePaths : null, registries);
+
+    // The registries that the maintainer declared for the repository, besides those of the ecosystems (ADR 0084)
+    internal static IReadOnlyList<string>? RegistriesOf(HttpContext context, PlanEntry entry) =>
+        entry.Repositories.Count == 1 ? context.RequestServices.GetRequiredService<IApplicationCatalog>().Find($"repository:{entry.Repositories[0]}")?.Registries : null;
 
     // What is hidden of the change of an exposed secret, from the places the source names again now; nothing for any other problem (ADR 0061)
     internal static async Task<SecretRedaction> RedactionOfAsync(PlanEntry entry, string repository, BranchChange change, IExposedSecrets secrets, CancellationToken cancellationToken) =>

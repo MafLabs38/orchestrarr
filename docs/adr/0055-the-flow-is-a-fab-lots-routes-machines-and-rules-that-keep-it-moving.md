@@ -2,6 +2,7 @@
 
 - **Status**: proposed (accepted when the pull request that carries it is merged)
 - **Date**: 2026-11-25
+- **Amended by**: [ADR 0084](0084-the-policy-refuses-the-pure-cases-and-says-the-rest-to-the-controller.md): what a change takes out of a GitHub workflow and the tests it removes are facts for the controller, not refusals; a repository may declare its registries (point 7 and the dependency guard); a pipeline file of another forge stays a person's decision
 - **Amended by**: [ADR 0083](0083-a-conflict-goes-back-to-staging-where-the-agent-resolves-it.md): a pull request that is not a bot's, or a conflict that appears after the problem started, is resolved by the free agent in staging instead of ending the problem
 - **Amended by**: [ADR 0058](0058-a-release-that-fails-after-its-merge-is-fixed-forward.md): a release that fails after its merge is fixed forward the same way, under the same bound (point 8)
 - **Amended by**: [ADR 0056](0056-the-screens-follow-the-fab-flow-dispatch-traveler-and-decisions.md): the line goes by priority first, then rank, then arrival (point 2)

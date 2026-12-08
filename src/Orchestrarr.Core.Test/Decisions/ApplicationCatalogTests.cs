@@ -55,6 +55,24 @@ public sealed class ApplicationCatalogTests
     }
 
     [Fact]
+    public void A_repository_may_declare_the_registries_its_dependencies_come_from_and_an_address_or_another_kind_of_entry_stops_the_start()
+    {
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "Packages.Example.org", "mirror.example.org", "packages.example.org" ] } }, { "id": "repository:example/b", "kind": "own", "source": "x" } ] }""");
+
+        catalog.Find("repository:example/a")!.Registries.Should().Equal("packages.example.org", "mirror.example.org");
+        catalog.Find("repository:example/b")!.Registries.Should().BeNull();
+        var address = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "https://packages.example.org/simple" ] } } ] }""");
+        address.Should().Throw<InvalidOperationException>().WithMessage("*dependencies.registries of 'repository:example/a'*host names*");
+        foreach (var wrong in new[] { "mirror.example.org:8443", "10.0.0.10", "localhost", "*.example.org", "example.org/simple" })
+        {
+            var invalid = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "{{wrong}}" ] } } ] }""");
+            invalid.Should().Throw<InvalidOperationException>($"'{wrong}' is not a host name").WithMessage("*dependencies.registries*");
+        }
+        var image = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "image:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "packages.example.org" ] } } ] }""");
+        image.Should().Throw<InvalidOperationException>().WithMessage("*dependencies.registries of 'image:example/a' is said of the repository*");
+    }
+
+    [Fact]
     public void A_repository_may_set_the_budget_of_its_missions_and_a_budget_that_cannot_be_read_stops_the_start()
     {
         // CASE-14: the operator sets the budget per application, generous by default

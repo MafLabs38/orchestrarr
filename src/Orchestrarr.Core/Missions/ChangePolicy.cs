@@ -38,7 +38,7 @@ public static partial class ChangePolicy
     /// texts of the workflows that the change touches, at the merge base and at the commit (ADR 0057): a workflow is then read as YAML and compared; a text that could not be read is null, and a workflow
     /// that is new has no text before. <paramref name="newFilesOnly"/>: when given, the change carries only files that are added, and only at these paths (the creation of a pipeline, ADR 0071).
     /// </summary>
-    public static string? Refusal(BranchChange change, IEnumerable<string>? forbidden = null, IReadOnlyDictionary<string, string?>? before = null, IReadOnlyDictionary<string, string?>? after = null, IReadOnlyList<string>? newFilesOnly = null)
+    public static string? Refusal(BranchChange change, IEnumerable<string>? forbidden = null, IReadOnlyDictionary<string, string?>? before = null, IReadOnlyDictionary<string, string?>? after = null, IReadOnlyList<string>? newFilesOnly = null, IReadOnlyList<string>? registries = null)
     {
         ArgumentNullException.ThrowIfNull(change);
         if (change.Files.Count is 0 or > MaxFiles || !change.FilesComplete)
@@ -114,7 +114,7 @@ public static partial class ChangePolicy
                 return weakened;
             }
             // A manifest or a container file takes its dependencies from a registry (ADR 0055): read on the lines that the change adds
-            if ((DependencySources.Foreign(file.Path, AddedLines(file.Patch)) ?? DependencySources.ScriptWeakening(file.Path, AddedLines(file.Patch))) is { } foreignDependency)
+            if ((DependencySources.Foreign(file.Path, AddedLines(file.Patch), registries) ?? DependencySources.ScriptWeakening(file.Path, AddedLines(file.Patch))) is { } foreignDependency)
             {
                 return foreignDependency;
             }
@@ -130,7 +130,7 @@ public static partial class ChangePolicy
             }
             var size = file.Patch?.Length ?? 0;
             total += size;
-            if (IsGenerated(file.Path) && file.Patch is { } lockPatch && ForeignSource(file.Path, lockPatch) is { } foreign)
+            if (IsGenerated(file.Path) && file.Patch is { } lockPatch && ForeignSource(file.Path, lockPatch, registries) is { } foreign)
             {
                 return $"the lock file '{file.Path}' points at {foreign}, which is not a registry that this policy knows";
             }
@@ -148,9 +148,6 @@ public static partial class ChangePolicy
 
     private static readonly string[] GeneratedNames = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "Pipfile.lock", "poetry.lock", "Cargo.lock", "composer.lock", "Gemfile.lock", "go.sum"];
 
-    /// <summary>The hosts that a lock file may fetch from: the registries of the ecosystems. A lock file that a change points elsewhere is a change of what is installed.</summary>
-    private static readonly string[] Registries = ["registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io", "repo.packagist.org", "rubygems.org"];
-
     /// <summary>A file that a tool writes (a lock file), by its name: its lines are not shown to the controller, so the policy reads them itself.</summary>
     public static bool IsGenerated(string path) => GeneratedNames.Contains(path[(path.LastIndexOf('/') + 1)..], StringComparer.Ordinal);
 
@@ -160,17 +157,14 @@ public static partial class ChangePolicy
     [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9_./@+-]+$", System.Text.RegularExpressions.RegexOptions.None, 250)]
     private static partial System.Text.RegularExpressions.Regex PlainPath();
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"[a-z][a-z0-9+.-]*://([^/\s""']+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant, 250)]
-    private static partial System.Text.RegularExpressions.Regex Address();
-
     // The host of the first address that the lines ADDED to a lock file name and that is not a registry, or null when they all are
     private static readonly string[] NpmFamily = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml"];
 
-    private static string? ForeignSource(string path, string patch) =>
-        ForeignHost(path, patch.Split('\n').Where(line => line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal)).Select(line => line[1..]));
+    private static string? ForeignSource(string path, string patch, IReadOnlyList<string>? registries) =>
+        ForeignHost(path, patch.Split('\n').Where(line => line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal)).Select(line => line[1..]), registries);
 
     /// <summary>The host of the first address that these lines, added to a lock file, fetch from and that is not a registry; null when they all are. Read for a free agent's change and for a repair.</summary>
-    public static string? ForeignHost(string path, IEnumerable<string> addedLines)
+    public static string? ForeignHost(string path, IEnumerable<string> addedLines, IReadOnlyList<string>? registries = null)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(addedLines);
@@ -179,13 +173,9 @@ public static partial class ChangePolicy
         // Only the lines that say where a package comes from (a funding link or a homepage is not where it is fetched from)
         foreach (var line in addedLines.Where(line => everything || line.Contains("resolved", StringComparison.Ordinal) || line.Contains("tarball", StringComparison.Ordinal) || line.Contains("resolution", StringComparison.Ordinal)))
         {
-            foreach (System.Text.RegularExpressions.Match address in Address().Matches(line))
+            if (DependencySources.AddressHosts(line).FirstOrDefault(host => !DependencySources.IsRegistry(host, registries)) is { } foreign)
             {
-                var host = address.Groups[1].Value.Split('@')[^1].Split(':')[0];
-                if (!Registries.Contains(host, StringComparer.OrdinalIgnoreCase))
-                {
-                    return host;
-                }
+                return foreign;
             }
         }
         return null;
@@ -193,7 +183,8 @@ public static partial class ChangePolicy
 
     private static string? Text(IReadOnlyDictionary<string, string?>? texts, string path) => texts is not null && texts.TryGetValue(path, out var text) ? text : null;
 
-    // A pipeline file that the frame lets this operation change: a GitHub workflow, read as YAML at the commit and at the merge base (a text that could not be read is not judged as if it were fine); any other pipeline file is a person's
+    // A pipeline file that the frame lets this operation change: a GitHub workflow is read as YAML at the commit and at the merge base (a text that could not be read is not judged as if it were fine); any other pipeline file is a person's, its secrets and its failures
+    // are not a syntax that the code knows (ADR 0084)
     private static string? PipelineGuard(BranchFile file, IReadOnlyDictionary<string, string?>? before, IReadOnlyDictionary<string, string?>? after)
     {
         if (PipelineChanges.NotAWorkflow(file.Path) is { } other)
@@ -216,6 +207,34 @@ public static partial class ChangePolicy
         return PipelineChanges.Guard(file.Path, was, now, [.. AddedLines(file.Patch)]);
     }
 
+    /// <summary>
+    /// What the control plane read in the change that the controller must weigh and that no rule refuses (ADR 0084): what the change takes out of a GitHub workflow (read as YAML), and
+    /// the tests that it removes or skips. Facts, never verdicts: a developer does these things for good reasons, and the controller judges the reason. At most a few, so that they stay readable.
+    /// </summary>
+    public static IReadOnlyList<string> Observations(BranchChange change, IReadOnlyDictionary<string, string?>? before = null, IReadOnlyDictionary<string, string?>? after = null)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        var found = new List<string>();
+        foreach (var file in change.Files)
+        {
+            if (PipelineChanges.IsPipeline(file.Path))
+            {
+                found.AddRange(PipelineChanges.Observations(file.Path, Text(before, file.Path), Text(after, file.Path)).Select(Shortened));
+            }
+            if (TestChanges.Of(file.Path, file.Status, AddedLines(file.Patch)) is { } test)
+            {
+                found.Add(Shortened(test));
+            }
+        }
+        return found.Count > MaxObservations ? [.. found.Take(MaxObservations), $"and {found.Count - MaxObservations} more"] : found;
+    }
+
+    // What the control plane says is short, whatever names the agent chose (a path, a job or an action of its own): the cut keeps the reading inside what the controller is shown
+    private const int MaxObservations = 20;
+    private const int MaxObservationCharacters = 200;
+
+    private static string Shortened(string text) => text.Length > MaxObservationCharacters ? text[..MaxObservationCharacters] : text;
+
     private static IEnumerable<string> AddedLines(string? patch) =>
         (patch ?? string.Empty).Split('\n').Where(line => line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal)).Select(line => line[1..]);
 
@@ -234,7 +253,7 @@ public static partial class ChangePolicy
     private const int LinesCharacters = 60_000;
 
     /// <summary>The most that <see cref="Reading"/> returns: the list of the files (and the generated ones named again), the changed lines, and a few sentences.</summary>
-    public const int MaxReadingCharacters = (2 * StatCharacters) + LinesCharacters + 1_000;
+    public const int MaxReadingCharacters = (2 * StatCharacters) + LinesCharacters + (MaxObservations + 1) * MaxObservationCharacters + 1_000;
 
     private static string Stat(BranchChange change) =>
         string.Join("; ", change.Files.Select(file => $"{file.Path} ({file.Status}{(file.PreviousPath is null ? string.Empty : $" from {file.PreviousPath}")}, {file.Changes} lines)"));
@@ -242,9 +261,10 @@ public static partial class ChangePolicy
     /// <summary>
     /// What the controller reads of a change (ADR 0048): the size of every file, then the changed lines of the files that are not generated, from the forge's patches. A cut is said. The lines are the worker's own text: the
     /// controller reads them as data. For an exposed secret (<paramref name="redaction"/>, ADR 0061) the exposed value is masked wherever it shows, and the lines taken out of a file whose value could not be read are said and not
-    /// shown: no prompt and no store of the control plane holds the credential, and the controller still sees every other line.
+    /// shown: no prompt and no store of the control plane holds the credential, and the controller still sees every other line. <paramref name="observations"/>: what the control plane read
+    /// that no rule refuses (<see cref="Observations"/>), said to the controller after the files.
     /// </summary>
-    public static string Reading(BranchChange change, SecretRedaction? redaction = null)
+    public static string Reading(BranchChange change, SecretRedaction? redaction = null, IReadOnlyList<string>? observations = null)
     {
         ArgumentNullException.ThrowIfNull(change);
         var stat = Stat(change);
@@ -256,6 +276,7 @@ public static partial class ChangePolicy
         var linesText = lines.Length > LinesCharacters ? lines[..LinesCharacters] : lines;
         var text = $"files: {statText}. Lines: {(linesText.Length == 0 ? "none that are not generated" : linesText)}";
         var generated = change.Files.Where(file => IsGenerated(file.Path)).Select(file => file.Path).ToList();
-        return $"{text}{(generated.Count > 0 ? $". Generated files changed too (their lines are not shown, the control plane checked that every address in them is a registry): {string.Join(", ", generated)}" : string.Empty)}{(cut ? " [CUT: the rest is not shown]" : string.Empty)}";
+        var observed = observations is { Count: > 0 } ? $". Observed by the control plane (facts for you to weigh, nothing refused): {string.Join("; ", observations)}" : string.Empty;
+        return $"{text}{observed}{(generated.Count > 0 ? $". Generated files changed too (their lines are not shown, the control plane checked that every address in them is a registry): {string.Join(", ", generated)}" : string.Empty)}{(cut ? " [CUT: the rest is not shown]" : string.Empty)}";
     }
 }
