@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Orchestrarr.Core.Missions;
+using Orchestrarr.Core.Traces;
 
 namespace Orchestrarr.Host.Agents;
 
@@ -45,8 +46,9 @@ public sealed class DisabledGateway : IAgentGateway
 /// Runs the model through the Claude Code program with **no tools** (ADR 0032, 0033): the arguments are a list, never a shell line; the standard input is closed; the process is killed at the
 /// time limit; the token goes in the environment, never in an argument or in the output. What it returns is the text of the answer and nothing the caller can mistake for a command.
 /// </summary>
-public sealed class ClaudeCliGateway(AgentsOptions options, ILogger<ClaudeCliGateway>? logger = null) : IAgentGateway
+public sealed class ClaudeCliGateway(AgentsOptions options, ILogger<ClaudeCliGateway>? logger = null, ITraceLog? traces = null) : IAgentGateway
 {
+    private readonly ITraceLog _traces = traces ?? NoTraceLog.Instance;
     private const int MaxLoggedStderr = 500;
     private readonly ILogger<ClaudeCliGateway> _logger = logger ?? NullLogger<ClaudeCliGateway>.Instance;
 
@@ -68,7 +70,18 @@ public sealed class ClaudeCliGateway(AgentsOptions options, ILogger<ClaudeCliGat
         return (program, arguments);
     }
 
+    /// <summary>Runs the request, and keeps what was asked and what was answered in the trace of its subject (ADR 0085): the decision of an agent is read afterwards from there, whole.</summary>
     public async Task<AgentReply> RunAsync(AgentRequest request, CancellationToken cancellationToken)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var reply = await RunProgramAsync(request, cancellationToken);
+        var seconds = (DateTimeOffset.UtcNow - started).TotalSeconds;
+        _traces.Write(request.Subject ?? "unnamed", request.Role ?? "agent",
+            $"model {request.Model}, {seconds:0.0} s, {(reply.Ok ? "answered" : "no answer: " + reply.Failure)}{Environment.NewLine}--- system prompt{Environment.NewLine}{request.SystemPrompt}{Environment.NewLine}--- prompt{Environment.NewLine}{request.UserPrompt}{Environment.NewLine}--- answer{Environment.NewLine}{reply.Text}");
+        return reply;
+    }
+
+    private async Task<AgentReply> RunProgramAsync(AgentRequest request, CancellationToken cancellationToken)
     {
         var (program, arguments) = Command(request);
         using var workspace = new TemporaryFolder();

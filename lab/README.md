@@ -74,3 +74,7 @@ Only one mission runner may serve the sandbox: a second one restores the same ma
 
 The control plane of the sandbox is on a private network: `lab/forward-events.sh start <url>` forwards the events of every repository pinned in `lab/seeds.json` to it with GitHub's own tool (`gh webhook forward`, the extension `cli/gh-webhook`), one outgoing connection per repository, signed with the secret of `LAB_WEBHOOK_SECRET_FILE` (the `GitHub:WebhookSecret` of the control plane). Needs `LAB_ORG`, a `GH_TOKEN` that may create the webhooks of those repositories, `jq` and `gh extension install cli/gh-webhook`. The extension takes the secret on its command line only, so it is visible in the process list of the developer's machine: use a secret of the lab's sandbox, never one of a deployment. `lab/forward-events.sh stop` ends them. Nothing is opened to the internet.
 
+## Reading why a run did what it did
+
+Every run of the controller and of the lead, every command of a runner and the whole conversation of the free agent are kept in text files (ADR 0085): `~/.local/share/orchestrarr/traces/<day>/`, one file for each mission (`<World>-<mission id>.log`) and one for each problem's lead (`<owner>-<repository>-<kind>.log`), with the controller's whole prompt and answer in the mission's file. They are removed after 72 hours or beyond 500 MB. Read a failed case there instead of replaying it: `grep -n "^agent:\|^tool \|^exit " <file>`.
+

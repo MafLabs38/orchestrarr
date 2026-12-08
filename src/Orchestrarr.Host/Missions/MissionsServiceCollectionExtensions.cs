@@ -5,6 +5,7 @@ using Orchestrarr.Core.Launch;
 using Orchestrarr.Core.Machines;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
+using Orchestrarr.Core.Traces;
 using Orchestrarr.Host.Agents;
 using Orchestrarr.Host.Storage;
 using Orchestrarr.Storage;
@@ -21,7 +22,10 @@ internal static class MissionsServiceCollectionExtensions
         var agents = configuration.GetSection(AgentsOptions.SectionName).Get<AgentsOptions>() ?? new AgentsOptions();
         // Refused here, at start, not on the first use of the controller
         var controllerTimeout = agents.ControllerTimeoutSeconds >= 10 ? TimeSpan.FromSeconds(agents.ControllerTimeoutSeconds) : throw new InvalidOperationException($"Agents:ControllerTimeoutSeconds must be at least 10 seconds, not {agents.ControllerTimeoutSeconds}.");
-        services.AddSingleton(agents).AddSingleton<IAgentGateway>(provider => agents.Enabled ? new ClaudeCliGateway(agents, provider.GetRequiredService<ILogger<ClaudeCliGateway>>()) : new DisabledGateway())
+        // What the agents are asked and answer is kept, bounded in age and size (ADR 0085)
+        var traces = configuration.GetSection(TraceOptions.SectionName).Get<TraceOptions>() ?? new TraceOptions();
+        services.AddSingleton(traces).AddSingleton<ITraceLog>(provider => new FileTraceLog(traces, lost: kind => provider.GetRequiredService<ILogger<FileTraceLog>>().LogWarning("A trace could not be written ({Kind})", kind)));
+        services.AddSingleton(agents).AddSingleton<IAgentGateway>(provider => agents.Enabled ? new ClaudeCliGateway(agents, provider.GetRequiredService<ILogger<ClaudeCliGateway>>(), provider.GetRequiredService<ITraceLog>()) : new DisabledGateway())
             .AddSingleton(provider => new ControllerAgent(provider.GetRequiredService<IAgentGateway>(), agents.ControllerModel, controllerTimeout))
             .AddSingleton(provider => new LeadPlanner(provider.GetRequiredService<ControllerAgent>(), agents.LeadMaxConcurrent >= 1 ? agents.LeadMaxConcurrent : throw new InvalidOperationException("Agents:LeadMaxConcurrent must be at least 1.")));
         if (storage is SqliteStorage)

@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Orchestrarr.Core.Traces;
 using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.MissionRunner;
@@ -11,7 +12,7 @@ internal sealed record Lane(string World, string? Machine);
 /// Asks the control plane for a mission of its own, says that it starts, works, reports and hands the dossier over, then asks again. **One loop per lane**: a staging machine, a deployment machine and each slot of the Git world work at the same time,
 /// each on one mission, so that a lab machine is never idle while a mission waits for it (ADR 0053).
 /// </summary>
-public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlane, IEnumerable<IWorldWork> works, MissionRunnerOptions options, ILogger<MissionRunnerWorker> logger, MachineQualifier? qualifier = null) : BackgroundService
+public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlane, IEnumerable<IWorldWork> works, MissionRunnerOptions options, ILogger<MissionRunnerWorker> logger, MachineQualifier? qualifier = null, ITraceLog? traces = null) : BackgroundService
 {
     private const int HandOverAttempts = 3;
     private static readonly string[] WorldOrder = ["Staging", "Git", "Release"];
@@ -102,9 +103,15 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
             // The global stop reaches the work that is going on: it is read while the work runs, and the work is cancelled (the machine is still restored)
             using var stopped = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var watcher = WatchStopAsync(stopped, machine, mission.MissionId);
+            using var scope = TraceScope.Begin($"{mission.World}-{mission.MissionId}");
             try
             {
-                var dossier = await work.RunAsync(mission, line => controlPlane.ProgressAsync(mission.MissionId, line, cancellationToken), stopped.Token);
+                var dossier = await work.RunAsync(mission, line =>
+                {
+                    // The timeline of the mission, in its trace, beside what the commands printed
+                    (traces ?? NoTraceLog.Instance).Write(TraceScope.Subject, "progress", line);
+                    return controlPlane.ProgressAsync(mission.MissionId, line, cancellationToken);
+                }, stopped.Token);
                 if (!await HandOverAsync(mission.MissionId, dossier, cancellationToken))
                 {
                     LogRefused(mission.MissionId);

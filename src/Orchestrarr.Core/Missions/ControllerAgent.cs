@@ -6,7 +6,7 @@ using System.Text.Json.Serialization;
 namespace Orchestrarr.Core.Missions;
 
 /// <summary>A request to run a model: the instructions, the input, the model and a time limit. The controller runs with **no tools** (ADR 0032, 0033).</summary>
-public sealed record AgentRequest(string SystemPrompt, string UserPrompt, string Model, TimeSpan Timeout);
+public sealed record AgentRequest(string SystemPrompt, string UserPrompt, string Model, TimeSpan Timeout, string? Subject = null, string? Role = null);
 
 public sealed record AgentReply(bool Ok, string Text, string? Failure);
 
@@ -158,7 +158,7 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         text.AppendLine(CultureInvariant($"open points: {string.Join(" | ", input.Dossier.OpenPoints.Take(MaxListed).Select(Flat))}"));
         text.AppendLine(CultureInvariant($"marked complex by the worker: {input.Dossier.Complex} {Flat(input.Dossier.ComplexReason ?? string.Empty)}"));
         text.AppendLine(CultureInvariant($"<<<END {mark}>>>"));
-        return new AgentRequest(SystemPrompt, text.ToString(), model, timeout);
+        return new AgentRequest(SystemPrompt, text.ToString(), model, timeout, input.Mission.Id, "controller");
     }
 
     // The nature is the control plane's reading of the row (the table), and a pull request number says it is an operation on a bot's pull request (the others are not followed, ADR 0055)
@@ -246,7 +246,7 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
             text.AppendLine(CultureInvariant($"finding (from the source of findings): {Flat(detail)}"));
         }
         text.AppendLine(CultureInvariant($"<<<END {mark}>>>"));
-        return new AgentRequest(PlanPrompt, text.ToString(), model, timeout);
+        return new AgentRequest(PlanPrompt, text.ToString(), model, timeout, $"{input.Brief.Repository}-{input.Brief.Kind}", "lead");
     }
 
     private static void AppendBriefFacts(StringBuilder text, ProblemBrief brief)
