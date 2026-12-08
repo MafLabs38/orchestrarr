@@ -15,7 +15,7 @@ public sealed class TraceOptions
     /// <summary>On by default: a trace is part of the product, not a debugging switch. Off writes nothing.</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>The folder of the traces. Unset: <c>orchestrarr/traces</c> in the local application data of the user that runs the process (never a temporary folder, which may be memory).</summary>
+    /// <summary>The folder of the traces. Unset: <c>traces</c> beside the database of the control plane (the volume that is kept), and for a runner or a control plane with no database <c>orchestrarr/traces</c> in the local application data of the user that runs the process (never a temporary folder, which may be memory).</summary>
     public string? Directory { get; set; }
 
     /// <summary>A trace older than this is removed at the next write.</summary>
