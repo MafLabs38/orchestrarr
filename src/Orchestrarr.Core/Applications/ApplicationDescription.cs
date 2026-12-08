@@ -20,6 +20,7 @@ namespace Orchestrarr.Core.Applications;
 /// <param name="BackupCommand">A command the repository declares to save its data before a deployment (<c>promote.backup</c>, CASE-12, ADR 0074): it writes the backup into the file named by <c>ORCH_BACKUP</c>, from the container that runs now (<c>ORCH_CONTAINER</c>). Declared together with <paramref name="RestoreCommand"/> or not at all.</param>
 /// <param name="RestoreCommand">A command the repository declares to load a backup into the new deployment (<c>promote.restore</c>, CASE-12, ADR 0074): it reads <c>ORCH_BACKUP</c> and loads it into <c>ORCH_CONTAINER</c>, which is the new one, when it can take it.</param>
 /// <param name="CheckByPort">The application has no web route to ask: it is alive when its port accepts a connection (<c>promote.check: tcp</c>, a database, CASE-12).</param>
+/// <param name="Registries">The hosts, besides the registries of the ecosystems, that the dependencies of the repository may come from (<c>dependencies.registries</c>, ADR 0084): a private registry or a mirror. The maintainer's own list, never an agent's.</param>
 /// <param name="WholeStackInStaging">The description of the repository declares that the application needs its whole stack in staging (<c>staging.requirement: full-stack</c>, FR-STG-1, ADR 0066): its compose file is brought up there for every proof.</param>
 public sealed record ApplicationDescription(
     string Id,
@@ -32,7 +33,8 @@ public sealed record ApplicationDescription(
     string? VerifyCommand = null,
     string? BackupCommand = null,
     string? RestoreCommand = null,
-    bool CheckByPort = false)
+    bool CheckByPort = false,
+    IReadOnlyList<string>? Registries = null)
 {
     /// <summary>What the repository declares to be run around its deployment, or none.</summary>
     public DeclaredCommands? Declared => VerifyCommand is null && BackupCommand is null && !CheckByPort ? null : new DeclaredCommands(VerifyCommand, BackupCommand, RestoreCommand, CheckByPort);
@@ -65,7 +67,7 @@ public sealed class EmptyApplicationCatalog : IApplicationCatalog
 }
 
 /// <summary>The descriptions read from a file of the private configuration (JSON for now; a provider that reads the repository comes later).</summary>
-public sealed class ApplicationCatalog : IApplicationCatalog
+public sealed partial class ApplicationCatalog : IApplicationCatalog
 {
     // What an id says when the application is a repository: the commands around a deployment, a budget and a merge are said of it
     private const string RepositoryPrefix = "repository:";
@@ -139,8 +141,33 @@ public sealed class ApplicationCatalog : IApplicationCatalog
             CommandOf(raw, raw.Promote?.Verify, "verify"),
             backup,
             restore,
-            CheckByPortOf(raw));
+            CheckByPortOf(raw),
+            RegistriesOf(raw));
     }
+
+    // The registries, other than the public ones, that a repository takes its dependencies from (ADR 0084): host names only, said of a repository; an address, a path or a wildcard is a mistake said at the start
+    private static List<string>? RegistriesOf(RawApplication raw)
+    {
+        if (raw.Dependencies?.Registries is not { Count: > 0 } hosts)
+        {
+            return null;
+        }
+        if (raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) != true)
+        {
+            throw new InvalidOperationException($"The dependencies.registries of '{raw.Id}' is said of the repository whose dependencies they are: write it on 'repository:<owner>/<name>'.");
+        }
+        if (hosts.Count > MaxRegistries || hosts.Any(host => host is null || !RegistryHost().IsMatch(host)))
+        {
+            throw new InvalidOperationException($"The dependencies.registries of '{raw.Id}' are at most {MaxRegistries} host names (like registry.example.org), not addresses.");
+        }
+        return [.. hosts.Select(host => host.ToLowerInvariant()).Distinct(StringComparer.Ordinal)];
+    }
+
+    /// <summary>The most registries that one repository may declare.</summary>
+    public const int MaxRegistries = 10;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)+(:[0-9]{1,5})?$", System.Text.RegularExpressions.RegexOptions.None, 250)]
+    private static partial System.Text.RegularExpressions.Regex RegistryHost();
 
     // The data a deployment carries (CASE-12): a backup is of no use without the way to load it, and a restore without a backup has nothing to load; written together, on a repository
     private static (string? Backup, string? Restore) BackupAndRestoreOf(RawApplication raw)
@@ -251,7 +278,9 @@ public sealed class ApplicationCatalog : IApplicationCatalog
 
     private sealed record FileShape(List<RawApplication>? Applications);
 
-    private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawPromote? Promote, RawStaging? Staging = null, RawBudget? Budget = null);
+    private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawPromote? Promote, RawStaging? Staging = null, RawBudget? Budget = null, RawDependencies? Dependencies = null);
+
+    private sealed record RawDependencies(List<string>? Registries);
 
     private sealed record RawBudget(int? Minutes, int? Attempts);
 

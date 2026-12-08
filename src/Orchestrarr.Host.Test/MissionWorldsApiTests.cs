@@ -1650,6 +1650,21 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_branch_that_removes_a_test_is_accepted_and_the_controller_reads_what_the_control_plane_observed()
+    {
+        var forge = new FakeForge { Change = new BranchChange(Head, 0, 2, [new BranchFile("src/cart.test.ts", "removed", 9, null), new BranchFile("src/cart.ts", "modified", 2, "@@ -1 +1 @@\n-a\n+b")], true) };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
+
+        DossierOf(factory, staging).Should().NotContain("did not accept the branch");
+        factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds")!.Branch.Reading.Should().Contain("Observed by the control plane").And.Contain("src/cart.test.ts: removes a test file");
+    }
+
+    [Fact]
     public async Task A_change_that_the_forge_cannot_show_is_not_lost_either()
     {
         var forge = new FakeForge { Change = null };

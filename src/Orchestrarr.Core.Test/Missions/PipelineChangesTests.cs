@@ -67,11 +67,14 @@ public sealed class PipelineChangesTests
     [InlineData("Jenkinsfile")]
     [InlineData(".circleci/config.yml")]
     [InlineData("services/api/.github/workflows/ci.yml")]
-    public void A_pipeline_file_that_is_not_a_github_workflow_is_never_changed(string path)
+    public void A_pipeline_file_of_another_forge_is_read_for_what_its_added_lines_run_and_said_to_the_controller(string path)
     {
-        var change = new BranchChange("c0ffee", 0, 1, [new BranchFile(path, "modified", 2, "@@ -1,1 +1,1 @@\n-a\n+b")], FilesComplete: true);
+        BranchChange Change(string added) => new("c0ffee", 0, 1, [new BranchFile(path, "modified", 2, $"@@ -1,1 +1,1 @@\n-a\n+{added}")], FilesComplete: true);
 
-        ChangePolicy.Refusal(change).Should().Contain("not a GitHub workflow");
+        ChangePolicy.Refusal(Change("  script: make test")).Should().BeNull("a repair of that pipeline is not a person's decision by itself (ADR 0084)");
+        ChangePolicy.Refusal(Change("  script: make test || true")).Should().Contain("weakens the pipeline", "a command made to succeed is refused whatever the forge");
+        ChangePolicy.Refusal(Change("  token: ${{ secrets.DEPLOY }}")).Should().Contain("weakens the pipeline", "a new secret read too");
+        ChangePolicy.Observations(Change("  script: make test")).Should().ContainSingle().Which.Should().Contain(path).And.Contain("another forge");
     }
 
     [Fact]

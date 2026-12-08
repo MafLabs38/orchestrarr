@@ -19,7 +19,7 @@ public static partial class DependencySources
     }
 
     /// <summary>Why these lines of this file fetch a dependency from outside a registry, or null when they do not (or when the file is not a manifest nor a container file).</summary>
-    public static string? Foreign(string path, IEnumerable<string> lines)
+    public static string? Foreign(string path, IEnumerable<string> lines, IReadOnlyList<string>? registries = null)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(lines);
@@ -30,9 +30,20 @@ public static partial class DependencySources
             return null;
         }
         var npm = name == "package.json";
-        var line = lines.FirstOrDefault(candidate => rule.IsMatch(candidate) && !(npm && NpmMetadata.Any(key => candidate.TrimStart().StartsWith($"\"{key}\"", StringComparison.Ordinal))));
+        var line = lines.FirstOrDefault(candidate => rule.IsMatch(candidate) && !(npm && NpmMetadata.Any(key => candidate.TrimStart().StartsWith($"\"{key}\"", StringComparison.Ordinal))) && !FromRegistries(candidate, registries));
         return line is null ? null : $"'{path}' fetches something from outside a registry ({Shown(line)}): a maintenance takes its dependencies from the registry of its ecosystem";
     }
+
+    // A line that names registries only, the ones of the ecosystems or the ones that the repository declares (ADR 0084), and no repository, no path: a mirror or a private registry is where the dependencies of that repository come from
+    private static bool FromRegistries(string line, IReadOnlyList<string>? declared)
+    {
+        var hosts = ChangePolicy.AddressHosts(line);
+        return hosts.Count > 0 && !NotARegistry().IsMatch(line) && hosts.All(host => ChangePolicy.IsRegistry(host, declared));
+    }
+
+    // What no registry vouches for, whatever the host: a repository, a local path, an editable install
+    [GeneratedRegex(@"git\+|\bgit:|\bfile:|\blink:|\bportal:|--editable|^\s*-e\s|\bgithub:|\bgitlab:|\bbitbucket:", RegexOptions.IgnoreCase, 250)]
+    private static partial Regex NotARegistry();
 
     /// <summary>
     /// Why these lines of a <c>package.json</c> make a script that judges the code (test, lint, build, check, type check) unable to fail, or null. What the pipeline runs is as much the judge as the pipeline (ADR 0055): a net, not a

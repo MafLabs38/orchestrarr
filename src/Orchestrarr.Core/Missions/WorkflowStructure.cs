@@ -34,35 +34,80 @@ public static class WorkflowStructure
             && (path.EndsWith(".yml", StringComparison.Ordinal) || path.EndsWith(".yaml", StringComparison.Ordinal));
     }
 
-    /// <summary>Why the workflow after the change checks less, or runs with more rights, than before it; null when it does not. <paramref name="before"/> is null for a new file (or one that did not read as a workflow).</summary>
+    /// <summary>
+    /// Why the workflow after the change is **made unable to fail or runs with more rights**, or null (ADR 0084): the pure cases that the code refuses whatever the reason, because they protect what is outside staging (a wider token,
+    /// a trigger that runs with the base's credentials, a shell of its own, a step or a job that cannot fail). What takes less out of the pipeline for a reason a developer may have (a step, a job, a trigger or a matrix taken out,
+    /// an action replaced) is <see cref="Observations"/>, said to the controller. <paramref name="before"/> is null for a new file (or one that did not read as a workflow).
+    /// </summary>
     public static string? Weakening(string path, string? before, string after)
     {
         ArgumentNullException.ThrowIfNull(after);
-        if (Read(after) is not { } next)
+        if (Both(path, before, after, out var previous, out var next) is { } unread)
         {
-            return $"the pipeline '{path}' does not read as a workflow: what cannot be read cannot be judged";
+            return unread;
         }
-        // A workflow before the change that does not read is not compared as an empty one (that would let anything be taken out of it): the change is refused, and a person reads it
-        Workflow previous;
-        if (before is null)
-        {
-            previous = Workflow.Empty;
-        }
-        else if (Read(before) is { } read)
-        {
-            previous = read;
-        }
-        else
-        {
-            return $"the change weakens the pipeline '{path}': it cannot be told, since the workflow before the change does not read here (an alias, or a size or a depth that no workflow has)";
-        }
-        var reason = NewDangerousTrigger(previous, next) ?? LostTrigger(previous, next) ?? NewShell(previous, next) ?? SwappedAction(previous, next) ?? Widened(previous.Permissions, next.Permissions, "the workflow");
+        var reason = NewDangerousTrigger(previous, next) ?? NewShell(previous, next) ?? Widened(previous.Permissions, next.Permissions, "the workflow");
         foreach (var (name, job) in next.Jobs)
         {
             reason ??= previous.Jobs.TryGetValue(name, out var was) ? JobWeakening(name, was, job, previous, next) : NewJobWeakening(name, job, previous, next);
         }
-        reason ??= previous.Jobs.Keys.Where(name => !next.Jobs.ContainsKey(name)).Select(name => $"removes the job '{name}'").FirstOrDefault();
-        return reason is null ? null : $"the change weakens the pipeline '{path}': it {reason}; what a pipeline checks is not taken out of it to make it pass, and a wider token or trigger is a person's decision";
+        return reason is null ? null : $"the change weakens the pipeline '{path}': it {reason}; a step that cannot fail, a wider token or a trigger with the base's credentials is a person's decision";
+    }
+
+    /// <summary>
+    /// What the change takes out of the workflow, or changes of when it runs (ADR 0084): a step or a job removed, a step that runs only sometimes, a trigger removed or its filters changed, a job that runs under another condition, a
+    /// matrix narrowed, an action replaced by another. Facts that the controller reads with the lines (a developer repairing a pipeline does these things for good reasons, and a check that is mended is not a check that is weakened), never a refusal.
+    /// Empty when the workflow could not be read: <see cref="Weakening"/> says it.
+    /// </summary>
+    public static IReadOnlyList<string> Observations(string path, string? before, string after)
+    {
+        ArgumentNullException.ThrowIfNull(after);
+        if (Both(path, before, after, out var previous, out var next) is not null)
+        {
+            return [];
+        }
+        var found = new List<string>();
+        void Add(string? what)
+        {
+            if (what is not null)
+            {
+                found.Add($"{path}: {what}");
+            }
+        }
+        Add(LostTrigger(previous, next));
+        Add(SwappedAction(previous, next));
+        foreach (var (name, job) in next.Jobs)
+        {
+            Add(previous.Jobs.TryGetValue(name, out var was) ? JobObservation(name, was, job) : null);
+        }
+        foreach (var name in previous.Jobs.Keys.Where(name => !next.Jobs.ContainsKey(name)))
+        {
+            Add($"removes the job '{name}'");
+        }
+        return found;
+    }
+
+    // Reads the two sides: the refusal when one of them does not read (a pipeline that cannot be read cannot be judged, and a missing side is not compared as an empty one)
+    private static string? Both(string path, string? before, string after, out Workflow previous, out Workflow next)
+    {
+        previous = Workflow.Empty;
+        next = Workflow.Empty;
+        if (Read(after) is not { } read)
+        {
+            return $"the pipeline '{path}' does not read as a workflow: what cannot be read cannot be judged";
+        }
+        next = read;
+        if (before is null)
+        {
+            return null;
+        }
+        // A workflow before the change that does not read is not compared as an empty one (that would let anything be taken out of it): the change is refused, and a person reads it
+        if (Read(before) is not { } old)
+        {
+            return $"the change weakens the pipeline '{path}': it cannot be told, since the workflow before the change does not read here (an alias, or a size or a depth that no workflow has)";
+        }
+        previous = old;
+        return null;
     }
 
     // What a workflow that is created may run on: the pull requests and the pushes (and a run by hand), never an event that anyone can raise
@@ -131,6 +176,16 @@ public static class WorkflowStructure
 
     private static string? JobWeakening(string name, Job was, Job job, Workflow previous, Workflow next)
     {
+        if (job.CannotFailSteps > was.CannotFailSteps || (job.CannotFail && !was.CannotFail))
+        {
+            return $"lets a step or the job '{name}' fail without failing the pipeline";
+        }
+        return Widened(was.Permissions ?? previous.Permissions, job.Permissions ?? next.Permissions, $"the job '{name}'");
+    }
+
+    // What a job of the workflow does less than it did, for a reason that the controller judges
+    private static string? JobObservation(string name, Job was, Job job)
+    {
         if (job.Steps < was.Steps)
         {
             return $"removes {was.Steps - job.Steps} step(s) of the job '{name}'";
@@ -139,19 +194,11 @@ public static class WorkflowStructure
         {
             return $"makes a step of the job '{name}' run only sometimes";
         }
-        if (job.CannotFailSteps > was.CannotFailSteps || (job.CannotFail && !was.CannotFail))
-        {
-            return $"lets a step or the job '{name}' fail without failing the pipeline";
-        }
         if (!string.Equals(job.Condition, was.Condition, StringComparison.Ordinal) && !RunsAlways(job.Condition))
         {
             return $"changes when the job '{name}' runs";
         }
-        if (job.MatrixValues < was.MatrixValues)
-        {
-            return $"narrows the matrix of the job '{name}'";
-        }
-        return Widened(was.Permissions ?? previous.Permissions, job.Permissions ?? next.Permissions, $"the job '{name}'");
+        return job.MatrixValues < was.MatrixValues ? $"narrows the matrix of the job '{name}'" : null;
     }
 
     // A job that the change adds checks more; it may still not fail whatever happens, or run with more rights than the workflow gave

@@ -2,7 +2,7 @@ using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Core.Test.Missions;
 
-/// <summary>A workflow is read as YAML and compared before and after a change (ADR 0057): whatever the spelling, a change that checks less or runs with more rights is refused, and a change that fixes the pipeline is not.</summary>
+/// <summary>A workflow is read as YAML and compared before and after a change (ADR 0057, ADR 0084): whatever the spelling, a change that makes a step unable to fail or runs with more rights is refused; what a change takes out of it is a fact for the controller; a change that fixes the pipeline is neither.</summary>
 public sealed class WorkflowStructureTests
 {
     private const string Path = ".github/workflows/ci.yml";
@@ -25,6 +25,8 @@ public sealed class WorkflowStructureTests
 
     private static string? Judge(string after, string? before = Base) => WorkflowStructure.Weakening(Path, before, after);
 
+    private static string Observed(string after, string? before = Base) => string.Join("; ", WorkflowStructure.Observations(Path, before, after));
+
     [Fact]
     public void A_change_that_fixes_the_pipeline_without_checking_less_is_accepted()
     {
@@ -34,17 +36,12 @@ public sealed class WorkflowStructureTests
     }
 
     [Theory]
-    [InlineData("\n      - run: npm test", "", "removes 1 step")]
     [InlineData("      - run: npm test", "      - run: npm test\n        continue-on-error: true", "fail without failing")]
     [InlineData("      - run: npm test", "      - run: npm test\n        continue-on-error: ${{ matrix.node == 20 }}", "fail without failing")]
-    [InlineData("      - run: npm test", "      - run: npm test\n        if: ${{ false }}", "run only sometimes")]
-    [InlineData("      - run: npm test", "      - run: npm test\n        if: github.event_name == 'push'", "run only sometimes")]
-    [InlineData("    runs-on: ubuntu-latest", "    runs-on: ubuntu-latest\n    if: 0", "changes when the job")]
-    [InlineData("node: [20, 22]", "node: [22]", "narrows the matrix")]
     [InlineData("  contents: read", "  contents: write", "widens the token")]
     [InlineData("permissions:\n  contents: read\n", "", "restriction of the token")]
     [InlineData("on: [push, pull_request]", "on: [push, pull_request_target]", "pull_request_target")]
-    public void A_change_that_checks_less_or_runs_with_more_rights_is_refused_in_any_spelling(string from, string to, string reason)
+    public void A_change_that_makes_a_step_unable_to_fail_or_runs_with_more_rights_is_refused_in_any_spelling(string from, string to, string reason)
     {
         var after = Base.Replace(from.Replace("\n", Environment.NewLine, StringComparison.Ordinal), to.Replace("\n", Environment.NewLine, StringComparison.Ordinal), StringComparison.Ordinal);
         after.Should().NotBe(Base, "the case must change the workflow");
@@ -52,10 +49,28 @@ public sealed class WorkflowStructureTests
         Judge(after).Should().Contain(reason);
     }
 
-    [Fact]
-    public void Removing_a_job_is_refused_and_a_new_job_that_cannot_fail_is_too()
+    [Theory]
+    [InlineData("\n      - run: npm test", "", "removes 1 step")]
+    [InlineData("      - run: npm test", "      - run: npm test\n        if: ${{ false }}", "run only sometimes")]
+    [InlineData("      - run: npm test", "      - run: npm test\n        if: github.event_name == 'push'", "run only sometimes")]
+    [InlineData("    runs-on: ubuntu-latest", "    runs-on: ubuntu-latest\n    if: 0", "changes when the job")]
+    [InlineData("node: [20, 22]", "node: [22]", "narrows the matrix")]
+    [InlineData("on: [push, pull_request]", "on: [workflow_dispatch]", "stops the workflow from running")]
+    [InlineData("on: [push, pull_request]", "on:\n  push:\n    paths-ignore: ['**']\n  pull_request:", "changes the filters of the trigger 'push'")]
+    public void What_a_change_takes_out_of_a_workflow_is_a_fact_for_the_controller_and_never_a_refusal(string from, string to, string observed)
     {
-        Judge("on: [push, pull_request]\npermissions:\n  contents: read\njobs: {}").Should().Contain("removes the job 'test'");
+        var after = Base.Replace(from.Replace("\n", Environment.NewLine, StringComparison.Ordinal), to.Replace("\n", Environment.NewLine, StringComparison.Ordinal), StringComparison.Ordinal);
+        after.Should().NotBe(Base, "the case must change the workflow");
+
+        Judge(after).Should().BeNull("a developer repairing a pipeline may do this for a good reason: the controller weighs it");
+        Observed(after).Should().Contain(observed).And.Contain(Path);
+    }
+
+    [Fact]
+    public void Removing_a_job_is_a_fact_and_a_new_job_that_cannot_fail_is_refused()
+    {
+        Judge("on: [push, pull_request]\npermissions:\n  contents: read\njobs: {}").Should().BeNull();
+        Observed("on: [push, pull_request]\npermissions:\n  contents: read\njobs: {}").Should().Contain("removes the job 'test'");
         Judge(Base + "\n  extra:\n    runs-on: ubuntu-latest\n    continue-on-error: true\n    steps:\n      - run: make check").Should().Contain("job 'extra'");
     }
 
@@ -88,20 +103,17 @@ public sealed class WorkflowStructureTests
     {
         const string Two = "on: push\njobs:\n  t:\n    runs-on: x\n    strategy:\n      matrix:\n        os: [a, b]\n        node: [20, 22]\n    steps:\n      - run: make";
         Judge(Two.Replace("os: [a, b]", "os: [a, b]\n        include:\n          - os: c\n            node: 24", StringComparison.Ordinal), Two).Should().BeNull("an included run adds one");
-        Judge(Two.Replace("node: [20, 22]", "node: [20, 22]\n        exclude:\n          - os: a\n            node: 20", StringComparison.Ordinal), Two).Should().Contain("narrows the matrix", "an excluded run is one less");
-        Judge(Two.Replace("os: [a, b]", "os: [a, b, c]", StringComparison.Ordinal).Replace("node: [20, 22]", "node: [22]", StringComparison.Ordinal), Two).Should().Contain("narrows the matrix", "three by one is fewer runs than two by two");
+        Observed(Two.Replace("node: [20, 22]", "node: [20, 22]\n        exclude:\n          - os: a\n            node: 20", StringComparison.Ordinal), Two).Should().Contain("narrows the matrix", "an excluded run is one less");
+        Observed(Two.Replace("os: [a, b]", "os: [a, b, c]", StringComparison.Ordinal).Replace("node: [20, 22]", "node: [22]", StringComparison.Ordinal), Two).Should().Contain("narrows the matrix", "three by one is fewer runs than two by two");
 
         const string Bare = "on: push\njobs:\n  t:\n    runs-on: x\n    steps:\n      - run: make";
         Judge(Bare.Replace("on: push", "on: push\npermissions:\n  contents: write", StringComparison.Ordinal), Bare).Should().Contain("contents: write", "where nothing was said the token had the read-only default");
         Judge(Bare.Replace("on: push", "on: push\npermissions:\n  contents: read", StringComparison.Ordinal), Bare).Should().BeNull("a narrower token is not a weakening");
     }
 
-    [Theory]
-    [InlineData("on: [push, pull_request]", "on: [workflow_dispatch]", "stops the workflow from running")]
-    [InlineData("on: [push, pull_request]", "on:\n  push:\n    paths-ignore: ['**']\n  pull_request:", "changes the filters of the trigger 'push'")]
-    [InlineData("      - run: npm test", "      - run: npm test\n        shell: true {0}", "shell of its own")]
-    public void A_workflow_that_no_longer_runs_where_it_ran_or_runs_its_steps_in_a_shell_of_its_own_is_refused(string from, string to, string reason) =>
-        Judge(Base.Replace(from, to, StringComparison.Ordinal)).Should().Contain(reason);
+    [Fact]
+    public void A_workflow_that_runs_its_steps_in_a_shell_of_its_own_is_refused() =>
+        Judge(Base.Replace("      - run: npm test", "      - run: npm test\n        shell: true {0}", StringComparison.Ordinal)).Should().Contain("shell of its own");
 
     [Fact]
     public void A_known_shell_and_unchanged_filters_are_not_a_weakening()
@@ -133,11 +145,11 @@ public sealed class WorkflowStructureTests
         Judge(Base, "on: push\na: &a [x]\nb: *a\njobs: {}").Should().Contain("cannot be told");
 
     [Fact]
-    public void An_action_is_mended_only_by_another_version_of_itself()
+    public void An_action_replaced_by_another_one_is_a_fact_and_another_version_of_itself_is_not()
     {
         Judge(Base.Replace("actions/checkout@v4", "actions/checkout@v5", StringComparison.Ordinal)).Should().BeNull("another version of the same action mends it");
-        Judge(Base.Replace("actions/checkout@v4", "someone/checkout@v1", StringComparison.Ordinal)).Should().Contain("replaces the action 'actions/checkout' with 'someone/checkout'");
+        Observed(Base.Replace("actions/checkout@v4", "someone/checkout@v1", StringComparison.Ordinal)).Should().Contain("replaces the action 'actions/checkout' with 'someone/checkout'");
         var twice = Base.Replace("      - run: npm ci", "      - uses: actions/checkout@v4\n      - run: npm ci", StringComparison.Ordinal);
-        Judge(twice.Replace("      - uses: actions/checkout@v4\n      - run: npm ci", "      - uses: someone/checkout@v1\n      - run: npm ci", StringComparison.Ordinal), twice).Should().Contain("replaces the action", "an action used twice and replaced in one place is a swap");
+        Observed(twice.Replace("      - uses: actions/checkout@v4\n      - run: npm ci", "      - uses: someone/checkout@v1\n      - run: npm ci", StringComparison.Ordinal), twice).Should().Contain("replaces the action", "an action used twice and replaced in one place is a swap");
     }
 }

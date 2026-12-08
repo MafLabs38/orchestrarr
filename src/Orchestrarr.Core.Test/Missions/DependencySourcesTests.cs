@@ -70,4 +70,33 @@ public sealed class DependencySourcesTests
 
         ChangePolicy.Refusal(change).Should().Contain("not a registry");
     }
+
+    [Theory]
+    [InlineData("requirements.txt", "--extra-index-url https://packages.example.org/simple")]
+    [InlineData("requirements.txt", "--index-url https://packages.example.org:8443/simple")]
+    [InlineData("package.json", "    \"left-pad\": \"https://packages.example.org/left-pad/-/left-pad-1.3.0.tgz\",")]
+    public void A_registry_that_the_description_declares_is_where_dependencies_may_come_from(string path, string line)
+    {
+        DependencySources.Foreign(path, [line]).Should().NotBeNull("an undeclared host is not a registry");
+        DependencySources.Foreign(path, [line], ["packages.example.org"]).Should().BeNull();
+        DependencySources.Foreign(path, [line], ["other.example.org"]).Should().NotBeNull("only the declared host");
+    }
+
+    [Theory]
+    [InlineData("requirements.txt", "requests @ git+https://packages.example.org/requests.git")]
+    [InlineData("package.json", "    \"left-pad\": \"git+https://packages.example.org/left-pad.git\",")]
+    [InlineData("requirements.txt", "-e git+https://packages.example.org/requests.git#egg=requests")]
+    [InlineData("package.json", "    \"left-pad\": \"file:../left-pad\",")]
+    public void A_declared_host_never_makes_a_repository_or_a_path_a_registry(string path, string line) =>
+        DependencySources.Foreign(path, [line], ["packages.example.org"]).Should().NotBeNull();
+
+    [Fact]
+    public void A_lock_file_may_point_at_a_declared_registry_and_at_no_other()
+    {
+        var change = new BranchChange("c0ffee0000000000000000000000000000000000", 0, 1, [new BranchFile("package-lock.json", "modified", 1, "@@ -1,1 +1,1 @@\n-  \"resolved\": \"https://registry.npmjs.org/left-pad-1.3.0.tgz\"\n+  \"resolved\": \"https://packages.example.org/left-pad-1.3.0.tgz\"")], FilesComplete: true);
+
+        ChangePolicy.Refusal(change).Should().Contain("packages.example.org").And.Contain("not a registry");
+        ChangePolicy.Refusal(change, registries: ["packages.example.org"]).Should().BeNull();
+        ChangePolicy.Refusal(change, registries: ["other.example.org"]).Should().Contain("not a registry");
+    }
 }
