@@ -49,5 +49,6 @@
     "greenPipelines": [
       "ledger-worker-f"
     ]
-  }
+  },
+  "endsWithoutDone": 1
 }
