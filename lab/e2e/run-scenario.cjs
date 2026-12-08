@@ -409,11 +409,17 @@ async function followMissions(page, known, round = scenario) {
   const mayEnd = round.endsWithoutDone ?? 0;
   const lastWorld = round.lastWorld ?? 'Release';
   const reached = () => wanted.every((w) => prState(w) === w.state);
-  let last = '', outcome = 'timeout', mine = [], notes = [], paused = false;
+  let last = '', outcome = 'timeout', mine = [], notes = [], paused = false, moved = false;
   while ((Date.now() - begin) / 1000 < maxSeconds) {
     mine = (await missionsOf(page)).filter((m) => !known.has(m.id));
     const labels = mine.map((m) => `${m.world} ${m.state}${m.end ? ` (${m.end})` : ''}`).join(' | ');
     if (labels !== last) { console.log(`[${Math.round((Date.now() - begin) / 1000)}s] ${labels}`); last = labels; }
+    // "midway": the base moves while the problem is in flight, as when someone else merges (CASE-16g): the open pull request that the scenario names is merged, as an administrator, once a mission of the world is in the state
+    if (round.midway && !moved && mine.some((m) => m.world === round.midway.world && m.state === round.midway.state)) {
+      moved = true;
+      execFileSync('gh', ['pr', 'merge', round.midway.branch, '-R', `${org}/${round.midway.repo}`, '--squash', '--admin'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      console.log(`[${Math.round((Date.now() - begin) / 1000)}s] the base moved: ${round.midway.repo} ${round.midway.branch} merged while the problem is in flight`);
+    }
     if (escalates) {
       const ours = (await apiList(page, '/api/v1/flow')).filter((problem) => Date.parse(problem.startedAt) >= runStart);
       if (ours.length > 0 && ours.every((problem) => problem.state === 'escalated') && mine.every((m) => m.state === 'Ended' || m.state === 'Accepted')) { outcome = 'escalated'; notes = ours.map((problem) => String(problem.note ?? '')); break; }

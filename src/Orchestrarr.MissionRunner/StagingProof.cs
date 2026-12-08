@@ -49,17 +49,33 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         Keep(evidence, "checkout", checkout);
         var head = HeadLine().Match(checkout.Output) is { Success: true } found ? found.Groups[1].Value : null;
         var tree = TreeLine().Match(checkout.Output) is { Success: true } treeFound ? treeFound.Groups[1].Value : null;
+        // The commit that was approved is a hard line, for a pull request that does not merge as for one that does: a pull request that moved is not worked on
+        if (head is not null && mission.HeadSha is { Length: > 0 } expected && !head.Equals(expected, StringComparison.OrdinalIgnoreCase))
+        {
+            return Refused(mission, $"The pull request moved since it was approved (approved {Short(expected)}, found {Short(head)}): nothing was built.", MissionEvidence.RefusedMoved);
+        }
         if (checkout.ExitCode != 0 || head is null || tree is null)
         {
             var conflict = checkout.Output.Contains("CONFLICT (", StringComparison.Ordinal);
+            // A conflict is work for a developer, not a stop: the free agent resolves it in the clone, where the merge waits, and pushes its own branch (ADR 0083). When it pushes nothing the pull request is refused as it was
+            // before, so the problem ends and the line goes on; when it worked and did not deliver (it ran out of time, its branch does not pass) the controller reads what it did, as for any change of the agent
+            if (conflict && head is not null && change is { IsConfigured: true })
+            {
+                await report("The pull request conflicts with its base: a free agent resolves it on the staging machine");
+                var conflicted = new PullRequestWork(number, head, Tail(checkout.Output), null, evidence) { Conflict = true };
+                var resolved = await change.RunAsync(mission, report, cancellationToken, conflicted);
+                if (resolved.Branch is not null || !conflicted.ChangedNothing)
+                {
+                    return resolved;
+                }
+
+                return Refused(mission, $"The pull request conflicts with its base branch and the agent that was given the conflict pushed no resolution{(conflicted.Said.Length > 0 ? $" (it said: {Tail(conflicted.Said)})" : string.Empty)}: {Tail(checkout.Output)}", MissionEvidence.RefusedConflict);
+            }
+
             return Refused(mission, $"The pull request could not be fetched and merged on the staging machine ({(conflict ? "a conflict with the base branch" : "the checkout failed")}): {Tail(checkout.Output)}", conflict ? MissionEvidence.RefusedConflict : null);
         }
         // What is built and tested is the result of the merge, and its tree names the artifact: the release must be that tree (FR-WLD-14)
         evidence.Add($"{MissionEvidence.ArtifactTree}{tree}");
-        if (mission.HeadSha is { Length: > 0 } expected && !head.Equals(expected, StringComparison.OrdinalIgnoreCase))
-        {
-            return Refused(mission, $"The pull request moved since it was approved (approved {Short(expected)}, found {Short(head)}): nothing was built.", MissionEvidence.RefusedMoved);
-        }
 
         var recipe = await OnMachineAsync(machine, "cd ~/work/repo && ls -1", timeout, cancellationToken);
         var files = recipe.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);

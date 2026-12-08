@@ -194,6 +194,19 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             await EndRefusedAsync(mission, refusal, cancellationToken);
             return;
         }
+        // A conflict that the gateway read on the forge at the merge and the runner passed on is the Git world's to pass on (the marker is a claim of the runner: a wrong one costs a round in staging, which the bound of the loop limits): the problem goes back to staging, where the free agent resolves it and the runner proves the resolved tree again (ADR 0083)
+        if (mission.World == World.Git && MissionEvidence.RefusalOf(dossier.EvidenceDigests) == MissionEvidence.RefusedConflict)
+        {
+            progress.Add(mission.Id, "the pull request conflicts with its base: the Git world passes it back to staging");
+            var back = await conductor.BackToStagingOnConflictAsync(mission.Id, "the pull request conflicts with its base branch", cancellationToken);
+            progress.Add(mission.Id, back.Ok || back.Moved ? $"the conductor sent it back: {back.Mission?.World} {back.Mission?.State}" : $"the conductor refused: {back.Refusal}");
+            if (back.Ok || back.Moved)
+            {
+                _askedAt.Remove(mission.Id);
+            }
+            live.Publish(LiveTopics.Missions, mission.Id);
+            return;
+        }
         progress.Add(mission.Id, "the controller reads the dossier and the facts");
         var observed = await facts.FactsAsync(new FactsQuery(mission.ProblemId, mission.Id, mission.World, mission.Frame, dossier, dossier.Commit), cancellationToken);
         var view = new FactsView(observed.ChangedPaths ?? [], $"checks of the head commit: {observed.CiGreenOnExactCommit?.ToString() ?? "not known"}", mission.World == World.Staging ? "not applicable in the staging world" : observed.Health ?? "not read", [], observed.ChangeReading);

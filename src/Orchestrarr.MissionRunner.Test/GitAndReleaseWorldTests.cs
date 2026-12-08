@@ -92,6 +92,19 @@ public sealed class GitAndReleaseWorldTests
     }
 
     [Fact]
+    public async Task A_conflict_that_the_gateway_read_is_handed_over_with_the_marker_that_sends_the_problem_back_to_staging_and_nothing_is_waited_for()
+    {
+        var plane = Plane();
+        plane.MergeAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionActResponse(false, "the pull request conflicts with its base branch", [], Retry: false, null, Conflict: true));
+
+        var dossier = await new GitWorld(plane, Options()).RunAsync(Mission("Git"), Quiet, Ct);
+
+        dossier.EvidenceDigests.Should().Contain(MissionEvidence.RefusedConflict);
+        dossier.Commit.Should().BeNull();
+        await plane.DidNotReceive().PipelineAsync("m1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task A_merge_that_the_gateway_refuses_for_good_is_handed_over_as_a_refusal_with_no_commit()
     {
         var plane = Plane();
