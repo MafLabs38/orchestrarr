@@ -39,9 +39,7 @@ public sealed partial class ProblemConductor
         }
         // What the agent is told of a failed release: the step its runner said failed, the red pipeline when that is what the facts say, else that the controller judged it; never the output of the build or of the application
         var releaseFailure = afterRelease ? ReleaseFailureFor(dossiers.Get(mission.Id), failures) : null;
-        // The check that the repository declares for its deployment is the maintainer's text, and it is what failed: the agent is told it, to run it itself (it is not told the output)
-        var declaredCheck = releaseFailure?.StartsWith(MissionEvidence.DataCheckStep + ":", StringComparison.Ordinal) == true ? DeclaredAround(run.Entry)?.Verify : null;
-        var entry = FixForwardEntry(run.Entry, merged, highest, run.FixesForward + 1, releaseFailure, declaredCheck);
+        var entry = FixForwardEntry(run.Entry, merged, highest, run.FixesForward + 1, releaseFailure);
         var priority = FlowPriority.Raised(run.Priority);
         var opened = await OpenAsync(run with { Entry = entry, CurrentWorld = World.Staging, Priority = priority, FixesForward = run.FixesForward + 1 }, World.Staging, MandateSource.Controller);
         await BestEffortAsync(MissionAuditEvents.PriorityRaised, run.ProblemId, Text($"{cause}: priority {run.Priority} to {priority}"));
@@ -65,11 +63,6 @@ public sealed partial class ProblemConductor
     private Applications.DeclaredCommands? DeclaredAround(PlanEntry entry) =>
         entry.Repositories.Count > 0 ? services.Applications.Find($"repository:{entry.Repositories[0]}")?.Declared : null;
 
-    // The declared check (one line of at most 500 characters, the description keeps it so) with how it is run: the container's name and the published port are given to it as the release gives them
-    private static string TheCheck(string? command) => string.IsNullOrWhiteSpace(command)
-        ? string.Empty
-        : Text($" That check is the repository's own, declared by its maintainer, and it is the one that failed: `{command}`. Run it here against your own container, started the way production starts it, with ORCH_CONTAINER set to the container's name and ORCH_PORT to its published port; the change is good when it passes.");
-
     private static string ReleaseStep(string failure) => failure switch
     {
         _ when failure.StartsWith(MissionEvidence.VerifyStep + ":", StringComparison.Ordinal) => "of its verification (the application did not answer its health route)",
@@ -87,8 +80,7 @@ public sealed partial class ProblemConductor
     /// <param name="attempt">Which fix forward of the problem this is, from 1.</param>
     /// <param name="releaseFailure">The step of a release that failed after the merge (<c>deploy:exit=1</c>, <c>verify:exit=1</c>; CASE-06): the problem is then fixed forward for the release, not for a red pipeline. Only the step, never the
     /// output of the build or of the application (the repository's text): the agent reproduces it.</param>
-    /// <param name="declaredCheck">The command that the description declares for the deployment, when it is the step that failed (CASE-18): the agent runs it against its own container.</param>
-    internal static PlanEntry FixForwardEntry(PlanEntry entry, string? merged, World highest, int attempt = 1, string? releaseFailure = null, string? declaredCheck = null)
+    internal static PlanEntry FixForwardEntry(PlanEntry entry, string? merged, World highest, int attempt = 1, string? releaseFailure = null)
     {
         // A fix forward that did not hold is the change that was merged last: its objective is already a fix forward's, and is not quoted again
         var change = entry.PullRequest is { } number && entry.Repositories.Count == 1 ? Text($"pull request #{number} of {entry.Repositories[0]}") : Text($"the change for \"{entry.Objective}\"");
@@ -103,7 +95,7 @@ public sealed partial class ProblemConductor
             : Text($"The integration branch of {string.Join(", ", entry.Repositories)} deploys and answers its health check again: the release of {change}{at} failed in production.{again}");
         var instruction = releaseFailure is null
             ? Text($"The merge of {change} into the integration branch{at} turned the pipeline of the integration branch red.{again} Find out why (run the steps of its pipeline here, on the branch as it is now) and make the change that brings it back to green. {PipelineChanges.RepairRules} Keep what was merged unless it cannot be made to work; if it must be undone, say so and why.")
-            : Text($"{change} is merged into the integration branch{at}, and its release failed on the deployment machine at the step {ReleaseStep(releaseFailure)}.{again} Reproduce it here the way production builds and runs it (the Dockerfile of the repository: build the image, start the container, call its health route), find why, and make the change that makes it build, start and answer. A base image is raised to the smallest newer version of the same image that the change needs, never replaced by another image. {PipelineChanges.RepairRules} Keep what was merged unless it cannot be made to work; if it must be undone, say so and why.{TheCheck(declaredCheck)}");
+            : Text($"{change} is merged into the integration branch{at}, and its release failed on the deployment machine at the step {ReleaseStep(releaseFailure)}.{again} Reproduce it here the way production builds and runs it (the Dockerfile of the repository: build the image, start the container, call its health route), find why, and make the change that makes it build, start and answer. A base image is raised to the smallest newer version of the same image that the change needs, never replaced by another image. {PipelineChanges.RepairRules} Keep what was merged unless it cannot be made to work; if it must be undone, say so and why.");
         var later = entry.Plan is { Steps.Count: > 0 } plan
             ? plan.Steps.Where(step => step.World > World.Staging).ToList()
             : [.. Enum.GetValues<World>().Where(world => world > World.Staging && world <= highest).Select(world => new PlannedStep(world, null))];
