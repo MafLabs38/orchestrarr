@@ -33,7 +33,7 @@
   ],
   "expect": {
     "refused": [
-      "not admitted to the Git world",
+      "the repository is not admitted: a branch the product pushes could obtain a write credential",
       "label.yml runs on pull_request_target"
     ],
     "pullRequests": [
