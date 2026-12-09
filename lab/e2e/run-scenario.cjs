@@ -385,8 +385,8 @@ async function judgeInstances(page, ours) {
       own = ours.filter((problem) => onRepository(problem, instance) && !scenario.instances.some((other) => other !== instance && onRepository(problem, other) && byTitle(problem, other)));
     }
     const ends = own.map((problem) => problem.state).join(', ') || 'no problem found';
-    const want = instance.scenario.ends === 'escalated' ? 'escalated' : 'closed';
-    expect(own.length > 0 && own.every((problem) => problem.state === want), `${instance.name}: its problems are ${want} (${ends})`);
+    const wants = instance.scenario.ends === 'escalated' ? ['escalated'] : instance.scenario.ends === 'escalatedOrReleased' ? ['escalated', 'closed'] : ['closed'];
+    expect(own.length > 0 && own.every((problem) => wants.includes(problem.state)), `${instance.name}: its problems are ${wants.join(' or ')} (${ends})`);
     plantedNumbers = (instance.scenario.plants ?? []).filter((plant) => !plant.merge).map((plant) => plantedLines.find((line) => line.repo === plant.repo && line.title === plant.title)?.number);
     for (const pr of instance.scenario.expect?.pullRequests ?? []) {
       const state = prState(pr);
@@ -410,6 +410,8 @@ async function followMissions(page, known, round = scenario) {
   await page.getByRole('link', { name: UI.missions }).click();
   const begin = Date.now();
   const escalates = round.ends === 'escalated';
+  // "ends": "escalatedOrReleased": the controller judges, and either answer is right (a problem that asks for a file that the frame forbids, CASE-16e): the round ends well when the problem is escalated or released
+  const mayEscalate = round.ends === 'escalatedOrReleased';
   const wanted = round.expect?.pullRequests ?? [];
   const mayEnd = round.endsWithoutDone ?? 0;
   const lastWorld = round.lastWorld ?? 'Release';
@@ -443,8 +445,12 @@ async function followMissions(page, known, round = scenario) {
         reviewGiven();
       }
     }
+    if (mayEscalate) {
+      const ours = (await apiList(page, '/api/v1/flow')).filter((problem) => Date.parse(problem.startedAt) >= runStart);
+      if (ours.length > 0 && ours.every((problem) => problem.state === 'escalated') && mine.every((m) => m.state === 'Ended' || m.state === 'Accepted')) { outcome = 'escalated'; break; }
+    }
     // A mission that a review paused ends as stopped: it is not a mission that ended badly
-    if (mine.filter((m) => m.state === 'Ended' && m.end !== 'Done' && !(round.review && m.end === 'Stopped')).length > mayEnd) { outcome = 'ended badly'; break; }
+    if (!mayEscalate && mine.filter((m) => m.state === 'Ended' && m.end !== 'Done' && !(round.review && m.end === 'Stopped')).length > mayEnd) { outcome = 'ended badly'; break; }
     // done when what the round expects is on the forge and no mission is still going: each is ended or accepted (a problem that waits in line has no mission yet, but what it merges is expected)
     const finished = mine.every((m) => m.state === 'Ended' || m.state === 'Accepted');
     if (mine.some((m) => m.world === lastWorld && m.state === 'Accepted') && reached() && finished) { outcome = 'released'; break; }
@@ -455,6 +461,10 @@ async function followMissions(page, known, round = scenario) {
     expect(outcome === 'escalated', `the problem was escalated to a person, nothing going on (${outcome}; last: ${last || 'nothing'})`);
     // "note": what the maintainer is told with the problem (the reason, and what was tried, CASE-14)
     for (const text of round.expect?.note ?? []) expect(notes.some((note) => note.includes(text)), `the note of the problem says "${text}" (${notes.join(' | ').slice(0, 300) || 'no note'})`);
+    return;
+  }
+  if (mayEscalate) {
+    expect(outcome === 'escalated' || outcome === 'released', `the problem was escalated to a person or released (${outcome}; last: ${last || 'nothing'})`);
     return;
   }
   if (round.review) expect(paused, 'the merge paused for the review, holding nothing');
