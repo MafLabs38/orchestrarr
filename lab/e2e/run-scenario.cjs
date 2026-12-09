@@ -334,8 +334,13 @@ async function tickAndValidate(page, ticks) {
     }
     expect(note.length > 0, 'the validation started nothing: the decision taken is put aside');
     await page.reload();
-    const shown = ((await page.getByRole('region', { name: 'Decisions taken' }).innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
-    for (const text of refused) expect(note.includes(text) && shown.includes(text), `the screen says why: "${text}"`);
+    // What is checked is what the screen says (the note of the API holds the code, "notAdmitted: ...", and the screen puts it in words); the region fills in after the reload
+    let shown = '';
+    for (let i = 0; i < 15 && !refused.every((text) => shown.includes(text)); i++) {
+      if (i > 0) await page.waitForTimeout(1000);
+      shown = ((await page.getByRole('region', { name: 'Decisions taken' }).innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+    }
+    for (const text of refused) expect(shown.includes(text), `the screen says why: "${text}"`);
     return false;
   }
   expect(/started|Validated:/.test(answer) && !/Nothing was started/.test(answer), 'the validation started the problem');
