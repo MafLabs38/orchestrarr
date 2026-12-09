@@ -19,4 +19,4 @@ The agent pushes its branch and says it has finished; the control plane then rea
 - A branch that is behind the default branch (ADR 0080) is mended in the same try: the refusal says to rebase.
 - The loop is bounded (two rounds, the time budget of the try) and visible (progress, evidence); it adds no rule that stops the agent.
 - Not here: a refusal of the hand-over (exposure, secret) is still a send-back; the budgets in time and cost, and the lead's "never" lists, are the rest of V4.
-- Demo: CASE-16e (a development host whose frame forbids `config/**`; the task asks to update `config/versions.json`, which the agent cannot know to be forbidden; the first branch carries it, the control plane says so, the agent mends it, the change is merged with no send-back).
+- Demo: CASE-16e (a development host whose frame forbids `config/**`; the task asks to update `config/versions.json`, which the agent cannot know to be forbidden; the first branch carries it, the control plane says so, the agent mends it; the problem itself asks for that file, so the controller either sends it to a person or accepts the change without it, and the file is left as it was in both cases).

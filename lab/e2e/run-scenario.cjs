@@ -445,11 +445,11 @@ async function followMissions(page, known, round = scenario) {
         reviewGiven();
       }
     }
-    // A mission that a review paused ends as stopped: it is not a mission that ended badly
     if (mayEscalate) {
       const ours = (await apiList(page, '/api/v1/flow')).filter((problem) => Date.parse(problem.startedAt) >= runStart);
       if (ours.length > 0 && ours.every((problem) => problem.state === 'escalated') && mine.every((m) => m.state === 'Ended' || m.state === 'Accepted')) { outcome = 'escalated'; break; }
     }
+    // A mission that a review paused ends as stopped: it is not a mission that ended badly
     if (!mayEscalate && mine.filter((m) => m.state === 'Ended' && m.end !== 'Done' && !(round.review && m.end === 'Stopped')).length > mayEnd) { outcome = 'ended badly'; break; }
     // done when what the round expects is on the forge and no mission is still going: each is ended or accepted (a problem that waits in line has no mission yet, but what it merges is expected)
     const finished = mine.every((m) => m.state === 'Ended' || m.state === 'Accepted');
