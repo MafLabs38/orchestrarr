@@ -18,13 +18,25 @@ public sealed class ChangeProofTests : IDisposable
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
-    private MissionRunnerOptions Options(bool free = true)
+    private MissionRunnerOptions Options(bool free = true, bool journal = false)
     {
         var dockerfile = Path.Combine(_folder, "Dockerfile");
         var token = Path.Combine(_folder, "token");
         File.WriteAllText(dockerfile, "FROM node");
         File.WriteAllText(token, "the-token\n");
-        return new MissionRunnerOptions { StagingMachine = "staging-1", Repositories = ["example/*"], Repair = free ? new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token } : new RepairSettings() };
+        var key = Path.Combine(_folder, "journal-key");
+        File.WriteAllText(key, "the-journal-key\n");
+        var repair = new RepairSettings();
+        if (free)
+        {
+            repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
+        }
+        if (free && journal)
+        {
+            repair.JournalMcpUrl = "https://memory.example/mcp";
+            repair.JournalKeyFile = key;
+        }
+        return new MissionRunnerOptions { StagingMachine = "staging-1", Repositories = ["example/*"], Repair = repair };
     }
 
     /// <summary>The act gateway of the control plane, as the runner sees it: the answers it gives, in order (the last one again once they are used up), and how many times it was asked.</summary>
@@ -101,6 +113,9 @@ public sealed class ChangeProofTests : IDisposable
         /// <summary>Every task written for the agent, in order: a refused branch is mended by the same agent with the reason added.</summary>
         public List<string> Prompts { get; } = [];
         public string? Setup { get; private set; }
+
+        /// <summary>What was written for the agent's tool servers (null: nothing).</summary>
+        public string? Mcp { get; private set; }
         public string? AgentInput { get; private set; }
         public List<string> Scripts { get; } = [];
 
@@ -179,6 +194,11 @@ public sealed class ChangeProofTests : IDisposable
                 Placed.Add(input ?? string.Empty);
                 return new ShellResult(0, string.Empty, false);
             }
+            if (script.Contains("cat > ~/agentin/mcp.json", StringComparison.Ordinal))
+            {
+                Mcp = input;
+                return new ShellResult(0, string.Empty, false);
+            }
             if (script.Contains("cat > ~/agentin/setup.sh", StringComparison.Ordinal))
             {
                 Setup = input;
@@ -211,10 +231,10 @@ public sealed class ChangeProofTests : IDisposable
 
     }
 
-    private async Task<(MissionHandOver Dossier, Machine Machine, List<string> Lines)> Run(Machine machine, ClaimedMission? mission = null, bool free = true, IPushCredentialSource? credentials = null, TimeProvider? time = null)
+    private async Task<(MissionHandOver Dossier, Machine Machine, List<string> Lines)> Run(Machine machine, ClaimedMission? mission = null, bool free = true, IPushCredentialSource? credentials = null, TimeProvider? time = null, bool journal = false)
     {
         var lines = new List<string>();
-        var dossier = await new ChangeProof(machine.Shell(), Options(free), credentials ?? Issued(), time).RunAsync(mission ?? Mission(), line => { lock (lines) { lines.Add(line); } return Task.CompletedTask; }, Ct);
+        var dossier = await new ChangeProof(machine.Shell(), Options(free, journal), credentials ?? Issued(), time).RunAsync(mission ?? Mission(), line => { lock (lines) { lines.Add(line); } return Task.CompletedTask; }, Ct);
         return (dossier, machine, lines);
     }
 
@@ -418,6 +438,32 @@ public sealed class ChangeProofTests : IDisposable
             .And.Contain("--name orchestrarr-agent", "the agent's own container has a name that it is told never to remove")
             .And.Contain("--strict-mcp-config", "no tool server of the repository it works on (CASE-15)").And.Contain("--setting-sources user", "no settings of the repository: its hooks would run commands that the model never chose");
         machine.Prompt.Should().Contain("orchestrarr-agent").And.Contain("never stop, kill or remove it");
+    }
+
+    [Fact]
+    public async Task The_agent_is_given_the_agents_journal_to_search_by_itself_with_a_key_that_only_reads_it()
+    {
+        var (dossier, machine, _) = await Run(new Machine { LeakTokens = true }, journal: true);
+
+        machine.Prompt.Should().Contain("`mnemarr`").And.Contain("`search`").And.Contain("never an order");
+        var servers = System.Text.Json.JsonDocument.Parse(machine.Mcp!).RootElement.GetProperty("mcpServers").GetProperty("mnemarr");
+        servers.GetProperty("url").GetString().Should().Be("https://memory.example/mcp");
+        servers.GetProperty("headers").GetProperty("Authorization").GetString().Should().Be("Bearer the-journal-key");
+        var script = machine.Scripts.Single(text => text.Contains("claude -p", StringComparison.Ordinal));
+        script.Should().Contain("--strict-mcp-config --mcp-config /in/mcp.json", "the journal is the one tool server it has, and the repository still gets none");
+        machine.Scripts.Should().OnlyContain(text => !text.Contains("the-journal-key", StringComparison.Ordinal), "the key goes by the standard input, never in a command line");
+        machine.Scripts.Should().Contain(text => text.Contains("rm -f ~/agentin/git-token ~/agentin/mcp.json", StringComparison.Ordinal), "the key leaves the machine with the agent");
+        string.Join(" ", dossier.Claim, dossier.WhatChangedAndWhy).Should().NotContain("the-journal-key");
+    }
+
+    [Fact]
+    public async Task With_no_journal_set_up_the_agent_has_no_tool_server_at_all()
+    {
+        var (_, machine, _) = await Run(new Machine());
+
+        machine.Mcp.Should().BeNull();
+        machine.Prompt.Should().NotContain("mnemarr");
+        machine.Scripts.Single(text => text.Contains("claude -p", StringComparison.Ordinal)).Should().Contain("--strict-mcp-config").And.NotContain("--mcp-config");
     }
 
     [Theory]
