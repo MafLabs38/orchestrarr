@@ -36,6 +36,16 @@ public sealed class DecisionTableTests
     }
 
     [Fact]
+    public void A_secret_on_a_repository_with_no_pipeline_is_not_offered_because_it_is_worth_something_only_once_merged()
+    {
+        var rows = Table(Item([], [new Finding(FindingKind.SecretScanningAlerts, Severity.Warning, 1), new Finding(FindingKind.NoPipeline, Severity.Warning, 1)]));
+
+        var secret = rows.Single(row => row.Kind == ProblemKind.ExposedSecret);
+        secret.GoesUpTo.Should().Be(Ceiling.NoAction);
+        secret.Why.Should().Be(CeilingReason.NothingVerifies);
+    }
+
+    [Fact]
     public void A_backup_that_does_not_work_is_a_row_solved_in_staging_that_a_failing_backup_names()
     {
         // CASE-18: no pull request to read, an agent finds the cause in the repository and repairs it, then the change is merged and deployed

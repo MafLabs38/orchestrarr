@@ -200,7 +200,8 @@ public static class DecisionTable
         {
             if (rows[index].Kind != ProblemKind.NoPipeline && rows[index].GoesUpTo != Ceiling.NoAction)
             {
-                rows[index] = rows[index] with { GoesUpTo = Ceiling.Qualification, Why = CeilingReason.NothingVerifies, CanStopBeforeProduction = false };
+                // A secret taken out of the code is worth something only once merged (ADR 0061): where nothing can be merged, it is not offered
+                rows[index] = rows[index] with { GoesUpTo = rows[index].Kind == ProblemKind.ExposedSecret ? Ceiling.NoAction : Ceiling.Qualification, Why = CeilingReason.NothingVerifies, CanStopBeforeProduction = false };
             }
         }
     }

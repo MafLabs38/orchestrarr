@@ -11,7 +11,7 @@ namespace Orchestrarr.Host.Missions;
 /// <remarks>
 /// A row goes up to the release world, or to the merge when the person stops it before production (<see cref="PlanEndpoints.CeilingOf"/>), within the grant of its application read now (the conductor reads it again at every
 /// crossing). An exposed secret stops at the merge (ADR 0061). A repository whose description does not declare that a merge does not deploy is not admitted to the Git world, which every plan reaches (ADR 0063 point 4): its rows
-/// go up to the staging only, with why (the rows of a pipeline to create and of a secret to take out, whose point is the merge, have no action), and the bell lists them. What the forge shows of the frame (the workflows, the settings) is read at admission only: a row it refuses is put aside with what the forge showed.
+/// go up to the staging only, with why (the rows of a pipeline to create and of a secret to take out, whose point is the merge, have no action), and the row says why. What the forge shows of the frame (the workflows, the settings) is read at admission only: a row it refuses is put aside with what the forge showed.
 /// </remarks>
 internal static class MissionCeilings
 {
