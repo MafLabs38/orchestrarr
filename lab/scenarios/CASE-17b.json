@@ -1,6 +1,6 @@
 {
   "case": "CASE-17",
-  "title": "A bump on a repository with no pipeline is not offered: no check can be known green there, so nothing is merged until a pipeline exists; the bell says why and the pull request stays open",
+  "title": "A bump on a repository with no pipeline is proved in staging and goes no further: no check can be known green there, so nothing is merged until a pipeline exists, and the pull request stays open",
   "repos": [
     "tiny-app"
   ],
@@ -23,9 +23,6 @@
     }
   ],
   "expect": {
-    "leftAside": [
-      "no pipeline, so no check can be known green"
-    ],
     "pullRequests": [
       {
         "repo": "tiny-app",
@@ -33,5 +30,6 @@
         "state": "OPEN"
       }
     ]
-  }
+  },
+  "lastWorld": "Staging"
 }

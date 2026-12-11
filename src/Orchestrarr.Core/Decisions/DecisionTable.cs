@@ -188,7 +188,8 @@ public static class DecisionTable
     }
 
     // A repository with no pipeline has no check that can be known green on a commit, and a merge needs it: nothing is merged there until a pipeline exists (the maintainer, 2026-12-02, CASE-17: it is not deployed, and the answer
-    // is to create the pipeline). The other rows of it have no action, with the reason, so that the table offers nothing that the conductor would refuse; the row that creates the pipeline is the one offered
+    // is to create the pipeline). The other rows of it go up to the staging only, with the reason (the maintainer, 2026-12-11: the staging proves a change with the files of the repository, pipeline or not, and a proof is worth having
+    // even where nothing is merged): the table offers nothing that the conductor would refuse, and the row that creates the pipeline is the one that goes up to the merge
     private static void MarkNothingVerifies(List<ProblemRow> rows, int from, WorkItem item)
     {
         if (!item.Findings.Any(finding => finding.Kind == FindingKind.NoPipeline))
@@ -199,7 +200,7 @@ public static class DecisionTable
         {
             if (rows[index].Kind != ProblemKind.NoPipeline && rows[index].GoesUpTo != Ceiling.NoAction)
             {
-                rows[index] = rows[index] with { GoesUpTo = Ceiling.NoAction, Why = CeilingReason.NothingVerifies, CanStopBeforeProduction = false };
+                rows[index] = rows[index] with { GoesUpTo = Ceiling.Qualification, Why = CeilingReason.NothingVerifies, CanStopBeforeProduction = false };
             }
         }
     }

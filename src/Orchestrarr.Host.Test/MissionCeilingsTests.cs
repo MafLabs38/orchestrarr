@@ -55,7 +55,7 @@ public sealed class MissionCeilingsTests
     public void A_row_the_conductor_would_refuse_is_not_offered_and_one_with_no_action_keeps_its_reason()
     {
         // ADR 0063: a merge that may deploy is not made, and every plan reaches the merge
-        MissionCeilings.Of(Row("o/watched"), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.MergeMayDeploy);
+        MissionCeilings.Of(Row("o/watched", ProblemKind.NoPipeline), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.MergeMayDeploy, "a merge is the whole point of a pipeline to create");
         MissionCeilings.Of(Row("o/other"), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.NotGranted);
         MissionCeilings.Of(Row("o/shop", ProblemKind.ImageUpdate, Ceiling.NoAction, CeilingReason.MajorNeedsPlan), Granted, Declared).Why.Should().Be(CeilingReason.MajorNeedsPlan);
     }
@@ -70,5 +70,24 @@ public sealed class MissionCeilingsTests
 
         answer[0].Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.MissionsOff && !row.CanStopBeforeProduction);
         answer[1].Why.Should().Be(CeilingReason.MajorNeedsPlan);
+    }
+
+    [Fact]
+    public void A_repository_whose_merge_may_deploy_is_proved_in_staging_and_nothing_is_merged_there()
+    {
+        // The maintainer, 2026-12-11 (rows 24 and 25 of the plan): a change that cannot be merged is still worth proving, and the person decides what follows
+        var proved = MissionCeilings.Of(Row("o/watched", ceiling: Ceiling.Production, why: CeilingReason.None), Granted, Declared);
+
+        proved.Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.MergeMayDeploy && !row.CanStopBeforeProduction);
+        PlanEndpoints.CeilingOf(new ValidatedRow(proved.Id, null), proved.GoesUpTo).Should().Be(World.Staging);
+    }
+
+    [Fact]
+    public void A_row_of_a_repository_that_nothing_verifies_stays_a_proof_whatever_the_grant()
+    {
+        var table = Row("o/shop", ceiling: Ceiling.Qualification, why: CeilingReason.NothingVerifies);
+
+        MissionCeilings.Of(table, Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.NothingVerifies);
+        MissionCeilings.Of(Row("o/other", ceiling: Ceiling.Qualification, why: CeilingReason.NothingVerifies), Granted, Declared).GoesUpTo.Should().Be(Ceiling.NoAction, "the grant can only lower it");
     }
 }
