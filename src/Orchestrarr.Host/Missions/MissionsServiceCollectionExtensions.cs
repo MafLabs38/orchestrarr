@@ -4,6 +4,7 @@ using Orchestrarr.Core.Approvals;
 using Orchestrarr.Core.Launch;
 using Orchestrarr.Core.Machines;
 using Orchestrarr.Core.Forge;
+using Orchestrarr.Core.Journal;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.Traces;
 using Orchestrarr.Host.Agents;
@@ -19,6 +20,7 @@ internal static class MissionsServiceCollectionExtensions
     {
         var options = configuration.GetSection(MissionsOptions.SectionName).Get<MissionsOptions>() ?? new MissionsOptions();
         services.AddSingleton(options);
+        services.AddSingleton(configuration.GetSection(JournalOptions.SectionName).Get<JournalOptions>() ?? new JournalOptions()).AddHttpClient(nameof(MnemarrJournal));
         var agents = configuration.GetSection(AgentsOptions.SectionName).Get<AgentsOptions>() ?? new AgentsOptions();
         // Refused here, at start, not on the first use of the controller
         var controllerTimeout = agents.ControllerTimeoutSeconds >= 10 ? TimeSpan.FromSeconds(agents.ControllerTimeoutSeconds) : throw new InvalidOperationException($"Agents:ControllerTimeoutSeconds must be at least 10 seconds, not {agents.ControllerTimeoutSeconds}.");
@@ -55,7 +57,7 @@ internal static class MissionsServiceCollectionExtensions
             .AddSingleton<IApprovalSource, NoApprovals>()
             .AddSingleton<IGrantSource>(new ConfiguredGrants(configuration))
             .AddSingleton<IStopSignal>(provider => new KillSwitchSignal(provider.GetRequiredService<IKillSwitchControl>()))
-            .AddSingleton<IMissionAudit>(provider => new AuditTrailMissions(provider.GetRequiredService<IAuditSink>(), provider.GetRequiredService<TimeProvider>()))
+            .AddSingleton<IMissionAudit>(provider => Journaled(provider, new AuditTrailMissions(provider.GetRequiredService<IAuditSink>(), provider.GetRequiredService<TimeProvider>())))
             .AddHostedService<MissionSweeper>()
             .AddSingleton<DemoRun>()
             .AddHostedService<MissionsNotWiredNotice>()
@@ -78,6 +80,18 @@ internal static class MissionsServiceCollectionExtensions
             services.AddSandboxMissions(configuration, isDevelopment).AddSingleton<MissionDriver>().AddHostedService(provider => provider.GetRequiredService<MissionDriver>()).AddHostedService<ProblemQueueDriver>();
         }
         return services;
+    }
+
+    // The audit trail, and a note for the agents journal when it is set up (ADR 0086); with no journal the trail is what it was
+    private static IMissionAudit Journaled(IServiceProvider provider, IMissionAudit trail)
+    {
+        var journal = provider.GetRequiredService<JournalOptions>();
+        if (!journal.IsConfigured)
+        {
+            return trail;
+        }
+        var sender = new MnemarrJournal(provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(MnemarrJournal)), journal, provider.GetRequiredService<ILogger<MnemarrJournal>>());
+        return new JournalingMissionAudit(trail, provider.GetRequiredService<IMissionStore>(), provider.GetRequiredService<IProblemStore>(), provider.GetRequiredService<IDossierStore>(), sender, provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<JournalingMissionAudit>>());
     }
 
     private static void AddMachines(this IServiceCollection services, MissionsOptions options, IStorageSettings storage)

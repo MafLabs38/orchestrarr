@@ -27,6 +27,17 @@ public sealed class RepairSettings
     /// </summary>
     public int FreeCredentialRenewMinutes { get; set; } = 40;
 
+    /// <summary>
+    /// The address of the MCP server of the Mnemarr that keeps the agents journal (ADR 0086), **as the staging machine reaches it** (a staging machine is cut from the local network: its public name, <c>https://.../mcp</c>). The free
+    /// agent is given it, so that it looks in the journal by itself for what other agents did on this application. Unset: it has no journal.
+    /// </summary>
+    public string? JournalMcpUrl { get; set; }
+
+    /// <summary>A file with the key of a service account of role Reader limited to the journal source (it reads that and nothing else). It goes to the machine in a file that only the agent's container reads, and leaves with the agent.</summary>
+    public string? JournalKeyFile { get; set; }
+
+    public bool IsJournalConfigured => !string.IsNullOrWhiteSpace(JournalMcpUrl) && !string.IsNullOrWhiteSpace(JournalKeyFile);
+
     public bool IsFreeConfigured => !string.IsNullOrWhiteSpace(FreeDockerfileFile) && !string.IsNullOrWhiteSpace(TokenFile);
 
     /// <summary>The values that go into a script or a command line are checked here, so that a setting cannot carry anything but a name.</summary>
@@ -50,6 +61,11 @@ public sealed class RepairSettings
         if (!FreeRepositoryUrl.StartsWith("https://", StringComparison.Ordinal) || !FreeRepositoryUrl.Contains("{0}", StringComparison.Ordinal) || FreeRepositoryUrl.Contains('@', StringComparison.Ordinal) || FreeRepositoryUrl.Any(char.IsWhiteSpace) || FreeRepositoryUrl.IndexOfAny(['\'', '"', '`', '$', ';', '&', '|']) >= 0)
         {
             throw new InvalidOperationException("MissionRunner:Repair:FreeRepositoryUrl must be a plain https address with {0} for the repository and no credential.");
+        }
+        if (JournalMcpUrl is { Length: > 0 } && (!Uri.TryCreate(JournalMcpUrl, UriKind.Absolute, out var journal) || journal.Scheme != Uri.UriSchemeHttps || journal.UserInfo.Length > 0 || JournalMcpUrl.Any(char.IsWhiteSpace) || JournalMcpUrl.IndexOfAny(['\'', '"', '`', '$', ';', '&', '|']) >= 0
+            || JournalKeyFile is not { Length: > 0 } || !File.Exists(JournalKeyFile)))
+        {
+            throw new InvalidOperationException("MissionRunner:Repair:JournalMcpUrl must be a plain https address with no credential, and JournalKeyFile must name an existing file.");
         }
         if (FreeMaxTurns is < 1 or > 1000 || FreeTimeoutMinutes is < 1 or > 600 || FreeCredentialRenewMinutes is < 5 or > 50 || !File.Exists(FreeDockerfileFile) || !File.Exists(TokenFile))
         {

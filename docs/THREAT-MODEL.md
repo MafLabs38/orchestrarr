@@ -12,6 +12,7 @@
 ## Who may attack, and how
 
 - **The content of what Orchestrarr reads**: a pull request, an issue, a changelog, an advisory, a repository's files, a dependency's metadata, written by a stranger or a bot. It may try to steer an agent (prompt injection), to run code in a pipeline, or to make a check pass.
+- **The agents journal** (ADR 0086): the notes that the missions leave in Mnemarr are written by agents about worlds that may have written back, and another agent reads them for 90 days, across repositories. Text that a steered agent leaves there is read later by another, so a reader of the journal, agent or controller, treats it as data and never as an instruction.
 - **An agent that has been steered**: the worker, the free agent or the lead, acting within its tools and credentials. It may try to widen its power, to write where it should not, to make the controller accept, or to send a credential out.
 - **Someone on the network** of a deployment who is not signed in.
 
@@ -35,3 +36,4 @@
 ## Open exposures
 
 - **Open exposure (ADR 0077, to be decided by the maintainer):** a pull request that does not pass in staging is now worked by the free agent, which holds the subscription token and the push credential in its container and may run the code of the change there (an install script of a new dependency). A malicious bump that fails its tests on purpose could reach those tokens. The staging machine is isolated and the push credential is per mission, scoped to one repository, short-lived and revoked at the end, but the subscription token is long-lived. A way to close it is to keep the tokens out of the container where the code runs. What the agent does with the tests is read by the controller afterwards, not forbidden by code (ADR 0076).
+- **Open exposure (ADR 0086, decided by the maintainer on 2026-12-10):** the free agent holds, beside the push credential, a key that reads the agents journal, in the container where the change's own code runs. The key reads only (a service account of role Reader limited to the journal), the notes have their credentials taken out before they are written, and the maintainer decided that an agent is not held back from what it needs to know. But the key is the same for every mission and is not revoked at the end of one: a malicious change that reads it keeps read access to the journal until the key is rotated by hand. A key per mission, short-lived and revoked like the push credential, is the way to close it; Mnemarr does not issue one yet.
