@@ -21,6 +21,8 @@ public class MissionNoteTests
 
         note.Path.Should().Be("shop/m1.md");
         note.Repository.Should().Be("example/shop");
+        note.FrontMatter.Should().StartWith("---").And.Contain("repository: example/shop");
+        note.Body.Should().NotContain("repository:").And.NotContain("---", "a note added to a note that exists must not repeat the front matter").And.StartWith("# Staging: accepted");
         note.Text.Should().StartWith("---").And.Contain("repository: example/shop").And.Contain("mission: m1").And.Contain("world: Staging").And.Contain("outcome: accepted").And.Contain("at: 2026-12-10T14:00:00Z");
     }
 

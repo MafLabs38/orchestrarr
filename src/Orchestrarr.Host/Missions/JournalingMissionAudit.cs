@@ -71,15 +71,18 @@ internal sealed class JournalingMissionAudit(IMissionAudit inner, IMissionStore 
     public async ValueTask<bool> RecordAsync(string eventName, string subject, string? detail, CancellationToken cancellationToken)
     {
         var written = await inner.RecordAsync(eventName, subject, detail, cancellationToken);
-        if (written && eventName is MissionAuditEvents.MissionAccepted or MissionAuditEvents.MissionEnded && missions.Get(subject) is { } mission)
+        if (written && eventName is MissionAuditEvents.MissionAccepted or MissionAuditEvents.MissionEnded)
         {
             try
             {
-                var outcome = eventName == MissionAuditEvents.MissionAccepted ? "accepted" : "ended";
-                var note = MissionNote.Of(mission, problems.Get(mission.ProblemId), dossiers.Get(mission.Id), outcome, detail, time.GetUtcNow());
-                if (note is not null)
+                if (missions.Get(subject) is { } mission)
                 {
-                    await journal.WriteAsync(note, cancellationToken);
+                    var outcome = eventName == MissionAuditEvents.MissionAccepted ? "accepted" : "ended";
+                    var note = MissionNote.Of(mission, problems.Get(mission.ProblemId), dossiers.Get(mission.Id), outcome, detail, time.GetUtcNow());
+                    if (note is not null)
+                    {
+                        await journal.WriteAsync(note, cancellationToken);
+                    }
                 }
             }
             catch (Exception failure) when (failure is not OperationCanceledException)

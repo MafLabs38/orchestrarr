@@ -480,6 +480,7 @@ public sealed class ChangeProofTests : IDisposable
 
         dossier.Claim.Should().StartWith("Nothing was done").And.Contain("No space left on device");
         machine.Placed.Should().BeEmpty("the push credential is the last thing placed, so a failure before it leaves none");
+        machine.Scripts.Should().Contain(script => script.Contains("rm -f ~/agentin/mcp.json", StringComparison.Ordinal), "what was half written is taken away");
         machine.Scripts.Should().NotContain(script => script.Contains("claude -p", StringComparison.Ordinal));
     }
 
