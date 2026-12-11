@@ -86,6 +86,20 @@ public class JournalingMissionAuditTests
     }
 
     [Fact]
+    public async Task A_store_that_cannot_be_read_never_changes_what_the_trail_answers()
+    {
+        var inner = Substitute.For<IMissionAudit>();
+        _ = inner.RecordAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(ValueTask.FromResult(true));
+        var missions = Substitute.For<IMissionStore>();
+        _ = missions.Get("m1").Returns(_ => throw new InvalidOperationException("The store is locked"));
+        var journal = new Journal();
+        var audit = new JournalingMissionAudit(inner, missions, Substitute.For<IProblemStore>(), Substitute.For<IDossierStore>(), journal, TimeProvider.System, NullLogger<JournalingMissionAudit>.Instance);
+
+        (await audit.RecordAsync(MissionAuditEvents.MissionEnded, "m1", "why", CancellationToken.None)).Should().BeTrue();
+        journal.Notes.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task A_mission_the_store_does_not_know_leaves_no_note()
     {
         var (audit, journal, _) = Build();
