@@ -17,21 +17,27 @@ public class JournalingMissionAuditTests
     {
         public List<JournalNote> Notes { get; } = [];
 
+        public bool Fails { get; init; }
+
         public ValueTask WriteAsync(JournalNote note, CancellationToken cancellationToken)
         {
+            if (Fails)
+            {
+                throw new InvalidOperationException("The journal broke in a way nobody foresaw");
+            }
             Notes.Add(note);
             return ValueTask.CompletedTask;
         }
     }
 
-    private static (JournalingMissionAudit Audit, Journal Journal, IMissionAudit Inner) Build(bool trailWrites = true)
+    private static (JournalingMissionAudit Audit, Journal Journal, IMissionAudit Inner) Build(bool trailWrites = true, bool journalFails = false)
     {
         var inner = Substitute.For<IMissionAudit>();
         _ = inner.RecordAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(ValueTask.FromResult(trailWrites));
         var missions = Substitute.For<IMissionStore>();
         _ = missions.Get("m1").Returns(Ended);
-        var journal = new Journal();
-        return (new JournalingMissionAudit(inner, missions, Substitute.For<IProblemStore>(), Substitute.For<IDossierStore>(), journal, TimeProvider.System), journal, inner);
+        var journal = new Journal { Fails = journalFails };
+        return (new JournalingMissionAudit(inner, missions, Substitute.For<IProblemStore>(), Substitute.For<IDossierStore>(), journal, TimeProvider.System, NullLogger<JournalingMissionAudit>.Instance), journal, inner);
     }
 
     [Theory]
@@ -71,6 +77,15 @@ public class JournalingMissionAuditTests
     }
 
     [Fact]
+    public async Task A_note_that_cannot_be_made_or_sent_never_changes_what_the_trail_answers()
+    {
+        var (audit, journal, _) = Build(journalFails: true);
+
+        (await audit.RecordAsync(MissionAuditEvents.MissionEnded, "m1", "why", CancellationToken.None)).Should().BeTrue("the trail was written, and the note is a record, not a step");
+        journal.Notes.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task A_mission_the_store_does_not_know_leaves_no_note()
     {
         var (audit, journal, _) = Build();
@@ -83,7 +98,7 @@ public class JournalingMissionAuditTests
 
 public class MnemarrJournalTests
 {
-    private static readonly JournalNote Note = new("shop/m1.md", "---\nrepository: example/shop\n---\n\n# Staging: ended\n\nbody\n", "example/shop");
+    private static readonly JournalNote Note = new("shop/m1.md", "---\nrepository: example/shop\n---\n\n", "# Staging: ended\n\nbody\n", "example/shop");
 
     private sealed class Recorder(params HttpStatusCode[] answers) : HttpMessageHandler
     {
@@ -129,6 +144,26 @@ public class MnemarrJournalTests
         var body = JsonDocument.Parse(handler.Calls[1].Body).RootElement;
         body.GetProperty("path").GetString().Should().Be("shop/m1.md");
         body.GetProperty("text").GetString().Should().Contain("# Staging: ended").And.NotContain("repository: example/shop");
+    }
+
+    [Fact]
+    public async Task A_note_added_to_a_note_that_exists_never_fails_the_work_either()
+    {
+        var handler = new Recorder(HttpStatusCode.Conflict, HttpStatusCode.InternalServerError);
+
+        await Journal(handler).Invoking(journal => journal.WriteAsync(Note, CancellationToken.None).AsTask()).Should().NotThrowAsync();
+
+        handler.Calls.Should().HaveCount(2);
+    }
+
+    [Fact]
+    public async Task A_note_path_is_escaped_segment_by_segment()
+    {
+        var handler = new Recorder(HttpStatusCode.Created);
+
+        await Journal(handler).WriteAsync(Note with { Path = "my shop/m 1.md" }, CancellationToken.None);
+
+        handler.Calls.Single().Path.Should().Be($"/api/v1/notes/{Source}/my%20shop/m%201.md");
     }
 
     [Fact]

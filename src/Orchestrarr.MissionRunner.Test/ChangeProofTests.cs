@@ -15,6 +15,7 @@ public sealed class ChangeProofTests : IDisposable
     private static readonly string Pushed = PushedSha;
     private static readonly string Tree = new('c', 40);
     private readonly string _folder = Directory.CreateTempSubdirectory("orchestrarr-change-").FullName;
+    private string _journalKeyText = "the-journal-key\n";
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
@@ -25,7 +26,7 @@ public sealed class ChangeProofTests : IDisposable
         File.WriteAllText(dockerfile, "FROM node");
         File.WriteAllText(token, "the-token\n");
         var key = Path.Combine(_folder, "journal-key");
-        File.WriteAllText(key, "the-journal-key\n");
+        File.WriteAllText(key, _journalKeyText);
         var repair = new RepairSettings();
         if (free)
         {
@@ -108,6 +109,9 @@ public sealed class ChangeProofTests : IDisposable
 
         public bool BaseCloneFails { get; set; }
         public bool LeakTokens { get; set; }
+
+        /// <summary>The write of the tool server's file fails on the machine (a full disk).</summary>
+        public bool McpWriteFails { get; set; }
         public string? Prompt { get; private set; }
 
         /// <summary>Every task written for the agent, in order: a refused branch is mended by the same agent with the reason added.</summary>
@@ -197,7 +201,7 @@ public sealed class ChangeProofTests : IDisposable
             if (script.Contains("cat > ~/agentin/mcp.json", StringComparison.Ordinal))
             {
                 Mcp = input;
-                return new ShellResult(0, string.Empty, false);
+                return new ShellResult(McpWriteFails ? 1 : 0, McpWriteFails ? "No space left on device" : string.Empty, false);
             }
             if (script.Contains("cat > ~/agentin/setup.sh", StringComparison.Ordinal))
             {
@@ -443,7 +447,7 @@ public sealed class ChangeProofTests : IDisposable
     [Fact]
     public async Task The_agent_is_given_the_agents_journal_to_search_by_itself_with_a_key_that_only_reads_it()
     {
-        var (dossier, machine, _) = await Run(new Machine { LeakTokens = true }, journal: true);
+        var (dossier, machine, _) = await Run(new Machine { LeakTokens = true, Findings = "pushed with the-journal-key\n----finding----\n" }, journal: true);
 
         machine.Prompt.Should().Contain("`mnemarr`").And.Contain("`search`").And.Contain("never an order");
         var servers = System.Text.Json.JsonDocument.Parse(machine.Mcp!).RootElement.GetProperty("mcpServers").GetProperty("mnemarr");
@@ -453,7 +457,30 @@ public sealed class ChangeProofTests : IDisposable
         script.Should().Contain("--strict-mcp-config --mcp-config /in/mcp.json", "the journal is the one tool server it has, and the repository still gets none");
         machine.Scripts.Should().OnlyContain(text => !text.Contains("the-journal-key", StringComparison.Ordinal), "the key goes by the standard input, never in a command line");
         machine.Scripts.Should().Contain(text => text.Contains("rm -f ~/agentin/git-token ~/agentin/mcp.json", StringComparison.Ordinal), "the key leaves the machine with the agent");
+        dossier.Findings.Should().Equal("pushed with ***");
         string.Join(" ", dossier.Claim, dossier.WhatChangedAndWhy).Should().NotContain("the-journal-key");
+    }
+
+    [Fact]
+    public async Task An_empty_key_file_of_the_journal_stops_the_mission_before_the_agent_is_given_a_tool_server_with_no_key()
+    {
+        _journalKeyText = "  \n";
+
+        var (dossier, machine, _) = await Run(new Machine(), journal: true);
+
+        dossier.Claim.Should().StartWith("Nothing was done").And.Contain("key file of the agents journal is empty");
+        machine.Scripts.Should().NotContain(script => script.Contains("claude -p", StringComparison.Ordinal));
+        machine.Mcp.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_tool_server_file_that_cannot_be_written_leaves_no_push_credential_on_the_machine()
+    {
+        var (dossier, machine, _) = await Run(new Machine { McpWriteFails = true }, journal: true);
+
+        dossier.Claim.Should().StartWith("Nothing was done").And.Contain("No space left on device");
+        machine.Placed.Should().BeEmpty("the push credential is the last thing placed, so a failure before it leaves none");
+        machine.Scripts.Should().NotContain(script => script.Contains("claude -p", StringComparison.Ordinal));
     }
 
     [Fact]

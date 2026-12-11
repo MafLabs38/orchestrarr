@@ -91,7 +91,7 @@ internal static class MissionsServiceCollectionExtensions
             return trail;
         }
         var sender = new MnemarrJournal(provider.GetRequiredService<IHttpClientFactory>().CreateClient(nameof(MnemarrJournal)), journal, provider.GetRequiredService<ILogger<MnemarrJournal>>());
-        return new JournalingMissionAudit(trail, provider.GetRequiredService<IMissionStore>(), provider.GetRequiredService<IProblemStore>(), provider.GetRequiredService<IDossierStore>(), sender, provider.GetRequiredService<TimeProvider>());
+        return new JournalingMissionAudit(trail, provider.GetRequiredService<IMissionStore>(), provider.GetRequiredService<IProblemStore>(), provider.GetRequiredService<IDossierStore>(), sender, provider.GetRequiredService<TimeProvider>(), provider.GetRequiredService<ILogger<JournalingMissionAudit>>());
     }
 
     private static void AddMachines(this IServiceCollection services, MissionsOptions options, IStorageSettings storage)

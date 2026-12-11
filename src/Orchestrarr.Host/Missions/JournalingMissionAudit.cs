@@ -40,7 +40,7 @@ internal sealed class MnemarrJournal(HttpClient http, JournalOptions options, IL
             if (created.StatusCode == HttpStatusCode.Conflict)
             {
                 // The mission already has its note: what follows is added to it, whatever its version
-                using var append = Request(HttpMethod.Post, $"api/v1/notes/{options.SourceId}/append", new { path = note.Path, text = Environment.NewLine + Appendix(note.Text) });
+                using var append = Request(HttpMethod.Post, $"api/v1/notes/{options.SourceId}/append", new { path = note.Path, text = Environment.NewLine + note.Body });
                 using var appended = await http.SendAsync(append, timeout.Token);
                 _ = appended.EnsureSuccessStatusCode();
                 return;
@@ -52,13 +52,6 @@ internal sealed class MnemarrJournal(HttpClient http, JournalOptions options, IL
             // Lost for this mission, never a failure of the work
             log.LogWarning(failure, "The journal note of a mission could not be written");
         }
-    }
-
-    // The body of a note without its front matter
-    private static string Appendix(string text)
-    {
-        var end = text.StartsWith("---", StringComparison.Ordinal) ? text.IndexOf("\n---", 3, StringComparison.Ordinal) : -1;
-        return end < 0 ? text : text[(text.IndexOf('\n', end + 1) + 1)..];
     }
 
     private HttpRequestMessage Request(HttpMethod method, string path, object body)
@@ -73,18 +66,26 @@ internal sealed class MnemarrJournal(HttpClient http, JournalOptions options, IL
 /// The audit trail of the missions, and a note for the agents journal each time a mission is accepted or ends (ADR 0086). It decorates the audit instead of the conductor: the code that decides is not changed,
 /// and every path that ends a mission already says so here. A note that cannot be written never changes what the trail answers.
 /// </summary>
-internal sealed class JournalingMissionAudit(IMissionAudit inner, IMissionStore missions, IProblemStore problems, IDossierStore dossiers, IMissionJournal journal, TimeProvider time) : IMissionAudit
+internal sealed class JournalingMissionAudit(IMissionAudit inner, IMissionStore missions, IProblemStore problems, IDossierStore dossiers, IMissionJournal journal, TimeProvider time, ILogger<JournalingMissionAudit> log) : IMissionAudit
 {
     public async ValueTask<bool> RecordAsync(string eventName, string subject, string? detail, CancellationToken cancellationToken)
     {
         var written = await inner.RecordAsync(eventName, subject, detail, cancellationToken);
         if (written && eventName is MissionAuditEvents.MissionAccepted or MissionAuditEvents.MissionEnded && missions.Get(subject) is { } mission)
         {
-            var outcome = eventName == MissionAuditEvents.MissionAccepted ? "accepted" : "ended";
-            var note = MissionNote.Of(mission, problems.Get(mission.ProblemId), dossiers.Get(mission.Id), outcome, detail, time.GetUtcNow());
-            if (note is not null)
+            try
             {
-                await journal.WriteAsync(note, cancellationToken);
+                var outcome = eventName == MissionAuditEvents.MissionAccepted ? "accepted" : "ended";
+                var note = MissionNote.Of(mission, problems.Get(mission.ProblemId), dossiers.Get(mission.Id), outcome, detail, time.GetUtcNow());
+                if (note is not null)
+                {
+                    await journal.WriteAsync(note, cancellationToken);
+                }
+            }
+            catch (Exception failure) when (failure is not OperationCanceledException)
+            {
+                // A record, never a step: whatever goes wrong with the note, the trail answers what it wrote
+                log.LogWarning(failure, "The journal note of a mission could not be made");
             }
         }
         return written;

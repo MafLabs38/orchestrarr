@@ -142,10 +142,12 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             issued.Add(gitToken);
             var written = await OnMachineAsync(machine, "cat > ~/agentin/prompt.txt", quick, cancellationToken, input: promptText);
             var configured = written.ExitCode != 0 ? written : await OnMachineAsync(machine, "cat > ~/agentin/setup.sh", quick, cancellationToken, input: GitSetup(settings));
-            configured = configured.ExitCode != 0 ? configured : await PlaceAsync(machine, gitToken, cancellationToken);
+            // The key of the journal is written before the push credential: the credential is the last thing placed, so that nothing after it can fail and leave it on the machine
             configured = configured.ExitCode != 0 || journalKey is null ? configured : await OnMachineAsync(machine, "umask 077 && cat > ~/agentin/mcp.json", quick, cancellationToken, input: JournalTools(settings.JournalMcpUrl!, journalKey));
+            configured = configured.ExitCode != 0 ? configured : await PlaceAsync(machine, gitToken, cancellationToken);
             if (configured.ExitCode != 0)
             {
+                _ = await OnMachineAsync(machine, "rm -f ~/agentin/mcp.json", quick, cancellationToken);
                 return Refused(mission, $"The task of the agent could not be written on the machine: {Last(configured.Output)}");
             }
             await report($"The control plane gave the agent a credential that pushes to {mission.Repository} only ({string.Join(", ", credential.Permissions)}), until {expiresAt:HH:mm} UTC");
