@@ -8,3 +8,5 @@ f34a30c1ec566647cd6f146456c96b71a980061a:lab/seeds.json:generic-api-key:2
 a8ae7589b105676be1299ec65783808ec5a9dee9:src/Orchestrarr.Core.Test/Missions/SecretRedactionTests.cs:generic-api-key:46
 a8ae7589b105676be1299ec65783808ec5a9dee9:src/Orchestrarr.Core.Test/Missions/SecretRedactionTests.cs:generic-api-key:47
 a8ae7589b105676be1299ec65783808ec5a9dee9:src/Orchestrarr.Core.Test/Missions/SecretRedactionTests.cs:generic-api-key:48
+# Made-up token of a test of the redaction of a note before it leaves for the journal (ADR 0086), not a secret: it opens nothing.
+4225aecce4fd3f8b957c559fba27a70a1626259a:src/Orchestrarr.Core.Test/Journal/MissionNoteTests.cs:github-pat:39
