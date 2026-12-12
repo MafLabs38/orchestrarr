@@ -72,13 +72,12 @@
   border-radius: var(--radiusPill);
 }
 
+/* The circle of the icon is 20 of its 24 units wide: 11px draws a dot of 9px */
 .dot {
-  display: inline-block;
-  width: 9px;
-  height: 9px;
-  margin-right: 6px;
+  width: 11px;
+  height: 11px;
+  margin-right: 5px;
   vertical-align: middle;
-  border-radius: 50%;
 }
 
 .selected {
@@ -106,15 +105,7 @@
 }
 
 .info {
-  background: var(--infoColor);
-}
-
-.dot.bad {
-  background: var(--dangerColor);
-}
-
-.dot.wait {
-  background: var(--warningColor);
+  color: var(--infoColor);
 }
 
 .skip {

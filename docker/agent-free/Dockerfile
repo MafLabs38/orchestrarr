@@ -7,7 +7,8 @@ ARG DOCKER_VERSION=27.3.1
 # The checksum of the tarball of that version: a new version is a change to both lines, never to one
 ARG DOCKER_SHA256=9b4f6fe406e50f9085ee474c451e2bb5adb119a03591f467922d3b4e2ddf31d3
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git curl ca-certificates jq procps python3 python3-pip build-essential \
+    && apt-get install -y --no-install-recommends \
+        git curl ca-certificates jq procps python3 python3-pip build-essential \
     && rm -rf /var/lib/apt/lists/* \
     && curl -fsSL -o /tmp/docker.tgz "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_VERSION}.tgz" \
     && echo "${DOCKER_SHA256}  /tmp/docker.tgz" | sha256sum -c - \

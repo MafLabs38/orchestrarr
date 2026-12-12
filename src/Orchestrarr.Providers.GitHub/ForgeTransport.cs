@@ -147,8 +147,8 @@ public sealed partial class ForgeTransport
         return limit.Remaining < limit.Limit * reserve;
     }
 
-    // The limits of the credentials of what reads (the act credentials are short-lived: one App token a call, one installation token a mission; they are never held back, so their limits are not kept);
-    // a limit whose reset passed is let go
+    // The limits of the credentials of what reads (the act credentials are short-lived: one App token a call, one installation token a mission; they are never held back, so their limits are not kept).
+    // A limit whose reset passed is let go
     private void Note(HttpResponseMessage response, string credential, ForgeCallPriority priority)
     {
         if (priority == ForgeCallPriority.Act)

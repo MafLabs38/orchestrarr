@@ -120,8 +120,8 @@ public sealed class ClaudeCliGateway(AgentsOptions options, ILogger<ClaudeCliGat
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
-            // Whatever the platform says (a program that is not executable, a wrapper that is not there), the answer is one: it could not be started, and the reason never carries the text of the failure;
-            // the operator reads why in the log (the token travels in the environment and is never part of an exception)
+            // Whatever the platform says (a program that is not executable, a wrapper that is not there), the answer is one: it could not be started, and the reason never carries the text of the failure.
+            // The operator reads why in the log (the token travels in the environment and is never part of an exception)
             _logger.LogWarning(failure, "The agent program could not be started");
             return new AgentReply(false, string.Empty, "the agent program could not be started");
         }

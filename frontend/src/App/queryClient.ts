@@ -8,7 +8,7 @@ const queryClient: QueryClient = new QueryClient({
   queryCache: new QueryCache({
     onError: (error, query) => {
       if (error instanceof ApiError && error.status === 401 && query.queryKey[0] !== sessionPath) {
-        void queryClient.invalidateQueries({ queryKey: [sessionPath] });
+        queryClient.invalidateQueries({ queryKey: [sessionPath] });
       }
     },
   }),

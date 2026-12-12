@@ -10,6 +10,7 @@ namespace Orchestrarr.Core.Missions;
 /// </summary>
 public static class WorkflowStructure
 {
+    private const string WriteRight = "write";
     // Triggers that run a workflow with the credentials of the base branch on what someone else wrote
     internal static readonly string[] DangerousTriggers = ["pull_request_target", "workflow_run", "issue_comment", "pull_request_review_comment"];
 
@@ -225,7 +226,7 @@ public static class WorkflowStructure
         // Where nothing was said, the token had the repository's default, which the test bed keeps read-only: a right to write that is now written is a wider token, whatever the default is
         if (was is null)
         {
-            if (now.FirstOrDefault(pair => pair.Value == "write") is not { Key: { } scope })
+            if (now.FirstOrDefault(pair => pair.Value == WriteRight) is not { Key: { } scope })
             {
                 return null;
             }
@@ -234,7 +235,7 @@ public static class WorkflowStructure
         foreach (var (scope, level) in now)
         {
             var before = was.TryGetValue(scope, out var given) ? given : was.GetValueOrDefault("*");
-            if (level == "write" && before != "write")
+            if (level == WriteRight && before != WriteRight)
             {
                 return $"widens the token of {what} ({scope}: write)";
             }
@@ -400,7 +401,7 @@ public static class WorkflowStructure
 
     private static Dictionary<string, string>? PermissionsOf(YamlNode? node) => node switch
     {
-        YamlScalarNode { Value: "write-all" } => new(StringComparer.Ordinal) { ["*"] = "write" },
+        YamlScalarNode { Value: "write-all" } => new(StringComparer.Ordinal) { ["*"] = WriteRight },
         YamlScalarNode { Value: "read-all" } => new(StringComparer.Ordinal) { ["*"] = "read" },
         // A word that is neither of the two is not a way of reading only: it counts as what it says (a typo or `write`), so that a check of a created workflow does not take it for a token that is stated
         YamlScalarNode { Value: { Length: > 0 } other } => new(StringComparer.Ordinal) { ["*"] = other },

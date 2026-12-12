@@ -4,9 +4,9 @@
 //   NODE_PATH=<folder with playwright> node lab/e2e/run-scenario.cjs lab/scenarios/CASE-01.json
 // Exit code 0 only when every expectation holds. Nothing of the sandbox (address, account) is kept in the repository.
 // Whatever happens after the setup, the browser is closed and the sandbox is reset again (LAB_KEEP=1 keeps what the run made).
-const fs = require('fs');
-const path = require('path');
-const { execFileSync, spawn } = require('child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+const { execFileSync, spawn } = require('node:child_process');
 const { chromium } = require('playwright');
 
 const { compose, writeComposed, namesRepository, repositoryPattern } = require('./rehearsal.cjs');
@@ -50,7 +50,7 @@ let followed = [];
 function prState(want) {
   try {
     if (want.title) {
-      const title = want.title.replace(/\{(\d+)\}/g, (_, index) => {
+      const title = want.title.replaceAll(/\{(\d+)\}/g, (_, index) => {
         if (plantedNumbers[Number(index)] === undefined) throw new Error(`the title of an expectation names the planted pull request {${index}}, which the scenario did not plant`);
         return String(plantedNumbers[Number(index)]);
       });
@@ -135,8 +135,12 @@ function checkGreenPipelines(repo) {
     execFileSync('sleep', ['10']);
   }
   const red = [...latest.values()].filter((run) => run.status !== 'completed' || run.conclusion !== 'success').map((run) => `${run.workflowName} ${run.conclusion || run.status}`);
-  expect(latest.size > 0 && red.length === 0, `the pipelines of ${repo} are green on its base (${latest.size} workflow(s)${red.length ? `; red: ${red.join(', ')}` : ''})`);
+  const reds = red.length ? `; red: ${red.join(', ')}` : '';
+  expect(latest.size > 0 && red.length === 0, `the pipelines of ${repo} are green on its base (${latest.size} workflow(s)${reds})`);
 }
+
+// The states a problem of an instance may end in, by what its scenario says
+const ENDS = { escalated: ['escalated'], escalatedOrReleased: ['escalated', 'closed'] };
 
 // "1.2.10" is above "1.2.9": the numbers are compared one by one, a missing one counts as zero
 const versionAtLeast = (found, wanted) => {
@@ -235,7 +239,7 @@ async function waitForFreshHeads(page) {
   for (let attempt = 0; attempt < 12; attempt++) {
     const open = (scenario.plants ?? []).map((p) => {
       try { return JSON.parse(execFileSync('gh', ['pr', 'view', p.branch, '-R', `${org}/${p.repo}`, '--json', 'number,state,headRefOid'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })); } catch { return null; }
-    }).filter((pr) => pr && pr.state === 'OPEN');
+    }).filter((pr) => pr?.state === 'OPEN');
     await Promise.all([
       page.waitForResponse((r) => r.url().includes('/api/v1/problems') && r.url().includes('refresh=true'), { timeout: 60000 }),
       page.getByRole('button', { name: UI.refresh }).click(),
@@ -259,7 +263,7 @@ function rowMatches(row, tick) {
 // The name of the checkbox of the row of a scoped tick: its application as the API says, or the repository when the API has no such row yet
 async function checkboxOf(page, tick) {
   const names = [...new Set((await problemRowsOf(page)).filter((row) => rowMatches(row, tick)).map((row) => row.application).filter(Boolean))];
-  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escape = (text) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
   return names.length > 0 ? new RegExp(names.map((name) => `^Select ${escape(name)} `).join('|')) : scopeOf(tick);
 }
 
@@ -279,7 +283,8 @@ async function tickAndValidate(page, ticks) {
     // the text may already be on the screen for another repository: the row of this one is waited for itself
     await row.waitFor({ timeout: 60000 }).catch(() => {});
     const matching = await rows.count();
-    expect(matching === 1, `the table lists exactly one problem with "${pattern}"${typeof tick === 'string' ? '' : ` on ${tick.repo}`} (lists ${matching})`);
+    const where = typeof tick === 'string' ? '' : ` on ${tick.repo}`;
+    expect(matching === 1, `the table lists exactly one problem with "${pattern}"${where} (lists ${matching})`);
     // the runner may still be putting its machine back after the previous run: the row is not selectable until it asks for work again
     if (matching === 1) await row.getByRole('checkbox').first().check({ timeout: RUNNER_BACK_MS }); else selectionOk = false;
   }
@@ -296,10 +301,10 @@ async function tickAndValidate(page, ticks) {
   console.log('answer:', answer);
   // The reasons are in the block that holds the answer
   if (/Nothing was started/.test(answer)) console.log('answered:', validation);
-  if (/Nothing was started/.test(answer)) console.log('why:', ((await started.locator('xpath=..').innerText().catch(() => '')) || '').replace(/\s+/g, ' ').slice(0, 600));
+  if (/Nothing was started/.test(answer)) console.log('why:', ((await started.locator('xpath=..').innerText().catch(() => '')) || '').replaceAll(/\s+/g, ' ').slice(0, 600));
   // "refused": the round ends well when the control plane starts nothing and says why on the screen (a repository that is not admitted, CASE-21). The validation answers at once and the lead plans behind it: the refusal
   // comes when the problem is placed, as a decision taken that was put aside, with why, in the decisions taken
-  const refused = [].concat(scenario.expect?.refused ?? []);
+  const refused = [scenario.expect?.refused ?? []].flat();
   if (refused.length > 0) {
     let note = '';
     for (let i = 0; i < 120 && !note; i++) {
@@ -313,7 +318,7 @@ async function tickAndValidate(page, ticks) {
     let shown = '';
     for (let i = 0; i < 15 && !refused.every((text) => shown.includes(text)); i++) {
       if (i > 0) await page.waitForTimeout(1000);
-      shown = ((await page.getByRole('region', { name: 'Decisions taken' }).innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+      shown = ((await page.getByRole('region', { name: 'Decisions taken' }).innerText().catch(() => '')) || '').replaceAll(/\s+/g, ' ');
     }
     for (const text of refused) expect(shown.includes(text), `the screen says why: "${text}"`);
     return false;
@@ -337,7 +342,8 @@ async function followRehearsal(page, known) {
     ours = (await apiList(page, '/api/v1/flow')).filter((problem) => Date.parse(problem.startedAt) >= runStart);
     const counts = {};
     for (const problem of ours) counts[problem.state] = (counts[problem.state] ?? 0) + 1;
-    const label = `${ours.length} problems: ${Object.entries(counts).map(([state, n]) => `${n} ${state}`).join(', ')}; ${mine.filter((m) => m.state !== 'Ended' && m.state !== 'Accepted').length} missions going`;
+    const byState = Object.entries(counts).map(([state, n]) => `${n} ${state}`).join(', ');
+    const label = `${ours.length} problems: ${byState}; ${mine.filter((m) => m.state !== 'Ended' && m.state !== 'Accepted').length} missions going`;
     if (label !== last) { console.log(`[${Math.round((Date.now() - begin) / 1000)}s] ${label}`); last = label; }
     if (ours.length >= scenario.tick.length && ours.every((problem) => ENDED.has(problem.state)) && mine.every((m) => m.state === 'Ended' || m.state === 'Accepted')) break;
     await page.waitForTimeout(15000);
@@ -360,7 +366,7 @@ async function judgeInstances(page, ours) {
       own = ours.filter((problem) => onRepository(problem, instance) && !scenario.instances.some((other) => other !== instance && onRepository(problem, other) && byTitle(problem, other)));
     }
     const ends = own.map((problem) => problem.state).join(', ') || 'no problem found';
-    const wants = instance.scenario.ends === 'escalated' ? ['escalated'] : instance.scenario.ends === 'escalatedOrReleased' ? ['escalated', 'closed'] : ['closed'];
+    const wants = ENDS[instance.scenario.ends] ?? ['closed'];
     expect(own.length > 0 && own.every((problem) => wants.includes(problem.state)), `${instance.name}: its problems are ${wants.join(' or ')} (${ends})`);
     plantedNumbers = (instance.scenario.plants ?? []).filter((plant) => !plant.merge).map((plant) => plantedLines.find((line) => line.repo === plant.repo && line.title === plant.title)?.number);
     for (const pr of instance.scenario.expect?.pullRequests ?? []) {
@@ -394,7 +400,7 @@ async function followMissions(page, known, round = scenario) {
   let last = '', outcome = 'timeout', mine = [], notes = [], paused = false, moved = false;
   while ((Date.now() - begin) / 1000 < maxSeconds) {
     mine = (await missionsOf(page)).filter((m) => !known.has(m.id));
-    const labels = mine.map((m) => `${m.world} ${m.state}${m.end ? ` (${m.end})` : ''}`).join(' | ');
+    const labels = mine.map((m) => [m.world, m.state, ...(m.end ? [`(${m.end})`] : [])].join(' ')).join(' | ');
     if (labels !== last) { console.log(`[${Math.round((Date.now() - begin) / 1000)}s] ${labels}`); last = labels; }
     // "midway": the base moves while the problem is in flight, as when someone else merges (CASE-16g): the open pull request that the scenario names is merged, as an administrator, once a mission of the world is in the state
     if (round.midway && !moved && mine.some((m) => m.world === round.midway.world && m.state === round.midway.state)) {
@@ -526,7 +532,7 @@ async function followMissions(page, known, round = scenario) {
     if ((scenario.expect?.bell ?? []).length > 0) {
       await page.reload();
       await page.getByRole('button', { name: /Notifications/ }).click();
-      const told = ((await page.getByRole('region', { name: /Notifications/ }).first().innerText().catch(() => '')) || '').replace(/\s+/g, ' ');
+      const told = ((await page.getByRole('region', { name: /Notifications/ }).first().innerText().catch(() => '')) || '').replaceAll(/\s+/g, ' ');
       for (const text of scenario.expect.bell) expect(told.includes(text), `the bell says "${text}"`);
       await page.keyboard.press('Escape').catch(() => {});
     }

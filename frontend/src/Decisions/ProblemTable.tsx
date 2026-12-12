@@ -222,12 +222,15 @@ function ProblemTableRow({
       </td>
       <td className={styles.problem}>
         {row.severity ? (
-          <span
+          <icons.SEVERITY
             className={classNames(styles.dot, severityTones[row.severity])}
             role="img"
-            title={describeSeverity(row.severity)}
+            fill="currentColor"
+            stroke="none"
             aria-label={describeSeverity(row.severity)}
-          />
+          >
+            <title>{describeSeverity(row.severity)}</title>
+          </icons.SEVERITY>
         ) : null}
         {row.url ? (
           <a

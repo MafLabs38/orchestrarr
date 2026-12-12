@@ -9,6 +9,8 @@ namespace Orchestrarr.Providers.GitHub;
 /// <summary>Reads one pull request from GitHub's REST API: its head and base commits, the checks of the head and the paths that change. Read-only, redirects never followed, the token goes to the configured address only.</summary>
 public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefaultBranchSource, IBranchSource, IPipelineFailures, IDependencyFindings
 {
+    private const string FailureConclusion = "failure";
+    private const string ConclusionField = "conclusion";
     private const int MaxPages = 10;
 
     private readonly HttpClient _http;
@@ -148,8 +150,8 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                 {
                     continue;
                 }
-                var conclusion = run.TryGetProperty("conclusion", out var ended) ? ended.GetString() : null;
-                if (conclusion is "failure" or "timed_out" or "startup_failure" or "cancelled" or "action_required")
+                var conclusion = run.TryGetProperty(ConclusionField, out var ended) ? ended.GetString() : null;
+                if (conclusion is FailureConclusion or "timed_out" or "startup_failure" or "cancelled" or "action_required")
                 {
                     var name = run.TryGetProperty("name", out var runName) ? runName.GetString() : null;
                     // Why it failed, as the forge recorded it (the failed step and the first error it annotated), for the first few: the worker repairs what failed, and the controller checks a repair against it (ADR 0057)
@@ -184,13 +186,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         }
         foreach (var job in list.EnumerateArray())
         {
-            if (!job.TryGetProperty("conclusion", out var ended) || ended.GetString() is not ("failure" or "timed_out" or "cancelled") || !job.TryGetProperty("id", out var jobId) || !jobId.TryGetInt64(out var id))
+            if (!job.TryGetProperty(ConclusionField, out var ended) || ended.GetString() is not (FailureConclusion or "timed_out" or "cancelled") || !job.TryGetProperty("id", out var jobId) || !jobId.TryGetInt64(out var id))
             {
                 continue;
             }
             var jobName = job.TryGetProperty("name", out var named) ? named.GetString() : null;
             var step = job.TryGetProperty("steps", out var steps) && steps.ValueKind == JsonValueKind.Array
-                ? steps.EnumerateArray().Where(candidate => candidate.TryGetProperty("conclusion", out var stepEnded) && stepEnded.GetString() is "failure" or "timed_out" or "cancelled")
+                ? steps.EnumerateArray().Where(candidate => candidate.TryGetProperty(ConclusionField, out var stepEnded) && stepEnded.GetString() is FailureConclusion or "timed_out" or "cancelled")
                     .Select(candidate => candidate.TryGetProperty("name", out var stepName) ? stepName.GetString() : null).FirstOrDefault()
                 : null;
             using var annotations = await GetAsync($"repos/{repositoryFullName}/check-runs/{id}/annotations?per_page=20", cancellationToken);
@@ -550,7 +552,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         public static CheckRunRead Of(JsonElement run)
         {
             var completed = run.GetProperty("status").GetString() == "completed";
-            var green = completed && run.GetProperty("conclusion").GetString() is "success" or "neutral" or "skipped";
+            var green = completed && run.GetProperty(ConclusionField).GetString() is "success" or "neutral" or "skipped";
             long? suite = run.TryGetProperty("check_suite", out var owner) && owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty("id", out var id) && id.TryGetInt64(out var number) ? number : null;
             return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite);
         }
