@@ -486,16 +486,13 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     internal static string JournalTools(string url, string key) =>
         System.Text.Json.JsonSerializer.Serialize(new { mcpServers = new { mnemarr = new { type = "http", url, headers = new Dictionary<string, string> { ["Authorization"] = "Bearer " + key } } } });
 
-    // The name git's credential protocol gives the field that carries the token
-    private const string GitSecretField = "password";
-
     // What git needs in the agent's container to push a branch: who it is, and the credential given to git by a helper that is for the forge's host only (a clone from any other host never receives it), read from the file that the
     // runner keeps up to date, so that the credential is in no command line
     private static string GitSetup(RepairSettings settings)
     {
         var host = new Uri(string.Format(CultureInfo.InvariantCulture, settings.FreeRepositoryUrl, "owner/name")).Host;
         return "git config --global user.name orchestrarr-agent\ngit config --global user.email agent@orchestrarr.invalid\ngit config --global --add safe.directory /work\n"
-            + $"git config --global credential.https://{host}.helper '!f() {{ echo username=x-access-token; echo {GitSecretField}=$(cat /in/git-token 2>/dev/null); }}; f'\n";
+            + $"git config --global credential.https://{host}.helper '!f() {{ echo username=x-access-token; echo password=$(cat /in/git-token 2>/dev/null); }}; f'\n";
     }
 
     private Task<ShellResult> OnMachineAsync(string machine, string script, TimeSpan timeout, CancellationToken cancellationToken, string? input = null) =>
