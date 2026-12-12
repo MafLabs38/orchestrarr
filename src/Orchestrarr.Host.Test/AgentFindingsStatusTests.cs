@@ -32,6 +32,7 @@ public sealed class AgentFindingsStatusTests
         var told = AgentFindings.Of(audit, missions, time);
 
         told.Should().ContainSingle().Which.Should().Match<AgentFindingNotice>(notice => notice.Repository == "example/shop" && notice.Text == "the health check answers too early");
+        AgentFindings.Of(audit, missions, time, MissionAuditEvents.MissionHandedOver).Should().ContainSingle("what the controller flags is read the same way, by its own event").Which.Text.Should().Be("not a finding");
         AgentFindings.Of(null, missions, time).Should().BeEmpty("a control plane with no trail has none");
     }
 

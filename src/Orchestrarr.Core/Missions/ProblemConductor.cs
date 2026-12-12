@@ -253,6 +253,11 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             {
                 return ConductResult.Fail("the problem of this mission is unknown");
             }
+            // What the controller wants the maintainer to read is kept first, whatever becomes of the decision (ADR 0089)
+            if (decision.Flag is { } flag)
+            {
+                await BestEffortAsync(MissionAuditEvents.ControllerFlagged, missionId, flag);
+            }
             // A merge that turned the integration branch red is never only sent back or ended: whatever the controller judged, the facts route it, and the problem goes back to staging to fix it forward (ADR 0055)
             if (mission.World == World.Git && decision.Kind is ControllerDecisionKind.SendBack or ControllerDecisionKind.End
                 && await ClosingChecksAsync(run, mission, dossiers.Get(mission.Id), cancellationToken) is { } closing && (closing.Contains(PreconditionFailure.IntegrationBranchRedAfterMerge) || closing.Contains(PreconditionFailure.IntegrationBranchRedBeforeMerge)))

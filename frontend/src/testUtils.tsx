@@ -123,5 +123,6 @@ export function status(
     reviewsWaiting: [],
     notActionable: [],
     agentFindings: [],
+    controllerFlags: [],
   };
 }
