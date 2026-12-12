@@ -10,7 +10,7 @@ internal sealed record PendingRepair(string OriginalHead, PendingBranch Branch);
 /// The branch of a worker agent that says it has finished (ADR 0048), as the control plane read it on the forge: its name, the commit it was audited at, the paths it changes and what the controller reads of it. The pull request
 /// is opened from this branch at this commit and from nothing else.
 /// </summary>
-internal sealed record PendingBranch(string Name, string Sha, IReadOnlyList<string> Paths, string Reading);
+internal sealed record PendingBranch(string Name, string Sha, IReadOnlyList<string> Paths, string Reading, string? PullRequestReading = null);
 
 /// <summary>The pull request that carries a repair: once it exists, it is the one that the Git and release worlds are about, and the pull request it replaces is only where the problem started.</summary>
 internal sealed record FixPullRequest(int Number, string Head, string OriginalHead);

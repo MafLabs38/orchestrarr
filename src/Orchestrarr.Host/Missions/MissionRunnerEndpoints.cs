@@ -235,7 +235,11 @@ internal static partial class MissionRunnerEndpoints
                 else
                 {
                     // What is shown to the controller is what the forge says, not what the agent or the runner wrote about it
-                    repairs.KeepBranch(staged.ProblemId, entry.PullRequest is not null && entry.HeadSha is { Length: > 0 } seen ? seen : change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, redaction, ChangePolicy.Observations(change, before, after))));
+                    var seen = entry.PullRequest is not null && entry.HeadSha is { Length: > 0 } head ? head : null;
+                    var started = seen is null ? null : await RepairBase.ReadPullRequestAsync(branches, defaults, repository, seen, ct);
+                    var asItStarted = started is null ? "it could not be read" : ChangePolicy.Reading(started, redaction);
+                    repairs.KeepBranch(staged.ProblemId, seen ?? change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, redaction, ChangePolicy.Observations(change, before, after)),
+                        seen is null ? null : asItStarted));
                 }
                 if (refused is not null)
                 {

@@ -110,7 +110,19 @@ public sealed class MissionWorldsApiTests
 
         public Task<string?> HeadOfAsync(string repositoryFullName, string branch, CancellationToken cancellationToken) => Task.FromResult(BranchHead);
 
-        public Task<BranchChange?> CompareAsync(string repositoryFullName, string baseBranch, string headSha, CancellationToken cancellationToken) => Task.FromResult(Change);
+        // What the head of the pull request changes, when a test tells it apart from what the agent's branch changes
+        public BranchChange? PullRequestChange { get; init; }
+
+        public bool PullRequestUnreadable { get; init; }
+
+        public Task<BranchChange?> CompareAsync(string repositoryFullName, string baseBranch, string headSha, CancellationToken cancellationToken)
+        {
+            if (headSha != Head)
+            {
+                return Task.FromResult(Change);
+            }
+            return Task.FromResult(PullRequestUnreadable ? null : PullRequestChange ?? Change);
+        }
 
         public Task<OpenedPullRequest> OpenPullRequestFromBranchAsync(string repositoryFullName, string baseBranch, string branch, string expectedSha, string title, string body, CancellationToken cancellationToken)
         {
@@ -1564,6 +1576,7 @@ public sealed class MissionWorldsApiTests
         pending.Branch.Reading.Should().Contain("package.json (modified, 2 lines)").And.Contain("+b");
         pending.Branch.Sha.Should().Be(AgentSha);
         pending.OriginalHead.Should().Be(Head, "the commit the agent started from is the common commit that the forge reports");
+        pending.Branch.PullRequestReading.Should().BeNull("the problem has no pull request");
     }
 
     [Fact]
@@ -1647,6 +1660,29 @@ public sealed class MissionWorldsApiTests
 
         DossierOf(factory, staging).Should().Contain("The control plane did not accept the branch").And.Contain("not at the commit");
         factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds").Should().BeNull("nothing is kept of a branch that was not accepted");
+    }
+
+    [Theory]
+    [InlineData(false, "+listen=:5679")]
+    [InlineData(true, "it could not be read")]
+    public async Task With_a_branch_for_a_pull_request_the_controller_also_reads_what_the_pull_request_changed(bool unreadable, string expected)
+    {
+        // The agent puts back a line that the pull request changed: the change against the default branch does not show it (ADR 0088)
+        var forge = new FakeForge
+        {
+            PullRequestChange = new BranchChange(Head, 0, 1, [new BranchFile("compose.yml", "modified", 2, "@@ -1 +1 @@\n-listen=:5678\n+listen=:5679")], true),
+            PullRequestUnreadable = unreadable,
+        };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
+
+        var branch = factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds")!.Branch;
+        branch.PullRequestReading.Should().Contain(expected);
+        branch.Reading.Should().NotContain("5679", "what the branch changes against the default branch does not say it");
     }
 
     [Fact]
