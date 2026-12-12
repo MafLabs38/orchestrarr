@@ -84,7 +84,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.enabled.outputs.matrix) }}
     steps:
-      - uses: MafLabs38/review-kit/publish@1be4bebb920338e90f4454f3a2c0347e9b536df6 # v1.2.0
+      - uses: MafLabs38/review-kit/publish@7bf18ee04865f26b40d9b1b751f139d8618b1426 # v1.2.1
         with:
           agent: ${{ matrix.agent }}
           model: ${{ matrix.model }}
