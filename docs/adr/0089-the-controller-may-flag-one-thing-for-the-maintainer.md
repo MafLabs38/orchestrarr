@@ -12,7 +12,7 @@ A worker may mend a bot's pull request by taking something hostile out of it: a 
 
 1. The controller's answer has an optional field, **`flag`**: one sentence of its own for the maintainer, about something that looks planted or hostile, even when it was taken out and the work is granted. It does not change the decision, and no code rule reads it.
 2. The control plane keeps it in the audit trail (`controller.flagged`, on the mission), one line of 500 characters at most, whatever becomes of the decision.
-3. The bell tells it for a day, **as important** (an exclamation mark), apart from what a worker found beside its task (ADR 0079). The traveler of the problem shows it.
+3. The bell tells it for a day, **as important** (an exclamation mark), apart from what a worker found beside its task (ADR 0079): once for a mission, in the latest words. The traveler of the problem shows it.
 4. Nothing starts from a flag: the maintainer decides what to do with it.
 
 ## Consequences

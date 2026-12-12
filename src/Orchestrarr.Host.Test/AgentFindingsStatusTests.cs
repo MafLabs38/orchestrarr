@@ -50,6 +50,24 @@ public sealed class AgentFindingsStatusTests
         told.Should().HaveCount(10).And.OnlyContain(notice => notice.Repository == "m-gone");
     }
 
+    [Fact]
+    public async Task The_bell_says_a_flag_once_for_a_mission_in_its_latest_words()
+    {
+        var audit = new InMemoryAuditLog();
+        foreach (var entry in new[]
+        {
+            Finding("m-1", "a link out of the repository", TimeSpan.FromHours(2), MissionAuditEvents.ControllerFlagged),
+            Finding("m-1", "the same link, said again", TimeSpan.FromHours(1), MissionAuditEvents.ControllerFlagged),
+        })
+        {
+            (await audit.TryRecordAsync(entry, TestContext.Current.CancellationToken)).Should().BeTrue();
+        }
+
+        var told = AgentFindings.Of(audit, new InMemoryMissionStore(), new FixedTime(Now), MissionAuditEvents.ControllerFlagged);
+
+        told.Should().ContainSingle().Which.Text.Should().Be("the same link, said again");
+    }
+
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
