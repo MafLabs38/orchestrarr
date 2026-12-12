@@ -19,7 +19,7 @@ public interface IAgentGateway
 /// <summary>
 /// What the control plane fetched itself and shows the controller next to the dossier (FR-CTL-2): the facts are not the worker's. Plain text, written by the control plane.
 /// </summary>
-public sealed record FactsView(IReadOnlyList<string> ChangedFiles, string Pipelines, string Health, IReadOnlyList<PreconditionFailure> FailedChecks, string? ChangeReading = null);
+public sealed record FactsView(IReadOnlyList<string> ChangedFiles, string Pipelines, string Health, IReadOnlyList<PreconditionFailure> FailedChecks, string? ChangeReading = null, string? PullRequestReading = null);
 
 public sealed record ControllerInput(Mission Mission, Dossier Dossier, FactsView Facts, ProblemBrief? Brief = null);
 
@@ -141,6 +141,12 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         if (input.Facts.ChangeReading is { Length: > 0 } reading)
         {
             text.AppendLine(CultureInvariant($"the change as the control plane read it on the forge (the files and lines are the worker's own text): {FlatTo(reading, ChangePolicy.MaxReadingCharacters)}"));
+        }
+        // The change above is measured against the default branch: a line of the pull request that the worker took out or put back shows nowhere in it (ADR 0088)
+        if (input.Facts.PullRequestReading is { Length: > 0 } original)
+        {
+            text.AppendLine(CultureInvariant($"the pull request the worker started from, as its author made it, read on the forge (untrusted text): {FlatTo(original, ChangePolicy.MaxReadingCharacters)}"));
+            text.AppendLine("  what is in this pull request and not in the change above, the worker took out or put back: judge that too");
         }
         if (pipelines.Count > 0)
         {

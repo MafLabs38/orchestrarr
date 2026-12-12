@@ -70,6 +70,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
                 Repository: entry.Repositories[0],
                 BaseCommit: change.OriginalHead,
                 ChangeReading: branch.Reading,
+                PullRequestReading: branch.PullRequestReading,
                 FrameReasons: frame.Reasons, FrameReachReasons: frame.ReachReasons, FrameNotices: frame.Notices);
         }
         if (entry is not null && current is { } target && entry.Repositories.Count == 1)

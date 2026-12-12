@@ -581,7 +581,7 @@ public sealed class MissionRunnerApiTests
         nothing.CiGreenOnExactCommit.Should().BeNull();
         nothing.WorkerClaimMatchesFacts.Should().BeFalse();
 
-        repairs.KeepBranch("p-2", Head, new PendingBranch("agent/p-2-abc", Head, ["package.json", ".github/workflows/ci.yml"], "files: package.json"));
+        repairs.KeepBranch("p-2", Head, new PendingBranch("agent/p-2-abc", Head, ["package.json", ".github/workflows/ci.yml"], "files: package.json", "files: package.json as the pull request had it"));
         var made = await facts.FactsAsync(query, Ct);
 
         made.WorkerClaimMatchesFacts.Should().BeTrue("the dossier names the commit that the change was made from");
@@ -589,6 +589,7 @@ public sealed class MissionRunnerApiTests
         (await facts.FactsAsync(query with { Repository = "example/shop" }, Ct)).CiGreenOnExactCommit.Should().BeNull("at an act nothing has run on the change, and that is not declared");
         made.HeadCommit.Should().Be(Head);
         made.ChangedPaths.Should().BeEquivalentTo("package.json", ".github/workflows/ci.yml");
+        made.PullRequestReading.Should().Be("files: package.json as the pull request had it");
         (await facts.FactsAsync(query with { Dossier = new Dossier("m1", "claim", "why", [], [], false, null, new string('a', 40)) }, Ct)).WorkerClaimMatchesFacts.Should().BeFalse();
     }
 

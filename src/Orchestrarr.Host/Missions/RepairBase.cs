@@ -18,6 +18,13 @@ internal static class RepairBase
     }
 
     /// <summary>
+    /// What a pull request changes against the default branch, as its author made it (ADR 0088): the controller reads it beside the change of the agent, so that what the agent took out of it or put back, which the change
+    /// against the default branch cannot show, is in front of it. Null when the forge cannot say.
+    /// </summary>
+    internal static async Task<BranchChange?> ReadPullRequestAsync(IBranchSource branches, IDefaultBranchSource defaults, string repository, string head, CancellationToken cancellationToken) =>
+        await defaults.ReadAsync(repository, cancellationToken) is { } current ? await branches.CompareAsync(repository, current.Branch, head, cancellationToken) : null;
+
+    /// <summary>
     /// The texts of the workflows that a free agent's branch touches, at the merge base and at the commit it finished at (ADR 0057), for <see cref="ChangePolicy.Refusal"/> to read them as YAML: a workflow that the base does not
     /// hold is new (no text before), and one that could not be read has no text (null), which the policy refuses.
     /// </summary>

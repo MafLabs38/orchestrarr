@@ -257,6 +257,20 @@ public sealed class ControllerAgentTests
     }
 
     [Fact]
+    public void The_controller_reads_the_pull_request_the_worker_started_from_beside_the_change()
+    {
+        var input = Input() with { Facts = new FactsView(["compose.yml"], "unknown", "not applicable", [], "files: compose.yml", "files: compose.yml, link to /outside") };
+        var agent = new ControllerAgent(new FakeGateway("{}"), "m", TimeSpan.FromMinutes(1));
+
+        var prompt = agent.Build(input, "MARK").UserPrompt;
+
+        var data = prompt.IndexOf("<<<DATA MARK", StringComparison.Ordinal);
+        prompt.IndexOf("link to /outside", StringComparison.Ordinal).Should().BeInRange(data, prompt.IndexOf("<<<END MARK", StringComparison.Ordinal), "its lines are its author's words");
+        prompt.Should().Contain("the worker took out or put back");
+        agent.Build(Input(), "MARK").UserPrompt.Should().NotContain("the worker took out or put back", "there is nothing to compare where the problem has no pull request");
+    }
+
+    [Fact]
     public void A_change_to_a_pipeline_is_shown_with_the_workers_justification_in_the_data_and_the_control_plane_says_when_the_pipeline_is_its_only_proof()
     {
         var input = Input() with
