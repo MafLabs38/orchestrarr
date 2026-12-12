@@ -63,7 +63,7 @@ public sealed class AgentFindingsStatusTests
             (await audit.TryRecordAsync(entry, TestContext.Current.CancellationToken)).Should().BeTrue();
         }
 
-        var told = AgentFindings.Of(audit, new InMemoryMissionStore(), new FixedTime(Now), MissionAuditEvents.ControllerFlagged);
+        var told = AgentFindings.Of(audit, new InMemoryMissionStore(), new FixedTime(Now), MissionAuditEvents.ControllerFlagged, latestPerMission: true);
 
         told.Should().ContainSingle().Which.Text.Should().Be("the same link, said again");
     }

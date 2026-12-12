@@ -204,7 +204,7 @@ api.MapGet("/system/status", (WorkItemCatalog catalog, InfrastructureCatalog inf
         ReviewsWaiting.Of(services.GetService<IProblemStore>(), run => services.GetService<RepairRegistry>()?.Effective(run.ProblemId, run.Entry)?.Number ?? run.Entry.PullRequest),
         report is null ? [] : ProblemsEndpoints.LeftOut(ProblemsEndpoints.MarkWorkedOn(ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, history, time, policy, services), services)),
         AgentFindings.Of(services.GetService<IAuditLog>(), services.GetService<IMissionStore>(), time),
-        AgentFindings.Of(services.GetService<IAuditLog>(), services.GetService<IMissionStore>(), time, MissionAuditEvents.ControllerFlagged)));
+        AgentFindings.Of(services.GetService<IAuditLog>(), services.GetService<IMissionStore>(), time, MissionAuditEvents.ControllerFlagged, latestPerMission: true)));
 }).RequireAuthorization(Permissions.FleetRead);
 
 // An unknown route of the API is a 404 for a person who signed in (a 401 for anybody else: the fallback policy), never the page of the interface

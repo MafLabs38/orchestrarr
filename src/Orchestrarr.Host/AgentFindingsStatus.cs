@@ -16,7 +16,7 @@ internal static class AgentFindings
     private const int MaxShown = 10;
     private const int Scanned = 500;
 
-    public static IReadOnlyList<AgentFindingNotice> Of(IAuditLog? audit, IMissionStore? missions, TimeProvider time, string told = MissionAuditEvents.AgentFinding)
+    public static IReadOnlyList<AgentFindingNotice> Of(IAuditLog? audit, IMissionStore? missions, TimeProvider time, string told = MissionAuditEvents.AgentFinding, bool latestPerMission = false)
     {
         if (audit is null || missions is null)
         {
@@ -29,7 +29,7 @@ internal static class AgentFindings
                 .Select(row => row.Entry)
                 .Where(entry => entry.Event == told && entry.At >= since && entry.Detail is { Length: > 0 })
                 // A controller that judges a mission again says it again: the bell keeps its latest word, the traveler keeps them all (ADR 0089)
-                .DistinctBy(entry => told == MissionAuditEvents.ControllerFlagged ? (entry.Subject, "") : (entry.Subject, entry.Detail!))
+                .DistinctBy(entry => (entry.Subject, Words: latestPerMission ? null : entry.Detail))
                 .Take(MaxShown)
                 .Select(entry => new AgentFindingNotice(missions.Get(entry.Subject) is { } mission ? mission.Frame.Repositories.FirstOrDefault() ?? mission.ApplicationId : entry.Subject, entry.Detail!, entry.At))];
         }

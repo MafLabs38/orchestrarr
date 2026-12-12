@@ -363,18 +363,22 @@ public sealed class ProblemConductorTests
     }
 
     [Theory]
-    [InlineData("the pull request linked a folder of the machine")]
-    [InlineData(null)]
-    public async Task What_the_controller_flags_is_kept_in_the_trail_and_changes_nothing_of_its_decision(string? flag)
+    [InlineData(ControllerDecisionKind.Grant, "the pull request linked a folder of the machine")]
+    [InlineData(ControllerDecisionKind.SendBack, "the pull request linked a folder of the machine")]
+    [InlineData(ControllerDecisionKind.End, "the pull request linked a folder of the machine")]
+    [InlineData(ControllerDecisionKind.Escalate, "the pull request linked a folder of the machine")]
+    [InlineData(ControllerDecisionKind.Grant, null)]
+    public async Task What_the_controller_flags_is_kept_in_the_trail_whatever_it_decides(ControllerDecisionKind kind, string? flag)
     {
         var conductor = Conductor();
         var id = (await StartStaged(conductor)).Mission!.Id;
         await conductor.StartedAsync(id, Ct);
         await conductor.HandOverAsync(id, DossierFor(id), Ct);
 
-        var result = await conductor.DecideAsync(id, Grant() with { Flag = flag }, Ct);
+        var remarks = kind == ControllerDecisionKind.SendBack ? "take the link out" : null;
+        var result = await conductor.DecideAsync(id, new ControllerDecision(kind, ["what the evidence shows"], remarks) { Flag = flag }, Ct);
 
-        result.Mandate!.World.Should().Be(World.Git);
+        result.Ok.Should().BeTrue();
         var flagged = _audit.Events.Where(line => line.StartsWith(MissionAuditEvents.ControllerFlagged, StringComparison.Ordinal)).ToList();
         if (flag is null)
         {
