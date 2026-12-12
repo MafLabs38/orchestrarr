@@ -225,6 +225,7 @@ function ProblemTableRow({
           <icons.SEVERITY
             className={classNames(styles.dot, severityTones[row.severity])}
             role="img"
+            fill="currentColor"
             stroke="none"
             aria-label={describeSeverity(row.severity)}
           >

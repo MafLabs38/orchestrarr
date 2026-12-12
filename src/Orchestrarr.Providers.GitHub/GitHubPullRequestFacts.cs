@@ -197,7 +197,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                 : null;
             using var annotations = await GetAsync($"repos/{repositoryFullName}/check-runs/{id}/annotations?per_page=20", cancellationToken);
             var error = annotations is { RootElement.ValueKind: JsonValueKind.Array }
-                ? annotations.RootElement.EnumerateArray().Where(note => note.TryGetProperty("annotation_level", out var level) && level.GetString() == FailureConclusion)
+                ? annotations.RootElement.EnumerateArray().Where(note => note.TryGetProperty("annotation_level", out var level) && level.GetString() == "failure")
                     .Select(note => note.TryGetProperty("message", out var message) ? message.GetString() : null).FirstOrDefault(message => message is { Length: > 0 })
                 : null;
             if (error is null)
