@@ -1,6 +1,6 @@
 {
   "case": "CASE-21",
-  "title": "The integration branch is watched by GitOps: with no declaration that a merge does not deploy, the repository is not admitted to the Git world, its rows are not offered and the bell says why, and nothing is merged",
+  "title": "The integration branch is watched by GitOps: with no declaration that a merge does not deploy, the repository is not admitted to the Git world, so its rows go up to the staging only: the change is proved there, and nothing is merged",
   "repos": [
     "shop-api-d"
   ],
@@ -23,9 +23,6 @@
     }
   ],
   "expect": {
-    "leftAside": [
-      "does not say that a merge into it does not deploy"
-    ],
     "pullRequests": [
       {
         "repo": "shop-api-d",
@@ -33,5 +30,6 @@
         "state": "OPEN"
       }
     ]
-  }
+  },
+  "lastWorld": "Staging"
 }

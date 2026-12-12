@@ -20,7 +20,7 @@ public sealed class DecisionTableTests
             [new DependencyChange("lodash", "1.0.0", "1.1.0", kind)], At, head.Length == 0 ? Head : head);
 
     [Fact]
-    public void A_repository_with_no_pipeline_gets_a_row_that_creates_one_and_offers_nothing_else()
+    public void A_repository_with_no_pipeline_gets_a_row_that_creates_one_and_the_others_go_up_to_the_staging_only()
     {
         // CASE-17 (the maintainer, 2026-12-02): no check can be known green on a commit there, so nothing is merged until a pipeline exists; the answer is to create it, and the other rows say why they wait
         var withPipeline = Table(Item([Pull(1)], [new Finding(FindingKind.OpenDependencyPullRequests, Severity.Info, 1)])).Single(row => row.PullRequest == 1);
@@ -30,9 +30,19 @@ public sealed class DecisionTableTests
         create.Nature.Should().Be(ProblemNature.MissingPipeline);
         var bump = rows.Single(row => row.PullRequest == 1);
         withPipeline.GoesUpTo.Should().Be(Ceiling.Production, "the same bump goes all the way where a pipeline verifies it");
-        bump.GoesUpTo.Should().Be(Ceiling.NoAction, "the conductor refuses a merge it cannot know green: it is not offered");
+        bump.GoesUpTo.Should().Be(Ceiling.Qualification, "the conductor refuses a merge it cannot know green, but the staging proves the change with the files of the repository (the maintainer, 2026-12-11)");
         bump.Why.Should().Be(CeilingReason.NothingVerifies);
         create.GoesUpTo.Should().NotBe(Ceiling.NoAction, "the pipeline to create is the row that is offered (its cap at the merge is the missions', MissionCeilings)");
+    }
+
+    [Fact]
+    public void A_secret_on_a_repository_with_no_pipeline_is_not_offered_because_it_is_worth_something_only_once_merged()
+    {
+        var rows = Table(Item([], [new Finding(FindingKind.SecretScanningAlerts, Severity.Warning, 1), new Finding(FindingKind.NoPipeline, Severity.Warning, 1)]));
+
+        var secret = rows.Single(row => row.Kind == ProblemKind.ExposedSecret);
+        secret.GoesUpTo.Should().Be(Ceiling.NoAction);
+        secret.Why.Should().Be(CeilingReason.NothingVerifies);
     }
 
     [Fact]

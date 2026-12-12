@@ -10,3 +10,5 @@ a8ae7589b105676be1299ec65783808ec5a9dee9:src/Orchestrarr.Core.Test/Missions/Secr
 a8ae7589b105676be1299ec65783808ec5a9dee9:src/Orchestrarr.Core.Test/Missions/SecretRedactionTests.cs:generic-api-key:48
 # Made-up token of a test of the redaction of a note before it leaves for the journal (ADR 0086), not a secret: it opens nothing.
 4225aecce4fd3f8b957c559fba27a70a1626259a:src/Orchestrarr.Core.Test/Journal/MissionNoteTests.cs:github-pat:39
+# Same made-up token, as the squash commit of its pull request on develop names it (not a secret).
+8ba7706c45c75a2f6fc8bdd2b6be9a314056ce00:src/Orchestrarr.Core.Test/Journal/MissionNoteTests.cs:github-pat:41
