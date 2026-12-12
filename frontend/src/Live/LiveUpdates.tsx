@@ -65,18 +65,18 @@ export default function LiveUpdates() {
       .build();
 
     connection.on('changed', (topic: string, id: string | null) => {
-      void invalidateTopic(queryClient, topic, id);
+      invalidateTopic(queryClient, topic, id);
     });
     connection.onreconnecting(() => liveStatus.set('reconnecting'));
     connection.onreconnected(() => {
       liveStatus.set('live');
       // What changed while it was down was not announced: read everything again
-      void queryClient.invalidateQueries();
+      queryClient.invalidateQueries();
     });
     connection.onclose(() => {
       if (!stopped) {
         liveStatus.set('off');
-        retry = setTimeout(() => void open(), retryAfterMs);
+        retry = setTimeout(() => open(), retryAfterMs);
       }
     });
 
@@ -87,20 +87,20 @@ export default function LiveUpdates() {
       try {
         await connection.start();
         liveStatus.set('live');
-        void queryClient.invalidateQueries();
+        queryClient.invalidateQueries();
       } catch {
         liveStatus.set('off');
         if (!stopped) {
-          retry = setTimeout(() => void open(), retryAfterMs);
+          retry = setTimeout(() => open(), retryAfterMs);
         }
       }
     }
 
-    void open();
+    open();
     return () => {
       stopped = true;
       clearTimeout(retry);
-      void connection.stop();
+      connection.stop();
     };
   }, [queryClient, signedIn]);
 

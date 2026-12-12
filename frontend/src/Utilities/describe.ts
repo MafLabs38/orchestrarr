@@ -12,6 +12,9 @@ import type {
 
 import translate from './translate';
 
+const lockedEvent = 'EventPasswordLocked';
+const verifyFailedEvent = 'EventPasswordVerifyFailed';
+const changedEvent = 'EventAccountPasswordChanged';
 const events = {
   'approval.recorded': 'EventApprovalRecorded',
   'approval.refused': 'EventApprovalRefused',
@@ -26,13 +29,13 @@ const events = {
   'login.succeeded': 'EventLoginSucceeded',
   'login.failed': 'EventLoginFailed',
   'login.locked': 'EventLoginLocked',
-  'password.locked': 'EventPasswordLocked',
-  'password.verify-failed': 'EventPasswordVerifyFailed',
+  'password.locked': lockedEvent,
+  'password.verify-failed': verifyFailedEvent,
   'account.created': 'EventAccountCreated',
   'account.role-changed': 'EventAccountRoleChanged',
   'account.enabled': 'EventAccountEnabled',
   'account.disabled': 'EventAccountDisabled',
-  'account.password-changed': 'EventAccountPasswordChanged',
+  'account.password-changed': changedEvent,
   'account.reset': 'EventAccountReset',
   'account.deleted': 'EventAccountDeleted',
   'option.changed': 'EventOptionChanged',

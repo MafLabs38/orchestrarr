@@ -3,16 +3,16 @@
 //   {"case": "REHEARSAL", "cases": [{"scenario": "CASE-04.json"}, {"scenario": "CASE-04.json", "as": {"edge-stack": "edge-stack-b"}}, ...]}
 // Several instances may share a repository (the flow takes the problems of one repository one at a time): the author of the rehearsal keeps together only cases that do not contradict each other. Two instances that
 // plant findings on one repository, or tick the same text there, are refused: the source of findings holds one list per repository, and a tick must name one row.
-const fs = require('fs');
-const path = require('path');
+const fs = require('node:fs');
+const path = require('node:path');
 
-const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const escape = (text) => text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
 // Every name of a repository in a scenario, moved: the fields that name a repository, the keys of the findings, and the full names written in titles ("fix: ... of <org>/<repo>")
 function moved(value, as, org) {
   const names = Object.keys(as);
   if (names.length === 0) return value;
-  const inText = new RegExp(`${escape(org)}/(${names.map(escape).join('|')})(?![\\w-])`, 'g');
+  const inText = new RegExp(String.raw`${escape(org)}/(${names.map(escape).join('|')})(?![\w-])`, 'g');
   const walk = (node, key) => {
     if (Array.isArray(node)) return node.map((item) => walk(item, key));
     if (node && typeof node === 'object') return Object.fromEntries(Object.entries(node).map(([k, v]) => [key === 'findings' && as[k] ? as[k] : k, walk(v, k)]));
@@ -32,7 +32,8 @@ function compose(rehearsal, dir, org) {
     if (source.cases || source.then) throw new Error(`${entry.scenario}: a rehearsal holds single-round scenarios only`);
     const scenario = moved(source, entry.as ?? {}, org);
     const repos = reposOf(scenario);
-    return { name: `${scenario.case}#${index + 1}${entry.as ? ` (${Object.values(entry.as).join(', ')})` : ''}`, scenario, repos, primary: repos[0] };
+    const copies = entry.as ? ` (${Object.values(entry.as).join(', ')})` : '';
+    return { name: `${scenario.case}#${index + 1}${copies}`, scenario, repos, primary: repos[0] };
   });
   const findings = {};
   const ticks = [];
@@ -70,7 +71,7 @@ function writeComposed(composite, dir) {
 }
 
 // A row of the table belongs to a repository when it names it whole: shop-api is not shop-api-b
-const repositoryPattern = (org, repo) => new RegExp(`(^|[^\\w-])(${escape(org)}/)?${escape(repo)}(?![\\w-])`);
+const repositoryPattern = (org, repo) => new RegExp(String.raw`(^|[^\w-])(${escape(org)}/)?${escape(repo)}(?![\w-])`);
 const namesRepository = (text, org, repo) => repositoryPattern(org, repo).test(text);
 
 module.exports = { compose, writeComposed, namesRepository, repositoryPattern, moved };

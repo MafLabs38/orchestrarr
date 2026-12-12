@@ -49,6 +49,7 @@ public interface IProblemRestarts
 /// </summary>
 public sealed partial class ProblemConductor(MissionStores stores, PowerSources powers, ConductorServices services, ConductorOptions options, ProblemLocks? problemLocks = null)
 {
+    private const string RefusedTransition = "refused";
     private readonly IFactsSource facts = services.Facts;
     private readonly IRunnerDirectory runners = services.Runners;
     private readonly IMissionAudit audit = services.Audit;
@@ -440,7 +441,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         var transition = MissionMachine.Apply(mission, MissionEvent.SentBack, options.Loop);
         if (transition.Mission is not { } sent)
         {
-            return ConductResult.Fail(transition.Refusal ?? "refused");
+            return ConductResult.Fail(transition.Refusal ?? RefusedTransition);
         }
         var sentBack = new AuditLine(MissionAuditEvents.MissionSentBack, mission.Id, Text($"send-back {sent.SendBacks}"));
         if (sent.State == MissionState.Ended)
@@ -463,7 +464,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         var transition = MissionMachine.Apply(mission, ending, options.Loop, reason: $"escalated to the maintainer: {reason}");
         if (transition.Mission is not { } ended)
         {
-            return ConductResult.Fail(transition.Refusal ?? "refused");
+            return ConductResult.Fail(transition.Refusal ?? RefusedTransition);
         }
         await SettleAsync(mission, ended, run with { State = ProblemState.Escalated, Note = Reported(reason, run.ProblemId, ended), EndedAt = time.GetUtcNow() },
             new AuditLine(MissionAuditEvents.MissionEnded, mission.Id, Text($"escalated: {reason}")), new AuditLine(MissionAuditEvents.ProblemEscalated, run.ProblemId, reason));
@@ -475,7 +476,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         var transition = MissionMachine.Apply(mission, ending, options.Loop, reason: reason);
         if (transition.Mission is not { } ended)
         {
-            return ConductResult.Fail(transition.Refusal ?? "refused");
+            return ConductResult.Fail(transition.Refusal ?? RefusedTransition);
         }
         await SettleAsync(mission, ended, run with { State = ProblemState.Failed, Note = reason, EndedAt = time.GetUtcNow() },
             new AuditLine(MissionAuditEvents.MissionEnded, mission.Id, Text($"{ended.End}: {reason}")), new AuditLine(MissionAuditEvents.ProblemFailed, run.ProblemId, reason));
@@ -487,7 +488,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         var transition = MissionMachine.Apply(mission, missionEvent, options.Loop);
         if (transition.Mission is not { } moved)
         {
-            return ConductResult.Fail(transition.Refusal ?? "refused");
+            return ConductResult.Fail(transition.Refusal ?? RefusedTransition);
         }
         missions.Save(moved);
         return ConductResult.Success(moved);

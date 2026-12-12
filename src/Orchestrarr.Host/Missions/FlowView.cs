@@ -25,6 +25,7 @@ public sealed record FlowProblem(string ProblemId, string Title, string? Kind, s
 /// </summary>
 internal static class FlowView
 {
+    private const string WaitingState = "waiting";
     // A window of what is over, the latest first: a long selection is followed whole in the decisions taken, so it is wide; what waits for a person and what was refused come first and are never cut by it
     private const int MaxFinished = 300;
 
@@ -73,7 +74,7 @@ internal static class FlowView
         // What the lead is planning comes at the entry of the line: validated, not placed yet
         var shownNow = going.Concat(queued).Select(flow => flow.ProblemId).ToHashSet(StringComparer.Ordinal);
         var planned = (planning ?? []).Where(row => !shownNow.Contains(row.ProblemId))
-            .Select(row => new FlowProblem(row.ProblemId, row.Title, row.Kind, row.Repository, "queued", FlowPriority.Normal, row.Since, [], new FlowActivity("waiting", null, row.Since, new FlowWaiting("planning", null)), null)).ToList();
+            .Select(row => new FlowProblem(row.ProblemId, row.Title, row.Kind, row.Repository, "queued", FlowPriority.Normal, row.Since, [], new FlowActivity(WaitingState, null, row.Since, new FlowWaiting("planning", null)), null)).ToList();
         // A validated row that could not be started is a decision taken that was put aside, with why: never one to take again (the maintainer, 2026-12-01)
         var shownAll = shownNow.Concat(planned.Select(flow => flow.ProblemId)).Concat(finished.Select(flow => flow.ProblemId)).ToHashSet(StringComparer.Ordinal);
         var put = (refused ?? []).Where(row => !shownAll.Contains(row.Row.ProblemId))
@@ -101,7 +102,7 @@ internal static class FlowView
         }
         if (run.WaitingForReviewSince is { } since)
         {
-            return new FlowActivity("waiting", null, since, new FlowWaiting("review", run.Entry.PullRequest is { } number ? $"#{number}" : null));
+            return new FlowActivity(WaitingState, null, since, new FlowWaiting("review", run.Entry.PullRequest is { } number ? $"#{number}" : null));
         }
         return active is null ? null : ActivityOf(active, run, inProgress, machines, runnerConnected, lastNews, reworkPending(active), LoadOf(active.World, all, reworkPending, lanesOf));
     }
@@ -124,7 +125,7 @@ internal static class FlowView
             waiting = new FlowWaiting("bot", behind is null ? parked : $"{parked}; read again once {behind} is through");
         }
         return new FlowProblem(entry.ProblemId, TitleOf(entry), entry.Brief?.Kind ?? entry.ProblemClass, entry.Repositories.FirstOrDefault() ?? string.Empty, "queued", problem.Priority, problem.QueuedAt,
-            [.. Worlds(entry.MaxWorld, true).Select(world => new FlowStep(world.ToString(), "notStarted", null, 0))], new FlowActivity("waiting", null, problem.QueuedAt, waiting), null);
+            [.. Worlds(entry.MaxWorld, true).Select(world => new FlowStep(world.ToString(), "notStarted", null, 0))], new FlowActivity(WaitingState, null, problem.QueuedAt, waiting), null);
     }
 
     internal static string StateOf(ProblemState state) => state switch
@@ -172,11 +173,11 @@ internal static class FlowView
     // A mission that the controller sent back is "running" in the store as soon as it is sent back, but nobody works on it until a runner is offered it again: it waits
     private static string StepState(Mission mission, bool reworkPending) => mission.State switch
     {
-        MissionState.Running => reworkPending ? "waiting" : "running",
+        MissionState.Running => reworkPending ? WaitingState : "running",
         MissionState.HandingOver => "reading",
         MissionState.Accepted => "done",
         MissionState.Ended => mission.End == MissionEnd.Done ? "done" : "ended",
-        _ => "waiting",
+        _ => WaitingState,
     };
 
     private static FlowActivity ActivityOf(Mission mission, ProblemRun run, IReadOnlyList<ProblemRun> inProgress, IReadOnlyList<Machine> machines, bool runnerConnected, Func<string, (string? Line, DateTimeOffset? At)> lastNews, bool reworkPending,
@@ -185,13 +186,13 @@ internal static class FlowView
         var (line, at) = lastNews(mission.Id);
         if (reworkPending)
         {
-            return new FlowActivity("waiting", null, at, WaitingOf(mission, run, inProgress, machines, runnerConnected, load));
+            return new FlowActivity(WaitingState, null, at, WaitingOf(mission, run, inProgress, machines, runnerConnected, load));
         }
         return mission.State switch
         {
             MissionState.Running => new FlowActivity("running", line, at, null),
             MissionState.HandingOver => new FlowActivity("controller", null, at, null),
-            _ => new FlowActivity("waiting", null, at, WaitingOf(mission, run, inProgress, machines, runnerConnected, load)),
+            _ => new FlowActivity(WaitingState, null, at, WaitingOf(mission, run, inProgress, machines, runnerConnected, load)),
         };
     }
 

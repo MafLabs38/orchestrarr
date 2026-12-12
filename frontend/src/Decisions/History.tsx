@@ -81,7 +81,7 @@ export default function History({ canDecide }: Readonly<{ canDecide: boolean }>)
         </div>
       ) : null}
       {hasNextPage ? (
-        <Button onClick={() => void fetchNextPage()} disabled={isFetchingNextPage}>
+        <Button onClick={() => fetchNextPage()} disabled={isFetchingNextPage}>
           {translate('HistoryLoadMore')}
         </Button>
       ) : null}

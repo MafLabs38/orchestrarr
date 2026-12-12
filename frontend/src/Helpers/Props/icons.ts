@@ -23,6 +23,7 @@ export {
   ListChecks as QUEUE,
   RefreshCw as REFRESH,
   Route as RUNS,
+  Circle as SEVERITY,
   GitMerge as SLOT,
   Server as STATUS,
   CircleCheck as SUCCESS,

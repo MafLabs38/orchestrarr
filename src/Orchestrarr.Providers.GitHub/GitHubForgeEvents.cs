@@ -25,8 +25,8 @@ public sealed partial class GitHubForgeEvents : IForgeEvents
     /// <summary>The shortest secret: the route is open to anyone who can reach it, and a short secret could be guessed by trying.</summary>
     public const int MinSecretLength = 32;
 
-    // Two keys an event (its identifier and its body), so a thousand events remembered. The body guards against a captured body sent again under another identifier, which the identifier does not sign;
-    // a legitimate second event of the same bytes is rare (an event carries its own times and identifiers), and dropping it costs at most a read that the polls make anyway
+    // Two keys an event (its identifier and its body), so a thousand events remembered. The body guards against a captured body sent again under another identifier, which the identifier does not sign.
+    // A legitimate second event of the same bytes is rare (an event carries its own times and identifiers), and dropping it costs at most a read that the polls make anyway
     private const int RememberedDeliveries = 2000;
     private readonly byte[] _key;
     private readonly TimeProvider _time;

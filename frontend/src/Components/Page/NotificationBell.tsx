@@ -52,7 +52,7 @@ export default function NotificationBell() {
         ) : null}
       </button>
       {open ? (
-        <div className={styles.panel} role="region" aria-label={translate('NotificationsTitle')}>
+        <section className={styles.panel} aria-label={translate('NotificationsTitle')}>
           <strong className={styles.heading}>{translate('NotificationsTitle')}</strong>
           {notifications.length === 0 ? (
             <p className={styles.empty}>{translate('NotificationsNone')}</p>
@@ -77,7 +77,7 @@ export default function NotificationBell() {
               ))}
             </ul>
           )}
-        </div>
+        </section>
       ) : null}
     </div>
   );

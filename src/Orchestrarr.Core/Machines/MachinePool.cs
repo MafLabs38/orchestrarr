@@ -14,6 +14,7 @@ public sealed record MachineResult(bool Ok, Machine? Machine, string? Refusal, b
 /// </summary>
 public sealed class MachinePool(IMachineStore store, TimeProvider time, MachineOptions? options = null)
 {
+    private const string NoSuchMachine = "no such machine";
     private readonly Lock _gate = new();
     private readonly MachineOptions _options = options ?? MachineOptions.Default;
 
@@ -63,7 +64,7 @@ public sealed class MachinePool(IMachineStore store, TimeProvider time, MachineO
         {
             if (store.Get(id) is not { } machine)
             {
-                return MachineResult.Refused(null, "no such machine");
+                return MachineResult.Refused(null, NoSuchMachine);
             }
             if (machine.State == MachineState.InProcess && machine.MissionId == missionId)
             {
@@ -107,7 +108,7 @@ public sealed class MachinePool(IMachineStore store, TimeProvider time, MachineO
         {
             if (store.Get(id) is not { } machine)
             {
-                return MachineResult.Refused(null, "no such machine");
+                return MachineResult.Refused(null, NoSuchMachine);
             }
             if (machine.State != MachineState.InProcess || machine.MissionId != missionId)
             {
@@ -151,7 +152,7 @@ public sealed class MachinePool(IMachineStore store, TimeProvider time, MachineO
         {
             if (store.Get(id) is not { } machine)
             {
-                return MachineResult.Refused(null, "no such machine");
+                return MachineResult.Refused(null, NoSuchMachine);
             }
             if (machine.State == MachineState.Qualifying)
             {
@@ -176,7 +177,7 @@ public sealed class MachinePool(IMachineStore store, TimeProvider time, MachineO
         {
             if (store.Get(id) is not { } machine)
             {
-                return MachineResult.Refused(null, "no such machine");
+                return MachineResult.Refused(null, NoSuchMachine);
             }
             if (machine.State != MachineState.Qualifying)
             {
@@ -209,7 +210,7 @@ public sealed class MachinePool(IMachineStore store, TimeProvider time, MachineO
         {
             if (store.Get(id) is not { } machine)
             {
-                return MachineResult.Refused(null, "no such machine");
+                return MachineResult.Refused(null, NoSuchMachine);
             }
             if (!MachineRules.Allows(machine.State, MachineState.Down))
             {

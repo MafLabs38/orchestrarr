@@ -425,7 +425,7 @@ public sealed class SqliteDatabase : IDisposable
             """);
     }
 
-    // Version 3 to 4: the options an operator can switch (ADR 0023), with when and by whom each was last set
+    // Version 3 to 4: the options that an operator turns on and off (ADR 0023), with when and by whom each was last set
     private static void CreateVersion4(SqliteConnection connection, bool created, bool startEngagedWhenNew, TimeProvider time)
     {
         Run(connection, """
