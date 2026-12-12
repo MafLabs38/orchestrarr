@@ -13,7 +13,7 @@ When a free agent works a pull request that does not pass in staging, the contro
 
 ## Decision
 
-1. **When the agent hands over a branch for a problem that has a pull request, the control plane reads on the forge what that pull request changes against the default branch**, at the head the approval names, in the same form as the change of the agent (the exposed value of a secret masked the same way).
+1. **When the agent hands over a branch for a problem that has a pull request, the control plane reads on the forge what that pull request changes against the default branch**, at the head the approval names, in the same form as the change of the agent. (The masking of an exposed secret, ADR 0061, concerns problems that have no pull request.)
 2. **The controller is given both**, each as untrusted text, with one sentence: what is in the pull request and not in the change, the worker took out or put back. What to make of it is its judgement: nothing is refused by code.
 3. **A pull request that cannot be read is said to be unread**, and the controller judges with what it has.
 

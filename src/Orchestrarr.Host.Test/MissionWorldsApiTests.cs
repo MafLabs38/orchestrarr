@@ -227,8 +227,12 @@ public sealed class MissionWorldsApiTests
     {
         private int _asked;
 
+        /// <summary>What the controller was last asked to read.</summary>
+        public string? LastPrompt { get; private set; }
+
         public Task<AgentReply> RunAsync(AgentRequest request, CancellationToken cancellationToken)
         {
+            LastPrompt = request.UserPrompt;
             var decision = decisions.Length == 0 ? "grant" : decisions[Math.Min(Interlocked.Increment(ref _asked) - 1, decisions.Length - 1)];
             // "none": the model did not answer, so the controller gives no decision
             if (decision == "none")
@@ -247,6 +251,9 @@ public sealed class MissionWorldsApiTests
         /// <summary>The descriptions of the applications, when a test needs one.</summary>
         public IApplicationCatalog? Catalog { get; init; }
 
+        /// <summary>The controller of this host.</summary>
+        public SaysGateway Controller { get; } = new(decisions);
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
@@ -256,7 +263,7 @@ public sealed class MissionWorldsApiTests
                 {
                     services.AddSingleton(Catalog);
                 }
-                services.AddSingleton<IAgentGateway>(new SaysGateway(decisions));
+                services.AddSingleton<IAgentGateway>(Controller);
                 services.AddSingleton<IPullRequestFacts>(forge);
                 services.AddSingleton<IReviewDecisions>(forge);
                 services.AddSingleton<IRepositoryFrames>(Frames);
@@ -1683,6 +1690,8 @@ public sealed class MissionWorldsApiTests
         var branch = factory.Services.GetRequiredService<RepairRegistry>().PendingOf("p-worlds")!.Branch;
         branch.PullRequestReading.Should().Contain(expected);
         branch.Reading.Should().NotContain("5679", "what the branch changes against the default branch does not say it");
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+        factory.Controller.LastPrompt.Should().Contain("the pull request the worker started from").And.Contain(expected, "what was read reaches the controller that judges");
     }
 
     [Fact]
