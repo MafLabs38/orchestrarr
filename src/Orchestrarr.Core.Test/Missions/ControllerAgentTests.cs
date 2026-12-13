@@ -52,6 +52,7 @@ public sealed class ControllerAgentTests
 
         prompt.IndexOf("25 is not a long-term release", StringComparison.Ordinal).Should().BeGreaterThan(prompt.IndexOf("<<<DATA MARK", StringComparison.Ordinal)).And.BeLessThan(prompt.IndexOf("<<<END MARK", StringComparison.Ordinal));
         later.Should().NotContain("25 is not a long-term release", "the version is judged where it is chosen");
+        agent.Build(Input() with { LeadReasons = [] }, "MARK").UserPrompt.Should().NotContain("the agent that read the problem concluded", "nothing is said of a reading that has nothing to say");
     }
 
     [Fact]

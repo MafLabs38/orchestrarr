@@ -176,8 +176,8 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             }
             // A plan of the lead is checked before anything starts, against the powers as they are now: one that aims further than they reach is cut there, one that fails otherwise is refused, and nothing runs on a default that nobody chose
             var reach = HighestWithoutPlan(entry, approval) ?? highest;
-            var aimed = entry.Plan?.Steps.Count > 0 ? entry.Plan.Last : (World?)null;
-            if (entry.Plan is { } proposed)
+            var proposed = entry.Plan;
+            if (proposed is not null)
             {
                 entry = entry with { Plan = LeadPlanChecks.CutAt(proposed, reach) };
             }
@@ -203,9 +203,9 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
                 return ConductResult.Fail("the audit trail cannot be written: no power is granted");
             }
             await RecordLeadAsync(entry);
-            if (aimed is { } further && entry.Plan is { } kept && kept.Last < further)
+            if (proposed is not null && LeadPlanChecks.CutNote(proposed, entry.Plan!) is { } cut)
             {
-                await BestEffortAsync(MissionAuditEvents.LeadPlanned, entry.ProblemId, Text($"the plan aimed at the {further} world and was cut at the {kept.Last} world, which is as far as the powers reach"));
+                await BestEffortAsync(MissionAuditEvents.LeadPlanned, entry.ProblemId, cut);
             }
             // What the frame only noted (a plain secret given to the branches the agent pushes, accepted) goes with the first mission, for the screens
             var opened = await OpenAsync(run, first, MandateSource.PlanValidation);

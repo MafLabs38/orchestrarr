@@ -267,6 +267,7 @@ public sealed class ProblemConductorTests
         await Through(conductor, git);
 
         _problems.Get("problem-1")!.Note.Should().Be("done up to the Git world, as the lead planned", "the plan itself ends there; the powers stop at the same world");
+        _audit.Events.Should().NotContain(line => line.Contains("was cut at", StringComparison.Ordinal), "a plan that stops by itself is not a cut one");
     }
 
     [Fact]
@@ -279,6 +280,7 @@ public sealed class ProblemConductorTests
 
         result.Ok.Should().BeTrue("the grant was lowered between the plan and the start: the work goes as far as the powers reach, not nowhere");
         _problems.Get("problem-1")!.Entry.Plan!.Steps.Select(step => step.World).Should().Equal(World.Staging, World.Git);
+        _audit.Events.Should().Contain(line => line.StartsWith(MissionAuditEvents.LeadPlanned, StringComparison.Ordinal) && line.Contains("aimed at the Release world and was cut at the Git world"));
     }
 
     [Fact]

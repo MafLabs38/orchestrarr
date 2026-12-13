@@ -381,17 +381,33 @@ internal static class PlanEndpoints
             _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"no plan: {outcome.Failure}", CancellationToken.None);
             return Refused("leadUnavailable", entry.ProblemId);
         }
-        // A plan that cannot start is refused here, before an approval is made for it; the conductor checks it again, on the powers as they are, when the problem starts. One that only aims further than the powers reach is cut there
-        plan = LeadPlanChecks.CutAt(plan, reachable);
-        if (LeadPlanChecks.Problems(plan, FirstWorld, reachable) is { Count: > 0 } refused)
+        if (await FittedAsync(plan, reachable, entry.ProblemId, audit) is not { } fitted)
         {
-            _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"plan refused: {string.Join("; ", refused)}", CancellationToken.None);
             return Refused("leadPlanRefused", entry.ProblemId);
         }
-        return new PreparedProblem(id, entry with { Brief = brief, Plan = MarkedComplex(plan, row, outOfSupport) }, null);
+        return new PreparedProblem(id, entry with { Brief = brief, Plan = MarkedComplex(fitted, row, outOfSupport) }, null);
     }
 
     private static readonly World FirstWorld = World.Staging;
+
+    /// <summary>
+    /// The plan of the lead as it can start, checked here before an approval is made for it (the conductor checks it again, on the powers as they are, when the problem starts). One that only aims further than the powers
+    /// reach is cut there; one that fails otherwise is refused (null). The audit trail says which of the two happened.
+    /// </summary>
+    internal static async Task<LeadPlan?> FittedAsync(LeadPlan plan, World reachable, string problemId, IMissionAudit audit)
+    {
+        var kept = LeadPlanChecks.CutAt(plan, reachable);
+        if (LeadPlanChecks.Problems(kept, FirstWorld, reachable) is { Count: > 0 } refused)
+        {
+            _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, problemId, $"plan refused: {string.Join("; ", refused)}", CancellationToken.None);
+            return null;
+        }
+        if (LeadPlanChecks.CutNote(plan, kept) is { } cut)
+        {
+            _ = await audit.RecordAsync(MissionAuditEvents.LeadPlanned, problemId, cut, CancellationToken.None);
+        }
+        return kept;
+    }
 
     /// <summary>
     /// The plan of a row is complex whatever the lead said when the control plane knows it from the facts, so that a person tries the application afterwards: a dependency out of support, a major upgrade (<paramref name="outOfSupport"/>,

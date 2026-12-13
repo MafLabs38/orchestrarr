@@ -70,6 +70,16 @@ public static class LeadPlanChecks
             : plan;
     }
 
+    /// <summary>What the audit trail says of a plan that was cut; null when <paramref name="kept"/> goes as far as <paramref name="proposed"/> did.</summary>
+    public static string? CutNote(LeadPlan proposed, LeadPlan kept)
+    {
+        ArgumentNullException.ThrowIfNull(proposed);
+        ArgumentNullException.ThrowIfNull(kept);
+        return proposed.Steps.Count > 0 && kept.Steps.Count > 0 && kept.Last < proposed.Last
+            ? $"the plan aimed at the {proposed.Last} world and was cut at the {kept.Last} world, which is as far as the powers reach"
+            : null;
+    }
+
     /// <summary>Why the plan is refused; empty when it may be used. <paramref name="highest"/> is the highest world the powers reach now.</summary>
     public static IReadOnlyList<string> Problems(LeadPlan? plan, World first, World highest)
     {
