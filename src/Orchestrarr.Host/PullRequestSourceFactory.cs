@@ -22,4 +22,12 @@ internal static class PullRequestSourceFactory
         var sample = configuration[SampleFileKey];
         return string.IsNullOrWhiteSpace(sample) ? new NoPullRequestSource() : new SamplePullRequestSource(Path.GetFullPath(sample, contentRoot));
     }
+
+    /// <summary>The web site of the forge that <see cref="Create"/> connects, ending with a slash, from the configuration only; none when no forge is connected or the address is not https.</summary>
+    public static string? WebUrlOf(IConfiguration configuration)
+    {
+        var options = configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>() ?? new GitHubOptions();
+        var web = options.WebUrl ?? new GitHubOptions().WebUrl;
+        return string.IsNullOrWhiteSpace(options.Token) || !web.IsAbsoluteUri || web.Scheme != Uri.UriSchemeHttps ? null : web.AbsoluteUri.TrimEnd('/') + "/";
+    }
 }

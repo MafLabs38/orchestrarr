@@ -23,7 +23,7 @@ public sealed class SuspectedExposuresTests
 
         var told = SuspectedExposures.Of(problems);
 
-        told.Should().ContainSingle().Which.Should().Be(new SuspectedExposure("example/shop", $"{ExposureSign.NotePrefix} the change reads SONAR_TOKEN"));
+        told.Should().ContainSingle().Which.Should().Be(new SuspectedExposure("example/shop", $"{ExposureSign.NotePrefix} the change reads SONAR_TOKEN", "old"));
         SuspectedExposures.Of(null).Should().BeEmpty("a control plane with no missions has none");
     }
 }

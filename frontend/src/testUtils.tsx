@@ -113,7 +113,7 @@ export function status(
       stale: false,
       ...overrides,
     },
-    forge: { kind: 'github', configured: true },
+    forge: { kind: 'github', configured: true, webUrl: 'https://forge.example/' },
     approvals: approvalStatus(approvals),
     storage: { kind: 'memory' },
     runners: [],
