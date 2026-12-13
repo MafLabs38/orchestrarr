@@ -93,9 +93,11 @@ public sealed class WorkedOnRowsTests
         // Once the fix of an image is merged, the image is no longer written in the code: the row the fleet still reports has no action, and it is not one that Orchestrarr leaves aside
         static ProblemRow NoAction(string id) => Row(id) with { GoesUpTo = Ceiling.NoAction, Why = CeilingReason.MajorNeedsPlan };
 
-        var rows = new[] { NoAction("row-done") with { RecentlyDone = true }, NoAction("row-taken") with { InProgress = true }, NoAction("row-left") };
+        var rows = new[] { NoAction("row-done") with { RecentlyDone = true }, NoAction("row-taken") with { InProgress = true }, NoAction("row-left") with { Url = new Uri("https://forge.example/example/shop/pull/3") } };
 
-        ProblemsEndpoints.LeftOut(rows).Should().ContainSingle().Which.Why.Should().Be(CeilingReason.MajorNeedsPlan);
+        var left = ProblemsEndpoints.LeftOut(rows).Should().ContainSingle().Which;
+        left.Why.Should().Be(CeilingReason.MajorNeedsPlan);
+        left.Url.Should().Be(new Uri("https://forge.example/example/shop/pull/3"), "the bell links each problem left aside to its page");
     }
 
     [Fact]

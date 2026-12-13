@@ -100,10 +100,10 @@ function Item({
 // security or stops the work) is marked with an exclamation mark, and the bell says so before it is opened. Each notification leads where it is
 // about, and can be cleared (ADR 0090).
 export default function NotificationBell() {
-  const { notifications: all, loaded } = useNotifications();
+  const { notifications: all, readAt } = useNotifications();
   const { cleared, clear } = useDismissed(
     all.map((notification) => notification.id),
-    loaded,
+    readAt,
   );
   const notifications = all.filter((notification) => !cleared.has(notification.id));
   const [open, setOpen] = useState(false);

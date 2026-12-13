@@ -32,6 +32,9 @@ type Status = SystemStatus;
 // A repository is named without its owner, which is the same for the whole scope; the link and the hover give the whole name
 const short = (repository: string) => repository.slice(repository.lastIndexOf('/') + 1);
 
+// An agent's words are quoted, never shown as the product's own (FR-NOT-2)
+const quoted = (text: string) => `“${text}”`;
+
 const forgePage = (status: Status, path: string): NotificationLink | undefined =>
   status.forge.webUrl ? { href: `${status.forge.webUrl}${path}` } : undefined;
 
@@ -47,7 +50,7 @@ function security(status: Status): Notification[] {
       important: true,
       title: translate('NotificationExposedSecretTitle', { repository: short(repository) }),
       text: translate('NotificationExposedSecretText'),
-      link: status.forge.kind === 'github' ? forgePage(status, `${repository}/security/secret-scanning`) : undefined,
+      link: forgePage(status, `${repository}/security/secret-scanning`),
     })),
     // The CI already ran what the agent pushed: a secret it gives to that branch may have left
     ...status.suspectedExposures.map((exposure) => ({
@@ -63,7 +66,7 @@ function security(status: Status): Notification[] {
       category: 'security' as const,
       important: true,
       title: translate('NotificationControllerFlagTitle', { repository: short(flag.repository) }),
-      text: flag.text,
+      text: quoted(flag.text),
       link: problemPage(flag.problemId),
       at: flag.at,
     })),
@@ -126,7 +129,7 @@ function agents(status: Status): Notification[] {
     category: 'agents' as const,
     important: false,
     title: translate('NotificationAgentFindingTitle', { repository: short(finding.repository) }),
-    text: finding.text,
+    text: quoted(finding.text),
     link: problemPage(finding.problemId),
     at: finding.at,
   }));
@@ -210,13 +213,13 @@ function setup(status: Status, missionsAvailable: boolean | undefined): Notifica
 const newestFirst = (a: Notification, b: Notification) => (b.at ?? '').localeCompare(a.at ?? '');
 
 // What the header's bell says, from the status of the host, grouped by category. They are not a log (the Activity screen is): each is a state that
-// holds now and goes away when it stops holding. `loaded` says whether everything the bell reads was read, so that what was cleared is not forgotten
-// while it is still being read.
-export default function useNotifications(): { notifications: Notification[]; loaded: boolean } {
-  const { data: status } = useSystemStatus();
+// holds now and goes away when it stops holding. `readAt` is when everything the bell reads was read (none while it is still being read), so that what
+// was cleared is not forgotten too soon.
+export default function useNotifications(): { notifications: Notification[]; readAt: number | null } {
+  const { data: status, dataUpdatedAt } = useSystemStatus();
   const { data: plan, isPending: planPending } = usePlanStatus();
   if (!status) {
-    return { notifications: [], loaded: false };
+    return { notifications: [], readAt: null };
   }
   return {
     notifications: [
@@ -225,6 +228,6 @@ export default function useNotifications(): { notifications: Notification[]; loa
       ...agents(status).sort(newestFirst),
       ...setup(status, plan?.available),
     ],
-    loaded: !planPending,
+    readAt: planPending ? null : dataUpdatedAt,
   };
 }

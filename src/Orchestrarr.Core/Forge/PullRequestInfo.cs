@@ -79,6 +79,9 @@ public interface IPullRequestSource
     /// <summary>False for the source that reads nothing: the screens say the forge is not connected.</summary>
     bool Configured { get; }
 
+    /// <summary>The web site of the forge, ending with a slash, from which the bell links to a pull request or an alert (ADR 0090); none for a source with no site.</summary>
+    Uri? WebUrl => null;
+
     /// <summary>The open pull requests that update dependencies, opened by a bot. <paramref name="refresh"/> bypasses what was kept.</summary>
     Task<PullRequestList> ListDependencyPullRequestsAsync(string repositoryFullName, bool refresh, CancellationToken cancellationToken);
 }

@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders, status, stubApi } from 'testUtils';
 
 import NotificationBell from './NotificationBell';
+import { forgottenAfterMs } from './useDismissed';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   localStorage.clear();
 });
 
@@ -147,7 +149,7 @@ describe('NotificationBell', () => {
     await userEvent.click(bell);
 
     expect(screen.getByRole('link', { name: /Agent note: shop/ })).toHaveAttribute('href', '/history?problem=p-3');
-    expect(screen.getByText('the health check answers before the database is up')).toBeInTheDocument();
+    expect(screen.getByText('“the health check answers before the database is up”')).toBeInTheDocument();
     expect(screen.getByText(/ago$/)).toBeInTheDocument();
   });
 
@@ -279,21 +281,54 @@ describe('NotificationBell', () => {
     expect(await screen.findByRole('button', { name: 'Notifications (0)' })).toBeInTheDocument();
   });
 
-  it('tells again what was cleared once it stopped holding and holds again', async () => {
-    stubApi({ '/api/v1/system/status': { ...statusWith(), exposedSecrets: ['example/shop'] } });
-    const first = renderWithProviders(<NotificationBell />);
-    await userEvent.click(await screen.findByRole('button', { name: 'Notifications (1)' }));
+  it('tells again what was cleared once it was gone for a while, not after a reading that failed for a moment', async () => {
+    const realNow = Date.now;
+    let now = realNow();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const readWith = async (secrets: string[], count: number) => {
+      stubApi({ '/api/v1/system/status': { ...statusWith(), exposedSecrets: secrets } });
+      const view = renderWithProviders(<NotificationBell />);
+      await screen.findByRole('button', { name: `Notifications (${count})` });
+      return view;
+    };
+    let view = await readWith(['example/shop'], 1);
+    await userEvent.click(screen.getByRole('button', { name: 'Notifications (1)' }));
     await userEvent.click(screen.getByRole('button', { name: 'Clear all' }));
-    first.unmount();
+    view.unmount();
 
-    stubApi({ '/api/v1/system/status': statusWith() });
-    const second = renderWithProviders(<NotificationBell />);
-    await screen.findByRole('button', { name: 'Notifications (0)' });
-    await waitFor(() => expect(localStorage.getItem('orchestrarr.bell.cleared')).toBe('[]'));
-    second.unmount();
+    const markedAbsent = () =>
+      waitFor(() => expect(localStorage.getItem('orchestrarr.bell.cleared')).toMatch(/example\/shop":\d+/));
+    // A reading that misses it, then shows it again a minute later: it stays cleared
+    view = await readWith([], 0);
+    await markedAbsent();
+    view.unmount();
+    now += 60_000;
+    view = await readWith(['example/shop'], 0);
+    view.unmount();
 
-    stubApi({ '/api/v1/system/status': { ...statusWith(), exposedSecrets: ['example/shop'] } });
+    // Gone for more than ten minutes, then told again: it comes back
+    view = await readWith([], 0);
+    await markedAbsent();
+    view.unmount();
+    now += forgottenAfterMs;
+    expect(await readWith(['example/shop'], 1)).toBeTruthy();
+  });
+
+  it('links nothing to the forge when no forge site is known, and a review with no pull request to its history', async () => {
+    stubApi({
+      '/api/v1/system/status': {
+        ...statusWith(),
+        forge: { kind: 'none', configured: false, webUrl: null },
+        exposedSecrets: ['example/shop'],
+        reviewsWaiting: [{ repository: 'example/api', pullRequest: null, problemId: 'p-2' }],
+      },
+    });
     renderWithProviders(<NotificationBell />);
-    expect(await screen.findByRole('button', { name: 'Notifications (1)' })).toBeInTheDocument();
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Notifications (2)' }));
+
+    expect(screen.queryByRole('link', { name: /Secret exposed: shop/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Secret exposed: shop')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Review waiting: api/ })).toHaveAttribute('href', '/history?problem=p-2');
   });
 });

@@ -89,6 +89,9 @@ public sealed class WorkItemCatalog : IDisposable
 
     public bool ForgeConfigured => _forge.Configured;
 
+    /// <summary>The web site of the forge, for the links of the bell (ADR 0090).</summary>
+    public Uri? ForgeWebUrl => _forge.WebUrl;
+
     /// <summary>Completes when the pull requests of the last read are all read or failed. For tests.</summary>
     internal Task EnrichmentIdle => _enrichment;
 

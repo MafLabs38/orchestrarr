@@ -55,7 +55,6 @@ builder.Services.AddSingleton(provider =>
     return new ForgeTransport(provider.GetRequiredService<TimeProvider>(), github.DisplayReserve, github.MissionReserve, TimeSpan.FromSeconds(Math.Max(1, github.TimeoutSeconds)), Math.Max(1, github.MaxResponseBytes));
 });
 // The events of the forge (webhooks, ADR 0060), received only when a secret signs them
-var forgeWebUrl = PullRequestSourceFactory.WebUrlOf(builder.Configuration);
 var webhookSecret = builder.Configuration.GetSection(GitHubOptions.SectionName).Get<GitHubOptions>()?.WebhookSecret;
 if (!string.IsNullOrWhiteSpace(webhookSecret))
 {
@@ -200,7 +199,7 @@ api.MapGet("/system/status", (WorkItemCatalog catalog, InfrastructureCatalog inf
     // The status never reads the fleet: it says what the last read found, and nothing before the first one
     var report = catalog.Peek();
     var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0-dev";
-    return Results.Ok(new SystemStatus("Orchestrarr", version, new SourceStatus(catalog.SourceKind, catalog.SourceConfigured, report?.ReadAt, report?.Error, report?.Stale ?? false), new ForgeStatus(catalog.ForgeKind, catalog.ForgeConfigured, forgeWebUrl), ApprovalEndpoints.StatusOf(accessor, context, killSwitch, secondFactor.Required), new StorageStatus(storage.Kind), runners.Snapshot(), CodeStatusReader.Of(infrastructure, report), ExposedSecretsStatus.Of(report),
+    return Results.Ok(new SystemStatus("Orchestrarr", version, new SourceStatus(catalog.SourceKind, catalog.SourceConfigured, report?.ReadAt, report?.Error, report?.Stale ?? false), new ForgeStatus(catalog.ForgeKind, catalog.ForgeConfigured, catalog.ForgeWebUrl?.AbsoluteUri), ApprovalEndpoints.StatusOf(accessor, context, killSwitch, secondFactor.Required), new StorageStatus(storage.Kind), runners.Snapshot(), CodeStatusReader.Of(infrastructure, report), ExposedSecretsStatus.Of(report),
         SuspectedExposures.Of(services.GetService<IProblemStore>()),
         ReviewsWaiting.Of(services.GetService<IProblemStore>(), run => services.GetService<RepairRegistry>()?.Effective(run.ProblemId, run.Entry)?.Number ?? run.Entry.PullRequest),
         report is null ? [] : ProblemsEndpoints.LeftOut(ProblemsEndpoints.MarkWorkedOn(ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, history, time, policy, services), services)),
