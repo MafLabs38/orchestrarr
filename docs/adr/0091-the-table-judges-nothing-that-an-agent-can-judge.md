@@ -17,6 +17,12 @@ Seven rules of the table refused a row before any agent saw it: a runtime moved 
 
 5. **A judgement must be able to act.** What the lead concluded when it read the problem is given, as data, to the controller of the staging world. A change that the controller sends back with remarks is worked by the free agent even when its steps pass; until now it was proved again as it was, so the remarks had no effect. Found on the test bed the day the rules were removed: the lead had written that Node 25 is not a release to run, the bot's pull request passed its tests, and it was merged and deployed.
 
+6. **Both agents are told the day**, and the controller's sentence that granted a newer version of the same image as soon as it built, started and passed is taken out: whether a release is still maintained depends on the date, and which version is run is the controller's to judge.
+
+## What was measured
+
+The same request of the test bed (a bot's pull request from Node 14 to Node 25, every step passing, nothing said of long-term releases), replayed on 2026-12-13: the controller on the small model granted it 4 times out of 4, on the middle model it sent it back 4 times out of 4, naming a long-term line; the lead named the problem 0 times out of 3 and 3 times out of 3. **Removing a rule asks of the agent that judges that it can.** Which model judges is the setting `Agents:ControllerModel`, the maintainer's to choose.
+
 ## Consequences
 
 - Nothing changes in what protects something outside staging: the maintainer ticks the row, the change is proved in staging, the controller judges it, a repository where a merge may deploy (a line that Flux rewrites in it among the signals) is proved and not merged.

@@ -33,6 +33,15 @@ public sealed class ControllerAgentTests
     }
 
     [Fact]
+    public void Both_agents_are_told_the_day_as_a_fact_of_the_control_plane()
+    {
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1), new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 13, 10, 0, 0, TimeSpan.Zero)));
+
+        agent.Build(Input()).UserPrompt.Should().StartWith("TODAY (control plane): 2026-12-13");
+        agent.BuildPlan(new LeadInput(new ProblemBrief("ImageUpdate", "o/r", "node:14 → 25", true), World.Release, World.Staging)).UserPrompt.Should().StartWith("TODAY (control plane): 2026-12-13");
+    }
+
+    [Fact]
     public void What_the_lead_concluded_is_given_to_the_controller_of_the_staging_world_as_data()
     {
         var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
