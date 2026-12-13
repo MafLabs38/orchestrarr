@@ -17,7 +17,9 @@ Seven rules of the table refused a row before any agent saw it: a runtime moved 
 
 5. **A judgement must be able to act.** What the lead concluded when it read the problem is given, as data, to the controller of the staging world. A change that the controller sends back with remarks is worked by the free agent even when its steps pass; until now it was proved again as it was, so the remarks had no effect. Found on the test bed the day the rules were removed: the lead had written that Node 25 is not a release to run, the bot's pull request passed its tests, and it was merged and deployed.
 
-6. **Both agents are told the day**, and the controller's sentence that granted a newer version of the same image as soon as it built, started and passed is taken out: whether a release is still maintained depends on the date, and which version is run is the controller's to judge.
+6. **The controller reads the lines of a bot's pull request** in the staging world, against the default branch, as it reads the change of an agent: a title can say a version that the change no longer writes.
+7. **A plan that aims further than the powers reach is cut there, not refused** (the maintainer, 2026-12-13). Cutting only stops the work earlier; a plan that does not start in the first world is still refused. Supersedes that refusal of [ADR 0046](0046-a-lead-agent-thinks-and-workers-act-on-one-world-with-one-instruction.md).
+8. **Both agents are told the day**, and the controller's sentence that granted a newer version of the same image as soon as it built, started and passed is taken out: whether a release is still maintained depends on the date, and which version is run is the controller's to judge.
 
 ## What was measured
 

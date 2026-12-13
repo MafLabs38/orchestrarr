@@ -13,7 +13,7 @@ namespace Orchestrarr.Host.Missions;
 /// with rulesets, so nothing is read or declared about tags and branches the agent could write (ADR 0063 point 7).
 /// </summary>
 internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pulls, IMissionStore missions, IDossierStore dossiers, ISandboxHealth? health = null, RepairRegistry? repairs = null, FrameReadings? frames = null,
-    TimeSpan? forgeDeadline = null)
+    TimeSpan? forgeDeadline = null, IBranchSource? branches = null, IDefaultBranchSource? defaults = null)
     : IFactsSource
 {
     private readonly TimeSpan _forgeDeadline = forgeDeadline ?? TimeSpan.FromSeconds(20);
@@ -97,6 +97,8 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         var commit = read.Merged && read.MergeCommit is { } merged ? merged : read.HeadSha;
         var checks = read.Merged ? read.MergeChecks : read.Checks;
         var (mergeMayDeploy, branchCannotReach, frameRead) = await FrameAsync(repositories, query.World, commit, cancellationToken);
+        // A pull request proved as it is has no change of an agent to show: its lines are read on the forge in the world where the version is chosen, so that the controller judges what is written and not what a title says (ADR 0091)
+        var lines = query.World == World.Staging && branches is not null && defaults is not null ? await LinesAsync(entry.Repositories[0], read.HeadSha, deadline.Token, cancellationToken) : null;
         return new ObservedFacts(
             BudgetAvailable: true,
             DiffIsClean: read.PathsComplete,
@@ -109,10 +111,28 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             ChangedPaths: read.ChangedPaths,
             Repository: entry.Repositories[0],
             BaseCommit: read.BaseSha,
+            ChangeReading: lines,
             Merged: read.Merged,
             BaseWasRedBeforeMerge: read.Merged ? read.BaseWasRed : null,
             Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], cancellationToken) : null,
             FrameReasons: frameRead.Reasons, FrameReachReasons: frameRead.ReachReasons, FrameNotices: frameRead.Notices);
+    }
+
+    // The change of the pull request against the default branch, as the control plane reads it; said unreadable when the forge does not answer in time or has nothing to compare
+    private async Task<string> LinesAsync(string repository, string head, CancellationToken deadline, CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (await RepairBase.ReadPullRequestAsync(branches!, defaults!, repository, head, deadline) is { } change)
+            {
+                return ChangePolicy.Reading(change);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Told as unreadable below
+        }
+        return "it could not be read";
     }
 
     // The frame is the repository's (ADR 0063): read now, also for a problem that is not stored yet (its admission) or that has nothing on the forge yet, with the workflows of the change when its head is known (they run on its

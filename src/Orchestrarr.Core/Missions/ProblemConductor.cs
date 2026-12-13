@@ -174,8 +174,14 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             {
                 return ConductResult.Fail("the powers given do not reach the first world: the grant is off until the maintainer enables it");
             }
-            // A plan of the lead is checked before anything starts, against the powers as they are now: a plan that fails is refused, and nothing runs on a default that nobody chose
-            if (entry.Plan is not null && LeadPlanChecks.Problems(entry.Plan, first, HighestWithoutPlan(entry, approval) ?? highest) is { Count: > 0 } refused)
+            // A plan of the lead is checked before anything starts, against the powers as they are now: one that aims further than they reach is cut there, one that fails otherwise is refused, and nothing runs on a default that nobody chose
+            var reach = HighestWithoutPlan(entry, approval) ?? highest;
+            var aimed = entry.Plan?.Steps.Count > 0 ? entry.Plan.Last : (World?)null;
+            if (entry.Plan is { } proposed)
+            {
+                entry = entry with { Plan = LeadPlanChecks.CutAt(proposed, reach) };
+            }
+            if (entry.Plan is not null && LeadPlanChecks.Problems(entry.Plan, first, reach) is { Count: > 0 } refused)
             {
                 return ConductResult.Fail($"the plan of the lead is refused: {string.Join("; ", refused)}");
             }
@@ -197,6 +203,10 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
                 return ConductResult.Fail("the audit trail cannot be written: no power is granted");
             }
             await RecordLeadAsync(entry);
+            if (aimed is { } further && entry.Plan is { } kept && kept.Last < further)
+            {
+                await BestEffortAsync(MissionAuditEvents.LeadPlanned, entry.ProblemId, Text($"the plan aimed at the {further} world and was cut at the {kept.Last} world, which is as far as the powers reach"));
+            }
             // What the frame only noted (a plain secret given to the branches the agent pushes, accepted) goes with the first mission, for the screens
             var opened = await OpenAsync(run, first, MandateSource.PlanValidation);
             return opened.Ok ? opened with { FrameNotices = frame.Notices } : opened;

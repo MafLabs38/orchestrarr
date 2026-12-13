@@ -58,6 +58,18 @@ public static class LeadPlanChecks
     public const int MaxInstructionCharacters = 2000;
     public const int MaxReasonCharacters = 600;
 
+    /// <summary>
+    /// The plan without the worlds that the powers do not reach: a plan that aims further than allowed is cut, not refused (ADR 0091). Cutting only ever stops the work earlier. A plan that does not start in a world the
+    /// powers reach is left as it is, for <see cref="Problems"/> to refuse.
+    /// </summary>
+    public static LeadPlan CutAt(LeadPlan plan, World highest)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        return plan.Steps.Count > 0 && plan.Steps[0].World <= highest && plan.Steps.Any(step => step.World > highest)
+            ? plan with { Steps = [.. plan.Steps.Where(step => step.World <= highest)] }
+            : plan;
+    }
+
     /// <summary>Why the plan is refused; empty when it may be used. <paramref name="highest"/> is the highest world the powers reach now.</summary>
     public static IReadOnlyList<string> Problems(LeadPlan? plan, World first, World highest)
     {

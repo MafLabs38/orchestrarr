@@ -381,7 +381,8 @@ internal static class PlanEndpoints
             _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"no plan: {outcome.Failure}", CancellationToken.None);
             return Refused("leadUnavailable", entry.ProblemId);
         }
-        // A plan that cannot start is refused here, before an approval is made for it; the conductor checks it again, on the powers as they are, when the problem starts
+        // A plan that cannot start is refused here, before an approval is made for it; the conductor checks it again, on the powers as they are, when the problem starts. One that only aims further than the powers reach is cut there
+        plan = LeadPlanChecks.CutAt(plan, reachable);
         if (LeadPlanChecks.Problems(plan, FirstWorld, reachable) is { Count: > 0 } refused)
         {
             _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"plan refused: {string.Join("; ", refused)}", CancellationToken.None);
