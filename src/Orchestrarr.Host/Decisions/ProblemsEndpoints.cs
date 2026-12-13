@@ -26,7 +26,7 @@ internal sealed record TableInputs(WorkItemReport Report, InfrastructureIndex Co
 }
 
 /// <summary>A problem that the table leaves out because nothing can act on it: the application, the problem and why (a reason of the table, as the screen names it).</summary>
-public sealed record NotActionable(string Application, string Description, CeilingReason Why);
+public sealed record NotActionable(string Application, string Description, CeilingReason Why, Uri? Url);
 
 /// <summary>The state of the code of the scope as the table found it: how many places it reads, what could not be read, and whether it is the last good reading (ADR 0028).</summary>
 public sealed record CodeScopeStatus(bool InScope, int Repositories, int Files, DateTimeOffset? ReadAt, bool Stale, IReadOnlyList<RepositoryProblem> Problems, string? Error = null);
@@ -75,7 +75,7 @@ internal static class ProblemsEndpoints
     /// the code, so the row of an image that the fleet still reports has no action, and the bell must not say that what was just done is left aside.
     /// </summary>
     internal static IReadOnlyList<NotActionable> LeftOut(IReadOnlyList<ProblemRow> rows) =>
-        [.. rows.Where(row => row.GoesUpTo == Ceiling.NoAction && !row.InProgress && !row.RecentlyDone).Select(row => new NotActionable(row.Application, row.Description, row.Why))];
+        [.. rows.Where(row => row.GoesUpTo == Ceiling.NoAction && !row.InProgress && !row.RecentlyDone).Select(row => new NotActionable(row.Application, row.Description, row.Why, row.Url))];
 
     // How long a problem that failed or was put aside stays a decision taken before, still reported, it is a decision to take again
     internal static readonly TimeSpan TakenAfterFailure = TimeSpan.FromDays(1);

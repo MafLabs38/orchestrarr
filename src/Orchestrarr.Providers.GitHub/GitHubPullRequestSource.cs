@@ -42,6 +42,8 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
 
     public bool Configured => true;
 
+    public Uri? WebUrl => _webUrl;
+
     // owner/name: what GitHub allows (an owner neither starts nor ends with a hyphen), nothing that could change a route (a name made of dots is refused below)
     [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}$", RegexOptions.None, RegexTimeoutMilliseconds)]
     private static partial Regex RepositoryName();

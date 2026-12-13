@@ -199,7 +199,7 @@ api.MapGet("/system/status", (WorkItemCatalog catalog, InfrastructureCatalog inf
     // The status never reads the fleet: it says what the last read found, and nothing before the first one
     var report = catalog.Peek();
     var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0-dev";
-    return Results.Ok(new SystemStatus("Orchestrarr", version, new SourceStatus(catalog.SourceKind, catalog.SourceConfigured, report?.ReadAt, report?.Error, report?.Stale ?? false), new ForgeStatus(catalog.ForgeKind, catalog.ForgeConfigured), ApprovalEndpoints.StatusOf(accessor, context, killSwitch, secondFactor.Required), new StorageStatus(storage.Kind), runners.Snapshot(), CodeStatusReader.Of(infrastructure, report), ExposedSecretsStatus.Of(report),
+    return Results.Ok(new SystemStatus("Orchestrarr", version, new SourceStatus(catalog.SourceKind, catalog.SourceConfigured, report?.ReadAt, report?.Error, report?.Stale ?? false), new ForgeStatus(catalog.ForgeKind, catalog.ForgeConfigured, catalog.ForgeWebUrl?.AbsoluteUri), ApprovalEndpoints.StatusOf(accessor, context, killSwitch, secondFactor.Required), new StorageStatus(storage.Kind), runners.Snapshot(), CodeStatusReader.Of(infrastructure, report), ExposedSecretsStatus.Of(report),
         SuspectedExposures.Of(services.GetService<IProblemStore>()),
         ReviewsWaiting.Of(services.GetService<IProblemStore>(), run => services.GetService<RepairRegistry>()?.Effective(run.ProblemId, run.Entry)?.Number ?? run.Entry.PullRequest),
         report is null ? [] : ProblemsEndpoints.LeftOut(ProblemsEndpoints.MarkWorkedOn(ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, history, time, policy, services), services)),
@@ -237,8 +237,8 @@ namespace Orchestrarr.Host
     /// <summary>What <c>GET /health</c> answers.</summary>
     public sealed record HealthStatus(string Status);
 
-    /// <summary>The forge where pull requests are read: its kind, and whether one is connected.</summary>
-    public sealed record ForgeStatus(string Kind, bool Configured);
+    /// <summary>The forge where pull requests are read: its kind, whether one is connected, and the address of its web site, from which the bell links to a pull request or an alert (none when no forge is connected).</summary>
+    public sealed record ForgeStatus(string Kind, bool Configured, string? WebUrl);
 
     /// <summary>The source of findings: its kind, whether one is configured, and the state of the last read.</summary>
     public sealed record SourceStatus(string Kind, bool Configured, DateTimeOffset? ReadAt, SourceError? Error, bool Stale);

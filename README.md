@@ -222,7 +222,7 @@ Validation answers (`POST /api/v1/plan/validate`, `POST /api/v1/problems/skip`):
 | `Relevance:DormantAfterDays` | 120 | Days without a push, with a red build, that make a repository one "Dormant repository" row (7 to 3650; another value stops the host) |
 | `Relevance:PlatformNamespaces` | `kube-system` | The namespaces whose images come with the platform and are updated with it, not by a tag; a list replaces the default |
 | `Relevance:EvenMajorOnlyPackages` | `node` | The packages moved only to a release with an even major version (a long-term release); a list replaces the default |
-| `GitHub:ApiUrl`, `GitHub:WebUrl` | github.com | For GitHub Enterprise |
+| `GitHub:ApiUrl`, `GitHub:WebUrl` | github.com | For GitHub Enterprise; `WebUrl` is also where the bell links to a pull request or an alert |
 | `GitHub:MaxPullRequests`, `GitHub:MaxPages` | 30, 5 | Bounds on a repository's list |
 | `GitHub:CacheSeconds`, `GitHub:TimeoutSeconds`, `GitHub:MaxResponseBytes` | 300, 20, 5 MiB | Cache and bounds |
 | `WorkItems:CacheDuration`, `MinRefreshInterval` | 30 s, 5 s | How long the list is kept, and the shortest gap between refreshes |

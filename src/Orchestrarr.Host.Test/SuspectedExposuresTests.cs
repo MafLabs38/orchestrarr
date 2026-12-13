@@ -23,7 +23,17 @@ public sealed class SuspectedExposuresTests
 
         var told = SuspectedExposures.Of(problems);
 
-        told.Should().ContainSingle().Which.Should().Be(new SuspectedExposure("example/shop", $"{ExposureSign.NotePrefix} the change reads SONAR_TOKEN"));
+        told.Should().ContainSingle().Which.Should().Be(new SuspectedExposure("example/shop", $"{ExposureSign.NotePrefix} the change reads SONAR_TOKEN", "old"));
         SuspectedExposures.Of(null).Should().BeEmpty("a control plane with no missions has none");
+    }
+
+    [Fact]
+    public void A_merge_that_waits_for_a_review_is_told_with_its_pull_request_and_its_problem()
+    {
+        var problems = new InMemoryProblemStore();
+        problems.Save(Run("waits", ProblemState.InProgress, null) with { WaitingForReviewSince = T0 });
+        problems.Save(Run("works", ProblemState.InProgress, null));
+
+        ReviewsWaiting.Of(problems, _ => 7).Should().ContainSingle().Which.Should().Be(new WaitingReview("example/shop", 7, "waits"));
     }
 }

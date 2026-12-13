@@ -506,6 +506,13 @@ public sealed class GitHubPullRequestSourceTests
     }
 
     [Fact]
+    public void The_site_the_bell_links_to_is_the_configured_one_ending_with_a_slash()
+    {
+        GitHubPullRequestSource.Create(new GitHubOptions { Token = "ghp_secret", WebUrl = new Uri("https://git.example.com/forge") }, _time).WebUrl.Should().Be(new Uri("https://git.example.com/forge/"));
+        ((IPullRequestSource)new NoPullRequestSource()).WebUrl.Should().BeNull("a source with no site gives no link");
+    }
+
+    [Fact]
     public void A_site_address_that_is_not_https_stops_the_start()
     {
         var build = () => GitHubPullRequestSource.Create(new GitHubOptions { Token = "ghp_secret", WebUrl = new Uri("http://github.com/") }, _time);

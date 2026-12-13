@@ -10,11 +10,19 @@ export type UpdateKind = 'unknown' | 'patch' | 'minor' | 'major' | 'digest' | 'g
 
 export type SourceError = 'failed' | 'unreachable' | 'unauthorized' | 'timeout' | 'invalidResponse' | 'rateLimited';
 
+// What an agent said to the maintainer, and the problem whose history tells it
+export interface AgentNotice {
+  repository: string;
+  text: string;
+  at: string;
+  problemId: string | null;
+}
+
 export interface SystemStatus {
   name: string;
   version: string;
   source: { kind: string; configured: boolean; readAt: string | null; error: SourceError | null; stale: boolean };
-  forge: { kind: string; configured: boolean };
+  forge: { kind: string; configured: boolean; webUrl: string | null };
   approvals: ApprovalStatus;
   storage: StorageStatus;
   // The runners that asked for work: what they say of themselves, and whether they did so lately
@@ -28,14 +36,15 @@ export interface SystemStatus {
   // The repositories in which the last read found a credential committed: told in the bell for as long as the scanner reports it
   exposedSecrets: string[];
   // The problems stopped because the change the agent pushed may have sent out a secret that the CI gives to its branch (ADR 0065): the reason names the secret to revoke
-  suspectedExposures: { repository: string; reason: string }[];
+  suspectedExposures: { repository: string; reason: string; problemId: string }[];
   // The merges that wait for the maintainer's review, which their repository requires (CASE-15): the work goes on by itself once the review is given
-  reviewsWaiting: { repository: string; pullRequest: number | null }[];
+  reviewsWaiting: { repository: string; pullRequest: number | null; problemId: string }[];
   // The problems that the table leaves out because nothing can act on them, with why: told in the bell, never as rows that cannot be ticked
-  notActionable: { application: string; description: string; why: CeilingReason }[];
+  notActionable: { application: string; description: string; why: CeilingReason; url: string | null }[];
   // What the agents found beside their task in the last day, in their own words (ADR 0079): nothing starts from one by itself
-  agentFindings: { repository: string; text: string; at: string }[];
-  controllerFlags: { repository: string; text: string; at: string }[];
+  agentFindings: AgentNotice[];
+  // What the controller flags for the maintainer (ADR 0089)
+  controllerFlags: AgentNotice[];
 }
 
 export interface RunnerStatus {
