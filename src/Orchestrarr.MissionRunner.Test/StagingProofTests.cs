@@ -669,6 +669,46 @@ public sealed class StagingProofTests
         }
     }
 
+    [Fact]
+    public async Task A_pull_request_that_passes_and_was_sent_back_is_given_to_the_free_agent_with_the_remark()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var dockerfile = Path.Combine(folder, "Dockerfile");
+            var token = Path.Combine(folder, "token");
+            await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
+            await File.WriteAllTextAsync(token, "t", Ct);
+            var options = Options();
+            options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
+            var machine = Machine("package.json\n");
+            var written = new List<string>();
+            var shell = new ScriptedShell((file, arguments) =>
+            {
+                var script = arguments[^1];
+                if (file != "ssh")
+                {
+                    return Ok();
+                }
+                written.Add(script);
+                return new[] { "npm test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD", "git reset -q --hard" }.Any(mark => script.Contains(mark, StringComparison.Ordinal)) ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result : Ok();
+            });
+            var lines = new List<string>();
+
+            var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())).RunAsync(
+                Mission() with { Rework = true, Remarks = "take the long-term release" }, line => { lines.Add(line); return Task.CompletedTask; }, Ct);
+
+            written.Should().Contain(script => script.Contains("--name orchestrarr-agent", StringComparison.Ordinal), "a change that was sent back is worked, although its steps pass");
+            lines.Should().Contain("The controller sent the change back: a free agent works on the staging machine");
+            dossier.Claim.Should().Contain("builds and its tests pass", "the agent pushed nothing: what the controller reads is the pull request as it is, and what the agent said");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
     private sealed class RefusingCredential : IPushCredentialSource
     {
         public Task<PushCredentialResponse> PushCredentialAsync(string missionId, CancellationToken cancellationToken) =>

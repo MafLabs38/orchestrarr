@@ -33,6 +33,19 @@ public sealed class ControllerAgentTests
     }
 
     [Fact]
+    public void What_the_lead_concluded_is_given_to_the_controller_of_the_staging_world_as_data()
+    {
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
+        var input = Input() with { LeadReasons = ["25 is not a long-term release"] };
+
+        var prompt = agent.Build(input with { Mission = input.Mission with { World = World.Staging } }, "MARK").UserPrompt;
+        var later = agent.Build(input with { Mission = input.Mission with { World = World.Git } }, "MARK").UserPrompt;
+
+        prompt.IndexOf("25 is not a long-term release", StringComparison.Ordinal).Should().BeGreaterThan(prompt.IndexOf("<<<DATA MARK", StringComparison.Ordinal)).And.BeLessThan(prompt.IndexOf("<<<END MARK", StringComparison.Ordinal));
+        later.Should().NotContain("25 is not a long-term release", "the version is judged where it is chosen");
+    }
+
+    [Fact]
     public void Nothing_the_worker_writes_makes_the_request_grow_without_bound()
     {
         var long_ = new string('x', 100_000);

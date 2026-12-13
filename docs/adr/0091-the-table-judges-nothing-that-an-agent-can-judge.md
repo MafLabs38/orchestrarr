@@ -15,6 +15,8 @@ Seven rules of the table refused a row before any agent saw it: a runtime moved 
 3. **What was read is given as a fact**: each place of the image with its line, its environment, a pin by digest and the automation that rewrites it, and the environments when the image runs in several. The maintainer reads the same facts where the row says where the version is written.
 4. **Two sentences to the agents, which loosen rather than constrain.** The version a problem names is the newest that exists, not necessarily the one to run: the agents choose, and the controller accepts a lower one with its reason. An image that runs in several environments is changed in pre-production first (the maintainer's choice, 2026-12-13).
 
+5. **A judgement must be able to act.** What the lead concluded when it read the problem is given, as data, to the controller of the staging world. A change that the controller sends back with remarks is worked by the free agent even when its steps pass; until now it was proved again as it was, so the remarks had no effect. Found on the test bed the day the rules were removed: the lead had written that Node 25 is not a release to run, the bot's pull request passed its tests, and it was merged and deployed.
+
 ## Consequences
 
 - Nothing changes in what protects something outside staging: the maintainer ticks the row, the change is proved in staging, the controller judges it, a repository where a merge may deploy (a line that Flux rewrites in it among the signals) is proved and not merged.

@@ -103,15 +103,17 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         IReadOnlyList<string>? findings = null;
         // A change that does not pass (a failure that its unchanged base shares included, a build that timed out included) is worked by the free agent, free on the staging machine, like a developer: it finds the cause, in the code or in
         // the machine, and either pushes a branch (the hand-over of that branch) or leaves the pull request as it is. The base is a fact told to it, never a stop (ADR 0076)
-        if (!passed && change is { IsConfigured: true })
+        // A change that the controller sent back with remarks is worked too, although its steps pass: proving it again as it is would leave the controller's judgement without effect (ADR 0091)
+        var sentBack = mission.Rework && mission.Remarks is { Length: > 0 };
+        if ((!passed || sentBack) && change is { IsConfigured: true })
         {
-            await report("The change does not pass: a free agent works on the staging machine");
+            await report(passed ? "The controller sent the change back: a free agent works on the staging machine" : "The change does not pass: a free agent works on the staging machine");
             var mergeCommit = HeadLine().Match((await OnMachineAsync(machine, "cd ~/work/repo && echo \"HEAD $(git rev-parse HEAD)\"", timeout, cancellationToken)).Output) is { Success: true } merged ? merged.Groups[1].Value : head;
             // What the checks ran on the unchanged base: the recipe that a change of the agent is compared with (a change of recipe is the controller's to judge, ADR 0055)
             evidence.Add($"{MissionEvidence.BeforeKind}{baseRun.Kind ?? "none"}");
             // The agent starts from the merge result as it is in git, not from the tree that the failing build left (what an install script of the change wrote there is not the agent's work)
             _ = await OnMachineAsync(machine, $"cd ~/work/repo && git reset -q --hard {mergeCommit} && git clean -fdxq", timeout, cancellationToken);
-            var work = new PullRequestWork(number, head, Tail(build.Output), baseRun.Result == BaseResult.Failed && baseRun.Kind == kind ? baseRun.LastLines : null, evidence);
+            var work = new PullRequestWork(number, head, Tail(build.Output), baseRun.Result == BaseResult.Failed && baseRun.Kind == kind ? baseRun.LastLines : null, evidence) { Passed = passed };
             var handed = await change.RunAsync(mission, report, cancellationToken, work);
             if (handed.Branch is not null)
             {
