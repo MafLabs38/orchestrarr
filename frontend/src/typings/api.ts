@@ -130,15 +130,8 @@ export type CeilingReason =
   | 'pullRequestsNotCurrent'
   | 'notGranted'
   | 'missionsOff'
-  | 'notLongTermSupport'
-  | 'managedByPlatform'
-  | 'majorNeedsPlan'
   | 'newCredentialToPlace'
   | 'notInScope'
-  | 'managedByAutomation'
-  | 'codeDiffersFromRunning'
-  | 'severalEnvironments'
-  | 'pinnedByDigest'
   | 'codeNotFullyRead'
   | 'mergeMayDeploy'
   | 'nothingVerifies'
@@ -212,8 +205,9 @@ export interface CodeLocation {
   path: string;
   line: number;
   form: 'imageLine' | 'kustomizeTag' | 'terraformImage';
-  image: { name: string; tag: string | null };
+  image: { name: string; tag: string | null; digest?: string | null };
   managed: string | null;
+  environment?: string | null;
 }
 
 // The code of the scope as the table found it, and what could not be read of it

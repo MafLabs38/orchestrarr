@@ -188,9 +188,26 @@ internal static class PlanEndpoints
         }).RequireAuthorization(Permissions.ApprovalsCreate).RequireRateLimiting(ApprovalsServiceCollectionExtensions.ApprovingPolicy);
     }
 
-    // What the lead is told of the places of an image: the ones in the repository of the problem that no automation rewrites (the same places as the gate of the table), plain lines, a few of them
-    internal static IReadOnlyList<string> ImagePlaces(IReadOnlyList<Orchestrarr.Core.Infrastructure.CodeLocation> places, string repository) =>
-        [.. places.Where(place => string.Equals(place.Repository, repository, StringComparison.OrdinalIgnoreCase) && place.Managed is null).Take(MaxPlaces).Select(place => $"image written in {place.Path} line {place.Line} as {place.Image.Name}{(place.Image.Tag is { } tag ? $":{tag}" : string.Empty)}")];
+    // What the agents are told of an image (ADR 0091): the places that write it in the repository of the problem, plain lines, a few of them, each with what was read of it (its environment, a pin by digest, an automation that
+    // rewrites it), and the environments when the image runs in several. Facts, never a refusal: what to do with them is the agents' to find
+    internal static IReadOnlyList<string> ImageFacts(ProblemRow row, string repository)
+    {
+        var facts = (row.Locations ?? []).Where(place => string.Equals(place.Repository, repository, StringComparison.OrdinalIgnoreCase)).Take(MaxPlaces).Select(Written).ToList();
+        if (row.Environments is { Count: > 1 } environments)
+        {
+            facts.Add($"the image runs in several environments: {string.Join(", ", environments)}");
+        }
+        return facts;
+    }
+
+    private static string Written(Orchestrarr.Core.Infrastructure.CodeLocation place)
+    {
+        var tag = place.Image.Tag is { } written ? $":{written}" : string.Empty;
+        var pin = place.Image.Digest is null ? string.Empty : ", pinned by a digest";
+        var environment = place.Environment is { } named ? $", environment {named}" : string.Empty;
+        var automation = place.Managed is { } rewriter ? $", a line that {rewriter} rewrites" : string.Empty;
+        return $"image written in {place.Path} line {place.Line} as {place.Image.Name}{tag}{pin}{environment}{automation}";
+    }
 
     // The rows of a selection, each once, in the order of the route (ADR 0055); a row that the table does not know goes last. The order is stable: rows of the same rank keep the order of the ticks
     internal static List<ValidatedRow> InRouteOrder(IEnumerable<ValidatedRow> chosen, IReadOnlyDictionary<string, ProblemRow> table) =>
@@ -308,9 +325,9 @@ internal static class PlanEndpoints
             outOfSupport = known.Any(finding => finding.Kind.Equals("unsupported", StringComparison.OrdinalIgnoreCase));
         }
         // An image problem is about the places where the image is written: what the control plane read of them goes to the lead, as data, with the problem (the file, the line, the reference as written)
-        if ((row.Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage) && row.Locations is { Count: > 0 } places)
+        if ((row.Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage) && row.Locations is { Count: > 0 })
         {
-            brief = brief with { Details = ImagePlaces(places, entry.Repositories[0]) };
+            brief = brief with { Details = ImageFacts(row, entry.Repositories[0]) };
         }
         // A red pipeline is about the pipelines that are red: which ones, read on the forge, go to the lead as data, so that the worker repairs those and not the one it guesses (ADR 0055)
         if (row.Kind == ProblemKind.FailingCi && entry.Repositories.Count == 1)

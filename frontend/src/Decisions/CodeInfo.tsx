@@ -11,6 +11,10 @@ function Place({ location }: Readonly<{ location: CodeLocation }>) {
         {location.repository}/{location.path}:{location.line}
       </code>
       {location.image.tag ? <span className={styles.tag}> {location.image.tag}</span> : null}
+      {location.image.digest ? <span className={styles.managed}> {translate('CodePinned')}</span> : null}
+      {location.environment ? (
+        <span className={styles.managed}> {translate('CodeEnvironment', { environment: location.environment })}</span>
+      ) : null}
       {location.managed ? (
         <span className={styles.managed}> {translate('CodeFlux', { automation: location.managed })}</span>
       ) : null}

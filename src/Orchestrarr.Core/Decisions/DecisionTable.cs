@@ -29,40 +29,14 @@ public enum CeilingReason
     NotGranted,
     MissionsOff,
 
-
-
-
-
-
-    /// <summary>A version of Node that is not a long-term release: it is not proposed.</summary>
-    NotLongTermSupport,
-
-    /// <summary>The image comes with the platform (K3s): it is updated with it, not on its own.</summary>
-    ManagedByPlatform,
-
-    /// <summary>A new major version of an image: not a tag to bump, a change to read about and to plan.</summary>
-    MajorNeedsPlan,
-
     /// <summary>An exposed secret is taken out of the code and merged, never deployed by Orchestrarr: the new credential is the maintainer's to place in the configuration before the release (ADR 0061).</summary>
     NewCredentialToPlace,
 
     /// <summary>The image is written in no repository of the description: add the repository that deploys it to the description, or leave it out of the scope.</summary>
     NotInScope,
 
-    /// <summary>The line that writes the version is rewritten by an automation (Flux): it is not ours to change.</summary>
-    ManagedByAutomation,
-
-    /// <summary>The code says one version and another one runs: the next deployment would change something nobody decided.</summary>
-    CodeDiffersFromRunning,
-
-    /// <summary>The reference is pinned by a digest: the pin is a decision, and a tag would put a moving reference in its place. The place is shown, no change is proposed.</summary>
-    PinnedByDigest,
-
     /// <summary>A repository of the description could not be read: the image may be written there, so it is not said to be written nowhere.</summary>
     CodeNotFullyRead,
-
-    /// <summary>The image runs in several environments: a change is made for one at a time, qualified and then promoted, so none is proposed for all at once.</summary>
-    SeveralEnvironments,
 
     /// <summary>The description of the repository does not declare that a merge into it does not deploy: a GitOps controller may watch the branch, so nothing of it is merged (ADR 0063).</summary>
     MergeMayDeploy,
@@ -101,7 +75,7 @@ public enum ProblemKind
 
 /// <summary>
 /// One problem, one row (ADR 0019). A repository is only an attribute. <c>PullRequest</c> and <c>HeadSha</c> bind a dependency update to the commit that
-/// was read; <c>Severity</c> is known for an alert and not for an update.
+/// was read; <c>Severity</c> is known for an alert and not for an update. <c>Environments</c> names them when an image runs in more than one: a fact for the agents, never a reason to stop (ADR 0091).
 /// </summary>
 public sealed record ProblemRow(
     string Id,
@@ -127,7 +101,8 @@ public sealed record ProblemRow(
     IReadOnlyList<RepositoryProblem>? Warnings = null,
     string? ParsedChange = null,
     ProblemNature Nature = ProblemNature.Other,
-    bool RecentlyDone = false)
+    bool RecentlyDone = false,
+    IReadOnlyList<string>? Environments = null)
 {
     /// <summary>The problem this row is once it is validated: the screens join a row and what became of it by it.</summary>
     public string ProblemId => Missions.PlanEntryFactory.ProblemIdOf(Id);
@@ -153,14 +128,14 @@ public static class DecisionTable
                 // of the last push, not the number of days (that one changes every day, and a skip lasts as long as the text stays the same). What is a risk stays as its own
                 // row (an exposed secret, an alert, a scan that cannot be read): a dead repository can still leak.
                 rows.Add(Of(item, $"dormant:{item.Id}", ProblemKind.DormantRepository, $"last push {lastPush.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}", Severity.Info, days, Ceiling.NoAction, CeilingReason.NoActionDefined, item.RepositoryFullName));
-                AddOtherProblems(rows, item, policy, infrastructure, dormant: true);
+                AddOtherProblems(rows, item, infrastructure, dormant: true);
                 NameApplication(rows, before, item, applicationNames ?? []);
                 Warn(rows, before, infrastructure);
                 NameNature(rows, before);
                 continue;
             }
-            AddDependencyUpdates(rows, item, applications, policy);
-            AddOtherProblems(rows, item, policy, infrastructure);
+            AddDependencyUpdates(rows, item, applications);
+            AddOtherProblems(rows, item, infrastructure);
             if (policy.ActOnProblems)
             {
                 ActOnProblemsWithNoPullRequest(rows, before, item, applications);
@@ -253,7 +228,7 @@ public static class DecisionTable
         }
     }
 
-    private static void AddDependencyUpdates(List<ProblemRow> rows, WorkItem item, IApplicationCatalog applications, RelevancePolicy policy)
+    private static void AddDependencyUpdates(List<ProblemRow> rows, WorkItem item, IApplicationCatalog applications)
     {
         if (item.RepositoryFullName is null)
         {
@@ -269,10 +244,6 @@ public static class DecisionTable
         foreach (var pullRequest in reads.Items.Where(pullRequest => !pullRequest.Draft))
         {
             var (ceiling, why, canStop) = CeilingOf(item, pullRequest, applications);
-            if (IsNotLongTerm(pullRequest, policy))
-            {
-                (ceiling, why, canStop) = (Ceiling.NoAction, CeilingReason.NotLongTermSupport, false);
-            }
             var change = pullRequest.Changes.Count == 1 ? pullRequest.Changes[0] : null;
             // What the control plane read from the title (package, from, to), apart from the title itself: only this is a statement of its own
             var parsedChange = change is { From: not null, To: not null } ? $"{change.Package} {change.From} → {change.To}" : null;
@@ -282,11 +253,6 @@ public static class DecisionTable
                 null, null, change?.Kind ?? UpdateKind.Unknown, pullRequest.Checks, pullRequest.Url, pullRequest.Number, pullRequest.HeadSha, ceiling, why, canStop, ParsedChange: parsedChange, Nature: ProblemNatures.OfPullRequest(pullRequest)));
         }
     }
-
-    // A package that is moved only to an even major version (Node: the odd ones are never long-term releases, 23, 25…) is not moved to an odd one
-    private static bool IsNotLongTerm(PullRequestInfo pullRequest, RelevancePolicy policy) =>
-        pullRequest.Changes is [{ To: { } to } change] && policy.EvenMajorOnlyPackages.Contains(change.Package, StringComparer.OrdinalIgnoreCase)
-        && int.TryParse(to.TrimStart('v', 'V').Split('-')[0].Split('.')[0], System.Globalization.CultureInfo.InvariantCulture, out var major) && major % 2 == 1;
 
     // What the table can tell of a row: whether it can be acted on at all (the pull requests are read and current, the application is described). How far the missions take it is said by what reads their
     // grants (MissionCeilings), the same for a pull request and for a problem with no pull request (a dependency alert, ADR 0048): so the table says "as far as there is" and the missions narrow it
@@ -300,11 +266,9 @@ public static class DecisionTable
     }
 
     // The problems that have no pull request and that a worker agent solves in staging (ADR 0048, ADR 0051, ADR 0055, ADR 0061): a dependency alert, an image that has a newer version, an image run under a tag that moves, a pipeline that is red on the main branch, a credential committed in
-    // the code (removed from the code; its rotation stays the maintainer's). An image that the platform or
-    // an automation keeps, that is not written in the code that was read, or that differs from what runs, stays without action, with its own reason: only the reasons below leave a row that an agent can work on.
+    // the code (removed from the code; its rotation stays the maintainer's). An image that is written nowhere in the
+    // code that was read has nothing to change: it stays without action, with its own reason.
     private static readonly ProblemKind[] SolvedInStaging = [ProblemKind.DependencyAlert, ProblemKind.ImageUpdate, ProblemKind.FloatingImage, ProblemKind.FailingCi, ProblemKind.ExposedSecret, ProblemKind.NoPipeline, ProblemKind.BackupFailing];
-
-    private static readonly CeilingReason[] LeavesAnAgentWork = [CeilingReason.NoActionDefined, CeilingReason.MajorNeedsPlan];
 
     // Such a row is acted on or not by the same gates as a pull request's (described, the place where it is written), without what only
     // a pull request has (its checks and its merge state); how far it goes is said by the missions. Other kinds still have no action defined.
@@ -312,11 +276,11 @@ public static class DecisionTable
     {
         for (var index = from; index < rows.Count; index++)
         {
-            if (!SolvedInStaging.Contains(rows[index].Kind) || rows[index].GoesUpTo != Ceiling.NoAction || !LeavesAnAgentWork.Contains(rows[index].Why) || string.IsNullOrEmpty(item.RepositoryFullName))
+            if (!SolvedInStaging.Contains(rows[index].Kind) || rows[index].GoesUpTo != Ceiling.NoAction || rows[index].Why != CeilingReason.NoActionDefined || string.IsNullOrEmpty(item.RepositoryFullName))
             {
                 continue;
             }
-            // An image is solved where it is written: in the repository of the problem, in code that was read, and not on a line that an automation rewrites. No place read in this repository (no code perimeter, a place
+            // An image is solved where it is written: in the repository of the problem, in code that was read. No place read in this repository (no code perimeter, a place
             // in another repository, a reference that is not one) is no problem that an agent can work on
             if (rows[index].Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage && !WrittenHere(rows[index], item.RepositoryFullName))
             {
@@ -328,10 +292,10 @@ public static class DecisionTable
     }
 
     private static bool WrittenHere(ProblemRow row, string repository) =>
-        row.Locations is { } places && places.Any(place => string.Equals(place.Repository, repository, StringComparison.OrdinalIgnoreCase) && place.Managed is null);
+        row.Locations is { } places && places.Any(place => string.Equals(place.Repository, repository, StringComparison.OrdinalIgnoreCase));
 
     // What has no action yet (an alert, a secret, a failing build, an image): shown, with "no action defined" (SPEC Q-30); the kinds that a free agent solves are then given their chain on the test bed (ActOnProblemsWithNoPullRequest)
-    private static void AddOtherProblems(List<ProblemRow> rows, WorkItem item, RelevancePolicy policy, InfrastructureIndex? infrastructure, bool dormant = false)
+    private static void AddOtherProblems(List<ProblemRow> rows, WorkItem item, InfrastructureIndex? infrastructure, bool dormant = false)
     {
         var application = item.RepositoryFullName ?? item.Title;
         var imageFindings = item.Findings.Where(finding => finding.Image is not null).GroupBy(finding => finding.Kind).ToDictionary(group => group.Key, group => group.Count());
@@ -361,25 +325,11 @@ public static class DecisionTable
                 { } image => $"{image.Reference} → {image.Latest}",
                 _ => finding.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
             };
-            var verdict = ImageCode.Of(item, finding, WhyNoAction(item, finding, policy), infrastructure);
+            var verdict = ImageCode.Of(item, finding, infrastructure);
             // A repository that builds several images has a finding for each: the row of each has its own places and its own change
             var id = finding.Image is { } update && imageFindings[finding.Kind] > 1 ? $"finding:{item.Id}:{finding.Kind}:{update.Reference}" : $"finding:{item.Id}:{finding.Kind}";
-            rows.Add(Of(item, id, kind.Value, description, finding.Severity, finding.Count, Ceiling.NoAction, verdict.Why, application) with { Locations = verdict.Locations });
+            rows.Add(Of(item, id, kind.Value, description, finding.Severity, finding.Count, Ceiling.NoAction, verdict.Why, application) with { Locations = verdict.Locations, Environments = verdict.Environments });
         }
-    }
-
-    // Why nothing is defined for a finding: for an image, what makes it a matter of the platform or of planning rather than a tag to change
-    private static CeilingReason WhyNoAction(WorkItem item, Finding finding, RelevancePolicy policy)
-    {
-        if (finding.Kind is not (FindingKind.OutdatedImage or FindingKind.FloatingImage))
-        {
-            return CeilingReason.NoActionDefined;
-        }
-        if (item.Placements.Count > 0 && item.Placements.All(placement => placement.Namespace is { } space && policy.PlatformNamespaces.Contains(space, StringComparer.Ordinal)))
-        {
-            return CeilingReason.ManagedByPlatform;
-        }
-        return finding.Kind == FindingKind.OutdatedImage && finding.Image?.Change == Orchestrarr.Core.Fleet.ImageChange.Major ? CeilingReason.MajorNeedsPlan : CeilingReason.NoActionDefined;
     }
 
     private static ProblemRow Of(WorkItem item, string id, ProblemKind kind, string description, Severity severity, int count, Ceiling ceiling, CeilingReason why, string? application = null) =>

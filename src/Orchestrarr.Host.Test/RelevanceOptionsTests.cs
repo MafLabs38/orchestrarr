@@ -3,7 +3,7 @@ using Orchestrarr.Host.Decisions;
 
 namespace Orchestrarr.Host.Test;
 
-/// <summary>The <c>Relevance</c> section: the defaults of the policy, a list that replaces the default one, and a delay that makes no sense stops the host.</summary>
+/// <summary>The <c>Relevance</c> section: the default of the policy, and a delay that makes no sense stops the host.</summary>
 public sealed class RelevanceOptionsTests
 {
     [Fact]
@@ -12,18 +12,6 @@ public sealed class RelevanceOptionsTests
         var policy = new RelevanceOptions().ToPolicy();
 
         policy.DormantAfterDays.Should().Be(RelevancePolicy.Default.DormantAfterDays);
-        policy.PlatformNamespaces.Should().Equal(RelevancePolicy.Default.PlatformNamespaces);
-        policy.EvenMajorOnlyPackages.Should().Equal(RelevancePolicy.Default.EvenMajorOnlyPackages);
-    }
-
-    [Fact]
-    public void A_list_given_replaces_the_default_one()
-    {
-        var policy = new RelevanceOptions { DormantAfterDays = 90, PlatformNamespaces = ["system"], EvenMajorOnlyPackages = [] }.ToPolicy();
-
-        policy.DormantAfterDays.Should().Be(90);
-        policy.PlatformNamespaces.Should().Equal("system");
-        policy.EvenMajorOnlyPackages.Should().BeEmpty();
     }
 
     [Theory]

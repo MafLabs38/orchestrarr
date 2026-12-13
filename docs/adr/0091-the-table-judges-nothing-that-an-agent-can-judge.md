@@ -1,0 +1,23 @@
+# 0091: The table judges nothing that an agent can judge
+
+- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Date**: 2026-12-13
+- **Spec**: D-146 ([SPEC.md](../SPEC.md)). Applies [ADR 0076](0076-orchestrarr-orchestrates-autonomous-agents-with-as-few-rules-as-possible.md). Supersedes in part [ADR 0027](0027-the-table-shows-what-can-be-decided-by-application-and-keeps-what-was-decided.md) §3 (Node, platform images, major images), [ADR 0028](0028-the-description-is-the-perimeter-and-the-version-lives-in-the-code.md) §4 (the guards of an image row), [ADR 0051](0051-an-image-problem-is-solved-like-a-dependency-alert-by-a-free-agent-in-staging.md) (the platform check).
+
+## Context
+
+Seven rules of the table refused a row before any agent saw it: a runtime moved to an odd version, an image that runs in the namespace of the platform, a major version of an image, a line rewritten by an automation, a version in the code that differs from the one that runs, a pin by digest, an image that runs in several environments. They were written when Orchestrarr could only merge a bot's pull request, and were not taken out when an agent could investigate and repair. Each is a judgement that an agent can make from what it sees. The maintainer, 2026-12-13: never write a rule that the agent can carry out itself.
+
+## Decision
+
+1. **The seven reasons are removed.** A row of an image stops only when there is nothing to change (written nowhere in the code that was read, or the code could not be read). A bot's pull request is offered whatever version it names.
+2. **The settings `Relevance:PlatformNamespaces` and `Relevance:EvenMajorOnlyPackages` are removed.** A value that is still set is ignored.
+3. **What was read is given as a fact**: each place of the image with its line, its environment, a pin by digest and the automation that rewrites it, and the environments when the image runs in several. The maintainer reads the same facts where the row says where the version is written.
+4. **Two sentences to the agents, which loosen rather than constrain.** The version a problem names is the newest that exists, not necessarily the one to run: the agents choose, and the controller accepts a lower one with its reason. An image that runs in several environments is changed in pre-production first (the maintainer's choice, 2026-12-13).
+
+## Consequences
+
+- Nothing changes in what protects something outside staging: the maintainer ticks the row, the change is proved in staging, the controller judges it, a repository where a merge may deploy (a line that Flux rewrites in it among the signals) is proved and not merged.
+- "Pre-production first" is an instruction to the agents and a check of the controller, not a rule of the code; chaining the environments one after the other is not built.
+- A row may come back: when an agent takes the long-term version below the newest one, the source of findings still reports the newest. The maintainer can set the row aside; telling which versions are worth proposing belongs to the source.
+- An agent may conclude that there is nothing to change (an image that the platform ships). It says so, and the row is not solved by a rule pretending to know.
