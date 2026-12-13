@@ -32,6 +32,7 @@ public sealed class AgentFindingsStatusTests
         var told = AgentFindings.Of(audit, missions, time);
 
         told.Should().ContainSingle().Which.Should().Match<AgentFindingNotice>(notice => notice.Repository == "example/shop" && notice.Text == "the health check answers too early");
+        AgentFindings.Of(audit, missions, time, MissionAuditEvents.MissionHandedOver).Should().ContainSingle("what the controller flags is read the same way, by its own event").Which.Text.Should().Be("not a finding");
         AgentFindings.Of(null, missions, time).Should().BeEmpty("a control plane with no trail has none");
     }
 
@@ -47,6 +48,24 @@ public sealed class AgentFindingsStatusTests
         var told = AgentFindings.Of(audit, new InMemoryMissionStore(), new FixedTime(Now));
 
         told.Should().HaveCount(10).And.OnlyContain(notice => notice.Repository == "m-gone");
+    }
+
+    [Fact]
+    public async Task The_bell_says_a_flag_once_for_a_mission_in_its_latest_words()
+    {
+        var audit = new InMemoryAuditLog();
+        foreach (var entry in new[]
+        {
+            Finding("m-1", "a link out of the repository", TimeSpan.FromHours(2), MissionAuditEvents.ControllerFlagged),
+            Finding("m-1", "the same link, said again", TimeSpan.FromHours(1), MissionAuditEvents.ControllerFlagged),
+        })
+        {
+            (await audit.TryRecordAsync(entry, TestContext.Current.CancellationToken)).Should().BeTrue();
+        }
+
+        var told = AgentFindings.Of(audit, new InMemoryMissionStore(), new FixedTime(Now), MissionAuditEvents.ControllerFlagged, latestPerMission: true);
+
+        told.Should().ContainSingle().Which.Text.Should().Be("the same link, said again");
     }
 
     private sealed class FixedTime(DateTimeOffset now) : TimeProvider

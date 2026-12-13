@@ -65,6 +65,9 @@ public static class MissionAuditEvents
     public const string MissionSentBack = "mission.sent-back";
     public const string MissionEnded = "mission.ended";
     public const string ControllerDecided = "controller.decided";
+
+    /// <summary>Something the controller asks the maintainer to look at, in one sentence: kept in the trail so the traveler and the bell can tell it (ADR 0089).</summary>
+    public const string ControllerFlagged = "controller.flagged";
     public const string SweepFailed = "sweep.failed";
     public const string ActAuthorised = "act.authorised";
     public const string ActRefused = "act.refused";

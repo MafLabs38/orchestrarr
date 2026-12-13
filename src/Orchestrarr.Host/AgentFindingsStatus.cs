@@ -3,7 +3,7 @@ using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Host;
 
-/// <summary>Something that an agent found beside its task, as the bell says it (ADR 0079): the repository it was working on, the agent's own words, and when.</summary>
+/// <summary>Something that an agent says to the maintainer, as the bell says it: what a worker found beside its task (ADR 0079) or what the controller flags (ADR 0089): the repository of the mission, the agent's own words, and when.</summary>
 public sealed record AgentFindingNotice(string Repository, string Text, DateTimeOffset At);
 
 /// <summary>
@@ -16,7 +16,7 @@ internal static class AgentFindings
     private const int MaxShown = 10;
     private const int Scanned = 500;
 
-    public static IReadOnlyList<AgentFindingNotice> Of(IAuditLog? audit, IMissionStore? missions, TimeProvider time)
+    public static IReadOnlyList<AgentFindingNotice> Of(IAuditLog? audit, IMissionStore? missions, TimeProvider time, string told = MissionAuditEvents.AgentFinding, bool latestPerMission = false)
     {
         if (audit is null || missions is null)
         {
@@ -27,7 +27,9 @@ internal static class AgentFindings
             var since = time.GetUtcNow() - Lifetime;
             return [.. audit.Page(Scanned)
                 .Select(row => row.Entry)
-                .Where(entry => entry.Event == MissionAuditEvents.AgentFinding && entry.At >= since && entry.Detail is { Length: > 0 })
+                .Where(entry => entry.Event == told && entry.At >= since && entry.Detail is { Length: > 0 })
+                // A controller that judges a mission again says it again: the bell keeps its latest word, the traveler keeps them all (ADR 0089)
+                .DistinctBy(entry => (entry.Subject, Words: latestPerMission ? null : entry.Detail))
                 .Take(MaxShown)
                 .Select(entry => new AgentFindingNotice(missions.Get(entry.Subject) is { } mission ? mission.Frame.Repositories.FirstOrDefault() ?? mission.ApplicationId : entry.Subject, entry.Detail!, entry.At))];
         }

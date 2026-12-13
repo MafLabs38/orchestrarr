@@ -24,6 +24,9 @@ public enum ControllerDecisionKind
 /// <summary>The controller's verdict (FR-CTL-4): grant the next mandate, send the mission back with remarks, end it, or escalate to the maintainer, always with reasons.</summary>
 public sealed record ControllerDecision(ControllerDecisionKind Kind, IReadOnlyList<string> Reasons, string? Remarks)
 {
+    /// <summary>One sentence the controller wants the maintainer to read, whatever it decides (ADR 0089): told in the bell, acted on by nobody. None, most of the time.</summary>
+    public string? Flag { get; init; }
+
     /// <summary>A decision without reasons is not accepted; a send-back without remarks is of no use to the worker.</summary>
     public bool IsWellFormed => Reasons.Count > 0 && (Kind != ControllerDecisionKind.SendBack || !string.IsNullOrWhiteSpace(Remarks));
 }

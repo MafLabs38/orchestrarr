@@ -35,6 +35,7 @@ export interface SystemStatus {
   notActionable: { application: string; description: string; why: CeilingReason }[];
   // What the agents found beside their task in the last day, in their own words (ADR 0079): nothing starts from one by itself
   agentFindings: { repository: string; text: string; at: string }[];
+  controllerFlags: { repository: string; text: string; at: string }[];
 }
 
 export interface RunnerStatus {

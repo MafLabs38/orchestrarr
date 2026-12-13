@@ -13,6 +13,7 @@ const events: Record<string, { key: Parameters<typeof translate>[0]; kind: Kind 
   'mission.handed-over': { key: 'StepHandedOver', kind: kinds.INFO },
   'agent.finding': { key: 'StepAgentFinding', kind: kinds.PINK },
   'controller.decided': { key: 'StepDecided', kind: kinds.PURPLE },
+  'controller.flagged': { key: 'StepControllerFlag', kind: kinds.DANGER },
   'mission.sent-back': { key: 'StepSentBack', kind: kinds.WARNING },
   'mission.accepted': { key: 'StepAccepted', kind: kinds.SUCCESS },
   'mission.ended': { key: 'StepMissionEnded', kind: kinds.WARNING },

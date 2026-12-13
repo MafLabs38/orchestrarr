@@ -362,6 +362,34 @@ public sealed class ProblemConductorTests
         _missions.ForProblem("problem-1").Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(ControllerDecisionKind.Grant, "the pull request linked a folder of the machine")]
+    [InlineData(ControllerDecisionKind.SendBack, "the pull request linked a folder of the machine")]
+    [InlineData(ControllerDecisionKind.End, "the pull request linked a folder of the machine")]
+    [InlineData(ControllerDecisionKind.Escalate, "the pull request linked a folder of the machine")]
+    [InlineData(ControllerDecisionKind.Grant, null)]
+    public async Task What_the_controller_flags_is_kept_in_the_trail_whatever_it_decides(ControllerDecisionKind kind, string? flag)
+    {
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor)).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+
+        var remarks = kind == ControllerDecisionKind.SendBack ? "take the link out" : null;
+        var result = await conductor.DecideAsync(id, new ControllerDecision(kind, ["what the evidence shows"], remarks) { Flag = flag }, Ct);
+
+        result.Ok.Should().BeTrue();
+        var flagged = _audit.Events.Where(line => line.StartsWith(MissionAuditEvents.ControllerFlagged, StringComparison.Ordinal)).ToList();
+        if (flag is null)
+        {
+            flagged.Should().BeEmpty();
+        }
+        else
+        {
+            flagged.Should().ContainSingle().Which.Should().Contain(flag);
+        }
+    }
+
     [Fact]
     public async Task The_global_stop_refuses_a_first_mandate_and_a_next_one_and_ends_the_work_instead_of_issuing_it()
     {

@@ -203,7 +203,8 @@ api.MapGet("/system/status", (WorkItemCatalog catalog, InfrastructureCatalog inf
         SuspectedExposures.Of(services.GetService<IProblemStore>()),
         ReviewsWaiting.Of(services.GetService<IProblemStore>(), run => services.GetService<RepairRegistry>()?.Effective(run.ProblemId, run.Entry)?.Number ?? run.Entry.PullRequest),
         report is null ? [] : ProblemsEndpoints.LeftOut(ProblemsEndpoints.MarkWorkedOn(ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, history, time, policy, services), services)),
-        AgentFindings.Of(services.GetService<IAuditLog>(), services.GetService<IMissionStore>(), time)));
+        AgentFindings.Of(services.GetService<IAuditLog>(), services.GetService<IMissionStore>(), time),
+        AgentFindings.Of(services.GetService<IAuditLog>(), services.GetService<IMissionStore>(), time, MissionAuditEvents.ControllerFlagged, latestPerMission: true)));
 }).RequireAuthorization(Permissions.FleetRead);
 
 // An unknown route of the API is a 404 for a person who signed in (a 401 for anybody else: the fallback policy), never the page of the interface
@@ -225,7 +226,7 @@ public partial class Program;
 namespace Orchestrarr.Host
 {
     /// <summary>What <c>GET /api/v1/system/status</c> answers. <c>ExposedSecrets</c>: the repositories in which the last read found a credential committed (FR-NOT-3, ADR 0061), told in the bell at once and for as long as the scanner reports it: removing it from the code does not revoke it.</summary>
-    public sealed record SystemStatus(string Name, string Version, SourceStatus Source, ForgeStatus Forge, ApprovalStatus Approvals, StorageStatus Storage, IReadOnlyList<RunnerStatus> Runners, CodeStatus Code, IReadOnlyList<string> ExposedSecrets, IReadOnlyList<SuspectedExposure> SuspectedExposures, IReadOnlyList<WaitingReview> ReviewsWaiting, IReadOnlyList<NotActionable> NotActionable, IReadOnlyList<AgentFindingNotice> AgentFindings);
+    public sealed record SystemStatus(string Name, string Version, SourceStatus Source, ForgeStatus Forge, ApprovalStatus Approvals, StorageStatus Storage, IReadOnlyList<RunnerStatus> Runners, CodeStatus Code, IReadOnlyList<string> ExposedSecrets, IReadOnlyList<SuspectedExposure> SuspectedExposures, IReadOnlyList<WaitingReview> ReviewsWaiting, IReadOnlyList<NotActionable> NotActionable, IReadOnlyList<AgentFindingNotice> AgentFindings, IReadOnlyList<AgentFindingNotice> ControllerFlags);
 
     /// <summary>What is wrong with the code of the scope as it was read last (the bell tells it): a repository that could not be read, a reading that failed, an environment the fleet does not know.</summary>
     public sealed record CodeStatus(IReadOnlyList<RepositoryProblem> Problems, IReadOnlyList<ScopeWarning> Warnings, string? Error);

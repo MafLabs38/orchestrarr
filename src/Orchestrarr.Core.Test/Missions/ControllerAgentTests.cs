@@ -224,6 +224,20 @@ public sealed class ControllerAgentTests
     }
 
     [Fact]
+    public void A_flag_is_read_as_one_short_line_and_is_not_there_when_the_controller_says_none()
+    {
+        var long_ = new string('x', 600);
+
+        var flagged = ControllerAgent.Parse("""{"decision":"grant","reasons":["ok"],"flag":" a link out of the repository,\n  taken out "}""");
+        var cut = ControllerAgent.Parse($$"""{"decision":"grant","reasons":["ok"],"flag":"{{long_}}"}""");
+        var none = ControllerAgent.Parse("""{"decision":"grant","reasons":["ok"],"flag":"  "}""");
+
+        flagged.Decision!.Flag.Should().Be("a link out of the repository,   taken out", "a flag is one line");
+        cut.Decision!.Flag.Should().HaveLength(500);
+        none.Decision!.Flag.Should().BeNull();
+    }
+
+    [Fact]
     public async Task A_gateway_that_fails_gives_no_decision_with_its_failure_and_one_that_answers_gives_the_decision()
     {
         var failing = new ControllerAgent(new FakeGateway(string.Empty, ok: false, failure: "the quota is used up"), "m", TimeSpan.FromMinutes(1));
