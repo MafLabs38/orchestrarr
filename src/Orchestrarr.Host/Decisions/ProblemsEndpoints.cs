@@ -131,13 +131,31 @@ internal static class ProblemsEndpoints
                 _ = carried.Add($"{carrier.Entry.Repositories[0]}#{fix.Number}");
             }
         }
-        return working.Count == 0 && done.Count == 0 && carried.Count == 0 ? rows : [.. rows.Select(row =>
+        var proven = ProvenRows(rows, runs, services);
+        return working.Count == 0 && done.Count == 0 && carried.Count == 0 && proven.Count == 0 ? rows : [.. rows.Select(row =>
         {
             var id = Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id);
             var isCarried = row.PullRequest is { } number && carried.Contains($"{row.Source ?? row.Application}#{number}");
             var marked = !row.InProgress && (working.Contains(id) || isCarried) ? row with { InProgress = true } : row;
-            return done.Contains(id) ? marked with { RecentlyDone = true } : marked;
+            marked = done.Contains(id) ? marked with { RecentlyDone = true } : marked;
+            return proven.Contains(row.Id) ? marked with { Proven = true } : marked;
         })];
+    }
+
+    // The rows that Orchestrarr only proves (a merge of their repository may deploy) and has proved, at the commit their pull request still has: the merge is the maintainer's, so the row is a decision taken, not one to take
+    // again, until the pull request gets a new commit or is closed (ADR 0094). A change that an agent had to repair was proved at the agent's commit, not at the pull request's: it is not announced as ready to merge
+    private static HashSet<string> ProvenRows(IReadOnlyList<ProblemRow> rows, IReadOnlyList<Orchestrarr.Core.Missions.ProblemRun> runs, IServiceProvider services)
+    {
+        if (services.GetService<Orchestrarr.Core.Missions.IMissionStore>() is not { } missions || services.GetService<Orchestrarr.Core.Missions.IDossierStore>() is not { } dossiers)
+        {
+            return [];
+        }
+        var closed = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed).ToDictionary(run => run.ProblemId, StringComparer.Ordinal);
+        return [.. rows.Where(row => row is { GoesUpTo: Ceiling.Qualification, PullRequest: not null, HeadSha: not null }
+                && closed.TryGetValue(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id), out var run) && run.Entry.PullRequest == row.PullRequest
+                && missions.ForProblem(run.ProblemId) is [.., { World: Orchestrarr.Core.Missions.World.Staging, State: Orchestrarr.Core.Missions.MissionState.Accepted } last]
+                && dossiers.Get(last.Id)?.Commit == row.HeadSha)
+            .Select(row => row.Id)];
     }
 
     // Every row there is, before the skips are applied

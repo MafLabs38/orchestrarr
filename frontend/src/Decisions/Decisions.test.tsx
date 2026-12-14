@@ -834,7 +834,7 @@ describe('Decisions', () => {
   });
 
   describe('validating again from the decisions taken', () => {
-    const escalated = (state: 'escalated' | 'putAside') => ({
+    const escalated = (state: 'escalated' | 'putAside' | 'done') => ({
       places: ['queue', 'Staging', 'Git', 'out'],
       workshops: [],
       lots: [
@@ -896,6 +896,33 @@ describe('Decisions', () => {
         );
       },
     );
+
+    it('says that a change only proved is the maintainer\'s to merge, with its pull request, and does not offer it again', async () => {
+      vi.stubGlobal(
+        'fetch',
+        stubApi({
+          '/api/v1/problems': problemsReport([
+            problem({
+              id: 'pr:example/shop#9',
+              problemId: 'p-9',
+              goesUpTo: 'qualification',
+              proven: true,
+              pullRequest: 9,
+              url: 'https://forge.example/example/shop/pull/9',
+            }),
+          ]),
+          '/api/v1/flow/board': escalated('done'),
+          '/api/v1/system/status': status({}, { isOperator: true }),
+        }),
+      );
+      renderWithProviders(<Decisions />);
+
+      const taken = await screen.findByRole('region', { name: 'Decisions taken' });
+      const link = await within(taken).findByRole('link', { name: 'Open pull request #9' });
+      expect(link).toHaveAttribute('href', 'https://forge.example/example/shop/pull/9');
+      expect(within(taken).getByText(/the merge is yours/)).toBeInTheDocument();
+      expect(screen.queryByRole('checkbox', { name: /express 4 → 5/ })).not.toBeInTheDocument();
+    });
 
     it('shows no button to someone who is not an operator, and none for a row that has no action', async () => {
       stubAgain('escalated', false);

@@ -189,6 +189,8 @@ export interface ProblemRow {
   inProgress: boolean;
   // Done lately: a decision taken, not one to take, while the fleet still reports what it fixed (ADR 0056)
   recentlyDone?: boolean;
+  // Proved in staging at the commit its pull request has, and never merged by Orchestrarr: the merge is the maintainer's (ADR 0094)
+  proven?: boolean;
   // The application a person knows, as the source of the fleet names it, and the name of its icon; the repository or the image stays in `source`
   applicationId: string | null;
   icon: string | null;

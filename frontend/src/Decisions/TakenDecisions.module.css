@@ -50,6 +50,12 @@
   text-transform: uppercase;
 }
 
+.toMerge {
+  margin: 4px 0 0;
+  font-size: var(--fontSizeMeta);
+  font-weight: 800;
+}
+
 .operation {
   font-weight: 800;
 }
