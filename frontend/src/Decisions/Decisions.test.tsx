@@ -897,7 +897,7 @@ describe('Decisions', () => {
       },
     );
 
-    it('says that a change only proved is the maintainer\'s to merge, with its pull request, and does not offer it again', async () => {
+    it("says that a change only proved is the maintainer's to merge, with its pull request, and does not offer it again", async () => {
       vi.stubGlobal(
         'fetch',
         stubApi({
