@@ -596,6 +596,7 @@ public sealed class GitHubPullRequestSourceTests
     [InlineData("FAILURE", ChecksState.Failing)]
     [InlineData("ERROR", ChecksState.Failing)]
     [InlineData("PENDING", ChecksState.Pending)]
+    [InlineData("EXPECTED", ChecksState.Pending)]
     [InlineData("SOMETHING", ChecksState.Unknown)]
     public async Task A_token_that_may_not_read_the_check_runs_is_left_with_the_forges_verdict_on_the_commit(string state, ChecksState expected)
     {

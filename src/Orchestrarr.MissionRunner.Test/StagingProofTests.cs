@@ -581,6 +581,20 @@ public sealed class StagingProofTests
         }
     }
 
+    // The tail that says nothing was tested, run for real: a `docker` that runs the script given to the container, and an `npm` that says what the package declares
+    [Theory]
+    [InlineData("{}", true)]
+    [InlineData("\"vitest run\"", false)]
+    public void A_package_with_no_test_script_is_said_to_have_tested_nothing(string declared, bool said)
+    {
+        var stubs = $"docker() {{ eval \"${{@: -1}}\"; }}; npm() {{ if [ \"$1\" = pkg ]; then echo '{declared}'; fi; }}; ";
+
+        var output = Run("bash", [], $"{stubs}{StagingProof.Recipe(new HashSet<string> { "package.json" }).Command}\necho \"exit=$?\"\n");
+
+        output.Should().EndWith("exit=0");
+        output.Contains("nothing was tested", StringComparison.Ordinal).Should().Be(said);
+    }
+
     [Theory]
     [InlineData("package.json", "node")]
     [InlineData("requirements.txt", "python")]

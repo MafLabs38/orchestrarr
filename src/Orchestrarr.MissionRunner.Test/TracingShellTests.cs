@@ -11,7 +11,14 @@ public sealed class TracingShellTests
     {
         public List<(string Subject, string Kind, string Text)> Written { get; } = [];
 
-        public void Write(string subject, string kind, string text) => Written.Add((subject, kind, text));
+        // Two missions write at once
+        public void Write(string subject, string kind, string text)
+        {
+            lock (Written)
+            {
+                Written.Add((subject, kind, text));
+            }
+        }
     }
 
     private static IShell Inner(ShellResult result)

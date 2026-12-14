@@ -81,7 +81,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         }
         if (settings is null)
         {
-            // Only the reach is unknown: it decides nothing about the merge (ADR 0092)
+            // It decides of the merge only where a workflow run on a merge takes the default token (ADR 0092), which is said with that workflow
             reachUnknown = true;
             notices.Add("the settings of the repository's workflows could not be read");
         }
@@ -107,7 +107,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         var calls = new WorkflowCalls(workflows.ToDictionary(workflow => workflow.Path, workflow => WorkflowStructure.Root(workflow.Text), StringComparer.Ordinal));
         foreach (var workflow in workflows)
         {
-            var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, new Told(reasons, notices, given), whose);
+            var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, new Told(reasons, notices, given), whose, settings?.DefaultTokenReadOnly);
             deploys |= deploy;
             reaches |= reached;
             deployUnknown |= unreadable;
@@ -138,12 +138,12 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     // What the reading says, by kind: what decides of the merge, what is only noted, the secrets given
     private sealed record Told(List<string> Reasons, List<string> Notices, List<string> Given);
 
-    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose)
+    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose, bool? tokenReadOnly)
     {
         var (reasons, notices) = (said.Reasons, said.Notices);
         try
         {
-            return Workflow(workflow, calls, defaultBranch, said, whose);
+            return Workflow(workflow, calls, defaultBranch, said, whose, tokenReadOnly);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -153,7 +153,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     }
 
     // One workflow: whether it runs on a merge with a power that deploys, whether it hands a write credential to a pushed branch, whether it could not be read
-    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose)
+    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose, bool? tokenReadOnly)
     {
         var (reasons, notices) = (said.Reasons, said.Notices);
         if (calls.Root(workflow.Path) is not { } root)
@@ -189,12 +189,20 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             deploys = true;
             reasons.Add($"{whose} {workflow.Path} runs on {onMerge} and {Said(powers.DeployingParts())}");
         }
+        // A job that declares no permissions runs with the default token of the repository: where that token can write, or could not be read, its run on a merge is judged the same way
+        var defaultTokenUnknown = false;
+        if (onMerge is not null && !powers.Deploys && tokenReadOnly is not true && WorkflowPowers.TakesDefaultToken(root))
+        {
+            deploys |= tokenReadOnly is false;
+            defaultTokenUnknown = tokenReadOnly is null;
+            reasons.Add($"{whose} {workflow.Path} runs on {onMerge} with the repository's default token, which {(tokenReadOnly is false ? "can write" : "could not be read")}");
+        }
         // A call that could not be read leaves what it could do unknown; what was read of the caller still counts
         if (powers.Unreadable)
         {
             Both(reasons, notices, $"{whose} {workflow.Path} calls a workflow or an action that is not read: what cannot be read cannot be judged");
         }
-        return (deploys, reaches, powers.Unreadable);
+        return (deploys, reaches, powers.Unreadable || defaultTokenUnknown);
     }
 
     // What runs what a merge brings: a push to the default branch, a pull request closed into it (a merge closes it, and the run is on the merge's commit), or a schedule (it runs the default branch)

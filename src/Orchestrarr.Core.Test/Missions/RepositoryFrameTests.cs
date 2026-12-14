@@ -158,6 +158,31 @@ public sealed class RepositoryFrameTests
     }
 
     [Theory]
+    [InlineData(false, "", true)]
+    [InlineData(null, "", null)]
+    [InlineData(true, "", false)]
+    [InlineData(false, "    permissions:\n      contents: read\n", false)]
+    [InlineData(null, "    permissions:\n      contents: read\n", false)]
+    public void A_merge_time_job_with_no_permissions_is_judged_by_the_default_token_of_the_repository(bool? readOnly, string permissions, bool? mayDeploy)
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", $"on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n{permissions}    steps:\n      - run: make\n");
+
+        var frame = RepositoryFrame.Judge("main", readOnly is { } value ? new ActionsSettings(value, false) : null, [workflow], true);
+
+        frame.MergeMayDeploy.Should().Be(mayDeploy);
+    }
+
+    [Fact]
+    public void Unread_settings_of_the_workflows_are_noted_and_decide_nothing_about_a_merge_that_runs_nothing()
+    {
+        var frame = RepositoryFrame.Judge("main", null, [], true);
+
+        frame.MergeMayDeploy.Should().BeFalse();
+        frame.BranchCanReachWriteCredential.Should().BeNull();
+        frame.Notices.Should().Contain(notice => notice.Contains("could not be read"));
+    }
+
+    [Theory]
     [InlineData("pull_request_target")]
     [InlineData("workflow_run")]
     public void The_secrets_of_a_workflow_of_the_base_branchs_context_are_looked_for_after_the_change(string trigger)

@@ -78,6 +78,10 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         return powers;
     }
 
+    /// <summary>Whether a job of the workflow runs with the default token of the repository: neither it nor the workflow declares permissions.</summary>
+    public static bool TakesDefaultToken(YamlMappingNode root) =>
+        Yaml.Child(root, "permissions") is null && Yaml.Child(root, "jobs") is YamlMappingNode jobs && jobs.Children.Values.OfType<YamlMappingNode>().Any(job => Yaml.Child(job, "permissions") is null);
+
     // The secrets named in the text; the whole context handed over (or a name this reading cannot tell) is "every secret"
     private static IReadOnlyList<string> Names(string text)
     {
