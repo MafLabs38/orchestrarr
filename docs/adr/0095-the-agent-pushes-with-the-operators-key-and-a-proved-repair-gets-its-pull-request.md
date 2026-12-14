@@ -2,7 +2,7 @@
 
 - **Status**: accepted (the maintainer, in the chat of 2026-12-14)
 - **Date**: 2026-12-14
-- **Spec**: D-150 ([SPEC.md](../SPEC.md)). Changes [ADR 0057](0057-the-control-plane-justifies-the-powers-on-a-pipeline.md) (the credential of the agent) and [ADR 0094](0094-a-change-only-proved-is-announced-as-the-maintainers-to-merge.md) (what is announced as ready to merge).
+- **Spec**: D-150 ([SPEC.md](../SPEC.md)). Changes [ADR 0043](0043-the-act-gateway-merges-and-the-runner-deploys.md) (one act with no mandate), [ADR 0057](0057-the-control-plane-justifies-the-powers-on-a-pipeline.md) (the credential of the agent) and [ADR 0094](0094-a-change-only-proved-is-announced-as-the-maintainers-to-merge.md) (what is announced as ready to merge).
 
 ## Context
 
@@ -16,6 +16,8 @@ The product was run on the maintainer's real applications for the first time. An
 1. **The operator may give a write key for the agents** (`Missions:SandboxAgentTokenFile`). It is handed to the agent as it is, for the repositories of `Missions:SandboxMergeRepositories`, with nothing to add to a repository. The GitHub App stays the choice where it is configured.
 2. **A repair proved where the work stops is opened as a pull request by the control plane**, from the audited commit of the agent's branch, once the controller accepted it and unless the global stop is engaged. It merges nothing.
 3. **That pull request is what is announced as the maintainer's to merge**, with its link.
+
+Opening it is the one act on a repository made with no mandate: the mission is over and accepted when it happens. It is written in the audit trail before it is tried, and not tried when it cannot be written. When the forge refuses it, or the branch moved, it is said in the mission's progress and not tried again; the branch stays on the forge.
 
 The security stays on the side of the control plane: what an agent is asked to do comes from it alone, planned from what it read and approved by the maintainer, and the agent works inside an isolated staging machine that nothing outside can reach. The agent is not otherwise held back: it must be able to work as a developer does.
 

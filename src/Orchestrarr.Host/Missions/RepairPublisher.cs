@@ -75,6 +75,11 @@ internal sealed class RepairPublisher(IPullRequestFacts pulls, IDefaultBranchSou
         {
             said = why ?? "the branch cannot be read";
         }
+        // The only record of an act that no mandate covers: written before it is tried
+        else if (!await conductor.RecordActPerformedAsync(missionId, GatedAct.OpenPullRequest, $"{run.Entry.Repositories[0]}: opening a pull request from {repair.Branch.Name} at {repair.Branch.Sha}", cancellationToken))
+        {
+            said = "the audit trail cannot be written";
+        }
         else
         {
             var opened = await OpenAsync(mission.ProblemId, run.Entry, repair, baseBranch, cancellationToken);

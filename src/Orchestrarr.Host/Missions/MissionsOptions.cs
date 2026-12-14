@@ -87,7 +87,7 @@ public sealed class MissionsOptions
 
     /// <summary>
     /// With <see cref="Sandbox"/> and without the App above: a file that holds a write key of the operator, handed to the agent that repairs so that it pushes its branch (ADR 0095). It is long-lived and Orchestrarr
-    /// cannot take it back. Only for the repositories of <see cref="SandboxMergeRepositories"/>.
+    /// cannot take it back; make it without the permission on workflow files. Only for the repositories of <see cref="SandboxMergeRepositories"/>.
     /// </summary>
     public string? SandboxAgentTokenFile { get; set; }
 

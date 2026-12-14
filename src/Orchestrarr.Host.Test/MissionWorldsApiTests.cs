@@ -1546,6 +1546,22 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_repair_proved_while_the_global_stop_is_engaged_opens_no_pull_request()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory, ceiling: World.Staging);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(true, new AuditEntry(DateTimeOffset.UtcNow, AuditEvents.KillSwitchEngaged, "alice", null, null), Ct);
+
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+
+        forge.Opened.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task A_repair_whose_branch_moved_after_it_was_read_is_not_opened()
     {
         var forge = new FakeForge();
