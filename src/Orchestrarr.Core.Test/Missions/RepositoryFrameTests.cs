@@ -158,6 +158,17 @@ public sealed class RepositoryFrameTests
     }
 
     [Theory]
+    [InlineData("pull_request_target")]
+    [InlineData("workflow_run")]
+    public void The_secrets_of_a_workflow_of_the_base_branchs_context_are_looked_for_after_the_change(string trigger)
+    {
+        var frame = Judge($"on: {trigger}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n        env:\n          KEY: ${{{{ secrets.DEPLOY_KEY }}}}\n", path: ".github/workflows/target.yml");
+
+        frame.GivenSecrets.Should().Contain("DEPLOY_KEY");
+        frame.Notices.Should().Contain(notice => notice.Contains("DEPLOY_KEY") && notice.Contains("revoke"));
+    }
+
+    [Theory]
     [InlineData("  push:\n")]
     [InlineData("  push:\n    branches: ['agent/**']\n")]
     [InlineData("  push:\n    branches: ['agent/*']\n")]

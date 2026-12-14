@@ -441,7 +441,7 @@
   "PlanRefusalNoRepository": "no repository to work on",
   "PlanRefusalNoApproval": "already in progress or not approved",
   "PlanRefusalOther": "refused",
-  "PlanRefusalNotAdmitted": "the repository is not admitted to the Git world: a merge into it may deploy, or a job on the agent's branch could obtain a write credential",
+  "PlanRefusalNotAdmitted": "the repository is not admitted to the Git world: a merge into it may deploy",
   "PlanNothingStarted": "Nothing was started.",
   "PlanRefusalNotActionable": "nothing can act on it yet",
   "PlanRefusalStopEngaged": "the global stop was engaged before it started: validate it again to do it",

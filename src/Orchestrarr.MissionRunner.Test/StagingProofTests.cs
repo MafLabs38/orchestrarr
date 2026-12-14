@@ -396,7 +396,7 @@ public sealed class StagingProofTests
         var recipe = StagingProof.Recipe(new HashSet<string> { "package.json", "package-lock.json", "docker-compose.yml" }, wholeStack: true, stackWaitSeconds: 240);
 
         recipe.Kind.Should().Be("node+compose");
-        recipe.Command.Should().StartWith("docker run").And.Contain("npm run test --if-present\" && (", "the tests run first, and the stack only when they pass");
+        recipe.Command.Should().StartWith("docker run").And.Contain("npm run test --if-present").And.Contain("true; }\" && (", "the tests run first, and the stack only when they pass");
         recipe.Command.Should().Contain("-f docker-compose.yml up -d --build --wait --wait-timeout 240").And.Contain("staging-$(basename", "the base and the change each run under a project of their own");
         recipe.Command.Should().Contain("config --format json | jq").And.Contain("exit 1; fi;", "a stack that asks for what the staging does not give is not started");
         recipe.Command.Should().Contain("down -v --remove-orphans").And.EndWith("exit $rc)", "the stack is brought down whatever happened, and the step says how it went");
@@ -553,6 +553,32 @@ public sealed class StagingProofTests
         process.WaitForExit();
         process.ExitCode.Should().Be(0, error);
         return output.Trim();
+    }
+
+    // The image step is shell that decides: run for real, against a `docker` that answers what each case says, and a `sleep` that does not wait
+    [Theory]
+    [InlineData(1, "declared", "healthy running=true", 1, "tag:staging-proof-repo")]
+    [InlineData(0, "", "healthy running=true", 0, "it is built, not started")]
+    [InlineData(0, "declared", "healthy running=true", 0, "image health check: healthy running=true")]
+    [InlineData(0, "declared", "unhealthy running=true", 1, "image health check: unhealthy")]
+    [InlineData(0, "declared", "starting running=false", 1, "image health check: starting running=false")]
+    [InlineData(0, "declared", "starting running=true", 1, "image health check: starting running=true")]
+    public void An_image_passes_when_it_is_healthy_or_declares_no_health_check(int buildExit, string declared, string state, int exit, string said)
+    {
+        var folder = Directory.CreateTempSubdirectory("image-proof-").FullName;
+        try
+        {
+            var repository = Directory.CreateDirectory(Path.Combine(folder, "repo")).FullName;
+            var stubs = $"docker() {{ case \"$1\" in build) echo \"tag:$3\"; return {buildExit};; image) echo '{declared}';; inspect) echo '{state}';; esac; }}; sleep() {{ :; }}; ";
+
+            var output = Run("bash", [], $"cd '{repository}'; {stubs}{StagingProof.Recipe(new HashSet<string> { "Dockerfile" }).Command}\necho \"exit=$?\"\n");
+
+            output.Should().Contain(said).And.EndWith($"exit={exit}");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
     }
 
     [Theory]

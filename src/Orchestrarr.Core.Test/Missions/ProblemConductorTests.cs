@@ -1024,9 +1024,8 @@ public sealed class ProblemConductorTests
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Failed);
     }
 
-    [Theory]
-    [InlineData(PreconditionFailure.MergeMayDeployUnderGitMandate)]
-    public async Task A_frame_that_fails_since_the_admission_is_escalated_at_the_crossing_and_never_sent_back(PreconditionFailure failure)
+    [Fact]
+    public async Task A_frame_that_fails_since_the_admission_is_escalated_at_the_crossing_and_never_sent_back()
     {
         _authority.Adjust = request => request with { MaxWorld = World.Git };
         var conductor = Conductor();
@@ -1039,7 +1038,7 @@ public sealed class ProblemConductorTests
 
         var result = await conductor.DecideAsync(id, Grant(), Ct);
 
-        result.Failures.Should().Contain(failure);
+        result.Failures.Should().Contain(PreconditionFailure.MergeMayDeployUnderGitMandate);
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "the frame of the repository is not the agent's to change: a send-back would only use up the loop");
         _missions.ForProblem("problem-1").Should().ContainSingle("no Git mandate was issued");
     }

@@ -249,7 +249,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         if (files.Contains("package.json"))
         {
             var install = files.Contains("package-lock.json") ? "npm ci" : "npm install";
-            (kind, tests) = ("node", $"docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:22-alpine sh -c \"{install} --no-audit --no-fund && npm run build --if-present && npm run test --if-present\"");
+            (kind, tests) = ("node", $"docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:22-alpine sh -c \"{install} --no-audit --no-fund && npm run build --if-present && npm run test --if-present && {{ npm pkg get scripts.test | grep -qx '{{}}' && echo 'package.json has no test script: nothing was tested'; true; }}\"");
         }
         else if (files.Contains("requirements.txt"))
         {
@@ -286,7 +286,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         return "(tag=\"staging-proof-$(basename \"$PWD\")\"; docker build -t \"$tag\" . || exit 1; "
             + "if [ \"$(docker image inspect -f '{{if .Config.Healthcheck}}declared{{end}}' \"$tag\")\" != declared ]; then echo 'the image declares no health check: it is built, not started'; exit 0; fi; "
             + "docker rm -f -v \"$tag\" >/dev/null 2>&1 || true; rc=1; state='not started'; "
-            + $"if docker run -d --name \"$tag\" --security-opt no-new-privileges --memory 1g --cpus 2 --health-interval {HealthLookSeconds}s --health-retries {looks} \"$tag\" >/dev/null; then "
+            + $"if docker run -d --name \"$tag\" --security-opt no-new-privileges --pids-limit 512 --memory 1g --cpus 2 --health-interval {HealthLookSeconds}s --health-retries {looks} \"$tag\" >/dev/null; then "
             + $"for look in $(seq 1 {looks}); do sleep {HealthLookSeconds}; state=$(docker inspect -f '{{{{.State.Health.Status}}}} running={{{{.State.Running}}}}' \"$tag\") || break; "
             + "case \"$state\" in 'healthy running=true') rc=0; break;; unhealthy*|*running=false) break;; esac; done; docker logs --tail 15 \"$tag\" 2>&1 || true; fi; "
             + "docker rm -f -v \"$tag\" >/dev/null 2>&1 || true; echo \"image health check: $state\"; exit $rc)";

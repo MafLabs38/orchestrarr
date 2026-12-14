@@ -81,8 +81,9 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         }
         if (settings is null)
         {
+            // Only the reach is unknown: it decides nothing about the merge (ADR 0092)
             reachUnknown = true;
-            Both(reasons, notices, "the settings of the repository's workflows could not be read");
+            notices.Add("the settings of the repository's workflows could not be read");
         }
         else
         {
@@ -175,9 +176,11 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             reaches = true;
             notices.Add(Accepted($"{whose} {workflow.Path} runs on the agent's branch ({Named(onPushedBranch)}) with {Said(powers.ReachingParts())}"));
         }
-        if (onPushedBranch is not null && powers.Secrets)
+        // A trigger of the base branch's context runs with every secret of the repository, and may run what the agent pushed: the control afterwards looks for them too (ADR 0065, ADR 0092)
+        var secretsOn = onPushedBranch ?? WorkflowStructure.DangerousTriggers.FirstOrDefault(triggers.ContainsKey);
+        if (secretsOn is not null && powers.Secrets)
         {
-            said.Notices.Add($"{whose} {workflow.Path} gives {string.Join(", ", powers.SecretNames)} to the branches the agent pushes ({Named(onPushedBranch)}): accepted, revoke it if it ever leaked");
+            said.Notices.Add($"{whose} {workflow.Path} gives {string.Join(", ", powers.SecretNames)} to the branches the agent pushes ({Named(secretsOn)}): accepted, revoke it if it ever leaked");
             said.Given.AddRange(powers.SecretNames);
         }
         var onMerge = OnMerge(triggers, defaultBranch);
