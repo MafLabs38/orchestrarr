@@ -422,6 +422,29 @@ public sealed class ChangeProofTests : IDisposable
         machine.Scripts.Should().NotContain(script => script.Contains("cd ~/work/base &&", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public async Task The_agent_is_told_what_will_prove_its_branch_and_that_mending_a_base_that_fails_is_its_work(int beforeExit, bool told)
+    {
+        // A default branch that does not build: an agent told to stay within its task would leave it, and no branch of it could ever pass
+        var machine = new Machine { BeforeExit = beforeExit };
+
+        _ = await Run(machine);
+
+        machine.Prompt.Should().Contain("<<<STEPS docker run").And.Contain("npm ci");
+        machine.Prompt.Contains("already fail on the default branch", StringComparison.Ordinal).Should().Be(told);
+        machine.Prompt.Contains("<<<BASE 1 failing: the pipeline is red BASE>>>", StringComparison.Ordinal).Should().Be(told);
+    }
+
+    [Fact]
+    public void The_lines_that_name_an_error_are_kept_even_when_the_build_says_much_after_them()
+    {
+        var output = string.Join('\n', ["restoring", "/app/x.csproj : error NU1902: Package 'Some.Package' 1.0.0 has a known vulnerability", "npm notice a new version", .. Enumerable.Range(1, 20).Select(line => $"line {line}"), "ERROR: failed to solve: exit code: 1"]);
+
+        ChangeProof.Last(output).Should().Contain("error NU1902: Package 'Some.Package'").And.Contain("failed to solve").And.NotContain("npm notice").And.NotContain("restoring");
+    }
+
     [Fact]
     public async Task The_steps_run_on_the_commit_that_was_pushed_in_a_clean_tree_and_the_containers_of_the_agent_stay_up()
     {

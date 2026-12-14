@@ -77,6 +77,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         var quick = TimeSpan.FromMinutes(5);
 
         string head, branch;
+        BeforeRun? before = null;
         if (pullRequest is not null)
         {
             // A pull request that did not pass is worked in the clone that the runner prepared (the merge result): nothing is fetched again, and the machine keeps what it holds (ADR 0076)
@@ -97,7 +98,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
 
             (head, branch) = (cloned, named);
             // The application's checks on the default branch as it is, before the agent works: a fact for the controller, never a stop (FR-WLD-13, ADR 0059); on a repair a failure here is what is expected
-            await RunBeforeAsync(machine, head, mission.WholeStack, evidence, report, cancellationToken);
+            before = await RunBeforeAsync(machine, head, mission.WholeStack, evidence, report, cancellationToken);
         }
 
         await report("Preparing the free agent on the staging machine");
@@ -129,7 +130,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
         // What the agent said is its own words, kept short; the tokens are never in what comes back
         string Scrubbed(string text) => issued.Aggregate(text.Replace(token, "***", StringComparison.Ordinal), (output, secret) => output.Replace(secret, "***", StringComparison.Ordinal));
-        var baseline = Prompt(mission, head, branch, agentBranch, pullRequest, journalKey is not null);
+        var baseline = Prompt(mission, head, branch, agentBranch, pullRequest, journalKey is not null, before);
         var promptText = baseline;
         ShellResult run = default!;
         // The agent works, pushes its branch, and the control plane says whether it would accept it: a refusal goes back to the same agent, which mends its branch on the machine where its work is, like a developer
@@ -271,11 +272,11 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     };
 
     // In a clone of its own, removed after the run, so that the agent works on a clean tree; a clone that fails or a repository with nothing to build leaves no evidence of it
-    private async Task RunBeforeAsync(string machine, string head, bool wholeStack, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    private async Task<BeforeRun> RunBeforeAsync(string machine, string head, bool wholeStack, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
     {
         try
         {
-            await RunBeforeOnMachineAsync(machine, head, wholeStack, evidence, report, cancellationToken);
+            return await RunBeforeOnMachineAsync(machine, head, wholeStack, evidence, report, cancellationToken);
         }
         finally
         {
@@ -284,19 +285,19 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
     }
 
-    private async Task RunBeforeOnMachineAsync(string machine, string head, bool wholeStack, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    private async Task<BeforeRun> RunBeforeOnMachineAsync(string machine, string head, bool wholeStack, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
     {
         var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && ls -1", TimeSpan.FromMinutes(5), cancellationToken);
         // What could not be run is said too, so that a change of recipe is seen against it (it fails closed): a base that could not be read, or that has nothing to build
         if (prepared.ExitCode != 0 || prepared.TimedOut)
         {
             evidence.Add($"{MissionEvidence.BeforeKind}unknown");
-            return;
+            return new BeforeRun(null, null);
         }
         if (StagingProof.Recipe(prepared.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal), wholeStack, options.StackWaitSeconds) is not (var kind, { } command))
         {
             evidence.Add($"{MissionEvidence.BeforeKind}none");
-            return;
+            return new BeforeRun(null, null);
         }
         await report($"Running the application's checks on the default branch as it is ({kind}), before the agent works");
         var run = await OnMachineAsync(machine, $"cd ~/work/base && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
@@ -305,10 +306,14 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         evidence.Add($"{MissionEvidence.BeforeKind}{kind}");
         var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
         await report(run.ExitCode == 0 && !run.TimedOut ? "The checks pass on the default branch as it is" : $"The checks do not pass on the default branch as it is ({outcome})");
+        return new BeforeRun(command, run.ExitCode == 0 && !run.TimedOut ? null : Last(run.Output));
     }
 
+    // What the run before says to the agent itself: the command that will prove its branch, and what failed on the default branch when it did
+    private sealed record BeforeRun(string? Steps, string? Failure);
+
     // What is told to the agent: the frame of the runner (what the machine is, what must not leave it, how the work is handed over), then the task of the lead, then what the controller said of a try that was sent back
-    private static string Prompt(ClaimedMission mission, string head, string branch, string agentBranch, PullRequestWork? pullRequest, bool journal)
+    private static string Prompt(ClaimedMission mission, string head, string branch, string agentBranch, PullRequestWork? pullRequest, bool journal, BeforeRun? before)
     {
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"You are a developer working alone on an isolated machine, on a clone of the repository {mission.Repository} at /work (branch {branch}, commit {head[..8]}). ");
@@ -346,6 +351,14 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         text.Append("The pipeline of the repository runs on every pull request, and a red pipeline stops the change: it may use an older runtime than the Dockerfile or this machine (the python-version or node-version of its workflow, for example). The change must install and pass there too. If it needs a newer runtime in the pipeline and the task is not about the pipeline or the runtime, do not change the pipeline: say so in your last answer. ");
         text.Append("Stay within the task: raise what the task names and nothing else. Do not modernise what you notice on the way (the image, the user, a health check, other pins, tests unrelated to the task): write it as a finding instead, one short file for each in /out/findings (a line that says what it is, then why it matters and where): the maintainer reads them, and nothing in them is carried out. The same goes for a defect, or a known issue or TODO that a comment admits, in a file you read: before you finish, ask yourself what you noticed beside the task, and write a finding for each thing. ");
         text.Append("Make the tests of the repository pass, and add or update tests if the change needs it. The steps of the repository will be run by the runner on the commit you push, and then the control plane reads that commit, the pipelines run on it and a controller judges the change. ");
+        if (before?.Steps is { } steps)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"The runner proves your branch by running this in a clean clone of it, so run it yourself before you finish: <<<STEPS {steps} STEPS>>>. ");
+        }
+        if (before?.Failure is { } failure)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"Those steps already fail on the default branch, before any change of yours: <<<BASE {failure.Replace('<', ' ').Replace('>', ' ')} BASE>>>. A branch on which they fail cannot be accepted, so mending that is part of your task, even when it is not what the task names. ");
+        }
         if (mission.Remarks is { Length: > 0 } remarks)
         {
             text.Append(CultureInfo.InvariantCulture, $"This is a new try: the controller sent your previous one back with this remark: {remarks.ReplaceLineEndings(" ")} ");
@@ -519,12 +532,21 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
 
     private static string Short(string sha) => sha.Length > 8 ? sha[..8] : sha;
 
-    private static string Last(string output)
+    // The lines that name an error, wherever they are (a build says why long before it stops), then the last ones
+    internal static string Last(string output)
     {
-        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var text = string.Join(" | ", lines.TakeLast(5));
-        return text.Length > 600 ? text[^600..] : text;
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => !line.StartsWith("npm notice", StringComparison.Ordinal)).ToList();
+        var errors = lines.SkipLast(5).Where(line => ErrorLine().IsMatch(line)).Distinct(StringComparer.Ordinal).Take(8);
+        var tail = string.Join(" | ", lines.TakeLast(5));
+        tail = tail.Length > 600 ? tail[^600..] : tail;
+        var named = string.Join(" | ", errors.Select(line => line.Length > 300 ? line[..300] : line));
+        return named.Length == 0 ? tail : $"{named} | ... | {tail}";
     }
+
+    // An error as compilers, package managers and test runners write one: "error NU1902", "error:", "ERR!", "npm error", "✗"
+    [GeneratedRegex(@"\berror(\s+[A-Z]{2,}\d+)?\s*:|\bERR!|^npm error|\berror [A-Z]{2,}\d+|✗|^FAIL\b", RegexOptions.IgnoreCase, 250)]
+    private static partial Regex ErrorLine();
 
     [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$", RegexOptions.None, 250)]
     private static partial Regex RepositoryShape();
