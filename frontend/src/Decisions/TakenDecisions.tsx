@@ -9,6 +9,7 @@ import useNow from 'Helpers/Hooks/useNow';
 import { iconSizes } from 'Helpers/Props/sizes';
 import { useValidatePlan } from 'Missions/useMissions';
 import useSystemStatus from 'System/useSystemStatus';
+import type { ProblemRow } from 'typings/api';
 import { describeAge, describeOutcomeNote } from 'Utilities/describe';
 import translate from 'Utilities/translate';
 
@@ -16,6 +17,17 @@ import styles from './TakenDecisions.module.css';
 import useProblems from './useProblems';
 
 // What is going on first (in process, then in the line), then what is over, the newest first
+
+function ToMerge({ row }: Readonly<{ row: ProblemRow }>) {
+  return (
+    <p className={styles.toMerge}>
+      {translate('ProvenYoursToMerge')}{' '}
+      <a href={row.url ?? undefined} target="_blank" rel="noopener noreferrer">
+        {translate('ProvenPullRequest', { number: row.pullRequest ?? '' })}
+      </a>
+    </p>
+  );
+}
 
 // The decisions taken (ADR 0056): each row that was validated, with what became of it, live, from the same reading as the Flow screen
 export default function TakenDecisions() {
@@ -50,6 +62,9 @@ export default function TakenDecisions() {
             <tbody>
               {operations.map((operation) => {
                 const look = operationLook(operation.state);
+                const row = rowOf.get(operation.problemId);
+                // Proved and never merged by Orchestrarr: the line says whose move it is, with where to make it (ADR 0094)
+                const toMerge = row?.proven ? row : null;
                 return (
                   <tr key={operation.problemId}>
                     <td className={styles.operation}>
@@ -62,27 +77,23 @@ export default function TakenDecisions() {
                         <look.Icon size={iconSizes.SMALL} aria-hidden="true" />
                         {look.text}
                       </Label>
-                      {operation.detail ? (
+                      {toMerge ? <ToMerge row={toMerge} /> : null}
+                      {!toMerge && operation.detail ? (
                         <p className={styles.detail} title={describeOutcomeNote(operation.detail) ?? undefined}>
                           {describeOutcomeNote(operation.detail)}
                         </p>
                       ) : null}
                       {canValidate &&
                       (operation.state === 'escalated' || operation.state === 'putAside') &&
-                      rowOf.get(operation.problemId)?.goesUpTo !== 'noAction' &&
-                      rowOf.has(operation.problemId) ? (
+                      row &&
+                      row.goesUpTo !== 'noAction' ? (
                         <button
                           type="button"
                           className={styles.again}
                           disabled={validate.isPending}
                           aria-label={`${translate('ValidateAgain')}: ${operation.title}`}
                           onClick={() => {
-                            const row = rowOf.get(operation.problemId);
-                            if (row) {
-                              validate.mutate([
-                                { id: row.id, headSha: row.headSha ?? '', stopBeforeProduction: false },
-                              ]);
-                            }
+                            validate.mutate([{ id: row.id, headSha: row.headSha ?? '', stopBeforeProduction: false }]);
                           }}
                         >
                           {translate('ValidateAgain')}

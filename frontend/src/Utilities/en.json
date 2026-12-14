@@ -307,6 +307,8 @@
   "PlanPromote": "{app}: build, test and qualify once → merge into develop → production allowed, not built yet ({count})",
   "ValidateSelection": "Validate the selection",
   "ValidateAgain": "Validate again",
+  "ProvenYoursToMerge": "Proved in staging, not merged: the merge is yours.",
+  "ProvenPullRequest": "Open pull request #{number}",
   "PlanValidatedPlanning": "Validated: {count} problems. The lead plans them now, two at a time, and each takes its place in the line as soon as its plan is ready: follow them in the decisions taken below and in Missions.",
   "PlanPlanning": "The lead is planning {count}…",
   "OnlyOperatorsValidate": "Only an operator can validate.",
