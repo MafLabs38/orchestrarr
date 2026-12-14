@@ -317,6 +317,8 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<IPipelineFailures>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoPipelineFailures())
             .AddSingleton<IForgeActs>(provider => string.IsNullOrWhiteSpace(missions.SandboxMergeToken) ? new NoForgeActs() : new GuardedForgeActs(GitHubForgeActs.Create(github.WithToken(missions.SandboxMergeToken), TransportOf(provider).Handler(ForgeCallPriority.Act)), missions.SandboxMergeRepositories))
             .AddSingleton<IPushCredentials>(provider => PushCredentialsOf(provider, github, missions))
+            .AddSingleton<RepairForge>()
+            .AddSingleton<RepairWork>()
             .AddSingleton<RepairPublisher>()
             .AddSingleton<PushCredentialLedger>()
             .AddSingleton<IRepositoryFrames>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoRepositoryFrames())

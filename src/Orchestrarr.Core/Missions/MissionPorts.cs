@@ -73,6 +73,9 @@ public static class MissionAuditEvents
     public const string ActRefused = "act.refused";
     public const string ActPerformed = "act.performed";
 
+    /// <summary>An act about to be tried, for the one act that no mandate covers (ADR 0095): its outcome is written after it, as performed.</summary>
+    public const string ActIntended = "act.intended";
+
     /// <summary>The code ended a mission because its runner refused to build (a conflict, a pull request that moved): no controller decided it, and the trail does not say so.</summary>
     public const string RunnerRefused = "mission.runner-refused";
 

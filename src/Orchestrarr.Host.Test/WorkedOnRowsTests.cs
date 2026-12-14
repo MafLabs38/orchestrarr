@@ -118,6 +118,7 @@ public sealed class WorkedOnRowsTests
 
         row.Proven.Should().BeTrue();
         row.RepairPullRequest.Should().Be(41);
+        row.RepairUrl.Should().BeNull("no forge is set here to give an address");
     }
 
     [Fact]

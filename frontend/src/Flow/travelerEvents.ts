@@ -19,6 +19,7 @@ const events: Record<string, { key: Parameters<typeof translate>[0]; kind: Kind 
   'mission.ended': { key: 'StepMissionEnded', kind: kinds.WARNING },
   'act.authorised': { key: 'StepActAuthorised', kind: kinds.DEFAULT },
   'act.performed': { key: 'StepActPerformed', kind: kinds.INFO },
+  'act.intended': { key: 'StepActIntended', kind: kinds.INFO },
   'act.refused': { key: 'StepActRefused', kind: kinds.WARNING },
   'problem.parked': { key: 'StepParked', kind: kinds.PINK },
   'problem.bot-rebase-requested': { key: 'StepBotAsked', kind: kinds.PINK },

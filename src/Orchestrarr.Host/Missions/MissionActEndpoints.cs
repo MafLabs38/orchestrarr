@@ -11,6 +11,10 @@ namespace Orchestrarr.Host.Missions;
 /// </summary>
 internal static class MissionActEndpoints
 {
+    /// <summary>What the opening of a pull request reads and writes. Internal: bound from the services, never from the request.</summary>
+    internal sealed record OpenPullRequestServices(IMissionStore Missions, IMandateLedger Mandates, IProblemStore Problems, ProblemConductor Conductor, MissionProgress Progress, RepairRegistry? Repairs, RepairPublisher? Publisher,
+        IDossierStore Dossiers, ILiveNotifier Live);
+
     public static void MapMissionActRoutes(this RouteGroupBuilder group, Func<HttpContext, string> runnerName)
     {
         group.MapPost("/missions/{id}/acts/merge", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, IPullRequestFacts pulls, IForgeActs forge,
@@ -171,8 +175,9 @@ internal static class MissionActEndpoints
         });
 
         // The pull request that carries the repair of a staging runner: the gateway opens it from the branch that the agent pushed, at the commit that the control plane read and audited, and never opens or merges anything with the credential of the agent
-        group.MapPost("/missions/{id}/acts/open-pull-request", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, MissionProgress progress, RepairRegistry? repairs, RepairPublisher? publisher, IDossierStore dossiers, ILiveNotifier live, CancellationToken ct) =>
+        group.MapPost("/missions/{id}/acts/open-pull-request", async (string id, HttpContext context, [AsParameters] OpenPullRequestServices services, CancellationToken ct) =>
         {
+            var (missions, mandates, problems, conductor, progress, repairs, publisher, dossiers, live) = services;
             if (!Gate(id, runnerName(context), missions, mandates, problems, out var entry) || repairs is null)
             {
                 return Results.NotFound();

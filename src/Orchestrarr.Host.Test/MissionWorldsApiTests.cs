@@ -300,6 +300,9 @@ public sealed class MissionWorldsApiTests
 
         public bool Writable { get; set; } = true;
 
+        /// <summary>One kind of entry that cannot be written, the others can.</summary>
+        public string? Refuses { get; set; }
+
         public SwitchableAudit Over(IMissionAudit inner)
         {
             _inner = inner;
@@ -307,7 +310,7 @@ public sealed class MissionWorldsApiTests
         }
 
         public ValueTask<bool> RecordAsync(string eventName, string subject, string? detail, CancellationToken cancellationToken) =>
-            Writable && _inner is not null ? _inner.RecordAsync(eventName, subject, detail, cancellationToken) : ValueTask.FromResult(false);
+            Writable && eventName != Refuses && _inner is not null ? _inner.RecordAsync(eventName, subject, detail, cancellationToken) : ValueTask.FromResult(false);
     }
 
     private static HttpClient Runner(AccountsApiFactory factory)
@@ -1559,6 +1562,24 @@ public sealed class MissionWorldsApiTests
         await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
 
         forge.Opened.Should().BeEmpty();
+        factory.Services.GetRequiredService<MissionProgress>().LastNews(staging).Line.Should().Contain("KillSwitchEngaged", "the conductor ends the mission before anything is opened");
+    }
+
+    [Fact]
+    public async Task A_repair_whose_opening_cannot_be_written_down_is_not_opened()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory, ceiling: World.Staging);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
+        factory.Services.GetRequiredService<SwitchableAudit>().Refuses = MissionAuditEvents.ActIntended;
+
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+
+        forge.Opened.Should().BeEmpty("the only record of this act comes before it");
+        factory.Services.GetRequiredService<MissionProgress>().LastNews(staging).Line.Should().Contain("audit trail cannot be written");
     }
 
     [Fact]
