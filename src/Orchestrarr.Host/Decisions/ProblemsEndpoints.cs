@@ -142,7 +142,8 @@ internal static class ProblemsEndpoints
         })];
     }
 
-    // The rows that Orchestrarr only proves (a merge of their repository may deploy) and has proved, at the commit their pull request still has: the merge is the maintainer's, so the row is a decision taken, not one to take
+    // The rows that go to staging only (a merge may deploy, no grant beyond it, no pipeline to verify a merge) and were proved there, at the commit their pull request still has. The pull request of the run is compared too: the
+    // identifier of a row of another source does not name one. The merge is the maintainer's, so the row is a decision taken, not one to take
     // again, until the pull request gets a new commit or is closed (ADR 0094). A change that an agent had to repair was proved at the agent's commit, not at the pull request's: it is not announced as ready to merge
     private static HashSet<string> ProvenRows(IReadOnlyList<ProblemRow> rows, IReadOnlyList<Orchestrarr.Core.Missions.ProblemRun> runs, IServiceProvider services)
     {

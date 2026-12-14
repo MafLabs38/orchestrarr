@@ -897,7 +897,7 @@ describe('Decisions', () => {
       },
     );
 
-    it("says that a change only proved is the maintainer's to merge, with its pull request, and does not offer it again", async () => {
+    const stubProved = (proven: boolean) =>
       vi.stubGlobal(
         'fetch',
         stubApi({
@@ -905,8 +905,9 @@ describe('Decisions', () => {
             problem({
               id: 'pr:example/shop#9',
               problemId: 'p-9',
+              description: 'express 4 → 5',
               goesUpTo: 'qualification',
-              proven: true,
+              proven,
               pullRequest: 9,
               url: 'https://forge.example/example/shop/pull/9',
             }),
@@ -915,13 +916,24 @@ describe('Decisions', () => {
           '/api/v1/system/status': status({}, { isOperator: true }),
         }),
       );
+
+    it('says that a change only proved is the merge of the maintainer, and does not offer it again', async () => {
+      stubProved(true);
       renderWithProviders(<Decisions />);
 
       const taken = await screen.findByRole('region', { name: 'Decisions taken' });
       const link = await within(taken).findByRole('link', { name: 'Open pull request #9' });
       expect(link).toHaveAttribute('href', 'https://forge.example/example/shop/pull/9');
       expect(within(taken).getByText(/the merge is yours/)).toBeInTheDocument();
-      expect(screen.queryByRole('checkbox', { name: /express 4 → 5/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('checkbox', { name: /Select example\/shop express 4 → 5/ })).not.toBeInTheDocument();
+    });
+
+    it('offers a row that is not proved, and says nothing of a merge', async () => {
+      stubProved(false);
+      renderWithProviders(<Decisions />);
+
+      expect(await screen.findByRole('checkbox', { name: /Select example\/shop express 4 → 5/ })).toBeInTheDocument();
+      expect(screen.queryByText(/the merge is yours/)).not.toBeInTheDocument();
     });
 
     it('shows no button to someone who is not an operator, and none for a row that has no action', async () => {

@@ -64,7 +64,7 @@ export default function TakenDecisions() {
                 const look = operationLook(operation.state);
                 const row = rowOf.get(operation.problemId);
                 // Proved and never merged by Orchestrarr: the line says whose move it is, with where to make it (ADR 0094)
-                const toMerge = operation.state === 'done' && row?.proven && row.url ? row : null;
+                const toMerge = row?.proven ? row : null;
                 return (
                   <tr key={operation.problemId}>
                     <td className={styles.operation}>

@@ -6,7 +6,7 @@
 
 ## Context
 
-A repository whose merge may deploy is only proved in staging: Orchestrarr never merges it. On the first real repository, the finished line read "done up to the Staging world" and said nothing of what was left to do. Once the forge was read again, the pull request still being open, the row also came back to the decisions to take, as if nothing had been done.
+Some rows are only proved in staging and never merged by Orchestrarr: a merge of the repository may deploy, the grant of the application stops at staging, or the repository has no pipeline to verify a merge ([ADR 0071](0071-a-repository-with-no-pipeline-gets-a-minimal-one-and-nothing-else-is-merged-there.md)). The three are the same for the maintainer: the change is proved and merging it is theirs. On the first real repository, the finished line read "done up to the Staging world" and said nothing of what was left to do. Once the forge was read again, the pull request still being open, the row also came back to the decisions to take, as if nothing had been done.
 
 ## Decision
 

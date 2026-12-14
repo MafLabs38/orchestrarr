@@ -72,20 +72,23 @@ public sealed class WorkedOnRowsTests
     }
 
     [Theory]
-    [InlineData(ProblemState.Closed, World.Staging, "proved", Ceiling.Qualification, true)]
+    [InlineData(ProblemState.Closed, World.Staging, "proved", Ceiling.Qualification, true, MissionState.Accepted, 2)]
     // A change that an agent repaired was proved at the agent's commit, not at the one the pull request has; a pull request with a new commit is proved again
-    [InlineData(ProblemState.Closed, World.Staging, "agent", Ceiling.Qualification, false)]
-    [InlineData(ProblemState.Closed, World.Git, "proved", Ceiling.Qualification, false)]
-    [InlineData(ProblemState.Escalated, World.Staging, "proved", Ceiling.Qualification, false)]
+    [InlineData(ProblemState.Closed, World.Staging, "agent", Ceiling.Qualification, false, MissionState.Accepted, 2)]
+    [InlineData(ProblemState.Closed, World.Git, "proved", Ceiling.Qualification, false, MissionState.Accepted, 2)]
+    [InlineData(ProblemState.Escalated, World.Staging, "proved", Ceiling.Qualification, false, MissionState.Accepted, 2)]
+    // A mission that ended without being accepted proved nothing, whatever its dossier says; a run about another pull request is not about this row
+    [InlineData(ProblemState.Closed, World.Staging, "proved", Ceiling.Qualification, false, MissionState.Ended, 2)]
+    [InlineData(ProblemState.Closed, World.Staging, "proved", Ceiling.Qualification, false, MissionState.Accepted, 7)]
     // A row that Orchestrarr can merge is offered again as before: validating it is how it gets merged
-    [InlineData(ProblemState.Closed, World.Staging, "proved", Ceiling.Production, false)]
-    public void A_row_only_proved_at_the_commit_its_pull_request_has_is_the_maintainers_to_merge(ProblemState state, World world, string dossierCommit, Ceiling ceiling, bool proven)
+    [InlineData(ProblemState.Closed, World.Staging, "proved", Ceiling.Production, false, MissionState.Accepted, 2)]
+    public void A_row_only_proved_at_the_commit_its_pull_request_has_is_the_maintainers_to_merge(ProblemState state, World world, string dossierCommit, Ceiling ceiling, bool proven, MissionState mission, int runPullRequest)
     {
         var problems = new InMemoryProblemStore();
         var run = Run("row-pr", state, endedAt: T0.AddMinutes(30));
-        problems.Save(run with { Entry = run.Entry with { PullRequest = 2, HeadSha = "proved" } });
+        problems.Save(run with { Entry = run.Entry with { PullRequest = runPullRequest, HeadSha = "proved" } });
         var missions = new InMemoryMissionStore();
-        missions.Save(new Mission("m-1", run.ProblemId, "shop", world, "prove it", new MissionFrame(["o/shop"], [], "slot-1"), new MissionBudget(1, 1, 1), MissionState.Accepted));
+        missions.Save(new Mission("m-1", run.ProblemId, "shop", world, "prove it", new MissionFrame(["o/shop"], [], "slot-1"), new MissionBudget(1, 1, 1), mission));
         var dossiers = new InMemoryDossierStore();
         dossiers.Save(new Dossier("m-1", "claim", "why", [], [], false, null, dossierCommit));
         var services = new ServiceCollection().AddSingleton<IProblemStore>(problems).AddSingleton<IMissionStore>(missions).AddSingleton<IDossierStore>(dossiers);
