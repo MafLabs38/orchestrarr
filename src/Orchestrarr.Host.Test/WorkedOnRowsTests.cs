@@ -1,3 +1,4 @@
+using Orchestrarr.Host.Missions;
 using Microsoft.Extensions.DependencyInjection;
 using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Missions;
@@ -97,6 +98,27 @@ public sealed class WorkedOnRowsTests
 
         // Read after it ended: the pull request is still open, so the fleet still reports it
         ProblemsEndpoints.MarkWorkedOn([row], provider, fleetReadAt: T0.AddMinutes(40)).Single().Proven.Should().Be(proven);
+    }
+
+    [Fact]
+    public void A_change_repaired_and_put_in_a_pull_request_announces_that_one_as_the_maintainers_to_merge()
+    {
+        var problems = new InMemoryProblemStore();
+        var run = Run("row-alerts", ProblemState.Closed, endedAt: T0.AddMinutes(30));
+        problems.Save(run);
+        var missions = new InMemoryMissionStore();
+        missions.Save(new Mission("m-1", run.ProblemId, "shop", World.Staging, "mend it", new MissionFrame(["o/shop"], [], "slot-1"), new MissionBudget(1, 1, 1), MissionState.Accepted));
+        var repairs = new RepairRegistry();
+        repairs.Opened(run.ProblemId, 41, new string('a', 40), new string('b', 40));
+        var services = new ServiceCollection().AddSingleton<IProblemStore>(problems).AddSingleton<IMissionStore>(missions).AddSingleton<IDossierStore>(new InMemoryDossierStore()).AddSingleton(repairs);
+        using var provider = services.BuildServiceProvider();
+
+        // Alerts: no pull request of its own, and the fleet still reports them until the new one is merged
+        var row = ProblemsEndpoints.MarkWorkedOn([Row("row-alerts") with { GoesUpTo = Ceiling.Qualification }], provider, fleetReadAt: T0.AddMinutes(40)).Single();
+
+        row.Proven.Should().BeTrue();
+        row.RepairPullRequest.Should().Be(41);
+        row.RepairUrl.Should().BeNull("no forge is set here to give an address");
     }
 
     [Fact]

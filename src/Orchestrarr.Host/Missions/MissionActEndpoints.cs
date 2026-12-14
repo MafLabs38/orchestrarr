@@ -11,6 +11,10 @@ namespace Orchestrarr.Host.Missions;
 /// </summary>
 internal static class MissionActEndpoints
 {
+    /// <summary>What the opening of a pull request reads and writes. Internal: bound from the services, never from the request.</summary>
+    internal sealed record OpenPullRequestServices(IMissionStore Missions, IMandateLedger Mandates, IProblemStore Problems, ProblemConductor Conductor, MissionProgress Progress, RepairRegistry? Repairs, RepairPublisher? Publisher,
+        IDossierStore Dossiers, ILiveNotifier Live);
+
     public static void MapMissionActRoutes(this RouteGroupBuilder group, Func<HttpContext, string> runnerName)
     {
         group.MapPost("/missions/{id}/acts/merge", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, IPullRequestFacts pulls, IForgeActs forge,
@@ -134,11 +138,15 @@ internal static class MissionActEndpoints
             var grant = PushGrants.For(entry, mission.Frame);
             if (credentials is null || await credentials.IssueAsync(repository, grant.Pipelines, ct) is not { } issued)
             {
-                return Results.Ok(new PushCredentialResponse(false, "the forge made no push credential now (Missions:SandboxAgentApp, or the forge did not answer)", null, null, [], Retry: credentials is not null));
+                return Results.Ok(new PushCredentialResponse(false, "no push credential can be made now (Missions:SandboxAgentTokenFile or SandboxAgentApp, the repositories of Missions:SandboxMergeRepositories, or the forge did not answer)", null, null, [], Retry: credentials is not null));
             }
-            var said = $"push credential for {repository} ({string.Join(", ", issued.Permissions)}) until {issued.ExpiresAt:u}: {grant.Justification}";
+            var until = issued.Revocable ? $"until {issued.ExpiresAt:u}" : "the operator's own key, which Orchestrarr cannot take back";
+            var said = $"push credential for {repository} ({string.Join(", ", issued.Permissions)}) {until}: {grant.Justification}";
             // Kept before anything else can fail, so that whatever happens next it is revoked on the forge (and tried again if the forge does not confirm)
-            ledger?.Issued(id, issued.Token, issued.ExpiresAt);
+            if (issued.Revocable)
+            {
+                ledger?.Issued(id, issued.Token, issued.ExpiresAt);
+            }
             if (!await conductor.RecordActPerformedAsync(id, GatedAct.PushBranch, said, ct))
             {
                 // A credential whose making cannot be written down is not handed out, and is revoked at once
@@ -167,9 +175,9 @@ internal static class MissionActEndpoints
         });
 
         // The pull request that carries the repair of a staging runner: the gateway opens it from the branch that the agent pushed, at the commit that the control plane read and audited, and never opens or merges anything with the credential of the agent
-        group.MapPost("/missions/{id}/acts/open-pull-request", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, IPullRequestFacts pulls, IDefaultBranchSource defaults, IBranchSource branches, IForgeActs forge,
-            ProblemConductor conductor, MissionProgress progress, RepairRegistry? repairs, IDossierStore dossiers, ILiveNotifier live, CancellationToken ct) =>
+        group.MapPost("/missions/{id}/acts/open-pull-request", async (string id, HttpContext context, [AsParameters] OpenPullRequestServices services, CancellationToken ct) =>
         {
+            var (missions, mandates, problems, conductor, progress, repairs, publisher, dossiers, live) = services;
             if (!Gate(id, runnerName(context), missions, mandates, problems, out var entry) || repairs is null)
             {
                 return Results.NotFound();
@@ -185,29 +193,14 @@ internal static class MissionActEndpoints
                 // A repair that the staging dossier says was made and that is not kept any more (a restart) is lost, and is not replaced by the pull request that did not pass; else nothing was repaired
                 return Results.Ok(new MissionPullRequestResponse(false, 0, null, RepairWasMade(missions, dossiers, problemId) ? "the repair was made but is no longer held (the control plane restarted): the problem goes back to staging" : null));
             }
-            string baseBranch;
-            if (entry.PullRequest is { } original)
+            if (publisher is null)
             {
-                if (await pulls.ReadAsync(repository, original, ct) is not { TargetsDefaultBranch: true, DefaultBranch: { } readBranch } read || !string.Equals(read.HeadSha, repair.OriginalHead, StringComparison.Ordinal))
-                {
-                    return Results.Ok(new MissionPullRequestResponse(false, 0, null, "the pull request cannot be read, does not target the default branch, or moved since the repair was made"));
-                }
-                baseBranch = readBranch;
+                return Results.NotFound();
             }
-            else
+            var (baseBranch, why) = await publisher.BaseOfAsync(entry, repair, ct);
+            if (baseBranch is null)
             {
-                // A change that has no pull request is made against the head of the default branch: if that moved since the runner worked, the change was not proved on the code that it would land on
-                if (await defaults.ReadAsync(repository, ct) is not { } current || !string.Equals(current.HeadSha, repair.OriginalHead, StringComparison.Ordinal))
-                {
-                    return Results.Ok(new MissionPullRequestResponse(false, 0, null, "the default branch cannot be read, or moved since the change was made: the problem goes back to staging"));
-                }
-                baseBranch = current.Branch;
-            }
-            // The branch of an agent: it was audited at one commit, and the pull request is opened from that commit only (the agent may have pushed again after it said it had finished)
-            var finished = repair.Branch;
-            if (await branches.HeadOfAsync(repository, finished.Name, ct) is not { } atNow || !string.Equals(atNow, finished.Sha, StringComparison.Ordinal))
-            {
-                return Results.Ok(new MissionPullRequestResponse(false, 0, null, "the branch is no longer at the commit that was audited: the problem goes back to staging"));
+                return Results.Ok(new MissionPullRequestResponse(false, 0, null, why));
             }
             var authorisation = await conductor.AuthoriseActAsync(id, GatedAct.OpenPullRequest, null, ct, repository);
             if (!authorisation.Allowed)
@@ -215,15 +208,8 @@ internal static class MissionActEndpoints
                 progress.Add(id, $"the pull request is not allowed now: {Describe(authorisation)}");
                 return Results.Ok(new MissionPullRequestResponse(false, 0, null, authorisation.Refusal));
             }
-            var (title, body) = entry.PullRequest is { } replaced
-                ? ($"fix: repair #{replaced} so that it passes", $"Opened by Orchestrarr for pull request #{replaced}, which did not pass in staging. The change of #{replaced} is carried here with a repair made in staging by an agent ({finished.Paths.Count} file(s) changed in all), proved there.")
-                : ($"fix: {Titled(entry.ProblemClass)} of {repository}", $"Opened by Orchestrarr for a problem that has no pull request ({entry.ProblemClass}). A free agent made the change ({finished.Paths.Count} file(s)) in an isolated staging machine and pushed it to a branch; the control plane read that commit on the forge and audited it before this pull request was opened.");
-            var opened = await forge.OpenPullRequestFromBranchAsync(repository, baseBranch, finished.Name, finished.Sha, title, body, ct);
+            var opened = await publisher.OpenAsync(problemId, entry, repair, baseBranch, ct);
             progress.Add(id, opened.Opened ? $"opened pull request #{opened.Number} for the repair ({Short(opened.HeadSha)})" : $"the forge refused the pull request: {opened.Error}");
-            if (opened.Opened && opened.HeadSha is { } head)
-            {
-                repairs.Opened(problemId, opened.Number, head, repair.OriginalHead);
-            }
             var forWhat = entry.PullRequest is { } replacedNumber ? $"the repair of #{replacedNumber}" : "the change that solves the problem";
             var performed = opened.Opened ? $"{repository}#{opened.Number} opened for {forWhat}, head {opened.HeadSha}" : $"{repository}: refused by the forge for {forWhat}: {opened.Error}";
             if (!await conductor.RecordActPerformedAsync(id, GatedAct.OpenPullRequest, performed, ct))
@@ -326,27 +312,4 @@ internal static class MissionActEndpoints
         authorisation.Failures.Count > 0 ? string.Join(", ", authorisation.Failures) : authorisation.Refusal ?? "refused";
 
     private static string Short(string? sha) => sha is { Length: > 8 } ? sha[..8] : sha ?? "unknown";
-
-    // The class of a problem as a few words for a title ("DependencyAlert" is "dependency alert"): plain letters only, whatever the problem carries
-    private static string Titled(string problemClass)
-    {
-        var words = new System.Text.StringBuilder();
-        var previousIsLetter = false;
-        foreach (var letter in problemClass)
-        {
-            if (!char.IsLetter(letter))
-            {
-                previousIsLetter = false;
-                continue;
-            }
-            // A word starts after a character that is not a letter, or on a capital that follows a letter
-            if (words.Length > 0 && (!previousIsLetter || char.IsUpper(letter)))
-            {
-                words.Append(' ');
-            }
-            words.Append(char.ToLowerInvariant(letter));
-            previousIsLetter = true;
-        }
-        return words.Length == 0 ? "a problem" : words.ToString();
-    }
 }

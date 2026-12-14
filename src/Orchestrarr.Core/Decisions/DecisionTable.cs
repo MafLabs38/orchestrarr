@@ -103,7 +103,9 @@ public sealed record ProblemRow(
     ProblemNature Nature = ProblemNature.Other,
     bool RecentlyDone = false,
     IReadOnlyList<string>? Environments = null,
-    bool Proven = false)
+    bool Proven = false,
+    int? RepairPullRequest = null,
+    string? RepairUrl = null)
 {
     /// <summary>The problem this row is once it is validated: the screens join a row and what became of it by it.</summary>
     public string ProblemId => Missions.PlanEntryFactory.ProblemIdOf(Id);

@@ -22,8 +22,8 @@ function ToMerge({ row }: Readonly<{ row: ProblemRow }>) {
   return (
     <p className={styles.toMerge}>
       {translate('ProvenYoursToMerge')}{' '}
-      <a href={row.url ?? undefined} target="_blank" rel="noopener noreferrer">
-        {translate('ProvenPullRequest', { number: row.pullRequest ?? '' })}
+      <a href={row.repairUrl ?? row.url ?? undefined} target="_blank" rel="noopener noreferrer">
+        {translate('ProvenPullRequest', { number: row.repairPullRequest ?? row.pullRequest ?? '' })}
       </a>
     </p>
   );

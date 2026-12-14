@@ -6,6 +6,7 @@ using Orchestrarr.Core.Infrastructure;
 using Orchestrarr.Core.WorkItems;
 using Orchestrarr.Core.Tasks;
 using Orchestrarr.Host.Approvals;
+using Orchestrarr.Host.Missions;
 using Orchestrarr.Host.Tasks;
 using Orchestrarr.Storage;
 
@@ -138,25 +139,51 @@ internal static class ProblemsEndpoints
             var isCarried = row.PullRequest is { } number && carried.Contains($"{row.Source ?? row.Application}#{number}");
             var marked = !row.InProgress && (working.Contains(id) || isCarried) ? row with { InProgress = true } : row;
             marked = done.Contains(id) ? marked with { RecentlyDone = true } : marked;
-            return proven.Contains(row.Id) ? marked with { Proven = true } : marked;
+            return proven.TryGetValue(row.Id, out var found) ? Announced(marked, found.Fix, found.Repository, services.GetService<WorkItemCatalog>()?.ForgeWebUrl) : marked;
         })];
     }
 
     // The rows that go to staging only (a merge may deploy, no grant beyond it, no pipeline to verify a merge) and were proved there, at the commit their pull request still has. The pull request of the run is compared too: the
     // identifier of a row of another source does not name one. The merge is the maintainer's, so the row is a decision taken, not one to take
-    // again, until the pull request gets a new commit or is closed (ADR 0094). A change that an agent had to repair was proved at the agent's commit, not at the pull request's: it is not announced as ready to merge
-    private static HashSet<string> ProvenRows(IReadOnlyList<ProblemRow> rows, IReadOnlyList<Orchestrarr.Core.Missions.ProblemRun> runs, IServiceProvider services)
+    // again, until the pull request gets a new commit or is closed (ADR 0094). A change that an agent had to make was proved at the agent's commit: what is announced then is the pull request that the control plane
+    // opened from it (ADR 0095), never the one that did not pass
+    // Each row proved, with the pull request that Orchestrarr opened for it and its repository, or nothing when the row's own pull request is what was proved
+    private static Dictionary<string, (FixPullRequest? Fix, string? Repository)> ProvenRows(IReadOnlyList<ProblemRow> rows, IReadOnlyList<Orchestrarr.Core.Missions.ProblemRun> runs, IServiceProvider services)
     {
+        var proven = new Dictionary<string, (FixPullRequest? Fix, string? Repository)>(StringComparer.Ordinal);
         if (services.GetService<Orchestrarr.Core.Missions.IMissionStore>() is not { } missions || services.GetService<Orchestrarr.Core.Missions.IDossierStore>() is not { } dossiers)
         {
-            return [];
+            return proven;
         }
         var closed = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed).ToDictionary(run => run.ProblemId, StringComparer.Ordinal);
-        return [.. rows.Where(row => row is { GoesUpTo: Ceiling.Qualification, PullRequest: not null, HeadSha: not null }
-                && closed.TryGetValue(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id), out var run) && run.Entry.PullRequest == row.PullRequest
-                && missions.ForProblem(run.ProblemId) is [.., { World: Orchestrarr.Core.Missions.World.Staging, State: Orchestrarr.Core.Missions.MissionState.Accepted } last]
-                && dossiers.Get(last.Id)?.Commit == row.HeadSha)
-            .Select(row => row.Id)];
+        foreach (var row in rows.Where(row => row.GoesUpTo == Ceiling.Qualification))
+        {
+            if (!closed.TryGetValue(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id), out var run)
+                || missions.ForProblem(run.ProblemId) is not [.., { World: Orchestrarr.Core.Missions.World.Staging, State: Orchestrarr.Core.Missions.MissionState.Accepted } last])
+            {
+                continue;
+            }
+            if (services.GetService<RepairRegistry>()?.FixOf(run.ProblemId) is { } fix)
+            {
+                proven[row.Id] = (fix, run.Entry.Repositories[0]);
+            }
+            else if (row is { PullRequest: not null, HeadSha: not null } && run.Entry.PullRequest == row.PullRequest && dossiers.Get(last.Id)?.Commit == row.HeadSha)
+            {
+                proven[row.Id] = (null, null);
+            }
+        }
+        return proven;
+    }
+
+    // The row as announced ready to merge: with the pull request that Orchestrarr opened for it, when there is one
+    private static ProblemRow Announced(ProblemRow row, FixPullRequest? fix, string? repository, Uri? forge)
+    {
+        if (fix is null)
+        {
+            return row with { Proven = true };
+        }
+        var address = forge is null || repository is null ? null : new Uri(forge, $"{repository}/pull/{fix.Number}").AbsoluteUri;
+        return row with { Proven = true, RepairPullRequest = fix.Number, RepairUrl = address };
     }
 
     // Every row there is, before the skips are applied

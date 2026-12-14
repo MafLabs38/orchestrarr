@@ -35,13 +35,16 @@ public sealed class MissionWorldsApiTests
 
         public const string PushToken = "push-token-of-the-forge";
 
+        /// <summary>Whether what is handed out can be taken back: a key that the operator gave cannot.</summary>
+        public bool Revocable { get; set; } = true;
+
         /// <summary>The credentials revoked on the forge, in order.</summary>
         public List<string> Revoked { get; } = [];
 
         public Task<PushCredential?> IssueAsync(string repositoryFullName, bool pipelines, CancellationToken cancellationToken)
         {
             CredentialsMade.Add((repositoryFullName, pipelines));
-            return Task.FromResult<PushCredential?>(new PushCredential($"{PushToken}-{CredentialsMade.Count}", DateTimeOffset.UtcNow.AddHours(1), pipelines ? ["contents:write", "workflows:write"] : ["contents:write"]));
+            return Task.FromResult<PushCredential?>(new PushCredential($"{PushToken}-{CredentialsMade.Count}", DateTimeOffset.UtcNow.AddHours(1), pipelines ? ["contents:write", "workflows:write"] : ["contents:write"], Revocable));
         }
 
         /// <summary>Whether the forge fails to revoke (down, a time-out): every try is still recorded.</summary>
@@ -297,6 +300,9 @@ public sealed class MissionWorldsApiTests
 
         public bool Writable { get; set; } = true;
 
+        /// <summary>One kind of entry that cannot be written, the others can.</summary>
+        public string? Refuses { get; set; }
+
         public SwitchableAudit Over(IMissionAudit inner)
         {
             _inner = inner;
@@ -304,7 +310,7 @@ public sealed class MissionWorldsApiTests
         }
 
         public ValueTask<bool> RecordAsync(string eventName, string subject, string? detail, CancellationToken cancellationToken) =>
-            Writable && _inner is not null ? _inner.RecordAsync(eventName, subject, detail, cancellationToken) : ValueTask.FromResult(false);
+            Writable && eventName != Refuses && _inner is not null ? _inner.RecordAsync(eventName, subject, detail, cancellationToken) : ValueTask.FromResult(false);
     }
 
     private static HttpClient Runner(AccountsApiFactory factory)
@@ -325,10 +331,10 @@ public sealed class MissionWorldsApiTests
     }
 
     /// <summary>A problem that is not a pull request (an advisory on a dependency): no number, no head, a change to make from the default branch.</summary>
-    private static async Task<string> StartChangeProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds")
+    private static async Task<string> StartChangeProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds", World ceiling = World.Release)
     {
         var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
-        var entry = new PlanEntry(problemId, "example/shop", "dependency-update", "Fix the advisory of a dependency", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, null, null);
+        var entry = new PlanEntry(problemId, "example/shop", "dependency-update", "Fix the advisory of a dependency", ["example/shop"], ceiling, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, null, null);
         approvals.Prepare(entry, entry.Validation.By);
         var started = await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
         started.Ok.Should().BeTrue(started.Refusal);
@@ -1522,6 +1528,127 @@ public sealed class MissionWorldsApiTests
         (await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{git}/pipeline", Ct)).GetProperty("commit").GetString().Should().Be(MergeCommit);
         (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/open-pull-request", null, Ct)).StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
         forge.Opened.Should().ContainSingle("asking again does not open a second one");
+    }
+
+    [Fact]
+    public async Task A_repair_proved_where_the_work_stops_is_opened_as_a_pull_request_that_the_maintainer_merges()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory, ceiling: World.Staging);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
+        forge.Opened.Should().BeEmpty("nothing is opened before the controller accepted the change");
+
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.Closed);
+        forge.Opened.Should().ContainSingle().Which.Should().Match<(string Branch, string Parent)>(made => made.Branch == "agent/p-worlds-1a2b3c" && made.Parent == AgentSha);
+        forge.Merged.Should().BeFalse("the merge is the maintainer's");
+    }
+
+    [Fact]
+    public async Task A_repair_proved_while_the_global_stop_is_engaged_opens_no_pull_request()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory, ceiling: World.Staging);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(true, new AuditEntry(DateTimeOffset.UtcNow, AuditEvents.KillSwitchEngaged, "alice", null, null), Ct);
+
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+
+        forge.Opened.Should().BeEmpty();
+        factory.Services.GetRequiredService<MissionProgress>().LastNews(staging).Line.Should().Contain("KillSwitchEngaged", "the conductor ends the mission before anything is opened");
+    }
+
+    [Fact]
+    public async Task A_repair_whose_opening_cannot_be_written_down_is_not_opened()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory, ceiling: World.Staging);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
+        factory.Services.GetRequiredService<SwitchableAudit>().Refuses = MissionAuditEvents.ActIntended;
+
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+
+        forge.Opened.Should().BeEmpty("the only record of this act comes before it");
+        factory.Services.GetRequiredService<MissionProgress>().LastNews(staging).Line.Should().Contain("audit trail cannot be written");
+    }
+
+    [Fact]
+    public async Task A_repair_whose_branch_moved_after_it_was_read_is_not_opened()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory, ceiling: World.Staging);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
+        forge.BranchHead = new string('9', 40);
+
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+
+        forge.Opened.Should().BeEmpty("only the commit that was audited is opened");
+    }
+
+    [Fact]
+    public async Task A_key_of_the_operator_is_handed_to_the_agent_said_as_such_and_never_revoked()
+    {
+        var forge = new FakeForge { Revocable = false };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await runner.PostAsync($"/api/v1/runner/missions/{staging}/started", null, Ct)).EnsureSuccessStatusCode();
+
+        var credential = await (await runner.PostAsync($"/api/v1/runner/missions/{staging}/acts/push-credential", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        (await runner.PostAsync($"/api/v1/runner/missions/{staging}/acts/push-credential/release", null, Ct)).EnsureSuccessStatusCode();
+
+        credential.GetProperty("allowed").GetBoolean().Should().BeTrue(credential.ToString());
+        forge.Revoked.Should().BeEmpty("what cannot be taken back is not said to be revoked");
+        factory.Services.GetRequiredService<MissionProgress>().LastNews(staging).Line.Should().Contain("cannot take back");
+    }
+
+    /// <summary>A sandbox host with the write key of the operator for the agents, and nothing of a GitHub App.</summary>
+    private sealed class OperatorKeyFactory(string keyFile) : AccountsApiFactory
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            base.ConfigureWebHost(builder);
+            builder.UseEnvironment("Development");
+            builder.UseSetting("Missions:Sandbox", "true");
+            builder.UseSetting("Missions:SandboxMergeRepositories:0", "example/shop");
+            builder.UseSetting("Missions:SandboxAgentTokenFile", keyFile);
+        }
+    }
+
+    [Fact]
+    public async Task With_a_key_of_the_operator_the_agent_gets_it_for_the_repositories_listed_and_no_other()
+    {
+        var keyFile = Path.GetTempFileName();
+        await File.WriteAllTextAsync(keyFile, "the-operators-key\n", Ct);
+        try
+        {
+            using var factory = new OperatorKeyFactory(keyFile);
+            var credentials = factory.Services.GetRequiredService<IPushCredentials>();
+
+            var listed = await credentials.IssueAsync("example/shop", pipelines: false, Ct);
+
+            listed!.Token.Should().Be("the-operators-key", "the end of line of the file is not part of the key");
+            listed.Revocable.Should().BeFalse();
+            (await credentials.IssueAsync("example/other", pipelines: false, Ct)).Should().BeNull();
+        }
+        finally
+        {
+            File.Delete(keyFile);
+        }
     }
 
     private static async Task<(string Git, HttpClient Runner)> FinishedBranchAsync(AccountsApiFactory factory, FakeForge forge)

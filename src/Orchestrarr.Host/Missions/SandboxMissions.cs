@@ -316,10 +316,10 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<IBranchSource>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoBranchSource())
             .AddSingleton<IPipelineFailures>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoPipelineFailures())
             .AddSingleton<IForgeActs>(provider => string.IsNullOrWhiteSpace(missions.SandboxMergeToken) ? new NoForgeActs() : new GuardedForgeActs(GitHubForgeActs.Create(github.WithToken(missions.SandboxMergeToken), TransportOf(provider).Handler(ForgeCallPriority.Act)), missions.SandboxMergeRepositories))
-            .AddSingleton<IPushCredentials>(provider => string.IsNullOrWhiteSpace(missions.SandboxAgentAppClientId) || string.IsNullOrWhiteSpace(missions.SandboxAgentAppKeyFile)
-                ? new NoPushCredentials()
-                : new GuardedPushCredentials(GitHubAppPushCredentials.Create(github, missions.SandboxAgentAppClientId, File.ReadAllText(missions.SandboxAgentAppKeyFile), TransportOf(provider).Handler(ForgeCallPriority.Act),
-                    said: refusal => provider.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Missions.PushCredentials").LogWarning("{Refusal}", refusal)), missions.SandboxMergeRepositories))
+            .AddSingleton<IPushCredentials>(provider => PushCredentialsOf(provider, github, missions))
+            .AddSingleton<RepairForge>()
+            .AddSingleton<RepairWork>()
+            .AddSingleton<RepairPublisher>()
             .AddSingleton<PushCredentialLedger>()
             .AddSingleton<IRepositoryFrames>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoRepositoryFrames())
             // What the product read of the repositories' code (the lines that Flux rewrites) raises the frame (ADR 0063)
@@ -334,6 +334,26 @@ internal static class SandboxMissionsExtensions
                 provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoDependencyFindings()]))
             // Where the lab planted a credential (CASE-13): the kind and the place, never the value
             .AddSingleton<IExposedSecrets>(_ => string.IsNullOrWhiteSpace(missions.SandboxFindingsFile) ? new NoExposedSecrets() : new FileExposedSecrets(missions.SandboxFindingsFile));
+    }
+
+    // The App when it is configured (a credential of an hour, for one repository), else the key that the operator gave, else nothing: the agent cannot push then
+    private static IPushCredentials PushCredentialsOf(IServiceProvider provider, GitHubOptions github, MissionsOptions missions)
+    {
+        IPushCredentials made;
+        if (!string.IsNullOrWhiteSpace(missions.SandboxAgentAppClientId) && !string.IsNullOrWhiteSpace(missions.SandboxAgentAppKeyFile))
+        {
+            made = GitHubAppPushCredentials.Create(github, missions.SandboxAgentAppClientId, File.ReadAllText(missions.SandboxAgentAppKeyFile), TransportOf(provider).Handler(ForgeCallPriority.Act),
+                said: refusal => provider.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Missions.PushCredentials").LogWarning("{Refusal}", refusal));
+        }
+        else if (!string.IsNullOrWhiteSpace(missions.SandboxAgentTokenFile))
+        {
+            made = new OperatorPushCredentials(File.ReadAllText(missions.SandboxAgentTokenFile).Trim(), provider.GetRequiredService<TimeProvider>());
+        }
+        else
+        {
+            return new NoPushCredentials();
+        }
+        return new GuardedPushCredentials(made, missions.SandboxMergeRepositories);
     }
 
     // The transport of the forge that the host registered (one for every client: one budget, one count)

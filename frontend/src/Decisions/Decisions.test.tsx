@@ -897,7 +897,7 @@ describe('Decisions', () => {
       },
     );
 
-    const stubProved = (proven: boolean) =>
+    const stubProved = (proven: boolean, repair: { repairPullRequest?: number; repairUrl?: string } = {}) =>
       vi.stubGlobal(
         'fetch',
         stubApi({
@@ -910,6 +910,7 @@ describe('Decisions', () => {
               proven,
               pullRequest: 9,
               url: 'https://forge.example/example/shop/pull/9',
+              ...repair,
             }),
           ]),
           '/api/v1/flow/board': escalated('done'),
@@ -926,6 +927,15 @@ describe('Decisions', () => {
       expect(link).toHaveAttribute('href', 'https://forge.example/example/shop/pull/9');
       expect(within(taken).getByText(/the merge is yours/)).toBeInTheDocument();
       expect(screen.queryByRole('checkbox', { name: /Select example\/shop express 4 → 5/ })).not.toBeInTheDocument();
+    });
+
+    it('links to the pull request that Orchestrarr opened when an agent had to repair the change', async () => {
+      stubProved(true, { repairPullRequest: 41, repairUrl: 'https://forge.example/example/shop/pull/41' });
+      renderWithProviders(<Decisions />);
+
+      const taken = await screen.findByRole('region', { name: 'Decisions taken' });
+      const link = await within(taken).findByRole('link', { name: 'Open pull request #41' });
+      expect(link).toHaveAttribute('href', 'https://forge.example/example/shop/pull/41');
     });
 
     it('offers a row that is not proved, and says nothing of a merge', async () => {

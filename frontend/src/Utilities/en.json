@@ -563,6 +563,7 @@
   "StepMissionEnded": "mission ended",
   "StepActAuthorised": "act allowed",
   "StepActPerformed": "act performed",
+  "StepActIntended": "act about to be done",
   "StepActRefused": "act not allowed now",
   "StepParked": "parked: waits for its bot",
   "StepBotAsked": "its bot was asked to rebase",

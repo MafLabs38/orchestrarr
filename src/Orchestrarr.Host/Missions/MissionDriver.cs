@@ -227,6 +227,11 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         var result = await conductor.DecideAsync(mission.Id, decision, cancellationToken);
         var failed = result.Failures.Count > 0 ? $", its own checks failed: {string.Join(", ", result.Failures)}" : string.Empty;
         progress.Add(mission.Id, result.Ok || result.Moved ? $"the conductor applied it: {result.Mission?.World} {result.Mission?.State}{failed}" : $"the conductor refused: {result.Refusal}");
+        // A repair accepted where the work stops has no Git world to open its pull request
+        if ((result.Ok || result.Moved) && services.GetService<RepairPublisher>() is { } publisher)
+        {
+            await publisher.PublishProvedAsync(mission.Id, cancellationToken);
+        }
         // A mission that moved is not asked about again; one that the conductor refused stays handed over, and is asked again only after the retry delay (not at every pass)
         if (result.Ok || result.Moved)
         {
