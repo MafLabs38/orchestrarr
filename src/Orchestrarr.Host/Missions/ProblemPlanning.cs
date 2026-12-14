@@ -24,6 +24,7 @@ public sealed class ProblemPlanning
     /// <summary>The global stop is engaged: what is being planned is abandoned. A validation made after it plans as usual.</summary>
     public void Abandon()
     {
+        // The tokens already given stay cancelled; only the source is let go
         using var old = Interlocked.Exchange(ref _abandon, new CancellationTokenSource());
         old.Cancel();
     }

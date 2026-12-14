@@ -154,7 +154,7 @@ internal sealed class PushCredentialLedger(IPushCredentials credentials, IMissio
         var said = revoked == tokens.Count ? $"{revoked} push credential(s) revoked on the forge: {why}" : $"{tokens.Count - revoked} of {tokens.Count} push credential(s) could not be revoked on the forge ({why}): tried again at the next pass, and they expire within the hour";
         if (revoked < tokens.Count)
         {
-            logger.LogWarning("Push credentials of mission {Mission} could not all be revoked: {Why}", missionId, why.Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal));
+            logger.LogWarning("Push credentials of mission {Mission} could not all be revoked: {Why}", missionId.Replace("\r", "", StringComparison.Ordinal).Replace("\n", "", StringComparison.Ordinal), why);
         }
         _ = await conductor.RecordActPerformedAsync(missionId, GatedAct.PushBranch, said, cancellationToken);
         return revoked;
