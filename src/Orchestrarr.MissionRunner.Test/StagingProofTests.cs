@@ -389,6 +389,23 @@ public sealed class StagingProofTests
         recipe.Command.Should().Contain("npm ci");
     }
 
+    [Theory]
+    [InlineData("package-lock.json", null, "npm ci --no-audit --no-fund && npm run build")]
+    [InlineData("yarn.lock", null, "corepack enable && yarn install --frozen-lockfile && npm run build")]
+    [InlineData("yarn.lock", ".yarnrc.yml", "corepack enable && yarn install --immutable && npm run build")]
+    [InlineData("pnpm-lock.yaml", null, "corepack enable && pnpm install --frozen-lockfile && npm run build")]
+    public void A_node_repository_is_installed_with_the_package_manager_of_its_lock_file(string lockFile, string? settings, string expected)
+    {
+        // npm refuses dependency trees that yarn and pnpm accept: a repository installed with another manager than its own would fail whatever is changed in it
+        var files = new HashSet<string> { "package.json", lockFile };
+        if (settings is not null)
+        {
+            _ = files.Add(settings);
+        }
+
+        StagingProof.Recipe(files).Command.Should().Contain(expected);
+    }
+
     [Fact]
     public void An_application_declared_as_needing_its_whole_stack_is_brought_up_after_its_tests_and_always_brought_down()
     {

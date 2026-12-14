@@ -248,8 +248,8 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         string? kind = null;
         if (files.Contains("package.json"))
         {
-            var install = files.Contains("package-lock.json") ? "npm ci" : "npm install";
-            (kind, tests) = ("node", $"docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:22-alpine sh -c \"{install} --no-audit --no-fund && npm run build --if-present && npm run test --if-present && {{ npm pkg get scripts.test | grep -qx '{{}}' && echo 'package.json has no test script: nothing was tested'; true; }}\"");
+            var install = Install(files);
+            (kind, tests) = ("node", $"docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:22-alpine sh -c \"{install} && npm run build --if-present && npm run test --if-present && {{ npm pkg get scripts.test | grep -qx '{{}}' && echo 'package.json has no test script: nothing was tested'; true; }}\"");
         }
         else if (files.Contains("requirements.txt"))
         {
@@ -273,6 +273,21 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             (null, null, { } file) => ("compose", file),
             _ => ("none", null),
         };
+    }
+
+    // The repository's own package manager, told by its lock file: another one resolves other versions, or refuses what its own accepts, and then no change to the repository could ever pass
+    private static string Install(IReadOnlySet<string> files)
+    {
+        if (files.Contains("pnpm-lock.yaml"))
+        {
+            return "corepack enable && pnpm install --frozen-lockfile";
+        }
+        if (files.Contains("yarn.lock"))
+        {
+            // Yarn 2 and later have their settings in .yarnrc.yml and name the option otherwise
+            return files.Contains(".yarnrc.yml") ? "corepack enable && yarn install --immutable" : "corepack enable && yarn install --frozen-lockfile";
+        }
+        return files.Contains("package-lock.json") ? "npm ci --no-audit --no-fund" : "npm install --no-audit --no-fund";
     }
 
     // Seconds between two looks at the health of the image, which also replaces the interval of its health check
