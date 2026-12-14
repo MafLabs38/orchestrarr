@@ -113,7 +113,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             evidence.Add($"{MissionEvidence.BeforeKind}{baseRun.Kind ?? "none"}");
             // The agent starts from the merge result as it is in git, not from the tree that the failing build left (what an install script of the change wrote there is not the agent's work)
             _ = await OnMachineAsync(machine, $"cd ~/work/repo && git reset -q --hard {mergeCommit} && git clean -fdxq", timeout, cancellationToken);
-            var work = new PullRequestWork(number, head, Tail(build.Output), baseRun.Result == BaseResult.Failed && baseRun.Kind == kind ? baseRun.LastLines : null, evidence) { Passed = passed };
+            var work = new PullRequestWork(number, head, Excerpt(build.Output), baseRun.Result == BaseResult.Failed && baseRun.Kind == kind ? baseRun.LastLines : null, evidence) { Passed = passed };
             var handed = await change.RunAsync(mission, report, cancellationToken, work);
             if (handed.Branch is not null)
             {
@@ -156,7 +156,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var openPoints = new List<string>();
         if (!passed)
         {
-            openPoints.Add(Tail(build.Output));
+            openPoints.Add(Excerpt(build.Output));
             if (agentFailure is not null)
             {
                 openPoints.Add(agentFailure);
@@ -165,7 +165,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var claim = passed
             ? $"Pull request #{number} of {mission.Repository} at {Short(head)} builds and its tests pass on a staging machine that was restored to its reference and qualified before the job{byAgent} ({kind}){asTheBase}."
             : $"Pull request #{number} of {mission.Repository} at {Short(head)} does NOT pass on the staging machine ({kind}): {outcome}.";
-        return new MissionHandOver(claim, $"Fetched at {head}; changes: {FirstLines(checkout.Output, 4)}. Output tail: {Tail(build.Output)}{(agentSaid is null ? string.Empty : $" A free agent worked on the staging machine before this last run, pushed nothing, and said: {agentSaid}")}", evidence,
+        return new MissionHandOver(claim, $"Fetched at {head}; changes: {FirstLines(checkout.Output, 4)}. Output tail: {Excerpt(build.Output)}{(agentSaid is null ? string.Empty : $" A free agent worked on the staging machine before this last run, pushed nothing, and said: {agentSaid}")}", evidence,
             openPoints, Complex: false, ComplexReason: null, head, Findings: findings);
     }
 
@@ -201,7 +201,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
         var held = run.ExitCode == 0 && !run.TimedOut;
         await report(held ? "The unchanged base passes" : $"The unchanged base does not pass on the staging machine ({outcome})");
-        return new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Tail(run.Output), kind);
+        return new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Excerpt(run.Output), kind);
     }
 
     // How long the stack is watched after it came up, for a service that stops on an error
@@ -349,6 +349,21 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         return string.Join(" | ", lines.TakeLast(6));
     }
+
+    // What a failed step says, to the agent and to the controller: the lines that name an error, wherever they are (a build says why long before it stops), then the last ones
+    internal static string Excerpt(string output)
+    {
+        var lines = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => !line.StartsWith("npm notice", StringComparison.Ordinal)).ToList();
+        var errors = lines.SkipLast(6).Where(line => ErrorLine().IsMatch(line)).Distinct(StringComparer.Ordinal).Take(8);
+        var named = string.Join(" | ", errors.Select(line => line.Length > 300 ? line[..300] : line));
+        var tail = Tail(string.Join('\n', lines));
+        return named.Length == 0 ? tail : $"{named} | ... | {tail}";
+    }
+
+    // An error as compilers, package managers and test runners write one: "error NU1902", "error:", "ERR!", "npm error", "FAIL"
+    [GeneratedRegex(@"\berror(\s+[A-Z]{2,}\d+)?\s*:|\bERR!|^npm error|\berror [A-Z]{2,}\d+|✗|^FAIL\b", RegexOptions.IgnoreCase, 250)]
+    private static partial Regex ErrorLine();
 
     private static string FirstLines(string output, int count) =>
         string.Join(" | ", output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Skip(2).Take(count));
