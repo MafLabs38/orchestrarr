@@ -47,7 +47,7 @@ public sealed class GitHubRepositoryFramesTests
         var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
-        frame.Reasons.Should().Contain(reason => reason.Contains("ci.yml") && reason.Contains("pull_request_target"))
+        frame.Notices.Should().Contain(reason => reason.Contains("ci.yml") && reason.Contains("pull_request_target"))
             .And.Contain(reason => reason.Contains("can write")).And.Contain(reason => reason.Contains("approve"));
     }
 

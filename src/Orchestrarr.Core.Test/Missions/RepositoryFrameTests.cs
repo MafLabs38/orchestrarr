@@ -26,12 +26,12 @@ public sealed class RepositoryFrameTests
         $"on:\n{on}{permissions}jobs:\n  a:\n    runs-on: ubuntu-latest\n{job}    steps:\n{step}";
 
     [Fact]
-    public void The_reasons_of_the_reach_are_told_apart_from_those_of_the_merge()
+    public void What_reaches_the_branch_is_noted_apart_from_what_decides_of_the_merge()
     {
         var frame = Judge(Workflow("  push:\n", permissions: "permissions:\n  contents: write\n"), declared: false);
 
-        frame.Reasons.Should().HaveCount(3);
-        frame.ReachReasons.Should().ContainSingle().Which.Should().Contain("agent's branch");
+        frame.Reasons.Should().HaveCount(2, "the missing declaration and the scheduled or pushed run decide of the merge");
+        frame.Notices.Should().ContainSingle().Which.Should().Contain("agent's branch").And.EndWith("accepted, it refuses nothing");
     }
 
     [Fact]
@@ -154,7 +154,43 @@ public sealed class RepositoryFrameTests
         var frame = Judge($"on: {trigger}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n", path: ".github/workflows/target.yml");
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
-        frame.Reasons.Should().Contain(reason => reason.Contains("target.yml") && reason.Contains(trigger));
+        frame.Notices.Should().Contain(reason => reason.Contains("target.yml") && reason.Contains(trigger));
+    }
+
+    [Theory]
+    [InlineData(false, "", true)]
+    [InlineData(null, "", null)]
+    [InlineData(true, "", false)]
+    [InlineData(false, "    permissions:\n      contents: read\n", false)]
+    [InlineData(null, "    permissions:\n      contents: read\n", false)]
+    public void A_merge_time_job_with_no_permissions_is_judged_by_the_default_token_of_the_repository(bool? readOnly, string permissions, bool? mayDeploy)
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", $"on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n{permissions}    steps:\n      - run: make\n");
+
+        var frame = RepositoryFrame.Judge("main", readOnly is { } value ? new ActionsSettings(value, false) : null, [workflow], true);
+
+        frame.MergeMayDeploy.Should().Be(mayDeploy);
+    }
+
+    [Fact]
+    public void Unread_settings_of_the_workflows_are_noted_and_decide_nothing_about_a_merge_that_runs_nothing()
+    {
+        var frame = RepositoryFrame.Judge("main", null, [], true);
+
+        frame.MergeMayDeploy.Should().BeFalse();
+        frame.BranchCanReachWriteCredential.Should().BeNull();
+        frame.Notices.Should().Contain(notice => notice.Contains("could not be read"));
+    }
+
+    [Theory]
+    [InlineData("pull_request_target")]
+    [InlineData("workflow_run")]
+    public void The_secrets_of_a_workflow_of_the_base_branchs_context_are_looked_for_after_the_change(string trigger)
+    {
+        var frame = Judge($"on: {trigger}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n        env:\n          KEY: ${{{{ secrets.DEPLOY_KEY }}}}\n", path: ".github/workflows/target.yml");
+
+        frame.GivenSecrets.Should().Contain("DEPLOY_KEY");
+        frame.Notices.Should().Contain(notice => notice.Contains("DEPLOY_KEY") && notice.Contains("revoke"));
     }
 
     [Theory]
@@ -186,7 +222,7 @@ public sealed class RepositoryFrameTests
         var frame = Judge(Workflow(on, permissions: "permissions:\n  id-token: write\n"));
 
         frame.BranchCanReachWriteCredential.Should().BeTrue("the free agent pushes agent/<problem>-…, the gateway's repair orchestrarr/<problem>-…, and a filter this reading cannot translate counts as running");
-        frame.Reasons.Should().Contain(reason => reason.Contains("agent's branch") && reason.Contains("write permission"));
+        frame.Notices.Should().Contain(reason => reason.Contains("agent's branch") && reason.Contains("write permission"));
     }
 
     [Theory]
@@ -198,7 +234,7 @@ public sealed class RepositoryFrameTests
     {
         var frame = Judge(Workflow(on, permissions: "permissions:\n  id-token: write\n"));
 
-        frame.Reasons.Should().NotContain(reason => reason.Contains("agent's branch"));
+        frame.Notices.Should().NotContain(reason => reason.Contains("agent's branch"));
     }
 
     [Fact]
@@ -262,7 +298,7 @@ public sealed class RepositoryFrameTests
     public void Every_secret_handed_to_a_called_workflow_is_noted()
     {
         var frame = Judge("on: pull_request\njobs:\n  a:\n    uses: ./.github/workflows/x.yml\n    secrets: inherit\n");
-        frame.Notices.Should().ContainSingle().Which.Should().Contain("every secret");
+        frame.Notices.Should().ContainSingle(notice => notice.Contains("every secret"));
         frame.GivenSecrets.Should().Equal("every secret");
     }
 
@@ -273,7 +309,7 @@ public sealed class RepositoryFrameTests
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
         frame.MergeMayDeploy.Should().BeTrue();
-        frame.Reasons.Should().Contain(reason => reason.Contains("runner that is not one of the forge's"));
+        frame.Notices.Should().Contain(reason => reason.Contains("runner that is not one of the forge's"));
         Judge("on: push\njobs:\n  a:\n    runs-on: ${{ matrix.os }}\n    steps:\n      - run: make\n").BranchCanReachWriteCredential.Should().BeTrue("an expression could name any runner");
         Judge("on: push\njobs:\n  a:\n    runs-on: ubuntu-prod\n    steps:\n      - run: make\n").BranchCanReachWriteCredential.Should().BeTrue("only the forge's own labels are its runners");
         Judge("on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make\n").BranchCanReachWriteCredential.Should().BeFalse();
@@ -288,7 +324,7 @@ public sealed class RepositoryFrameTests
         ], mergeDeclaredNotToDeploy: true);
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
-        frame.Reasons.Should().Contain(reason => reason.Contains("ci.yml") && reason.Contains("runner"));
+        frame.Notices.Should().Contain(reason => reason.Contains("ci.yml") && reason.Contains("runner"));
     }
 
     [Fact]
@@ -342,7 +378,7 @@ public sealed class RepositoryFrameTests
         var frame = Judge(Ci, new ActionsSettings(readOnly, mayApprove));
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
-        frame.Reasons.Should().Contain(reason => reason.Contains(said));
+        frame.Notices.Should().Contain(reason => reason.Contains(said));
     }
 
     [Fact]

@@ -16,8 +16,7 @@ public sealed record PreconditionFacts(
     bool? ArtifactIsTheOneProvedInStaging,
     bool WorkerClaimMatchesFacts,
     LoopVerdict Loop,
-    bool? MergeMayDeploy = null,
-    bool? BranchCannotReachWriteCredentials = null);
+    bool? MergeMayDeploy = null);
 
 public enum PreconditionFailure
 {
@@ -34,13 +33,6 @@ public enum PreconditionFailure
 
     /// <summary>The merge of the Git world may deploy (or is not known not to): a merge that deploys is a release-world act, never performed under a Git-world mandate whatever the approval reaches; merging it under a release mandate is not built.</summary>
     MergeMayDeployUnderGitMandate,
-
-    /// <summary>
-    /// A job that runs on the agent's branch could obtain a **write credential**, not only a secret: a workflow of the base branch's context (<c>pull_request_target</c>, <c>workflow_run</c>) that runs what the agent pushed, a secret outside an environment that needs
-    /// a reviewer, an <c>id-token: write</c> permission on a workflow that the agent's branch triggers (or a federation trust not pinned to protected refs or environments), a write scope of the default workflow token, or the setting that lets Actions
-    /// approve pull requests. Not known counts as reachable.
-    /// </summary>
-    AgentBranchCouldReachWriteCredentials,
 
     /// <summary>The pipeline's result for the exact commit is not known (still running, or the source could not read it): added to <see cref="CiNotGreenOnExactCommit"/>, so that a result that is not there is told apart from a pipeline that failed.</summary>
     CiResultNotKnown,
@@ -88,8 +80,6 @@ public static class MandatePreconditions
         // A merge that may deploy is a release act (ADR 0035 point 7): refused under an approval that stops before the release world, unknown counts as deploying
         var mayDeploy = facts.MergeMayDeploy != false;
         Add(failures, facts.World == World.Git && mayDeploy, PreconditionFailure.MergeMayDeployUnderGitMandate);
-        // What the agent pushes must not run with a write credential of any kind (see the failure): read from the repository and the forge, unknown counts as reachable
-        Add(failures, facts.World == World.Git && facts.BranchCannotReachWriteCredentials != true, PreconditionFailure.AgentBranchCouldReachWriteCredentials);
         return failures;
     }
 

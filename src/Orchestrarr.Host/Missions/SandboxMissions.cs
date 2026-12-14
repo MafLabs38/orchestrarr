@@ -52,7 +52,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         // A change that the agent finished on a branch has no pull request to read until the gateway opens the one that carries it (and, for a pull request that did not pass, that replaces the original): what is known then is the branch that the agent finished, as the control plane read it on the forge
         if (entry is not null && repairs?.FixOf(query.ProblemId) is null && entry.Repositories.Count == 1 && repairs?.PendingOf(query.ProblemId) is { Branch: var branch } change)
         {
-            var (mayDeploy, cannotReach, frame) = await FrameAsync(repositories, query.World, branch.Sha, cancellationToken);
+            var (mayDeploy, frame) = await FrameAsync(repositories, query.World, branch.Sha, cancellationToken);
             return new ObservedFacts(
                 BudgetAvailable: true,
                 // The policy was applied by the control plane to what the forge says the branch holds, before the branch was kept
@@ -64,14 +64,13 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
                 // The dossier names the commit that the agent finished at, and that is the commit that the control plane audited
                 WorkerClaimMatchesFacts: query.Dossier?.Commit is { } stated && string.Equals(stated, branch.Sha, StringComparison.Ordinal),
                 MergeMayDeploy: mayDeploy,
-                BranchCannotReachWriteCredentials: cannotReach,
                 HeadCommit: branch.Sha,
                 ChangedPaths: branch.Paths,
                 Repository: entry.Repositories[0],
                 BaseCommit: change.OriginalHead,
                 ChangeReading: branch.Reading,
                 PullRequestReading: branch.PullRequestReading,
-                FrameReasons: frame.Reasons, FrameReachReasons: frame.ReachReasons, FrameNotices: frame.Notices);
+                FrameReasons: frame.Reasons, FrameNotices: frame.Notices);
         }
         if (entry is not null && current is { } target && entry.Repositories.Count == 1)
         {
@@ -89,14 +88,14 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         {
             // A problem with no pull request and no change handed over has nothing on the forge to read: that is not a budget that ran out (the other facts are unknown, which fails their checks). At the admission of a pull
             // request the problem is not stored yet: the head that its plan entry names (the conductor's, never a worker's claim) is the change whose workflows are read
-            var (mayDeploy, cannotReach, frame) = await FrameAsync(repositories, query.World, entry is null ? query.ChangeHead : read?.HeadSha, cancellationToken);
+            var (mayDeploy, frame) = await FrameAsync(repositories, query.World, entry is null ? query.ChangeHead : read?.HeadSha, cancellationToken);
             return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WorkerClaimMatchesFacts: false,
-                MergeMayDeploy: mayDeploy, BranchCannotReachWriteCredentials: cannotReach, FrameReasons: frame.Reasons, FrameReachReasons: frame.ReachReasons, FrameNotices: frame.Notices);
+                MergeMayDeploy: mayDeploy, FrameReasons: frame.Reasons, FrameNotices: frame.Notices);
         }
         // Once the pull request is merged, what runs is the commit that the merge made on the base branch: the commit, the checks and the tree that the later worlds are about
         var commit = read.Merged && read.MergeCommit is { } merged ? merged : read.HeadSha;
         var checks = read.Merged ? read.MergeChecks : read.Checks;
-        var (mergeMayDeploy, branchCannotReach, frameRead) = await FrameAsync(repositories, query.World, commit, cancellationToken);
+        var (mergeMayDeploy, frameRead) = await FrameAsync(repositories, query.World, commit, cancellationToken);
         // A pull request proved as it is has no change of an agent to show: its lines are read on the forge in the world where the version is chosen, so that the controller judges what is written and not what a title says (ADR 0091)
         var lines = query.World == World.Staging && branches is not null && defaults is not null ? await LinesAsync(entry.Repositories[0], read.HeadSha, deadline.Token, cancellationToken) : null;
         return new ObservedFacts(
@@ -106,7 +105,6 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             ArtifactIsTheOneProvedInStaging: ArtifactProvedInStaging(query.ProblemId, read),
             WorkerClaimMatchesFacts: query.Dossier?.Commit is { } claimed && string.Equals(claimed, commit, StringComparison.Ordinal),
             MergeMayDeploy: mergeMayDeploy,
-            BranchCannotReachWriteCredentials: branchCannotReach,
             HeadCommit: commit,
             ChangedPaths: read.ChangedPaths,
             Repository: entry.Repositories[0],
@@ -115,7 +113,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             Merged: read.Merged,
             BaseWasRedBeforeMerge: read.Merged ? read.BaseWasRed : null,
             Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], cancellationToken) : null,
-            FrameReasons: frameRead.Reasons, FrameReachReasons: frameRead.ReachReasons, FrameNotices: frameRead.Notices);
+            FrameReasons: frameRead.Reasons, FrameNotices: frameRead.Notices);
     }
 
     // The change of the pull request against the default branch, as the control plane reads it; said unreadable when the forge does not answer in time or has nothing to compare
@@ -138,10 +136,10 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
     // The frame is the repository's (ADR 0063): read now, also for a problem that is not stored yet (its admission) or that has nothing on the forge yet, with the workflows of the change when its head is known (they run on its
     // branch and come in with its merge), within a time of its own so that it does not use the time of the pull request's reading. The staging world does not use it (nothing is merged there), so it is not read for it.
     // Unknown counts as failing
-    private async Task<(bool? MayDeploy, bool? CannotReach, RepositoryFrame Frame)> FrameAsync(IReadOnlyList<string> repositories, World world, string? changeHead, CancellationToken cancellationToken)
+    private async Task<(bool? MayDeploy, RepositoryFrame Frame)> FrameAsync(IReadOnlyList<string> repositories, World world, string? changeHead, CancellationToken cancellationToken)
     {
         var frame = await ReadFrameAsync(repositories, world, changeHead, cancellationToken);
-        return (frame.MergeMayDeploy, frame.BranchCanReachWriteCredential is { } reaches ? !reaches : null, frame);
+        return (frame.MergeMayDeploy, frame);
     }
 
     private async Task<RepositoryFrame> ReadFrameAsync(IReadOnlyList<string> repositories, World world, string? changeHead, CancellationToken cancellationToken)

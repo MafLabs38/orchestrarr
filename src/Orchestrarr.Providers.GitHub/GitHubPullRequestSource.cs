@@ -202,10 +202,17 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
 
     private async Task<ChecksState> ChecksAsync(string repository, string sha, CancellationToken cancellationToken)
     {
-        var (runs, _) = await GetAsync<GitHubCheckRuns>($"repos/{repository}/commits/{sha}/check-runs?per_page=100", cancellationToken);
-        if (runs?.CheckRuns is { Count: > 0 } checkRuns)
+        try
         {
-            return ChecksOf(checkRuns, _options.NeedSecrets);
+            var (runs, _) = await GetAsync<GitHubCheckRuns>($"repos/{repository}/commits/{sha}/check-runs?per_page=100", cancellationToken);
+            if (runs?.CheckRuns is { Count: > 0 } checkRuns)
+            {
+                return ChecksOf(checkRuns, _options.NeedSecrets);
+            }
+        }
+        catch (HttpRequestException ex) when (ex is not ForgeRateLimitedException && ex.StatusCode == HttpStatusCode.Forbidden)
+        {
+            // A fine-grained token may not read the check runs of a private repository: the commit statuses are what is left to it, and the pull requests are still read
         }
 
         // No check run: older CI systems report a commit status instead. A token without that permission reads nothing here, which is unknown.

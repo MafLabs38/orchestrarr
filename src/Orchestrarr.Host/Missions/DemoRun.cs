@@ -77,6 +77,6 @@ internal sealed class DemoRun(MissionStores stores, ProblemLocks locks, IMission
     {
         public bool Ci { get; set; } = true;
 
-        public ValueTask<ObservedFacts> FactsAsync(FactsQuery query, CancellationToken cancellationToken) => ValueTask.FromResult(new ObservedFacts(BudgetAvailable: true, DiffIsClean: true, CiGreenOnExactCommit: Ci, ArtifactIsTheOneProvedInStaging: true, WorkerClaimMatchesFacts: true, MergeMayDeploy: false, BranchCannotReachWriteCredentials: true, HeadCommit: query.Commit, ChangedPaths: ["src/Orders.cs", "tests/OrdersTests.cs"]));
+        public ValueTask<ObservedFacts> FactsAsync(FactsQuery query, CancellationToken cancellationToken) => ValueTask.FromResult(new ObservedFacts(BudgetAvailable: true, DiffIsClean: true, CiGreenOnExactCommit: Ci, ArtifactIsTheOneProvedInStaging: true, WorkerClaimMatchesFacts: true, MergeMayDeploy: false, HeadCommit: query.Commit, ChangedPaths: ["src/Orders.cs", "tests/OrdersTests.cs"]));
     }
 }

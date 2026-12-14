@@ -84,7 +84,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         {
             // A repository that holds nothing the runner builds (its pipelines, its scripts) is proved by its pipeline on the forge, which the Git world requires green on the exact head: said as it is (ADR 0055)
             evidence.Add(MissionEvidence.NoBuild);
-            return new MissionHandOver($"Pull request #{number} of {mission.Repository} was fetched and merged on its base at {Short(head)} on a staging machine; the repository has nothing that the runner builds (no package.json, requirements.txt or compose file), so what it changes is proved by its pipeline on the forge, which the Git world requires green on the exact head.",
+            return new MissionHandOver($"Pull request #{number} of {mission.Repository} was fetched and merged on its base at {Short(head)} on a staging machine; the repository has nothing that the runner builds (no package.json, requirements.txt, Dockerfile or compose file), so what it changes is proved by its pipeline on the forge, which the Git world requires green on the exact head.",
                 $"Fetched {mission.Repository}#{number} at {head}. Nothing to build here: the proof of this change is the pipeline of the pull request.",
                 evidence, [], Complex: false, null, head);
         }
@@ -235,7 +235,8 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     internal const string StoppedFilter = "($2==\"exited\" && $3!=\"0\") || $2==\"restarting\" || $2==\"dead\"";
 
     /// <summary>
-    /// The application's checks, from the files of the repository: its tests (Node, Python); and for an application whose description declares that it needs its whole stack in staging (<paramref name="wholeStack"/>,
+    /// The application's checks, from the files of the repository: the image of its root <c>Dockerfile</c>, built and, when it declares a health check, started until it is healthy (ADR 0093); its build and its tests
+    /// (Node: the <c>build</c> and <c>test</c> scripts that it has; Python); and for an application whose description declares that it needs its whole stack in staging (<paramref name="wholeStack"/>,
     /// <c>staging.requirement: full-stack</c>), **the whole stack of its compose file brought up on the staging machine** after the tests (CASE-19, ADR 0066): every service started, healthy where the file declares a health
     /// check, and none stopped on an error a few seconds later; it is brought down with its volumes whatever happens. A stack that asks for what the staging does not give (<see cref="StackPolicy"/>) is not started and fails
     /// the step. A compose file that is not declared so is only read (<c>config -q</c>), as before.
@@ -248,7 +249,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         if (files.Contains("package.json"))
         {
             var install = files.Contains("package-lock.json") ? "npm ci" : "npm install";
-            (kind, tests) = ("node", $"docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:22-alpine sh -c \"{install} --no-audit --no-fund && npm test\"");
+            (kind, tests) = ("node", $"docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:22-alpine sh -c \"{install} --no-audit --no-fund && npm run build --if-present && npm run test --if-present && {{ npm pkg get scripts.test | grep -qx '{{}}' && echo 'package.json has no test script: nothing was tested'; true; }}\"");
         }
         else if (files.Contains("requirements.txt"))
         {
@@ -260,12 +261,35 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             var stack = compose is null ? "(echo \"the description declares the whole stack, and no compose file is at the root of the repository\"; exit 1)" : Stack(compose, stackWaitSeconds);
             return tests is null ? ("compose", stack) : ($"{kind}+compose", $"{tests} && {stack}");
         }
-        return (tests, compose) switch
+        // The image is built before the tests run: they write into the clone (node_modules), which a build would then copy in. A whole stack builds its own images
+        var image = files.Contains("Dockerfile") ? Image(stackWaitSeconds) : null;
+        var read = compose is null ? null : $"docker compose -f {compose} config -q";
+        return (image, tests, read) switch
         {
-            ({ } unit, _) => (kind!, unit),
-            (null, { } file) => ("compose", $"docker compose -f {file} config -q"),
+            ({ } built, { } unit, _) => ($"{kind}+image", $"{built} && {unit}"),
+            (null, { } unit, _) => (kind!, unit),
+            ({ } built, null, { } file) => ("compose+image", $"{file} && {built}"),
+            ({ } built, null, null) => ("image", built),
+            (null, null, { } file) => ("compose", file),
             _ => ("none", null),
         };
+    }
+
+    // Seconds between two looks at the health of the image, which also replaces the interval of its health check
+    private const int HealthLookSeconds = 5;
+
+    // The image of the root Dockerfile, built; an image that declares a health check is started and must become healthy, in place of the interval and the retries it declares (the base and the change are built under a name of
+    // their own, and the machine is put back after the work). Without a health check nothing says that it can run alone, so it is built only, and the dossier says it
+    private static string Image(int waitSeconds)
+    {
+        var looks = Math.Max(1, waitSeconds / HealthLookSeconds);
+        return "(tag=\"staging-proof-$(basename \"$PWD\")\"; docker build -t \"$tag\" . || exit 1; "
+            + "if [ \"$(docker image inspect -f '{{if .Config.Healthcheck}}declared{{end}}' \"$tag\")\" != declared ]; then echo 'the image declares no health check: it is built, not started'; exit 0; fi; "
+            + "docker rm -f -v \"$tag\" >/dev/null 2>&1 || true; rc=1; state='not started'; "
+            + $"if docker run -d --name \"$tag\" --security-opt no-new-privileges --pids-limit 512 --memory 1g --cpus 2 --health-interval {HealthLookSeconds}s --health-retries {looks} \"$tag\" >/dev/null; then "
+            + $"for look in $(seq 1 {looks}); do sleep {HealthLookSeconds}; state=$(docker inspect -f '{{{{.State.Health.Status}}}} running={{{{.State.Running}}}}' \"$tag\") || break; "
+            + "case \"$state\" in 'healthy running=true') rc=0; break;; unhealthy*|*running=false) break;; esac; done; docker logs --tail 15 \"$tag\" 2>&1 || true; fi; "
+            + "docker rm -f -v \"$tag\" >/dev/null 2>&1 || true; echo \"image health check: $state\"; exit $rc)";
     }
 
     // The stack runs under a project of its own (the clone's directory: the base and the change never share containers or volumes) and is always brought down; the last lines of its logs, the state of its services and the services that stopped on an error are what the dossier shows (in that order, as the dossier keeps the end of the output; the services that stopped on an error are named only when the stack came up, otherwise the table of states says which one stopped)

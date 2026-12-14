@@ -27,7 +27,7 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
             number title isDraft createdAt headRefName headRefOid mergeStateStatus
             author { __typename login }
             labels(first: 20) { nodes { name } }
-            commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {
+            commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { pageInfo { hasNextPage } nodes {
               __typename
               ... on CheckRun { name status conclusion }
               ... on StatusContext { context state }
@@ -202,11 +202,25 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
     private ChecksState ChecksOf(GraphQlPullRequest node)
     {
         // Checks that GraphQL did not give whole are not judged: a failing one may be past the page
-        if (node.Commits?.Nodes?.FirstOrDefault()?.Commit?.StatusCheckRollup?.Contexts?.PageInfo?.HasNextPage == true)
+        var rollup = node.Commits?.Nodes?.FirstOrDefault()?.Commit?.StatusCheckRollup;
+        if (rollup?.Contexts?.PageInfo?.HasNextPage == true)
         {
             return ChecksState.Unknown;
         }
-        var contexts = node.Commits?.Nodes?.FirstOrDefault()?.Commit?.StatusCheckRollup?.Contexts?.Nodes ?? [];
+        var given = rollup?.Contexts?.Nodes ?? [];
+        // A token that may not read the check runs (a fine-grained token has no such permission: a private repository) is given nothing for each of them: the forge's own verdict on the commit is what is left, and no check
+        // of it can then be excused
+        if (given.Any(context => context is null))
+        {
+            return rollup!.State?.ToUpperInvariant() switch
+            {
+                "SUCCESS" => ChecksState.Passing,
+                "FAILURE" or "ERROR" => ChecksState.Failing,
+                "PENDING" or "EXPECTED" => ChecksState.Pending,
+                _ => ChecksState.Unknown,
+            };
+        }
+        var contexts = given.OfType<GraphQlContext>().ToList();
         var runs = contexts.Where(context => context.TypeName == "CheckRun").Select(context => new GitHubCheckRun(context.Status?.ToLowerInvariant(), context.Conclusion?.ToLowerInvariant(), context.Name)).ToList();
         if (runs.Count > 0)
         {
@@ -268,7 +282,7 @@ public sealed partial class GitHubPullRequestSource : IPullRequestBatchSource
 
     private sealed record GraphQlCommit(GraphQlRollup? StatusCheckRollup);
 
-    private sealed record GraphQlRollup(GraphQlPage<GraphQlContext>? Contexts);
+    private sealed record GraphQlRollup(string? State, GraphQlPage<GraphQlContext?>? Contexts);
 
     private sealed record GraphQlPage<T>(GraphQlPageInfo? PageInfo, IReadOnlyList<T>? Nodes);
 

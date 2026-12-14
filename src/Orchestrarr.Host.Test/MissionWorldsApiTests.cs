@@ -570,21 +570,6 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task A_repository_refused_for_the_reach_of_its_pushed_branch_alone_says_so()
-    {
-        using var factory = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(false, true, ["the workflow ci.yml runs on the agent's branch (push) with a secret"])) };
-        var starter = factory.Services.GetRequiredService<ProblemStarter>();
-
-        var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
-
-        refused.Refusal.Should().Be("notAdmittedReach", "no merge is in question");
-
-        using var both = new WorldsFactory(new FakeForge()) { Frames = new FixedFrames(new RepositoryFrame(true, true, ["a reason"])) };
-        (await both.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-b", 8, "example/shop"), Ct)).Refusal
-            .Should().Be("notAdmitted", "a merge that may deploy is in question as well");
-    }
-
-    [Fact]
     public async Task A_plain_secret_given_to_the_agents_branch_is_said_with_the_first_mission_and_refuses_nothing()
     {
         const string Notice = "the workflow ci.yml gives SONAR_TOKEN to the branches the agent pushes (pull_request): accepted, revoke it if it ever leaked";

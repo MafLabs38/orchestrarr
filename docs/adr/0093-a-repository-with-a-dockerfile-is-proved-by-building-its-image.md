@@ -1,0 +1,25 @@
+# 0093: A repository with a Dockerfile is proved by building its image
+
+- **Status**: accepted (the maintainer, in the chat of 2026-12-14: the step was in the plan he accepted)
+- **Date**: 2026-12-14
+- **Spec**: D-148 ([SPEC.md](../SPEC.md)), CASE-04 of [USE-CASES.md](../USE-CASES.md). Builds on [ADR 0066](0066-an-application-that-needs-its-whole-stack-is-proved-as-a-whole-stack-in-staging.md).
+
+## Context
+
+The proof of a pull request ran `npm ci && npm test` or `pytest`. A real repository showed two holes: it has no `test` script, so the proof failed on the unchanged base as on the change; and its image was never built, so a new base image (a newer distribution, a newer runtime) was "proved" by tests that do not use it.
+
+## Decision
+
+1. **A Node project is built and tested with the scripts it has** (`npm run build --if-present`, `npm run test --if-present`): a missing script is not a failure.
+2. **A root `Dockerfile` is built**, before the tests write into the clone.
+3. **An image that declares a health check is started and must become healthy**, within the time a stack is given (`MissionRunner:StackWaitSeconds`), looked at every five seconds. It is started with no port published, no volume and no setting.
+4. **An image without a health check is built only**, and the dossier says so: nothing says that it can run alone.
+5. The unchanged base goes through the same steps, so that an image that cannot start alone is told apart from a change that broke it (CASE-20).
+
+A whole stack declared by the description builds its own images and is not built twice.
+
+## Consequences
+
+- An application whose health check needs a database or a setting fails alone, base and change alike: it is declared `full-stack`, or its health check is made to answer without them.
+- A `Dockerfile` that is not at the root is not seen.
+- Checked on the staging machine against a real repository: the unchanged base and a newer base image become healthy, an image made to listen on another port does not and fails the step.

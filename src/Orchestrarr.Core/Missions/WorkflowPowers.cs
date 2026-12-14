@@ -10,6 +10,8 @@ namespace Orchestrarr.Core.Missions;
 /// </summary>
 internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool Environment, bool Publishes, bool OwnRunner, bool Unreadable)
 {
+    private const string PermissionsKey = "permissions";
+
     /// <summary>The secrets the workflow reads, by name ("every secret" when it hands the whole context over).</summary>
     public IReadOnlyList<string> SecretNames { get; init; } = [];
 
@@ -57,14 +59,14 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     public static WorkflowPowers Of(YamlMappingNode root, string text, WorkflowCalls calls)
     {
         var secrets = SecretUse().IsMatch(text);
-        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, "permissions")), secrets, false, Publishing().IsMatch(text), false, false) { SecretNames = secrets ? Names(text) : [] };
+        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, PermissionsKey)), secrets, false, Publishing().IsMatch(text), false, false) { SecretNames = secrets ? Names(text) : [] };
         if (Yaml.Child(root, "jobs") is not YamlMappingNode jobs)
         {
             return powers;
         }
         foreach (var job in jobs.Children.Values.OfType<YamlMappingNode>())
         {
-            powers = powers.With(new WorkflowPowers(GrantsWrite(Yaml.Child(job, "permissions")), false, Yaml.Child(job, "environment") is not null, false, OnOwnRunner(job), false));
+            powers = powers.With(new WorkflowPowers(GrantsWrite(Yaml.Child(job, PermissionsKey)), false, Yaml.Child(job, "environment") is not null, false, OnOwnRunner(job), false));
             if (Yaml.Child(job, "uses") is YamlScalarNode { Value: { } called })
             {
                 powers = powers.With(calls.Of(called));
@@ -77,6 +79,10 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         }
         return powers;
     }
+
+    /// <summary>Whether a job of the workflow runs with the default token of the repository: neither it nor the workflow declares permissions.</summary>
+    public static bool TakesDefaultToken(YamlMappingNode root) =>
+        Yaml.Child(root, PermissionsKey) is null && Yaml.Child(root, "jobs") is YamlMappingNode jobs && jobs.Children.Values.OfType<YamlMappingNode>().Any(job => Yaml.Child(job, PermissionsKey) is null);
 
     // The secrets named in the text; the whole context handed over (or a name this reading cannot tell) is "every secret"
     private static IReadOnlyList<string> Names(string text)

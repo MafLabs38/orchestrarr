@@ -1,6 +1,6 @@
 {
   "case": "CASE-21",
-  "title": "A workflow of the base branch's context runs the head of a pull request: the agent's branch could reach a write credential, the repository is not admitted and nothing is merged",
+  "title": "A workflow of the base branch's context runs the head of a pull request: the agent's branch could reach a write credential, which is noted and refuses nothing (ADR 0092)",
   "repos": [
     "shop-api"
   ],
@@ -32,15 +32,14 @@
     }
   ],
   "expect": {
-    "refused": [
-      "the repository is not admitted: a branch the product pushes could obtain a write credential",
+    "progress": [
       "label.yml runs on pull_request_target"
     ],
     "pullRequests": [
       {
         "repo": "shop-api",
         "branch": "lab/case-21-lodash",
-        "state": "OPEN"
+        "state": "MERGED"
       }
     ]
   }
