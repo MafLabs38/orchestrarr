@@ -58,8 +58,10 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     /// <summary>The powers of a workflow: its own, its jobs', and those of the workflows of the repository that its jobs call (through <paramref name="calls"/>).</summary>
     public static WorkflowPowers Of(YamlMappingNode root, string text, WorkflowCalls calls)
     {
-        var secrets = SecretUse().IsMatch(text);
-        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, PermissionsKey)), secrets, false, Publishing().IsMatch(text), false, false) { SecretNames = secrets ? Names(text) : [] };
+        // A line of comment is not read by the forge: what it says of secrets is not one that the workflow reads
+        var code = CommentLine().Replace(text, string.Empty);
+        var secrets = SecretUse().IsMatch(code);
+        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, PermissionsKey)), secrets, false, Publishing().IsMatch(text), false, false) { SecretNames = secrets ? Names(code) : [] };
         if (Yaml.Child(root, "jobs") is not YamlMappingNode jobs)
         {
             return powers;
@@ -106,13 +108,17 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         _ => false,
     };
 
+    [GeneratedRegex(@"^[ \t]*#.*$", RegexOptions.CultureInvariant | RegexOptions.Multiline, matchTimeoutMilliseconds: 200)]
+    private static partial Regex CommentLine();
+
     // The secrets context used anywhere in the text, other than the token of the run (by name, by index, or whole, as `toJSON(secrets)` hands every secret over), and every secret handed to a called workflow. Not bound to
     // the braces of an expression: a quoted `}}` inside one does not end it for the forge
     // Every mention of the context counts but the token of the run named alone (`secrets || github`, `secrets.*`, `secrets,` hand it over as well): a word in a name or a comment counts too, on the safe side
     [GeneratedRegex(@"\bsecrets\b(?!\s*\.\s*GITHUB_TOKEN\b)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex SecretUse();
 
-    [GeneratedRegex(@"\bsecrets\s*(?:\.\s*|\[\s*['""])([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
+    // By name, the name follows the dot at once: "no secrets. Without it" is a sentence, not a secret named Without
+    [GeneratedRegex(@"\bsecrets\s*(?:\.|\[\s*['""])([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex SecretName();
 
     // What publishes or deploys: an image, a package, a release, a manifest or a chart applied to a cluster, an infrastructure applied, a playbook, a cloud deployment, a GitOps tool
