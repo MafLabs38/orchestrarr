@@ -544,9 +544,6 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         return text.Length > 600 ? text[^600..] : text;
     }
 
-    [GeneratedRegex(@"\berror(\s+[A-Z]{2,}\d+)?\s*:|\bERR!|^npm error|\berror [A-Z]{2,}\d+|✗|^FAIL\b", RegexOptions.IgnoreCase, 250)]
-    private static partial Regex ErrorLine();
-
     [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$", RegexOptions.None, 250)]
     private static partial Regex RepositoryShape();
 

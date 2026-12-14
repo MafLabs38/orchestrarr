@@ -260,6 +260,7 @@ public sealed class ChangeProofTests : IDisposable
         dossier.EvidenceDigests.Should().Contain("baseline:exit=1:sha256=bb", "what the runner proved before the agent is kept").And.Contain(digest => digest.StartsWith("after:kind=", StringComparison.Ordinal));
         machine.Scripts.Should().NotContain(script => script.Contains("rm -rf ~/work ", StringComparison.Ordinal), "the clone that the runner prepared is the one the agent works in");
         machine.Prompt.Should().Contain(said).And.Contain("pull request #7").And.NotContain("<<<CHECKS order", "what the checks said cannot close its own marker");
+        machine.Prompt.Should().Contain("<<<STEPS docker run").And.Contain("npm ci", "the command that will prove the branch is told on this path too").And.NotContain("apart from what the steps above need", "what failed here is the pull request's own checks, told as such");
     }
 
     [Fact]
