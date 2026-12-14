@@ -215,13 +215,13 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         try
         {
             var answer = JsonSerializer.Deserialize<Answer>(body, Json);
-            var kind = answer?.Decision?.ToLowerInvariant() switch
+            ControllerDecisionKind? kind = answer?.Decision?.ToLowerInvariant() switch
             {
                 "grant" => ControllerDecisionKind.Grant,
                 "send_back" => ControllerDecisionKind.SendBack,
                 "end" => ControllerDecisionKind.End,
                 "escalate" => ControllerDecisionKind.Escalate,
-                _ => (ControllerDecisionKind?)null,
+                _ => null,
             };
             if (answer is null || kind is null)
             {
@@ -328,12 +328,12 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
             var planned = new List<PlannedStep>();
             foreach (var step in steps)
             {
-                var world = step.World?.ToLowerInvariant() switch
+                World? world = step.World?.ToLowerInvariant() switch
                 {
                     "staging" => World.Staging,
                     "git" => World.Git,
                     "release" => World.Release,
-                    _ => (World?)null,
+                    _ => null,
                 };
                 if (world is null)
                 {

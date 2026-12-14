@@ -7,7 +7,7 @@ internal sealed class TempDatabase : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("orchestrarr-storage-").FullName;
 
-    public string Path => System.IO.Path.Combine(_folder, "orchestrarr.db");
+    public string Path => System.IO.Path.Join(_folder, "orchestrarr.db");
 
     public SqliteDatabase Open() => SqliteDatabase.Open(Path);
 

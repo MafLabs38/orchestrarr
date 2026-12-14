@@ -11,7 +11,7 @@ public sealed class SqliteDatabaseTests : IDisposable
     [Fact]
     public void Opening_makes_the_file_and_its_folder_and_can_be_done_again()
     {
-        var nested = Path.Combine(Path.GetDirectoryName(_file.Path)!, "a", "b", "orchestrarr.db");
+        var nested = Path.Join(Path.GetDirectoryName(_file.Path)!, "a", "b", "orchestrarr.db");
 
         SqliteDatabase.Open(nested);
         var again = () => SqliteDatabase.Open(nested);

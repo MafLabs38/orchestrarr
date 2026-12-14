@@ -25,9 +25,9 @@ public sealed class FleetSourceFactoryTests
     [Fact]
     public async Task A_relative_sample_file_is_resolved_against_the_content_root()
     {
-        var root = Path.Combine(Path.GetTempPath(), $"orchestrarr-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(Path.Combine(root, "data"));
-        await File.WriteAllTextAsync(Path.Combine(root, "data", "fleet.json"), """{ "repositories": [ { "fullName": "example/app" } ] }""", TestContext.Current.CancellationToken);
+        var root = Path.Join(Path.GetTempPath(), $"orchestrarr-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(Path.Join(root, "data"));
+        await File.WriteAllTextAsync(Path.Join(root, "data", "fleet.json"), """{ "repositories": [ { "fullName": "example/app" } ] }""", TestContext.Current.CancellationToken);
         try
         {
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { [FleetSourceFactory.SampleFileKey] = "data/fleet.json" }).Build();

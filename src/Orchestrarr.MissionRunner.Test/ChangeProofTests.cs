@@ -21,11 +21,11 @@ public sealed class ChangeProofTests : IDisposable
 
     private MissionRunnerOptions Options(bool free = true, bool journal = false)
     {
-        var dockerfile = Path.Combine(_folder, "Dockerfile");
-        var token = Path.Combine(_folder, "token");
+        var dockerfile = Path.Join(_folder, "Dockerfile");
+        var token = Path.Join(_folder, "token");
         File.WriteAllText(dockerfile, "FROM node");
         File.WriteAllText(token, "the-token\n");
-        var key = Path.Combine(_folder, "journal-key");
+        var key = Path.Join(_folder, "journal-key");
         File.WriteAllText(key, _journalKeyText);
         var repair = new RepairSettings();
         if (free)
@@ -566,7 +566,7 @@ public sealed class ChangeProofTests : IDisposable
         _ = await Run(first);
         _ = await Run(again);
         var changed = Options();
-        await File.WriteAllTextAsync(Path.Combine(_folder, "Dockerfile"), "FROM node:24", Ct);
+        await File.WriteAllTextAsync(Path.Join(_folder, "Dockerfile"), "FROM node:24", Ct);
         _ = await new ChangeProof(other.Shell(), changed, Issued()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
         Tag(first).Should().Be(Tag(again), "the same Dockerfile is the same image");

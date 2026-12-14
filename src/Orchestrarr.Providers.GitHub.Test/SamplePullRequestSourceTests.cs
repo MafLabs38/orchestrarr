@@ -4,7 +4,7 @@ namespace Orchestrarr.Providers.GitHub.Test;
 
 public sealed class SamplePullRequestSourceTests
 {
-    private static readonly string File = Path.Combine(AppContext.BaseDirectory, "github-pull-requests.sample.json");
+    private static readonly string File = Path.Join(AppContext.BaseDirectory, "github-pull-requests.sample.json");
 
     [Fact]
     public async Task The_pull_requests_of_a_repository_are_read_from_the_file_with_their_states()
@@ -31,7 +31,7 @@ public sealed class SamplePullRequestSourceTests
     [Fact]
     public async Task A_missing_file_is_an_error_not_an_empty_list()
     {
-        var read = () => new SamplePullRequestSource(Path.Combine(AppContext.BaseDirectory, "nope.json")).ListDependencyPullRequestsAsync("example/app", refresh: false, TestContext.Current.CancellationToken);
+        var read = () => new SamplePullRequestSource(Path.Join(AppContext.BaseDirectory, "nope.json")).ListDependencyPullRequestsAsync("example/app", refresh: false, TestContext.Current.CancellationToken);
 
         await read.Should().ThrowAsync<FileNotFoundException>();
     }
@@ -39,7 +39,7 @@ public sealed class SamplePullRequestSourceTests
     [Fact]
     public async Task A_malformed_file_is_an_error()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"orchestrarr-{Guid.NewGuid():N}.json");
+        var path = Path.Join(Path.GetTempPath(), $"orchestrarr-{Guid.NewGuid():N}.json");
         await System.IO.File.WriteAllTextAsync(path, "{bad", TestContext.Current.CancellationToken);
         try
         {
@@ -56,7 +56,7 @@ public sealed class SamplePullRequestSourceTests
     [Fact]
     public async Task An_empty_file_is_an_error_not_an_empty_forge()
     {
-        var path = Path.Combine(Path.GetTempPath(), $"orchestrarr-{Guid.NewGuid():N}.json");
+        var path = Path.Join(Path.GetTempPath(), $"orchestrarr-{Guid.NewGuid():N}.json");
         await System.IO.File.WriteAllTextAsync(path, "null", TestContext.Current.CancellationToken);
         try
         {

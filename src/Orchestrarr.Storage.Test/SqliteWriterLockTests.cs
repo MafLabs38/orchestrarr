@@ -32,7 +32,7 @@ public sealed class SqliteWriterLockTests : IDisposable
     public void Two_different_databases_do_not_share_a_lock()
     {
         using var first = SqliteWriterLock.Acquire(_file.Path);
-        var other = Path.Combine(Path.GetDirectoryName(_file.Path)!, "other.db");
+        var other = Path.Join(Path.GetDirectoryName(_file.Path)!, "other.db");
 
         var second = () => SqliteWriterLock.Acquire(other).Dispose();
 
@@ -52,7 +52,7 @@ public sealed class SqliteWriterLockTests : IDisposable
     [Fact]
     public void The_lock_comes_first_it_makes_the_folder_and_leaves_the_database_alone()
     {
-        var path = Path.Combine(Path.GetDirectoryName(_file.Path)!, "not-yet", "orchestrarr.db");
+        var path = Path.Join(Path.GetDirectoryName(_file.Path)!, "not-yet", "orchestrarr.db");
 
         using var held = SqliteWriterLock.Acquire(path);
 
@@ -74,7 +74,7 @@ public sealed class SqliteWriterLockTests : IDisposable
     [Fact]
     public void A_lock_file_that_cannot_be_opened_is_not_mistaken_for_a_lock_that_another_host_holds()
     {
-        var path = Path.Combine(Path.GetDirectoryName(_file.Path)!, "orchestrarr.db");
+        var path = Path.Join(Path.GetDirectoryName(_file.Path)!, "orchestrarr.db");
         Directory.CreateDirectory(SqliteWriterLock.LockPathOf(path));
 
         var acquire = () => SqliteWriterLock.Acquire(path);

@@ -17,7 +17,7 @@ public sealed class StorageApiTests : IDisposable
 
     private readonly string _folder = Directory.CreateTempSubdirectory("orchestrarr-host-").FullName;
 
-    private string DatabasePath => Path.Combine(_folder, "data", "orchestrarr.db");
+    private string DatabasePath => Path.Join(_folder, "data", "orchestrarr.db");
 
     public void Dispose()
     {

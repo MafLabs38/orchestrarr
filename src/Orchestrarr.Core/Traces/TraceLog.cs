@@ -29,7 +29,7 @@ public sealed class TraceOptions
 
     public string ResolvedDirectory() => Directory is { Length: > 0 } configured
         ? configured
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "orchestrarr", "traces");
+        : Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "orchestrarr", "traces");
 }
 
 /// <summary>Writes the readable record of what happened for one subject (a mission, a problem, a decision). It never fails the caller: a trace that cannot be written is lost, the work goes on.</summary>
@@ -65,8 +65,8 @@ public sealed partial class FileTraceLog(TraceOptions options, TimeProvider? tim
         try
         {
             var now = _time.GetUtcNow();
-            var folder = Path.Combine(options.ResolvedDirectory(), now.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
-            var file = Path.Combine(folder, Safe(subject) + ".log");
+            var folder = Path.Join(options.ResolvedDirectory(), now.ToString("yyyyMMdd", CultureInfo.InvariantCulture));
+            var file = Path.Join(folder, Safe(subject) + ".log");
             var block = $"=== {now:HH:mm:ss}Z {Safe(kind)}{Environment.NewLine}{Scrub(text)}{Environment.NewLine}";
             lock (_gate)
             {

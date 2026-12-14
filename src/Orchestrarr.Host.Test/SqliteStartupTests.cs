@@ -14,7 +14,7 @@ public sealed class SqliteStartupTests : IDisposable
 
     private readonly string _folder = Directory.CreateTempSubdirectory("orchestrarr-startup-").FullName;
 
-    private string DatabasePath => Path.Combine(_folder, "orchestrarr.db");
+    private string DatabasePath => Path.Join(_folder, "orchestrarr.db");
 
     public void Dispose()
     {

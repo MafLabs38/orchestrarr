@@ -11,7 +11,7 @@ public sealed class AccountSeederTests : IDisposable
 
     private string PasswordFile(string password)
     {
-        var path = Path.Combine(_folder, Guid.NewGuid().ToString("N"));
+        var path = Path.Join(_folder, Guid.NewGuid().ToString("N"));
         File.WriteAllText(path, password + "\n");
         return path;
     }
@@ -54,7 +54,7 @@ public sealed class AccountSeederTests : IDisposable
     {
         var harness = new AccountsHarness();
 
-        var missing = () => Seeder(harness, Settings("root", Path.Combine(_folder, "absent"))).Run();
+        var missing = () => Seeder(harness, Settings("root", Path.Join(_folder, "absent"))).Run();
         var weak = () => Seeder(harness, Settings("root", PasswordFile("short"))).Run();
 
         missing.Should().Throw<InvalidOperationException>().WithMessage("*cannot be read*");

@@ -88,9 +88,8 @@ public sealed class StagingProofTests
     public async Task A_pull_request_that_builds_and_passes_is_handed_over_with_its_commit_and_the_proof_does_not_restore_the_machine_itself()
     {
         var shell = Machine("package.json\npackage-lock.json\n");
-        var lines = new List<string>();
 
-        var dossier = await new StagingProof(shell, Options()).RunAsync(Mission(), line => { lines.Add(line); return Task.CompletedTask; }, Ct);
+        var dossier = await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
         dossier.Claim.Should().Contain("builds and its tests pass");
         dossier.Commit.Should().Be(Head);
@@ -173,12 +172,12 @@ public sealed class StagingProofTests
 
     private static async Task<(MissionHandOver Dossier, ScriptedShell Shell)> ConflictRun(ScriptedShell shell, bool agent = true)
     {
-        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
+        var folder = Path.Join(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
         try
         {
-            var dockerfile = Path.Combine(folder, "Dockerfile");
-            var token = Path.Combine(folder, "token");
+            var dockerfile = Path.Join(folder, "Dockerfile");
+            var token = Path.Join(folder, "token");
             await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
             await File.WriteAllTextAsync(token, "t", Ct);
             var options = Options();
@@ -503,11 +502,11 @@ public sealed class StagingProofTests
         var clone = Directory.CreateTempSubdirectory("orchestrarr-clone-").FullName;
         try
         {
-            Directory.CreateDirectory(Path.Combine(clone, "nginx"));
-            File.CreateSymbolicLink(Path.Combine(clone, "conf"), Path.Combine(clone, "nginx"));
+            Directory.CreateDirectory(Path.Join(clone, "nginx"));
+            File.CreateSymbolicLink(Path.Join(clone, "conf"), Path.Join(clone, "nginx"));
             Run("bash", ["-c", $"cd \"{clone}\" && {StagingProof.OutsideLinks}"], string.Empty).Should().BeEmpty("a link inside the clone is part of it");
 
-            File.CreateSymbolicLink(Path.Combine(clone, "nginx", "r"), "/run/user");
+            File.CreateSymbolicLink(Path.Join(clone, "nginx", "r"), "/run/user");
             Run("bash", ["-c", $"cd \"{clone}\" && {StagingProof.OutsideLinks}"], string.Empty).Should().Be("./nginx/r -> /run/user");
         }
         finally
@@ -585,7 +584,7 @@ public sealed class StagingProofTests
         var folder = Directory.CreateTempSubdirectory("image-proof-").FullName;
         try
         {
-            var repository = Directory.CreateDirectory(Path.Combine(folder, "repo")).FullName;
+            var repository = Directory.CreateDirectory(Path.Join(folder, "repo")).FullName;
             var stubs = $"docker() {{ case \"$1\" in build) echo \"tag:$3\"; return {buildExit};; image) echo '{declared}';; inspect) echo '{state}';; esac; }}; sleep() {{ :; }}; ";
 
             var output = Run("bash", [], $"cd '{repository}'; {stubs}{StagingProof.Recipe(new HashSet<string> { "Dockerfile" }).Command}\necho \"exit=$?\"\n");
@@ -696,12 +695,12 @@ public sealed class StagingProofTests
     [InlineData(false)]
     public async Task A_pull_request_that_does_not_pass_is_given_to_the_free_agent_and_one_that_changes_nothing_is_proved_again_on_the_machine_as_it_was_left(bool proofPassesAgain)
     {
-        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
+        var folder = Path.Join(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
         try
         {
-            var dockerfile = Path.Combine(folder, "Dockerfile");
-            var token = Path.Combine(folder, "token");
+            var dockerfile = Path.Join(folder, "Dockerfile");
+            var token = Path.Join(folder, "token");
             await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
             await File.WriteAllTextAsync(token, "t", Ct);
             var options = Options();
@@ -752,12 +751,12 @@ public sealed class StagingProofTests
     [Fact]
     public async Task A_pull_request_that_passes_and_was_sent_back_is_given_to_the_free_agent_with_the_remark()
     {
-        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
+        var folder = Path.Join(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
         try
         {
-            var dockerfile = Path.Combine(folder, "Dockerfile");
-            var token = Path.Combine(folder, "token");
+            var dockerfile = Path.Join(folder, "Dockerfile");
+            var token = Path.Join(folder, "token");
             await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
             await File.WriteAllTextAsync(token, "t", Ct);
             var options = Options();
@@ -800,12 +799,12 @@ public sealed class StagingProofTests
     [Fact]
     public async Task A_pull_request_whose_agent_cannot_work_is_handed_over_failing_with_its_evidence_and_the_reason()
     {
-        var folder = Path.Combine(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
+        var folder = Path.Join(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
         try
         {
-            var dockerfile = Path.Combine(folder, "Dockerfile");
-            var token = Path.Combine(folder, "token");
+            var dockerfile = Path.Join(folder, "Dockerfile");
+            var token = Path.Join(folder, "token");
             await File.WriteAllTextAsync(dockerfile, "FROM node", Ct);
             await File.WriteAllTextAsync(token, "t", Ct);
             var options = Options();

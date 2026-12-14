@@ -259,7 +259,8 @@ public static class WorkflowStructure
         try
         {
             // An alias makes the graph share nodes, and a few lines of them can make a walk of it explode: a workflow that uses one is not read here (a person reads it)
-            var events = new YamlDotNet.Core.Parser(new StringReader(text));
+            using var walked = new StringReader(text);
+            var events = new YamlDotNet.Core.Parser(walked);
             var count = 0;
             var depth = 0;
             while (events.MoveNext())
@@ -277,7 +278,8 @@ public static class WorkflowStructure
                 }
             }
             var stream = new YamlStream();
-            stream.Load(new StringReader(text));
+            using var loaded = new StringReader(text);
+            stream.Load(loaded);
             return stream.Documents.Count == 0 ? null : stream.Documents[0].RootNode as YamlMappingNode;
         }
         catch (Exception failure) when (failure is YamlException or ArgumentException or InvalidOperationException or InvalidCastException)

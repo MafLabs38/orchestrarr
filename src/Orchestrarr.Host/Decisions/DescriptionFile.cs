@@ -57,7 +57,8 @@ internal static class DescriptionFile
     // An alias (*name) points to an anchor (&name): a few of them nested make a document that is a gigabyte once read, so none is accepted in a description
     private static void RefuseAliases(string text)
     {
-        var parser = new YamlDotNet.Core.Parser(new StringReader(text));
+        using var reader = new StringReader(text);
+        var parser = new YamlDotNet.Core.Parser(reader);
         while (parser.MoveNext())
         {
             if (parser.Current is YamlDotNet.Core.Events.AnchorAlias)

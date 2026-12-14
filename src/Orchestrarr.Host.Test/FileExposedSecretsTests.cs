@@ -6,7 +6,7 @@ namespace Orchestrarr.Host.Test;
 public sealed class FileExposedSecretsTests : IDisposable
 {
     private static readonly CancellationToken Ct = TestContext.Current.CancellationToken;
-    private readonly string _path = Path.Combine(Path.GetTempPath(), $"findings-{Guid.NewGuid():N}.json");
+    private readonly string _path = Path.Join(Path.GetTempPath(), $"findings-{Guid.NewGuid():N}.json");
 
     public void Dispose() => File.Delete(_path);
 

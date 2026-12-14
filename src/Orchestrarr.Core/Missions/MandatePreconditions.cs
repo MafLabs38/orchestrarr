@@ -56,6 +56,7 @@ public enum PreconditionFailure
 /// <summary>What the code checks and never leaves to a judgement (FR-MAN-7). The controller judges the rest. <c>DiffTouchesForbiddenPath</c> also covers a diff that is not known: unknown counts as failing.</summary>
 public static class MandatePreconditions
 {
+    /// <summary>The preconditions that these facts fail; none when the act may be judged.</summary>
     /// <param name="facts">The facts.</param>
     /// <param name="requiresStagingProof">Whether the application has a staging: a release then needs the artifact that was proved there (FR-WLD-14).</param>
     public static IReadOnlyList<PreconditionFailure> Check(PreconditionFacts facts, bool requiresStagingProof)
