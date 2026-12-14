@@ -591,6 +591,35 @@ public sealed class GitHubPullRequestSourceTests
     private static string Node(int number, string login = "dependabot", string type = "Bot", string contexts = """{ "__typename": "CheckRun", "name": "build", "status": "COMPLETED", "conclusion": "SUCCESS" }""", string merge = "CLEAN") =>
         $$"""{ "number": {{number}}, "title": "Bump a from 1.0.0 to 1.0.1", "isDraft": false, "createdAt": "2026-11-01T09:38:16Z", "headRefName": "bot/x-{{number}}", "headRefOid": "{{Sha1}}", "mergeStateStatus": "{{merge}}", "author": { "__typename": "{{type}}", "login": "{{login}}" }, "labels": { "nodes": [] }, "commits": { "nodes": [ { "commit": { "statusCheckRollup": { "contexts": { "nodes": [ {{contexts}} ] } } } } ] } }""";
 
+    [Theory]
+    [InlineData("SUCCESS", ChecksState.Passing)]
+    [InlineData("FAILURE", ChecksState.Failing)]
+    [InlineData("ERROR", ChecksState.Failing)]
+    [InlineData("PENDING", ChecksState.Pending)]
+    [InlineData("SOMETHING", ChecksState.Unknown)]
+    public async Task A_token_that_may_not_read_the_check_runs_is_left_with_the_forges_verdict_on_the_commit(string state, ChecksState expected)
+    {
+        // What GitHub gives a fine-grained token on a private repository: the state of the rollup, and nothing for each check
+        _handler.On("/graphql", GraphQl((Node(1, contexts: "null, null").Replace("\"statusCheckRollup\": {", $"\"statusCheckRollup\": {{ \"state\": \"{state}\",", StringComparison.Ordinal), false)));
+
+        var read = await Source().ListManyAsync(["example/app"], refresh: false, TestContext.Current.CancellationToken);
+
+        read["example/app"].Items.Should().ContainSingle().Which.Checks.Should().Be(expected);
+        _handler.Calls("/repos/example/app/pulls").Should().Be(0, "the answer of GraphQL is enough");
+    }
+
+    [Fact]
+    public async Task Check_runs_that_may_not_be_read_leave_the_pull_requests_listed()
+    {
+        List($"[{Pull(1)}]");
+        _handler.On("/repos/example/app/pulls/1", """{ "number": 1, "mergeable_state": "clean" }""");
+        _handler.On($"/repos/example/app/commits/{Sha1}/check-runs", "{}", HttpStatusCode.Forbidden);
+
+        var list = await ListAsync(Source());
+
+        list.Items.Should().ContainSingle().Which.Checks.Should().Be(ChecksState.Unknown);
+    }
+
     [Fact]
     public async Task Several_repositories_are_read_in_one_graphql_query_and_give_what_the_rest_reading_gives()
     {
