@@ -75,7 +75,7 @@ public sealed class CodeApiTests
         var redis = ImageRow(table, "redis:7.2.3");
         redis.GetProperty("why").GetString().Should().Be("noActionDefined");
         redis.GetProperty("locations").EnumerateArray().Single().GetProperty("path").GetString().Should().Be("k8s/cache.yaml");
-        ImageRow(table, "grafana/grafana:11.2.0").GetProperty("why").GetString().Should().Be("managedByAutomation");
+        ImageRow(table, "grafana/grafana:11.2.0").GetProperty("why").GetString().Should().Be("noActionDefined");
         var traefik = ImageRow(table, "ghcr.io/example/api-gateway:3.1.0");
         traefik.GetProperty("why").GetString().Should().Be("notInScope");
         var code = table.GetProperty("code");

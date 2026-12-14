@@ -261,6 +261,19 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public async Task A_pull_request_that_passes_and_was_sent_back_is_given_to_the_agent_as_passing_with_the_remark()
+    {
+        var machine = new Machine();
+        var work = new PullRequestWork(7, Head, "The controller sent the change back", null, []) { Passed = true };
+
+        var dossier = await new ChangeProof(machine.Shell(), Options(), Issued()).RunAsync(Mission() with { Remarks = "take the long-term line" }, _ => Task.CompletedTask, Ct, work);
+
+        dossier.Commit.Should().Be(Pushed);
+        machine.Prompt.Should().Contain("The checks of the application pass on it").And.Contain("sent it back").And.Contain("take the long-term line")
+            .And.NotContain("did not pass on it", "nothing failed: what is asked is what the remark says");
+    }
+
+    [Fact]
     public async Task A_pull_request_in_conflict_is_given_to_the_agent_as_a_merge_that_waits_and_what_it_pushes_is_handed_over()
     {
         var machine = new Machine();

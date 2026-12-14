@@ -30,7 +30,7 @@ internal static class MissionsServiceCollectionExtensions
         traces.Directory ??= storage is SqliteStorage database ? Path.Combine(Path.GetDirectoryName(database.Path) ?? ".", "traces") : null;
         services.AddSingleton(traces).AddSingleton<ITraceLog>(provider => new FileTraceLog(traces, lost: kind => provider.GetRequiredService<ILogger<FileTraceLog>>().LogWarning("A trace could not be written ({Kind})", kind)));
         services.AddSingleton(agents).AddSingleton<IAgentGateway>(provider => agents.Enabled ? new ClaudeCliGateway(agents, provider.GetRequiredService<ILogger<ClaudeCliGateway>>(), provider.GetRequiredService<ITraceLog>()) : new DisabledGateway())
-            .AddSingleton(provider => new ControllerAgent(provider.GetRequiredService<IAgentGateway>(), agents.ControllerModel, controllerTimeout))
+            .AddSingleton(provider => new ControllerAgent(provider.GetRequiredService<IAgentGateway>(), agents.ControllerModel, controllerTimeout, provider.GetService<TimeProvider>()))
             .AddSingleton(provider => new LeadPlanner(provider.GetRequiredService<ControllerAgent>(), agents.LeadMaxConcurrent >= 1 ? agents.LeadMaxConcurrent : throw new InvalidOperationException("Agents:LeadMaxConcurrent must be at least 1.")));
         if (storage is SqliteStorage)
         {

@@ -1,6 +1,6 @@
 # 0046 — A lead agent thinks and has no power; workers act on one world with one instruction
 
-- **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Status**: proposed (accepted when the pull request that carries it is merged); partly superseded by [ADR 0091](0091-the-table-judges-nothing-that-an-agent-can-judge.md): a plan that aims further than the powers is cut, not refused
 - **Date**: 2026-11-22
 - **Spec**: D-100 ([SPEC.md](../SPEC.md)). Builds on [ADR 0032](0032-a-controller-agent-grants-the-next-mandate.md), [ADR 0031](0031-a-mandate-is-the-signed-permission-for-a-mission.md), [ADR 0035](0035-the-frame-is-enforced-by-the-environment.md) and [ADR 0045](0045-a-case-is-ticked-by-a-replayable-scenario.md).
 

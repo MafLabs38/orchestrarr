@@ -33,6 +33,29 @@ public sealed class ControllerAgentTests
     }
 
     [Fact]
+    public void Both_agents_are_told_the_day_as_a_fact_of_the_control_plane()
+    {
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1), new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 13, 10, 0, 0, TimeSpan.Zero)));
+
+        agent.Build(Input()).UserPrompt.Should().StartWith("TODAY (control plane): 2026-12-13");
+        agent.BuildPlan(new LeadInput(new ProblemBrief("ImageUpdate", "o/r", "node:14 → 25", true), World.Release, World.Staging)).UserPrompt.Should().StartWith("TODAY (control plane): 2026-12-13");
+    }
+
+    [Fact]
+    public void What_the_lead_concluded_is_given_to_the_controller_of_the_staging_world_as_data()
+    {
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
+        var input = Input() with { LeadReasons = ["25 is not a long-term release"] };
+
+        var prompt = agent.Build(input with { Mission = input.Mission with { World = World.Staging } }, "MARK").UserPrompt;
+        var later = agent.Build(input with { Mission = input.Mission with { World = World.Git } }, "MARK").UserPrompt;
+
+        prompt.IndexOf("25 is not a long-term release", StringComparison.Ordinal).Should().BeGreaterThan(prompt.IndexOf("<<<DATA MARK", StringComparison.Ordinal)).And.BeLessThan(prompt.IndexOf("<<<END MARK", StringComparison.Ordinal));
+        later.Should().NotContain("25 is not a long-term release", "the version is judged where it is chosen");
+        agent.Build(Input() with { LeadReasons = [] }, "MARK").UserPrompt.Should().NotContain("the agent that read the problem concluded", "nothing is said of a reading that has nothing to say");
+    }
+
+    [Fact]
     public void Nothing_the_worker_writes_makes_the_request_grow_without_bound()
     {
         var long_ = new string('x', 100_000);

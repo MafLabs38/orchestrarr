@@ -267,31 +267,29 @@ public sealed class ProblemConductorTests
         await Through(conductor, git);
 
         _problems.Get("problem-1")!.Note.Should().Be("done up to the Git world, as the lead planned", "the plan itself ends there; the powers stop at the same world");
+        _audit.Events.Should().NotContain(line => line.Contains("was cut at", StringComparison.Ordinal), "a plan that stops by itself is not a cut one");
     }
 
     [Fact]
-    public async Task A_grant_lowered_between_the_plan_and_the_start_refuses_a_plan_that_now_goes_beyond_the_powers()
+    public async Task A_plan_that_aims_further_than_the_powers_reach_is_cut_there_and_starts()
     {
         var conductor = Conductor();
         _grants.Max = World.Git;
 
         var result = await StartStaged(conductor, Entry() with { Plan = Plan(World.Staging, World.Git, World.Release) });
 
-        result.Ok.Should().BeFalse();
-        result.Refusal.Should().Contain("the plan of the lead is refused").And.Contain("goes up to the Release world");
-        _missions.ForProblem("problem-1").Should().BeEmpty();
+        result.Ok.Should().BeTrue("the grant was lowered between the plan and the start: the work goes as far as the powers reach, not nowhere");
+        _problems.Get("problem-1")!.Entry.Plan!.Steps.Select(step => step.World).Should().Equal(World.Staging, World.Git);
+        _audit.Events.Should().Contain(line => line.StartsWith(MissionAuditEvents.LeadPlanned, StringComparison.Ordinal) && line.Contains("aimed at the Release world and was cut at the Git world"));
     }
 
     [Fact]
-    public async Task A_plan_that_goes_beyond_the_powers_or_does_not_start_at_the_first_world_is_refused_and_nothing_starts()
+    public async Task A_plan_that_does_not_start_at_the_first_world_is_refused_and_nothing_starts()
     {
         var conductor = Conductor();
 
-        var beyond = await StartStaged(conductor, Entry(World.Git) with { Plan = Plan(World.Staging, World.Git, World.Release) });
         var skipsStaging = await StartStaged(conductor, Entry() with { Plan = Plan(World.Git, World.Release) });
 
-        beyond.Ok.Should().BeFalse();
-        beyond.Refusal.Should().Contain("the plan of the lead is refused").And.Contain("goes up to the Release world");
         skipsStaging.Ok.Should().BeFalse();
         skipsStaging.Refusal.Should().Contain("starts in the Git world");
         _missions.ForProblem("problem-1").Should().BeEmpty();

@@ -65,29 +65,32 @@ public sealed class ImageCodeRowsTests
     }
 
     [Fact]
-    public void A_line_that_Flux_rewrites_is_shown_and_left_alone()
+    public void A_line_that_Flux_rewrites_is_shown_with_its_automation_and_stops_nothing()
     {
         var row = Row(ImageItem(Behind()), Code("image: n8nio/n8n:1.108.2 # {\"$imagepolicy\": \"flux-system:n8n\"}\n"));
 
-        row.Why.Should().Be(CeilingReason.ManagedByAutomation);
-        row.Locations.Should().ContainSingle();
+        row.Why.Should().Be(CeilingReason.NoActionDefined);
+        row.Locations.Should().ContainSingle().Which.Managed.Should().NotBeNull();
     }
 
     [Fact]
-    public void When_the_code_says_another_version_than_the_one_that_runs_the_row_says_so_instead_of_proposing()
+    public void When_the_code_says_another_version_than_the_one_that_runs_the_places_show_it_and_nothing_stops()
     {
         var row = Row(ImageItem(Behind()), Code("image: n8nio/n8n:1.110.0\n"));
 
-        row.Why.Should().Be(CeilingReason.CodeDiffersFromRunning);
+        row.Why.Should().Be(CeilingReason.NoActionDefined);
+        row.Locations.Should().ContainSingle().Which.Image.Tag.Should().Be("1.110.0");
     }
 
     [Fact]
-    public void A_major_version_shows_where_and_is_a_change_to_plan()
+    public void A_major_version_and_a_pin_by_digest_stop_nothing()
     {
-        var row = Row(ImageItem(Behind(latest: "2.0.0", change: ImageChange.Major)), Code("image: n8nio/n8n:1.108.2\n"));
+        var major = Row(ImageItem(Behind(latest: "2.0.0", change: ImageChange.Major)), Code("image: n8nio/n8n:1.108.2\n"));
+        var pinned = Row(ImageItem(Behind()), Code($"image: n8nio/n8n:1.108.2@sha256:{new string('a', 64)}\n"));
 
-        row.Why.Should().Be(CeilingReason.MajorNeedsPlan);
-        row.Locations.Should().ContainSingle();
+        major.Why.Should().Be(CeilingReason.NoActionDefined);
+        pinned.Why.Should().Be(CeilingReason.NoActionDefined);
+        pinned.Locations.Should().ContainSingle().Which.Image.Digest.Should().NotBeNull();
     }
 
     [Fact]
@@ -105,12 +108,12 @@ public sealed class ImageCodeRowsTests
     }
 
     [Fact]
-    public void An_image_of_the_platform_stays_the_platforms_whatever_the_code_says()
+    public void An_image_that_runs_in_the_namespace_of_the_platform_is_read_in_the_code_like_any_other()
     {
         var row = Row(ImageItem(Behind("rancher/mirrored-coredns-coredns:1.14.7", "1.14.7", "1.15.0"), space: "kube-system"), Code("image: rancher/mirrored-coredns-coredns:1.14.7\n"));
 
-        row.Why.Should().Be(CeilingReason.ManagedByPlatform);
-        row.Locations.Should().BeNull();
+        row.Why.Should().Be(CeilingReason.NoActionDefined);
+        row.Locations.Should().ContainSingle();
     }
 
     [Fact]
@@ -149,11 +152,11 @@ public sealed class ImageCodeRowsTests
     }
 
     [Fact]
-    public void When_no_place_writes_the_version_that_runs_the_row_says_the_code_differs_whatever_the_number_of_places()
+    public void When_no_place_writes_the_version_that_runs_every_place_of_the_image_is_shown()
     {
         var row = Row(ImageItem(Behind()), Code("image: n8nio/n8n:1.110.0\nimage: n8nio/n8n:1.111.0\n"));
 
-        row.Why.Should().Be(CeilingReason.CodeDiffersFromRunning);
+        row.Why.Should().Be(CeilingReason.NoActionDefined);
         row.Locations.Should().HaveCount(2);
     }
 
@@ -164,19 +167,20 @@ public sealed class ImageCodeRowsTests
 
         var row = Row(item, Code("image: n8nio/n8n:1.108.2\n"));
 
-        row.Why.Should().Be(CeilingReason.SeveralEnvironments);
+        row.Why.Should().Be(CeilingReason.NoActionDefined);
+        row.Environments.Should().Equal("production", "staging");
         row.Locations.Should().ContainSingle();
     }
 
     [Fact]
-    public void Places_in_several_environments_are_told_even_when_the_placements_of_the_image_are_not_known()
+    public void The_environments_are_named_even_when_the_placements_of_the_image_are_not_known()
     {
         var code = InfrastructureIndex.Build(new InfrastructureSnapshot(DateTimeOffset.UnixEpoch,
             [new InfrastructureFile("example/infra", "qual/n8n.yaml", "kubernetes", "image: n8nio/n8n:1.108.2\n", "qual"), new InfrastructureFile("example/infra", "prod/n8n.yaml", "kubernetes", "image: n8nio/n8n:1.108.2\n", "prod")], []));
 
         var row = Row(ImageItem(Behind()), code);
 
-        row.Why.Should().Be(CeilingReason.SeveralEnvironments);
+        row.Environments.Should().Equal("prod", "qual");
         row.Locations.Should().HaveCount(2);
     }
 

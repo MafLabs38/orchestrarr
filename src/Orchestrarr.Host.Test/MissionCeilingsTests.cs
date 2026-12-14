@@ -56,19 +56,19 @@ public sealed class MissionCeilingsTests
     {
         // ADR 0063: a merge that may deploy is not made, and every plan reaches the merge
         MissionCeilings.Of(Row("o/other"), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.NotGranted);
-        MissionCeilings.Of(Row("o/shop", ProblemKind.ImageUpdate, Ceiling.NoAction, CeilingReason.MajorNeedsPlan), Granted, Declared).Why.Should().Be(CeilingReason.MajorNeedsPlan);
+        MissionCeilings.Of(Row("o/shop", ProblemKind.ImageUpdate, Ceiling.NoAction, CeilingReason.NotInScope), Granted, Declared).Why.Should().Be(CeilingReason.NotInScope);
     }
 
     [Fact]
     public void Where_the_missions_are_off_every_row_that_could_be_acted_on_says_that_nothing_can_and_keeps_the_reason_of_the_others()
     {
         using var services = new ServiceCollection().BuildServiceProvider();
-        var rows = new[] { Row("o/shop", ceiling: Ceiling.Production, why: CeilingReason.None), Row("o/shop", ProblemKind.ImageUpdate, Ceiling.NoAction, CeilingReason.MajorNeedsPlan) };
+        var rows = new[] { Row("o/shop", ceiling: Ceiling.Production, why: CeilingReason.None), Row("o/shop", ProblemKind.ImageUpdate, Ceiling.NoAction, CeilingReason.NotInScope) };
 
         var answer = MissionCeilings.Apply(rows, services, Declared);
 
         answer[0].Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.MissionsOff && !row.CanStopBeforeProduction);
-        answer[1].Why.Should().Be(CeilingReason.MajorNeedsPlan);
+        answer[1].Why.Should().Be(CeilingReason.NotInScope);
     }
 
     [Theory]

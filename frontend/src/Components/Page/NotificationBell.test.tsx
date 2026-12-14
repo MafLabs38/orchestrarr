@@ -205,10 +205,10 @@ describe('NotificationBell', () => {
           {
             application: 'shop',
             description: 'node 14-alpine → 25-alpine',
-            why: 'notLongTermSupport',
+            why: 'notInScope',
             url: 'https://forge.example/example/shop/pull/3',
           },
-          { application: 'cart', description: 'node 14-alpine → 25-alpine', why: 'notLongTermSupport', url: null },
+          { application: 'cart', description: 'node 14-alpine → 25-alpine', why: 'notInScope', url: null },
         ],
       },
     });
@@ -216,7 +216,7 @@ describe('NotificationBell', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: 'Notifications (1)' }));
 
-    expect(screen.getByText('2 left aside: Not an LTS')).toBeInTheDocument();
+    expect(screen.getByText('2 left aside: Not in the scope')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'shop: node 14-alpine → 25-alpine' })).toHaveAttribute(
       'href',
       'https://forge.example/example/shop/pull/3',

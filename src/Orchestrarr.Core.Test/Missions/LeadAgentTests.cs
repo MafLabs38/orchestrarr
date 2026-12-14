@@ -187,6 +187,26 @@ public sealed class LeadPlanChecksTests
         LeadPlanChecks.Problems(Plan(World.Staging, World.Git), World.Staging, World.Release).Should().BeEmpty("the lead may stop earlier than the powers allow");
     }
 
+    [Theory]
+    [InlineData(World.Release, 3)]
+    [InlineData(World.Git, 2)]
+    [InlineData(World.Staging, 1)]
+    public void A_plan_is_cut_at_the_world_the_powers_reach_and_never_lengthened(World highest, int steps) =>
+        LeadPlanChecks.CutAt(Plan(World.Staging, World.Git, World.Release), highest).Steps.Should().HaveCount(steps);
+
+    [Fact]
+    public void A_plan_that_starts_beyond_the_powers_is_left_to_be_refused() =>
+        LeadPlanChecks.CutAt(Plan(World.Git, World.Release), World.Staging).Steps.Should().HaveCount(2);
+
+    [Fact]
+    public void Only_a_plan_that_was_cut_is_noted_as_cut()
+    {
+        var whole = Plan(World.Staging, World.Git, World.Release);
+
+        LeadPlanChecks.CutNote(whole, LeadPlanChecks.CutAt(whole, World.Git)).Should().Contain("aimed at the Release world").And.Contain("cut at the Git world");
+        LeadPlanChecks.CutNote(whole, LeadPlanChecks.CutAt(whole, World.Release)).Should().BeNull();
+    }
+
     [Fact]
     public void A_plan_never_goes_beyond_the_powers_and_never_skips_the_first_world_or_a_middle_one()
     {

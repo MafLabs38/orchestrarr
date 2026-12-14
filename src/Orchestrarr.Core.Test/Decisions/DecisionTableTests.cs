@@ -137,21 +137,14 @@ public sealed class DecisionTableTests
     }
 
     [Theory]
-    [InlineData("23-alpine", false)]
-    [InlineData("25-alpine", false)]
-    [InlineData("24-alpine", true)]
-    [InlineData("26-alpine", true)]
-    public void Node_is_moved_only_to_a_long_term_release_and_the_odd_ones_are_not_proposed(string to, bool proposed)
+    [InlineData("23-alpine")]
+    [InlineData("25-alpine")]
+    [InlineData("24-alpine")]
+    public void A_runtime_moved_to_any_version_is_proposed_and_which_one_to_take_is_for_the_agents(string to)
     {
         var pull = Pull() with { Changes = [new DependencyChange("node", "22-alpine", to, UpdateKind.Major)] };
 
-        var row = Only(Table(Item([pull])));
-
-        (row.GoesUpTo != Ceiling.NoAction).Should().Be(proposed);
-        if (!proposed)
-        {
-            row.Why.Should().Be(CeilingReason.NotLongTermSupport);
-        }
+        Only(Table(Item([pull]))).GoesUpTo.Should().NotBe(Ceiling.NoAction);
     }
 
     private static WorkItem Dormant(DateTimeOffset lastPush, bool failingCi = true, int pulls = 2) =>
@@ -213,17 +206,13 @@ public sealed class DecisionTableTests
             [.. namespaces.Select(space => new Placement("k3s", "K3s", space, "pod"))], PullRequestsRead.NotNeeded);
 
     [Fact]
-    public void An_image_of_the_platform_is_updated_with_it_and_a_major_image_is_a_change_to_plan_and_neither_is_a_tag_to_bump()
+    public void Neither_the_namespace_of_the_platform_nor_a_major_version_gives_an_image_a_reason_of_its_own()
     {
         var platform = DecisionTable.Build([ImageItem("rancher/coredns:1", Orchestrarr.Core.Fleet.ImageChange.Minor, "kube-system")], Described()).Single();
         var major = DecisionTable.Build([ImageItem("postgres:15", Orchestrarr.Core.Fleet.ImageChange.Major, "apps")], Described()).Single();
-        var minor = DecisionTable.Build([ImageItem("influxdb:2.7", Orchestrarr.Core.Fleet.ImageChange.Minor, "apps")], Described()).Single();
-        var mixed = DecisionTable.Build([ImageItem("shared:1", Orchestrarr.Core.Fleet.ImageChange.Minor, "kube-system", "apps")], Described()).Single();
 
-        platform.Why.Should().Be(CeilingReason.ManagedByPlatform);
-        major.Why.Should().Be(CeilingReason.MajorNeedsPlan);
-        minor.Why.Should().Be(CeilingReason.NoActionDefined);
-        mixed.Why.Should().Be(CeilingReason.NoActionDefined, "an image that also runs outside the platform is not only the platform's");
+        platform.Why.Should().Be(CeilingReason.NoActionDefined);
+        major.Why.Should().Be(CeilingReason.NoActionDefined);
     }
 
     [Fact]
@@ -372,19 +361,16 @@ public sealed class DecisionTableTests
 
         Table(item).Single(row => row.Kind == ProblemKind.ImageUpdate).GoesUpTo.Should().Be(Ceiling.NoAction, "no code was read: no perimeter, no place");
         Table(item, infrastructure: Written("example/infra")).Single(row => row.Kind == ProblemKind.ImageUpdate).GoesUpTo.Should().Be(Ceiling.NoAction, "it is written in another repository, which the agent would not clone");
-        Table(item, infrastructure: Written("example/shop", "image: nginx:1.14 # {\"$imagepolicy\": \"flux-system:nginx\"}")).Single(row => row.Kind == ProblemKind.ImageUpdate).GoesUpTo.Should().Be(Ceiling.NoAction, "an automation rewrites that line");
+        Table(item, infrastructure: Written("example/shop", "image: nginx:1.14 # {\"$imagepolicy\": \"flux-system:nginx\"}")).Single(row => row.Kind == ProblemKind.ImageUpdate).GoesUpTo.Should().NotBe(Ceiling.NoAction, "a line that an automation rewrites is for the agent to deal with");
     }
 
     [Fact]
-    public void An_image_has_no_action_on_a_host_that_cannot_start_a_problem_with_no_pull_request_and_one_that_the_platform_keeps_has_none_anywhere()
+    public void An_image_has_no_action_on_a_host_that_cannot_start_a_problem_with_no_pull_request_and_one_of_the_platform_is_worked_on_like_any_other()
     {
         var item = Item(pulls: [], findings: ImageFindings(Orchestrarr.Core.Fleet.ImageChange.Minor), read: PullRequestsRead.NotNeeded);
 
         DecisionTable.Build([item], Described()).Where(row => row.Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage).Should().OnlyContain(row => row.GoesUpTo == Ceiling.NoAction);
-        Table(item with { Placements = [new Placement("k3s", "K3s", "kube-system", "pod")] }, infrastructure: Written("example/shop")).Single(row => row.Kind == ProblemKind.ImageUpdate)
-            .Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.ManagedByPlatform, "an image of the platform is updated with the platform");
-        var floating = Item(pulls: [], findings: [ImageFindings(Orchestrarr.Core.Fleet.ImageChange.Minor)[1]], read: PullRequestsRead.NotNeeded) with { Placements = [new Placement("k3s", "K3s", "kube-system", "pod")] };
-        Table(floating, infrastructure: Written("example/shop", "image: app:latest")).Single(row => row.Kind == ProblemKind.FloatingImage).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.ManagedByPlatform);
+        Table(item with { Placements = [new Placement("k3s", "K3s", "kube-system", "pod")] }, infrastructure: Written("example/shop")).Single(row => row.Kind == ProblemKind.ImageUpdate).GoesUpTo.Should().NotBe(Ceiling.NoAction);
     }
 
     [Fact]
