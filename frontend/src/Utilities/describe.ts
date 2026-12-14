@@ -302,7 +302,6 @@ const planRefusals = {
   secretNotPlaced: 'PlanRefusalSecretNotPlaced',
   alreadyQueued: 'PlanRefusalAlreadyQueued',
   notAdmitted: 'PlanRefusalNotAdmitted',
-  notAdmittedReach: 'PlanRefusalNotAdmittedReach',
   stopEngaged: 'PlanRefusalStopEngaged',
   leadUnavailable: 'PlanRefusalLeadUnavailable',
   leadPlanRefused: 'PlanRefusalLeadPlanRefused',

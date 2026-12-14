@@ -500,7 +500,6 @@ public sealed class MissionRunnerApiTests
         var seen = await facts.FactsAsync(new FactsQuery("p-new", null, World.Git, new MissionFrame(["example/shop"], [], "start"), null, null, ChangeHead: Head), Ct);
 
         seen.MergeMayDeploy.Should().BeTrue("a workflow that publishes on a merge raises the answer, whatever the description declares");
-        seen.BranchCannotReachWriteCredentials.Should().BeNull("what could not be read counts as reachable");
         seen.FrameReasons.Should().ContainSingle().Which.Should().Contain("release.yml", "what decided travels with the facts");
         read.Read.Should().Equal([("example/shop", true, Head)], "the head that the plan entry names is the change whose workflows are read too");
     }
@@ -519,24 +518,6 @@ public sealed class MissionRunnerApiTests
         var unread = new FrameReadings(new FixedFrames(), new EmptyApplicationCatalog(), () => new CodeView(false, [], ["example/shop"]));
         (await unread.ReadAsync("example/shop", null, Ct)).MergeMayDeploy.Should().BeNull("the code of a repository of the scope that was not read yet could hold such a line");
         (await unread.ReadAsync("example/other", null, Ct)).MergeMayDeploy.Should().BeFalse("a repository whose code is not read has nothing to wait for");
-    }
-
-    [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    public async Task Whether_a_pushed_branch_can_reach_a_write_credential_is_told_the_same_on_every_path(bool reaches, bool cannotReach)
-    {
-        var problems = new InMemoryProblemStore();
-        var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
-        problems.Save(new ProblemRun("p-1", "example/shop", ProblemState.InProgress, DateTimeOffset.UtcNow, entry, World.Git, true, null!));
-        var frames = new FrameReadings(new FixedFrames(new RepositoryFrame(false, reaches, [])), new EmptyApplicationCatalog());
-        var withPull = new SandboxFacts(problems, new FakeFacts(new PullRequestFacts(Head, "base", false, ChecksState.Passing, ["package.json"], PathsComplete: true, BaseRef: "main", DefaultBranch: "main")),
-            new InMemoryMissionStore(), new InMemoryDossierStore(), frames: frames);
-        var withNothing = new SandboxFacts(new InMemoryProblemStore(), new FakeFacts(null), new InMemoryMissionStore(), new InMemoryDossierStore(), frames: frames);
-        var query = new FactsQuery("p-1", "m1", World.Git, new MissionFrame(["example/shop"], [], "place"), null, null);
-
-        (await withPull.FactsAsync(query, Ct)).BranchCannotReachWriteCredentials.Should().Be(cannotReach);
-        (await withNothing.FactsAsync(query, Ct)).BranchCannotReachWriteCredentials.Should().Be(cannotReach);
     }
 
     [Fact]

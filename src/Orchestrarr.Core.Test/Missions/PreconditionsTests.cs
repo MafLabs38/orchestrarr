@@ -5,7 +5,7 @@ namespace Orchestrarr.Core.Test.Missions;
 public sealed class PreconditionsTests
 {
     private static PreconditionFacts Good(World world) => new(world, PlanCovers: true, BudgetAvailable: true, KillSwitchEngaged: false, Staging: StagingVerdict.Usable,
-        PreviousDossierExists: true, DiffIsClean: true, CiGreenOnExactCommit: true, ArtifactIsTheOneProvedInStaging: true, WorkerClaimMatchesFacts: true, Loop: LoopVerdict.Allowed, MergeMayDeploy: false, BranchCannotReachWriteCredentials: true);
+        PreviousDossierExists: true, DiffIsClean: true, CiGreenOnExactCommit: true, ArtifactIsTheOneProvedInStaging: true, WorkerClaimMatchesFacts: true, Loop: LoopVerdict.Allowed, MergeMayDeploy: false);
 
     [Theory]
     [InlineData(World.Staging)]
@@ -44,7 +44,7 @@ public sealed class PreconditionsTests
             Loop = LoopVerdict.TooLong,
         };
 
-        MandatePreconditions.Check(facts, requiresStagingProof: true).Should().BeEquivalentTo(Enum.GetValues<PreconditionFailure>().Where(failure => failure is not (PreconditionFailure.MergeMayDeployUnderGitMandate or PreconditionFailure.AgentBranchCouldReachWriteCredentials or PreconditionFailure.StagingNotUsable or PreconditionFailure.CiResultNotKnown or PreconditionFailure.ReleaseCommitIsNotTheAcceptedOne or PreconditionFailure.IntegrationBranchRedAfterMerge or PreconditionFailure.IntegrationBranchRedBeforeMerge)), "the checks about a merge are for the Git world, the staging is held by the staging world only, and a red branch after or before a merge are the conductor's");
+        MandatePreconditions.Check(facts, requiresStagingProof: true).Should().BeEquivalentTo(Enum.GetValues<PreconditionFailure>().Where(failure => failure is not (PreconditionFailure.MergeMayDeployUnderGitMandate or PreconditionFailure.StagingNotUsable or PreconditionFailure.CiResultNotKnown or PreconditionFailure.ReleaseCommitIsNotTheAcceptedOne or PreconditionFailure.IntegrationBranchRedAfterMerge or PreconditionFailure.IntegrationBranchRedBeforeMerge)), "the checks about a merge are for the Git world, the staging is held by the staging world only, and a red branch after or before a merge are the conductor's");
     }
 
     [Fact]
@@ -92,13 +92,5 @@ public sealed class PreconditionsTests
         MandatePreconditions.Check(git with { MergeMayDeploy = true }, false).Should().Equal(PreconditionFailure.MergeMayDeployUnderGitMandate);
         MandatePreconditions.Check(git with { MergeMayDeploy = null }, false).Should().Equal(PreconditionFailure.MergeMayDeployUnderGitMandate);
         MandatePreconditions.Check(git with { MergeMayDeploy = false }, false).Should().BeEmpty("a merge that does not deploy is a Git act");
-    }
-
-    [Fact]
-    public void A_branch_whose_code_could_run_with_a_secret_is_not_admitted_to_the_git_world_and_unknown_counts_as_reachable()
-    {
-        MandatePreconditions.Check(Good(World.Git) with { BranchCannotReachWriteCredentials = null }, false).Should().Equal(PreconditionFailure.AgentBranchCouldReachWriteCredentials);
-        MandatePreconditions.Check(Good(World.Git) with { BranchCannotReachWriteCredentials = false }, false).Should().Equal(PreconditionFailure.AgentBranchCouldReachWriteCredentials);
-        MandatePreconditions.Check(Good(World.Staging) with { BranchCannotReachWriteCredentials = null }, false).Should().BeEmpty("the check is for the Git world");
     }
 }

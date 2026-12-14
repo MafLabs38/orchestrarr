@@ -41,8 +41,7 @@ public sealed partial class ProblemConductor
             ArtifactIsTheOneProvedInStaging: observed.ArtifactIsTheOneProvedInStaging,
             WorkerClaimMatchesFacts: claimMatches,
             Loop: loop,
-            MergeMayDeploy: observed.MergeMayDeploy,
-            BranchCannotReachWriteCredentials: observed.BranchCannotReachWriteCredentials);
+            MergeMayDeploy: observed.MergeMayDeploy);
         // The release of an application with a staging needs the artifact that was proved there (FR-WLD-14)
         var failures = MandatePreconditions.Check(checks, requiresStagingProof: run.UsesStaging && check.InWorld == World.Release).ToList();
         // In the release check.InWorld the check.Commit that the source read is the check.Commit that the controller accepted at the crossing into it, the one the act gateway deploys: the comparison is on what the source read,

@@ -54,7 +54,6 @@ public sealed class ProblemConductorTests
 
         public bool? MergeMayDeploy { get; set; } = false;
 
-        public bool? BranchSafe { get; set; } = true;
 
         /// <summary>Whether the source reads the pull request as merged (the Git world after the merge).</summary>
         public bool? Merged { get; set; }
@@ -64,7 +63,7 @@ public sealed class ProblemConductorTests
         /// <summary>What the source says it read of the frame of the repository.</summary>
         public IReadOnlyList<string>? FrameReasons { get; set; }
 
-        public IReadOnlyList<string>? FrameReachReasons { get; set; }
+        public IReadOnlyList<string>? FrameNotices { get; set; }
 
         /// <summary>What the forge says the head is; null: the head is the commit that was asked about.</summary>
         public string? HeadCommit { get; set; }
@@ -74,7 +73,7 @@ public sealed class ProblemConductorTests
         public ValueTask<ObservedFacts> FactsAsync(FactsQuery query, CancellationToken cancellationToken)
         {
             Last = query;
-            return ValueTask.FromResult(new ObservedFacts(true, DiffSaysClean, CiGreen, ArtifactProved, ClaimMatches, MergeMayDeploy, BranchSafe, HeadCommit ?? query.Commit, Paths(), query.Repository, BaseCommit ?? query.BaseCommit, Merged: Merged, BaseWasRedBeforeMerge: BaseWasRed, FrameReasons: FrameReasons, FrameReachReasons: FrameReachReasons));
+            return ValueTask.FromResult(new ObservedFacts(true, DiffSaysClean, CiGreen, ArtifactProved, ClaimMatches, MergeMayDeploy, HeadCommit ?? query.Commit, Paths(), query.Repository, BaseCommit ?? query.BaseCommit, Merged: Merged, BaseWasRedBeforeMerge: BaseWasRed, FrameReasons: FrameReasons, FrameNotices: FrameNotices));
         }
     }
 
@@ -1027,7 +1026,6 @@ public sealed class ProblemConductorTests
 
     [Theory]
     [InlineData(PreconditionFailure.MergeMayDeployUnderGitMandate)]
-    [InlineData(PreconditionFailure.AgentBranchCouldReachWriteCredentials)]
     public async Task A_frame_that_fails_since_the_admission_is_escalated_at_the_crossing_and_never_sent_back(PreconditionFailure failure)
     {
         _authority.Adjust = request => request with { MaxWorld = World.Git };
@@ -1037,7 +1035,7 @@ public sealed class ProblemConductorTests
         await conductor.StartedAsync(id, Ct);
         await conductor.HandOverAsync(id, DossierFor(id), Ct);
         // The repository changed while the agent worked (a workflow, a setting): the agent cannot change that
-        Break(failure);
+        _facts.MergeMayDeploy = true;
 
         var result = await conductor.DecideAsync(id, Grant(), Ct);
 
@@ -1080,19 +1078,6 @@ public sealed class ProblemConductorTests
         _stop.Engaged = false;
     }
 
-    private void Break(PreconditionFailure failure)
-    {
-        switch (failure)
-        {
-            case PreconditionFailure.MergeMayDeployUnderGitMandate:
-                _facts.MergeMayDeploy = true;
-                break;
-            default:
-                _facts.BranchSafe = false;
-                break;
-        }
-    }
-
     [Theory]
     [InlineData(true)]
     [InlineData(null)]
@@ -1115,36 +1100,28 @@ public sealed class ProblemConductorTests
             .And.NotContain(line => line.StartsWith("problem.started", StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(null)]
-    public async Task A_repository_whose_agent_branch_could_reach_a_write_credential_is_not_admitted_and_unknown_counts_as_reachable(bool? safe)
-    {
-        _facts.BranchSafe = safe;
-
-        var refused = await StartStaged(Conductor());
-
-        refused.Ok.Should().BeFalse();
-        refused.Failures.Should().Equal(PreconditionFailure.AgentBranchCouldReachWriteCredentials);
-        refused.Refusal.Should().Contain("write credential");
-        _missions.ForProblem("problem-1").Should().BeEmpty();
-    }
-
     [Fact]
-    public async Task A_problem_that_stops_in_the_staging_world_is_not_held_to_the_frame_of_the_merge_but_to_the_reach_of_its_branch()
+    public async Task A_problem_that_stops_in_the_staging_world_is_not_held_to_the_frame_of_the_merge()
     {
         _authority.Adjust = request => request with { MaxWorld = World.Staging };
         _facts.MergeMayDeploy = true;
 
         (await StartStaged(Conductor(), Entry(max: World.Staging))).Ok.Should().BeTrue("nothing is merged: the frame of the merge does not bound a proof in staging");
+    }
 
-        _facts.BranchSafe = false;
-        _facts.FrameReasons = ["the description does not declare that a merge does not deploy", "the workflow x.yml runs on the agent's branch (push) with a secret"];
-        _facts.FrameReachReasons = ["the workflow x.yml runs on the agent's branch (push) with a secret"];
-        var refused = await StartStaged(Conductor(), Entry(max: World.Staging) with { ProblemId = "problem-2" });
-        refused.Failures.Should().Equal([PreconditionFailure.AgentBranchCouldReachWriteCredentials], "a free agent pushes its branch in the staging world");
-        refused.FrameReasons.Should().Equal(["the workflow x.yml runs on the agent's branch (push) with a secret"], "what did not decide is not said");
-        refused.Refusal.Should().StartWith("the repository is not admitted:").And.NotContain("Git world", "no merge was judged");
+    [Theory]
+    [InlineData(World.Staging)]
+    [InlineData(World.Git)]
+    public async Task A_write_credential_within_reach_of_a_pushed_branch_keeps_nothing_out_and_is_noted(World highest)
+    {
+        const string Notice = "the workflow x.yml runs on the agent's branch (push) with a write permission: accepted, it refuses nothing";
+        _authority.Adjust = request => request with { MaxWorld = highest };
+        _facts.FrameNotices = [Notice];
+
+        var started = await StartStaged(Conductor(), Entry(max: highest));
+
+        started.Ok.Should().BeTrue("the maintainer's decision of 2026-12-14: the agents write whatever happens (ADR 0092)");
+        started.FrameNotices.Should().Equal(Notice);
     }
 
     [Fact]
