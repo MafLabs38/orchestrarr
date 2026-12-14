@@ -168,7 +168,7 @@ public sealed class StagingProofTests
         {
             return Ok("package.json\npackage-lock.json\n");
         }
-        return script.Contains("npm test", StringComparison.Ordinal) ? Ok("4 passing") : Ok();
+        return script.Contains("npm run test", StringComparison.Ordinal) ? Ok("4 passing") : Ok();
     });
 
     private static async Task<(MissionHandOver Dossier, ScriptedShell Shell)> ConflictRun(ScriptedShell shell, bool agent = true)
@@ -396,12 +396,12 @@ public sealed class StagingProofTests
         var recipe = StagingProof.Recipe(new HashSet<string> { "package.json", "package-lock.json", "docker-compose.yml" }, wholeStack: true, stackWaitSeconds: 240);
 
         recipe.Kind.Should().Be("node+compose");
-        recipe.Command.Should().StartWith("docker run").And.Contain("npm test\" && (", "the tests run first, and the stack only when they pass");
+        recipe.Command.Should().StartWith("docker run").And.Contain("npm run test --if-present\" && (", "the tests run first, and the stack only when they pass");
         recipe.Command.Should().Contain("-f docker-compose.yml up -d --build --wait --wait-timeout 240").And.Contain("staging-$(basename", "the base and the change each run under a project of their own");
         recipe.Command.Should().Contain("config --format json | jq").And.Contain("exit 1; fi;", "a stack that asks for what the staging does not give is not started");
         recipe.Command.Should().Contain("down -v --remove-orphans").And.EndWith("exit $rc)", "the stack is brought down whatever happened, and the step says how it went");
         var command = recipe.Command;
-        command.IndexOf(StagingProof.OutsideLinks, StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf("npm test", StringComparison.Ordinal), "the links are looked for after the tests, which may write in the clone");
+        command.IndexOf(StagingProof.OutsideLinks, StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf("npm run test", StringComparison.Ordinal), "the links are looked for after the tests, which may write in the clone");
         command.IndexOf("config --format json", StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf(StagingProof.OutsideLinks, StringComparison.Ordinal));
         command.IndexOf("up -d --build", StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf("config --format json", StringComparison.Ordinal), "nothing starts before both checks");
         command.LastIndexOf(" ps -a", StringComparison.Ordinal).Should().BeGreaterThan(command.IndexOf(" logs --no-color", StringComparison.Ordinal), "the state of the services comes last: the dossier keeps the end of the output, and it says which service stopped (CASE-20)");
@@ -419,6 +419,28 @@ public sealed class StagingProofTests
         var withTests = StagingProof.Recipe(new HashSet<string> { "package.json", "docker-compose.yml" });
         withTests.Kind.Should().Be("node");
         withTests.Command.Should().NotContain("docker compose");
+    }
+
+    [Fact]
+    public void A_project_is_built_and_tested_with_the_scripts_that_it_has_and_one_without_a_test_script_does_not_fail()
+    {
+        StagingProof.Recipe(new HashSet<string> { "package.json" }).Command.Should().Contain("npm run build --if-present && npm run test --if-present");
+    }
+
+    [Fact]
+    public void The_image_of_the_repository_is_built_before_the_tests_and_an_image_with_a_health_check_must_become_healthy()
+    {
+        var recipe = StagingProof.Recipe(new HashSet<string> { "package.json", "package-lock.json", "Dockerfile" }, stackWaitSeconds: 120);
+
+        recipe.Kind.Should().Be("node+image");
+        var command = recipe.Command!;
+        command.IndexOf("docker build", StringComparison.Ordinal).Should().BeLessThan(command.IndexOf("npm ci", StringComparison.Ordinal), "the tests write into the clone, which a build would copy in");
+        command.Should().Contain("--health-interval 5s --health-retries 24").And.Contain("for look in $(seq 1 24)").And.Contain("{{.State.Health.Status}} running={{.State.Running}}");
+        command.Should().Contain("{{if .Config.Healthcheck}}declared{{end}}").And.Contain("it is built, not started", "an image that declares nothing is not guessed about");
+
+        var whole = StagingProof.Recipe(new HashSet<string> { "compose.yaml", "Dockerfile" }, wholeStack: true);
+        whole.Kind.Should().Be("compose", "a whole stack builds its own images");
+        StagingProof.Recipe(new HashSet<string> { "compose.yaml", "Dockerfile" }).Kind.Should().Be("compose+image");
     }
 
     [Theory]
@@ -537,6 +559,7 @@ public sealed class StagingProofTests
     [InlineData("package.json", "node")]
     [InlineData("requirements.txt", "python")]
     [InlineData("compose.yaml", "compose")]
+    [InlineData("Dockerfile", "image")]
     [InlineData("README.md", "none")]
     public void The_recipe_follows_the_files_of_the_repository(string file, string kind) =>
         StagingProof.Recipe(new HashSet<string> { file }).Kind.Should().Be(kind);
@@ -548,7 +571,7 @@ public sealed class StagingProofTests
 
         var dossier = await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
-        var steps = shell.Calls.Where(call => call.Contains("npm test", StringComparison.Ordinal)).ToList();
+        var steps = shell.Calls.Where(call => call.Contains("npm run test", StringComparison.Ordinal)).ToList();
         steps.Should().HaveCount(2);
         steps[0].Should().Contain("cd ~/work/base &&", "the base runs first, apart from the merge result");
         shell.Calls.Should().Contain(call => call.Contains("git clone --quiet repo base", StringComparison.Ordinal) && call.Contains("rev-parse origin/HEAD", StringComparison.Ordinal), "the base is a clone of its own, so git works in it as in the change");
@@ -640,7 +663,7 @@ public sealed class StagingProofTests
                 {
                     return proofPassesAgain ? Ok("4 passing") : new ShellResult(1, "1 failing", TimedOut: false);
                 }
-                return new[] { "npm test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD" }.Any(mark => script.Contains(mark, StringComparison.Ordinal)) ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result : Ok();
+                return new[] { "npm run test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD" }.Any(mark => script.Contains(mark, StringComparison.Ordinal)) ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result : Ok();
             });
 
             var dossier = await new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
@@ -652,7 +675,7 @@ public sealed class StagingProofTests
             {
                 dossier.Claim.Should().Contain("left its services up");
             }
-            shell.Calls.Count(call => call.Contains("npm test", StringComparison.Ordinal)).Should().Be(3, "the base, the pull request, and the pull request again after the agent");
+            shell.Calls.Count(call => call.Contains("npm run test", StringComparison.Ordinal)).Should().Be(3, "the base, the pull request, and the pull request again after the agent");
             var started = shell.Calls.FindIndex(call => call.Contains("--name orchestrarr-agent", StringComparison.Ordinal));
             started.Should().BeGreaterThan(-1, "the agent was started");
             shell.Calls.Skip(started).Should().NotContain(call => call.Contains("docker ps -aq | xargs -r docker rm -f", StringComparison.Ordinal), "the services that the agent started stay up for the proof");
@@ -692,7 +715,7 @@ public sealed class StagingProofTests
                     return Ok();
                 }
                 written.Add(script);
-                return new[] { "npm test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD", "git reset -q --hard" }.Any(mark => script.Contains(mark, StringComparison.Ordinal)) ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result : Ok();
+                return new[] { "npm run test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD", "git reset -q --hard" }.Any(mark => script.Contains(mark, StringComparison.Ordinal)) ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result : Ok();
             });
             var lines = new List<string>();
 
@@ -732,7 +755,7 @@ public sealed class StagingProofTests
             options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
             var machine = Machine("package.json\n", buildExit: 1);
             var shell = new ScriptedShell((file, arguments) =>
-                file == "ssh" && new[] { "npm test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD" }.Any(mark => arguments[^1].Contains(mark, StringComparison.Ordinal))
+                file == "ssh" && new[] { "npm run test", "clone --quiet repo base", "git clone", "ls -1", "~/work/base", "git rev-parse HEAD" }.Any(mark => arguments[^1].Contains(mark, StringComparison.Ordinal))
                     ? machine.RunAsync(file, arguments, TimeSpan.Zero, Ct).Result
                     : Ok());
 

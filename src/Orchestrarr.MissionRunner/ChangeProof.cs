@@ -238,7 +238,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             evidence.Add($"{MissionEvidence.Repair}{count}");
             await report($"The agent pushed {count} file(s); the repository has nothing that the runner builds, so its pipeline on the forge is the proof");
             return new MissionHandOver(
-                $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)}; the repository has nothing that the runner builds (no package.json, requirements.txt or compose file), so what it changes is proved by its pipeline on the forge, which the Git world requires green on the exact head.",
+                $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)}; the repository has nothing that the runner builds (no package.json, requirements.txt, Dockerfile or compose file), so what it changes is proved by its pipeline on the forge, which the Git world requires green on the exact head.",
                 $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The agent said: {said}. What the change is, the control plane reads on the forge.",
                 evidence, [], Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
         }
