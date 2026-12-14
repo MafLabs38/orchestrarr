@@ -59,6 +59,7 @@ public sealed partial class ForgeTransport
     private long _keptBytes;
     private readonly Lock _keeping = new();
 
+    /// <summary>One transport for the calls to the forge: it counts them, keeps the answers that may be asked again for free and holds each kind back before a rate limit.</summary>
     /// <param name="time">The clock of the deadlines and of the resets of the rate limits.</param>
     /// <param name="displayReserve">The share of a rate limit that what only shows things leaves untouched (<c>GitHub:DisplayReserve</c>).</param>
     /// <param name="missionReserve">The share of a rate limit that the facts of a mission leave to the acts (<c>GitHub:MissionReserve</c>).</param>

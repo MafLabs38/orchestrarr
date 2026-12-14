@@ -6,6 +6,7 @@ namespace Orchestrarr.Core.Missions;
 /// </summary>
 public static class MissionMachine
 {
+    /// <summary>The mission after an event, or why the event does not apply to it.</summary>
     /// <param name="mission">The mission as it is.</param>
     /// <param name="missionEvent">What happens to it.</param>
     /// <param name="loop">The bound on send-backs.</param>

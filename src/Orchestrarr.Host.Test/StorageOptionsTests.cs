@@ -4,7 +4,7 @@ namespace Orchestrarr.Host.Test;
 
 public sealed class StorageOptionsTests
 {
-    private static readonly string Root = Path.Combine(Path.GetTempPath(), "orchestrarr-root");
+    private static readonly string Root = Path.Join(Path.GetTempPath(), "orchestrarr-root");
 
     [Fact]
     public void Memory_is_the_default_when_nobody_can_approve_and_ignores_the_path()
@@ -20,14 +20,14 @@ public sealed class StorageOptionsTests
     {
         var settings = new StorageOptions { Provider = StorageProvider.Sqlite, Path = "data/o.db" }.Validate(Root, development: true, approving: false);
 
-        settings.Should().BeOfType<SqliteStorage>().Which.Path.Should().Be(Path.Combine(Root, "data", "o.db"));
+        settings.Should().BeOfType<SqliteStorage>().Which.Path.Should().Be(Path.Join(Root, "data", "o.db"));
         settings.Persistent.Should().BeTrue();
     }
 
     [Fact]
     public void An_absolute_path_is_kept()
     {
-        var absolute = Path.Combine(Path.GetTempPath(), "somewhere", "o.db");
+        var absolute = Path.Join(Path.GetTempPath(), "somewhere", "o.db");
 
         var settings = new StorageOptions { Provider = StorageProvider.Sqlite, Path = absolute }.Validate(Root, development: true, approving: false);
 

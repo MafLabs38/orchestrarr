@@ -24,10 +24,8 @@ public sealed class ProblemPlanning
     /// <summary>The global stop is engaged: what is being planned is abandoned. A validation made after it plans as usual.</summary>
     public void Abandon()
     {
-        var old = Interlocked.Exchange(ref _abandon, new CancellationTokenSource());
+        using var old = Interlocked.Exchange(ref _abandon, new CancellationTokenSource());
         old.Cancel();
-        // The tokens already given stay cancelled; only the source is let go
-        old.Dispose();
     }
 
     /// <summary>A validated row was refused when it was planned or started: it is kept, with why, as a decision taken that was put aside (the maintainer, 2026-12-01: a validated row never comes back to the decisions to take).</summary>

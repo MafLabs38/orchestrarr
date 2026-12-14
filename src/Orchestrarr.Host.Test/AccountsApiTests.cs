@@ -23,22 +23,22 @@ public class AccountsApiFactory : WebApplicationFactory<Program>
 
     public AccountsApiFactory()
     {
-        File.WriteAllText(Path.Combine(_folder, "admin-password"), AdminPassword);
+        File.WriteAllText(Path.Join(_folder, "admin-password"), AdminPassword);
         // A built interface: its page, and a file with an extension
-        Directory.CreateDirectory(Path.Combine(_folder, "wwwroot", "assets"));
-        File.WriteAllText(Path.Combine(_folder, "wwwroot", "index.html"), "<!doctype html><title>Orchestrarr</title>");
-        File.WriteAllText(Path.Combine(_folder, "wwwroot", "assets", "app.js"), "console.log('app');");
+        Directory.CreateDirectory(Path.Join(_folder, "wwwroot", "assets"));
+        File.WriteAllText(Path.Join(_folder, "wwwroot", "index.html"), "<!doctype html><title>Orchestrarr</title>");
+        File.WriteAllText(Path.Join(_folder, "wwwroot", "assets", "app.js"), "console.log('app');");
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
-        builder.UseWebRoot(Path.Combine(_folder, "wwwroot"));
-        builder.UseSetting(FleetSourceFactory.SampleFileKey, Path.Combine(AppContext.BaseDirectory, "portarr-maintenance.sample.json"));
+        builder.UseWebRoot(Path.Join(_folder, "wwwroot"));
+        builder.UseSetting(FleetSourceFactory.SampleFileKey, Path.Join(AppContext.BaseDirectory, "portarr-maintenance.sample.json"));
         builder.UseSetting("Storage:Provider", "Memory");
         builder.UseSetting("Storage:MemoryStartsEngaged", "false");
         builder.UseSetting("Auth:AdminUser", AdminName);
-        builder.UseSetting("Auth:AdminPasswordFile", Path.Combine(_folder, "admin-password"));
+        builder.UseSetting("Auth:AdminPasswordFile", Path.Join(_folder, "admin-password"));
         // The test server speaks plain HTTP, unless a test asks for the production setting
         builder.UseSetting("Auth:CookieSecurity", CookieSecurity);
         // A cheap hasher: the tests check what is done with a hash, not how slow it is to make

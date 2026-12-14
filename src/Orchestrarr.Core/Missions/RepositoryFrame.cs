@@ -212,7 +212,8 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         {
             return $"a push to {defaultBranch}";
         }
-        foreach (var name in (string[])["pull_request", "pull_request_target"])
+        string[] onClose = ["pull_request", "pull_request_target"];
+        foreach (var name in onClose)
         {
             if (triggers.TryGetValue(name, out var filters) && BranchFilters.OnClose(filters) && BranchFilters.Applies(filters, defaultBranch))
             {
@@ -253,6 +254,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
 /// <summary>Where the frame of a repository is read from: the forge, now. A source that cannot answer says so (<see cref="RepositoryFrame.Unknown"/>), never a guess.</summary>
 public interface IRepositoryFrames
 {
+    /// <summary>The frame of a repository as the forge has it now.</summary>
     /// <param name="repository">The repository.</param>
     /// <param name="mergeDeclaredNotToDeploy">What its description declares.</param>
     /// <param name="changeHead">The head of the change, when there is one: its workflows are judged too, and the stricter answer is kept.</param>

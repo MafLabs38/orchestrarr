@@ -7,7 +7,7 @@ namespace Orchestrarr.Providers.Portarr.Test;
 
 public sealed class PortarrFleetSourceTests
 {
-    private static readonly string SampleFile = Path.Combine(AppContext.BaseDirectory, "portarr-maintenance.sample.json");
+    private static readonly string SampleFile = Path.Join(AppContext.BaseDirectory, "portarr-maintenance.sample.json");
     private static readonly Uri BaseUrl = new("http://portarr.example:8484");
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 11, 1, 8, 0, 0, TimeSpan.Zero));
 
@@ -35,7 +35,7 @@ public sealed class PortarrFleetSourceTests
     [Fact]
     public async Task A_missing_sample_file_is_an_error_not_an_empty_fleet()
     {
-        var read = () => new SampleFleetSource(Path.Combine(AppContext.BaseDirectory, "nope.json"), _time).ReadAsync(TestContext.Current.CancellationToken);
+        var read = () => new SampleFleetSource(Path.Join(AppContext.BaseDirectory, "nope.json"), _time).ReadAsync(TestContext.Current.CancellationToken);
 
         await read.Should().ThrowAsync<FileNotFoundException>();
     }
@@ -231,7 +231,7 @@ public sealed class PortarrFleetSourceTests
 
         public Listener(Func<HttpListenerRequest, (HttpStatusCode Status, string? Body)> answer, Uri? location = null)
         {
-            var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+            using var probe = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
             probe.Start();
             var port = ((IPEndPoint)probe.LocalEndpoint).Port;
             probe.Stop();

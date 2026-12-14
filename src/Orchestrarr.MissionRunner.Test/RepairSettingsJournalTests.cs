@@ -10,9 +10,9 @@ public sealed class RepairSettingsJournalTests : IDisposable
 
     private RepairSettings Settings(string? url, bool keyExists = true)
     {
-        var dockerfile = Path.Combine(_folder, "Dockerfile");
-        var token = Path.Combine(_folder, "token");
-        var key = Path.Combine(_folder, "key");
+        var dockerfile = Path.Join(_folder, "Dockerfile");
+        var token = Path.Join(_folder, "token");
+        var key = Path.Join(_folder, "key");
         File.WriteAllText(dockerfile, "FROM node");
         File.WriteAllText(token, "t");
         if (keyExists)

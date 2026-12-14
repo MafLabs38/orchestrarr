@@ -262,8 +262,10 @@ public sealed class ForgeTransportTests
         var transport = new ForgeTransport();
         var client = Client(transport, ForgeCallPriority.Act, forge);
 
-        await client.PutAsync("repos/o/r/pulls/7/merge", new StringContent("{}"), Ct);
-        await client.PutAsync("repos/o/r/pulls/7/merge", new StringContent("{}"), Ct);
+        using var first = new StringContent("{}");
+        using var second = new StringContent("{}");
+        await client.PutAsync("repos/o/r/pulls/7/merge", first, Ct);
+        await client.PutAsync("repos/o/r/pulls/7/merge", second, Ct);
 
         forge.Sent.Should().HaveCount(2).And.OnlyContain(line => line.EndsWith(" -", StringComparison.Ordinal));
     }

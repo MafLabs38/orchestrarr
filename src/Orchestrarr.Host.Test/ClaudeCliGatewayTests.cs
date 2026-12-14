@@ -17,7 +17,7 @@ public sealed class ClaudeCliGatewayTests : IDisposable
 
     private string Script(string body)
     {
-        var path = Path.Combine(_folder, "fake-claude");
+        var path = Path.Join(_folder, "fake-claude");
         File.WriteAllText(path, "#!/bin/sh\n" + body);
         File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         return path;
@@ -81,7 +81,7 @@ public sealed class ClaudeCliGatewayTests : IDisposable
     [Fact]
     public async Task A_credential_in_the_prompt_or_the_answer_never_reaches_the_file_of_the_trace()
     {
-        var root = Path.Combine(_folder, "traces");
+        var root = Path.Join(_folder, "traces");
         var command = Script("cat >/dev/null\necho 'the key is ghp_abcdefghijklmnopqrstuvwxyz0123'\n");
         var request = Request() with { Subject = "m-43", Role = "controller", UserPrompt = "found sk-ant-oat01-abcdefghijklmnopqrstuvwxyz in a log" };
 
@@ -125,25 +125,25 @@ public sealed class ClaudeCliGatewayTests : IDisposable
     [Fact]
     public async Task The_token_goes_in_the_environment_and_never_in_the_arguments_or_the_output_the_gateway_returns_only_the_answer()
     {
-        var tokenFile = Path.Combine(_folder, "token");
+        var tokenFile = Path.Join(_folder, "token");
         await File.WriteAllTextAsync(tokenFile, "secret-token-value\n", TestContext.Current.CancellationToken);
-        var command = Script("echo \"args:$*\" > \"" + Path.Combine(_folder, "seen") + "\"\n[ -n \"$CLAUDE_CODE_OAUTH_TOKEN\" ] && echo token-present\n");
+        var command = Script("echo \"args:$*\" > \"" + Path.Join(_folder, "seen") + "\"\n[ -n \"$CLAUDE_CODE_OAUTH_TOKEN\" ] && echo token-present\n");
 
         var reply = await new ClaudeCliGateway(new AgentsOptions { Command = command, TokenFile = tokenFile }).RunAsync(Request(), TestContext.Current.CancellationToken);
 
         reply.Text.Trim().Should().Be("token-present");
-        (await File.ReadAllTextAsync(Path.Combine(_folder, "seen"), TestContext.Current.CancellationToken)).Should().NotContain("secret-token-value");
+        (await File.ReadAllTextAsync(Path.Join(_folder, "seen"), TestContext.Current.CancellationToken)).Should().NotContain("secret-token-value");
     }
 
     [Fact]
     public async Task The_operator_reads_in_the_log_why_the_program_failed_and_the_token_is_never_in_it()
     {
-        var tokenFile = Path.Combine(_folder, "token");
+        var tokenFile = Path.Join(_folder, "token");
         await File.WriteAllTextAsync(tokenFile, "secret-token-value\n", TestContext.Current.CancellationToken);
         var log = new RecordingLogger();
 
         var failed = await new ClaudeCliGateway(new AgentsOptions { Command = Script("echo \"login expired for $CLAUDE_CODE_OAUTH_TOKEN\" >&2\nexit 3\n"), TokenFile = tokenFile }, log).RunAsync(Request(), TestContext.Current.CancellationToken);
-        var missing = await new ClaudeCliGateway(new AgentsOptions { Command = Path.Combine(_folder, "nothing") }, log).RunAsync(Request(), TestContext.Current.CancellationToken);
+        var missing = await new ClaudeCliGateway(new AgentsOptions { Command = Path.Join(_folder, "nothing") }, log).RunAsync(Request(), TestContext.Current.CancellationToken);
 
         failed.Failure.Should().NotContain("login expired", "the reply keeps only the code");
         log.Lines.Should().Contain(line => line.Contains("ended with code 3", StringComparison.Ordinal));
@@ -169,7 +169,7 @@ public sealed class ClaudeCliGatewayTests : IDisposable
     public async Task A_program_that_fails_or_cannot_start_is_no_answer_with_a_reason()
     {
         var failing = await new ClaudeCliGateway(new AgentsOptions { Command = Script("exit 3\n") }).RunAsync(Request(), TestContext.Current.CancellationToken);
-        var missing = await new ClaudeCliGateway(new AgentsOptions { Command = Path.Combine(_folder, "nothing") }).RunAsync(Request(), TestContext.Current.CancellationToken);
+        var missing = await new ClaudeCliGateway(new AgentsOptions { Command = Path.Join(_folder, "nothing") }).RunAsync(Request(), TestContext.Current.CancellationToken);
 
         failing.Ok.Should().BeFalse();
         failing.Failure.Should().Contain("code 3");
@@ -191,7 +191,7 @@ public sealed class ClaudeCliGatewayTests : IDisposable
     [Fact]
     public async Task The_program_runs_in_an_empty_folder_of_its_own_that_is_removed_after()
     {
-        var seen = Path.Combine(_folder, "cwd");
+        var seen = Path.Join(_folder, "cwd");
         var command = Script("pwd > \"" + seen + "\"\nls -A | wc -l >> \"" + seen + "\"\n");
 
         await new ClaudeCliGateway(new AgentsOptions { Command = command }).RunAsync(Request(), TestContext.Current.CancellationToken);
@@ -215,7 +215,7 @@ public sealed class ClaudeCliGatewayTests : IDisposable
     {
         var command = Script("echo ran\n");
 
-        var reply = await new ClaudeCliGateway(new AgentsOptions { Command = command, TokenFile = Path.Combine(_folder, "nothing") }).RunAsync(Request(), TestContext.Current.CancellationToken);
+        var reply = await new ClaudeCliGateway(new AgentsOptions { Command = command, TokenFile = Path.Join(_folder, "nothing") }).RunAsync(Request(), TestContext.Current.CancellationToken);
 
         reply.Ok.Should().BeFalse();
         reply.Failure.Should().Contain("token file");
@@ -227,7 +227,7 @@ public sealed class ClaudeCliGatewayTests : IDisposable
         var command = Script("echo \"$HOME\"\n");
 
         var login = await new ClaudeCliGateway(new AgentsOptions { Command = command }).RunAsync(Request(), TestContext.Current.CancellationToken);
-        var tokenFile = Path.Combine(_folder, "token");
+        var tokenFile = Path.Join(_folder, "token");
         await File.WriteAllTextAsync(tokenFile, "the-token", TestContext.Current.CancellationToken);
         var token = await new ClaudeCliGateway(new AgentsOptions { Command = command, TokenFile = tokenFile }).RunAsync(Request(), TestContext.Current.CancellationToken);
 
@@ -239,7 +239,7 @@ public sealed class ClaudeCliGatewayTests : IDisposable
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task A_token_file_that_cannot_be_read_is_no_answer_with_a_reason()
     {
-        var unreadable = Path.Combine(_folder, "unreadable-token");
+        var unreadable = Path.Join(_folder, "unreadable-token");
         await File.WriteAllTextAsync(unreadable, "the-token", TestContext.Current.CancellationToken);
         File.SetUnixFileMode(unreadable, UnixFileMode.None);
 

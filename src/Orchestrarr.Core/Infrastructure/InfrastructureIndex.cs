@@ -62,6 +62,7 @@ public sealed class InfrastructureIndex
     /// <summary>True when the description names at least one repository: without one, "found nowhere" would mean nothing.</summary>
     public bool InScope { get; }
 
+    /// <summary>Indexes what was read of the description and of the repositories.</summary>
     /// <param name="snapshot">What was read.</param>
     /// <param name="inScope">Whether the description names repositories; unset, whether anything was read or told.</param>
     public static InfrastructureIndex Build(InfrastructureSnapshot snapshot, bool? inScope = null)

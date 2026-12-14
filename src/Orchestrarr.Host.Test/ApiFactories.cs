@@ -16,7 +16,7 @@ public sealed class SampleApiFactory : WebApplicationFactory<Program>
 {
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        builder.UseSetting(FleetSourceFactory.SampleFileKey, Path.Combine(AppContext.BaseDirectory, "portarr-maintenance.sample.json"));
+        builder.UseSetting(FleetSourceFactory.SampleFileKey, Path.Join(AppContext.BaseDirectory, "portarr-maintenance.sample.json"));
         builder.ConfigureTestServices(services => services.AddTestSignIn());
     }
 }
@@ -28,7 +28,7 @@ public sealed class NoForgeApiFactory : WebApplicationFactory<Program>
     {
         builder.UseEnvironment("Testing");
         builder.UseSetting("Storage:Provider", "Memory");
-        builder.UseSetting(FleetSourceFactory.SampleFileKey, Path.Combine(AppContext.BaseDirectory, "portarr-maintenance.sample.json"));
+        builder.UseSetting(FleetSourceFactory.SampleFileKey, Path.Join(AppContext.BaseDirectory, "portarr-maintenance.sample.json"));
         builder.ConfigureTestServices(services => services.AddTestSignIn());
     }
 }
@@ -158,7 +158,7 @@ public sealed class ForgeApiFactory : WebApplicationFactory<Program>
         {
             builder.UseEnvironment(EnvironmentName);
         }
-        builder.UseSetting(FleetSourceFactory.SampleFileKey, Path.Combine(AppContext.BaseDirectory, "portarr-maintenance.sample.json"));
+        builder.UseSetting(FleetSourceFactory.SampleFileKey, Path.Join(AppContext.BaseDirectory, "portarr-maintenance.sample.json"));
         // Nobody keeps what a test approves: the sandbox's memory, unless a test asks for a file
         builder.UseSetting("Storage:Provider", "Memory");
         builder.UseSetting("Storage:MemoryStartsEngaged", "false");

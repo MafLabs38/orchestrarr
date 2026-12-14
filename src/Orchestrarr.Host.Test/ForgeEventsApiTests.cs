@@ -80,9 +80,9 @@ public sealed class NoForgeEventsApiTests(AccountsApiFactory factory) : IClassFi
     [Fact]
     public async Task Without_a_secret_there_is_no_route_for_the_events()
     {
-        var events = await factory.CreateClient().PostAsync("/api/v1/forge/events", new StringContent("{}"), TestContext.Current.CancellationToken);
+        using var content = new StringContent("{}");
+        using var events = await factory.CreateClient().PostAsync("/api/v1/forge/events", content, TestContext.Current.CancellationToken);
 
-        _ = events;
         factory.Services.GetService(typeof(Orchestrarr.Core.Forge.IForgeEvents)).Should().BeNull("without a secret the events are not received at all");
     }
 }

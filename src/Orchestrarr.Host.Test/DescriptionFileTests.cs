@@ -12,7 +12,7 @@ public sealed class DescriptionFileTests : IDisposable
 
     private string Write(string name, string content)
     {
-        File.WriteAllText(Path.Combine(_folder, name), content);
+        File.WriteAllText(Path.Join(_folder, name), content);
         return name;
     }
 

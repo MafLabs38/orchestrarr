@@ -12,14 +12,14 @@ public sealed class ReleaseBackupScriptTests : IDisposable
 {
     private const string App = "example-db";
     private static readonly string Commit = new('a', 40);
-    private readonly string _home = Path.Combine(Path.GetTempPath(), "orch-backup-test-" + Guid.NewGuid().ToString("N"));
-    private string BackupDir => Path.Combine(_home, "orch-backups", App);
+    private readonly string _home = Path.Join(Path.GetTempPath(), "orch-backup-test-" + Guid.NewGuid().ToString("N"));
+    private string BackupDir => Path.Join(_home, "orch-backups", App);
 
     public ReleaseBackupScriptTests()
     {
-        Directory.CreateDirectory(Path.Combine(_home, "bin"));
-        File.WriteAllText(Path.Combine(_home, "bin", "docker"), "#!/bin/sh\n[ \"$1\" = inspect ] && [ \"$STUB_CONTAINER\" = yes ]\n");
-        File.SetUnixFileMode(Path.Combine(_home, "bin", "docker"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        Directory.CreateDirectory(Path.Join(_home, "bin"));
+        File.WriteAllText(Path.Join(_home, "bin", "docker"), "#!/bin/sh\n[ \"$1\" = inspect ] && [ \"$STUB_CONTAINER\" = yes ]\n");
+        File.SetUnixFileMode(Path.Join(_home, "bin", "docker"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     public void Dispose() => Directory.Delete(_home, recursive: true);
@@ -29,7 +29,7 @@ public sealed class ReleaseBackupScriptTests : IDisposable
         var script = ReleaseWorld.BackupScript(App, 8106, Commit, new DeclaredCommands(verify, backup, "load", CheckByPort: false));
         var start = new ProcessStartInfo("bash", ["-c", script]) { RedirectStandardOutput = true, RedirectStandardError = true };
         start.Environment["HOME"] = _home;
-        start.Environment["PATH"] = Path.Combine(_home, "bin") + ":" + Environment.GetEnvironmentVariable("PATH");
+        start.Environment["PATH"] = Path.Join(_home, "bin") + ":" + Environment.GetEnvironmentVariable("PATH");
         start.Environment["STUB_CONTAINER"] = container ? "yes" : "no";
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
@@ -40,9 +40,9 @@ public sealed class ReleaseBackupScriptTests : IDisposable
     private string WaitingBackup()
     {
         Directory.CreateDirectory(BackupDir);
-        var earlier = Path.Combine(BackupDir, "earlier.bak");
+        var earlier = Path.Join(BackupDir, "earlier.bak");
         File.WriteAllText(earlier, "data");
-        File.WriteAllText(Path.Combine(BackupDir, "PENDING"), earlier);
+        File.WriteAllText(Path.Join(BackupDir, "PENDING"), earlier);
         return earlier;
     }
 
@@ -55,7 +55,7 @@ public sealed class ReleaseBackupScriptTests : IDisposable
         var kept = ReleaseWorld.BackupPathOf(output, App);
         kept.Should().StartWith(BackupDir).And.EndWith("-aaaaaaaa.bak");
         File.ReadAllText(kept).Should().Be("rows\n");
-        File.ReadAllText(Path.Combine(BackupDir, "PENDING")).Trim().Should().Be(kept);
+        File.ReadAllText(Path.Join(BackupDir, "PENDING")).Trim().Should().Be(kept);
     }
 
     [Fact]
@@ -113,7 +113,7 @@ public sealed class ReleaseBackupScriptTests : IDisposable
 
         exit.Should().Be(5);
         output.Should().Contain(said, "the operator reads the cause: what the command printed is quoted on one line");
-        File.Exists(Path.Combine(BackupDir, "PENDING")).Should().BeFalse();
+        File.Exists(Path.Join(BackupDir, "PENDING")).Should().BeFalse();
     }
 
     [Theory]
@@ -140,7 +140,7 @@ public sealed class ReleaseBackupScriptTests : IDisposable
         var kept = ReleaseWorld.BackupPathOf(output, App);
         kept.Should().NotBe(earlier).And.EndWith("-aaaaaaaa.bak");
         File.Exists(earlier).Should().BeTrue("the runner never deletes a backup");
-        File.ReadAllText(Path.Combine(BackupDir, "PENDING")).Trim().Should().Be(kept, "the one that waits for the release is the newest");
+        File.ReadAllText(Path.Join(BackupDir, "PENDING")).Trim().Should().Be(kept, "the one that waits for the release is the newest");
     }
 
     [Theory]
@@ -149,7 +149,7 @@ public sealed class ReleaseBackupScriptTests : IDisposable
     public void A_waiting_marker_that_names_a_missing_or_empty_file_is_no_backup_that_waits(bool container, string said, int exit)
     {
         Directory.CreateDirectory(BackupDir);
-        File.WriteAllText(Path.Combine(BackupDir, "PENDING"), Path.Combine(BackupDir, "gone.bak"));
+        File.WriteAllText(Path.Join(BackupDir, "PENDING"), Path.Join(BackupDir, "gone.bak"));
 
         var result = Run(container, verify: container ? "false" : "true", backup: "echo rows > \"$ORCH_BACKUP\"");
 

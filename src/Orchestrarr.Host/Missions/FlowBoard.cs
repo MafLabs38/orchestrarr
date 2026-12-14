@@ -112,7 +112,7 @@ internal static class FlowBoard
         var here = operations.Where(operation => operation.Place == world).ToList();
         var working = here.Where(operation => operation.State is "working" or "judging").ToList();
         var waiting = here.Where(operation => operation.State.StartsWith("waiting", StringComparison.Ordinal)).ToList();
-        var role = world switch { nameof(World.Staging) => MachineRole.Staging, nameof(World.Release) => MachineRole.Release, _ => (MachineRole?)null };
+        MachineRole? role = world switch { nameof(World.Staging) => MachineRole.Staging, nameof(World.Release) => MachineRole.Release, _ => null };
         List<BoardEquipment> equipment;
         if (role is { } wanted)
         {

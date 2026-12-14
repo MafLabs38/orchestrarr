@@ -22,7 +22,7 @@ public sealed class FileTraceLogTests : IDisposable
         log.Write("Staging-m1", "agent", "second");
 
         var file = Files().Should().ContainSingle().Subject;
-        file.Should().EndWith(Path.Combine("20261208", "Staging-m1.log"));
+        file.Should().EndWith(Path.Join("20261208", "Staging-m1.log"));
         File.ReadAllText(file).Should().Contain("=== 09:30:00Z shell").And.Contain("first").And.Contain("=== 09:30:00Z agent").And.Contain("second");
     }
 
@@ -50,18 +50,18 @@ public sealed class FileTraceLogTests : IDisposable
     public void Cleaning_removes_only_what_the_log_wrote_a_folder_shared_with_other_files_keeps_them()
     {
         var clock = new FakeTime(new DateTimeOffset(2026, 12, 8, 9, 0, 0, TimeSpan.Zero));
-        var foreign = Path.Combine(_root, "app.log");
+        var foreign = Path.Join(_root, "app.log");
         File.WriteAllText(foreign, "not a trace");
         File.SetLastWriteTimeUtc(foreign, clock.GetUtcNow().UtcDateTime.AddDays(-30));
-        var otherFolder = Directory.CreateDirectory(Path.Combine(_root, "nginx"));
-        File.WriteAllText(Path.Combine(otherFolder.FullName, "access.log"), "not a trace either");
-        File.SetLastWriteTimeUtc(Path.Combine(otherFolder.FullName, "access.log"), clock.GetUtcNow().UtcDateTime.AddDays(-30));
+        var otherFolder = Directory.CreateDirectory(Path.Join(_root, "nginx"));
+        File.WriteAllText(Path.Join(otherFolder.FullName, "access.log"), "not a trace either");
+        File.SetLastWriteTimeUtc(Path.Join(otherFolder.FullName, "access.log"), clock.GetUtcNow().UtcDateTime.AddDays(-30));
         var log = new FileTraceLog(Options(hours: 24), clock);
 
         log.Write("m", "shell", "x");
 
         File.Exists(foreign).Should().BeTrue();
-        File.Exists(Path.Combine(otherFolder.FullName, "access.log")).Should().BeTrue();
+        File.Exists(Path.Join(otherFolder.FullName, "access.log")).Should().BeTrue();
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public sealed class FileTraceLogTests : IDisposable
     [Fact]
     public void A_trace_that_cannot_be_written_is_lost_and_never_fails_the_work()
     {
-        var blocked = Path.Combine(_root, "file");
+        var blocked = Path.Join(_root, "file");
         File.WriteAllText(blocked, "a file where a folder is needed");
         var lost = new List<string>();
         var log = new FileTraceLog(new TraceOptions { Directory = blocked }, lost: lost.Add);

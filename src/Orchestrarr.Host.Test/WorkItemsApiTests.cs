@@ -82,7 +82,8 @@ public sealed class WorkItemsApiTests : IClassFixture<SampleApiFactory>
     [InlineData("DELETE")]
     public async Task Any_write_to_the_api_is_refused_with_a_404(string method)
     {
-        var response = await _client.SendAsync(new HttpRequestMessage(new HttpMethod(method), "/api/v1/work-items/repository:example/shop/approve"), TestContext.Current.CancellationToken);
+        using var request = new HttpRequestMessage(new HttpMethod(method), "/api/v1/work-items/repository:example/shop/approve");
+        using var response = await _client.SendAsync(request, TestContext.Current.CancellationToken);
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }

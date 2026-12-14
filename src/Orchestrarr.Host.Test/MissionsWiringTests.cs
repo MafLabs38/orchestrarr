@@ -92,7 +92,8 @@ public sealed class MissionsWiringTests
         {
             foreach (var method in new[] { HttpMethod.Post, HttpMethod.Put, HttpMethod.Delete, HttpMethod.Patch })
             {
-                var response = await client.SendAsync(new HttpRequestMessage(method, path), TestContext.Current.CancellationToken);
+                using var request = new HttpRequestMessage(method, path);
+                using var response = await client.SendAsync(request, TestContext.Current.CancellationToken);
                 response.StatusCode.Should().BeOneOf(HttpStatusCode.NotFound, HttpStatusCode.MethodNotAllowed);
             }
         }

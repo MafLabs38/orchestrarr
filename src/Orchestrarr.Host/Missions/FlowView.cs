@@ -208,7 +208,7 @@ internal static class FlowView
         {
             return new FlowWaiting("turn", TitleOf(ahead.Entry));
         }
-        var role = mission.World switch { World.Staging => MachineRole.Staging, World.Release => MachineRole.Release, _ => (MachineRole?)null };
+        MachineRole? role = mission.World switch { World.Staging => MachineRole.Staging, World.Release => MachineRole.Release, _ => null };
         // A world with machines waits for one that is free: it says which are not, and why (several machines: none of them is free)
         if (role is { } wanted && machines.Where(machine => machine.Role == wanted).ToList() is { Count: > 0 } ofRole && ofRole.TrueForAll(machine => machine.State != MachineState.Idle))
         {

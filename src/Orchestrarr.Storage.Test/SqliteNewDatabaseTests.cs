@@ -68,12 +68,12 @@ public sealed class SqliteNewDatabaseTests : IDisposable
     {
         // The attribute tells the analyzer, the skip tells the runner
         Assert.SkipWhen(OperatingSystem.IsWindows(), "Unix file modes");
-        var folder = Path.Combine(Path.GetDirectoryName(_file.Path)!, "made", "by-the-host");
+        var folder = Path.Join(Path.GetDirectoryName(_file.Path)!, "made", "by-the-host");
 
-        SqliteDatabase.Open(Path.Combine(folder, "o.db"));
+        SqliteDatabase.Open(Path.Join(folder, "o.db"));
 
         File.GetUnixFileMode(folder).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        File.GetUnixFileMode(Path.Combine(folder, "o.db")).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        File.GetUnixFileMode(Path.Join(folder, "o.db")).Should().Be(UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
     [Fact]

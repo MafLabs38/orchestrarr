@@ -9,8 +9,8 @@ public sealed class FreeAgentSettingsTests : IDisposable
 
     private RepairSettings Settings(Action<RepairSettings>? change = null)
     {
-        var dockerfile = Path.Combine(_folder, "Dockerfile");
-        var token = Path.Combine(_folder, "token");
+        var dockerfile = Path.Join(_folder, "Dockerfile");
+        var token = Path.Join(_folder, "token");
         File.WriteAllText(dockerfile, "FROM scratch");
         File.WriteAllText(token, "t");
         var settings = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };

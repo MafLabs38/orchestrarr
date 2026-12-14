@@ -17,8 +17,8 @@ public class TableApiFactory : AccountsApiFactory
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         base.ConfigureWebHost(builder);
-        builder.UseSetting("Forge:SamplePullRequestsFile", Path.Combine(AppContext.BaseDirectory, "github-pull-requests.sample.json"));
-        builder.UseSetting("Applications:File", Path.Combine(AppContext.BaseDirectory, "applications.sample.json"));
+        builder.UseSetting("Forge:SamplePullRequestsFile", Path.Join(AppContext.BaseDirectory, "github-pull-requests.sample.json"));
+        builder.UseSetting("Applications:File", Path.Join(AppContext.BaseDirectory, "applications.sample.json"));
     }
 }
 
