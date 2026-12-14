@@ -85,6 +85,12 @@ public sealed class MissionsOptions
 
     public string? SandboxAgentAppKeyFile { get; set; }
 
+    /// <summary>
+    /// With <see cref="Sandbox"/> and without the App above: a file that holds a write key of the operator, handed to the agent that repairs so that it pushes its branch (ADR 0095). It is long-lived and Orchestrarr
+    /// cannot take it back. Only for the repositories of <see cref="SandboxMergeRepositories"/>.
+    /// </summary>
+    public string? SandboxAgentTokenFile { get; set; }
+
     /// <summary>The first port of the deployed applications. It must be the same value as <c>MissionRunner:DeployPortBase</c>, or the control plane probes another port than the one deployed to.</summary>
     public int SandboxDeployPortBase { get; set; } = DeploymentPort.DefaultBase;
 

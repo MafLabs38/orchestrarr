@@ -191,6 +191,8 @@ export interface ProblemRow {
   recentlyDone?: boolean;
   // Proved in staging at the commit its pull request has, and never merged by Orchestrarr: the merge is the maintainer's (ADR 0094)
   proven?: boolean;
+  repairPullRequest?: number | null;
+  repairUrl?: string | null;
   // The application a person knows, as the source of the fleet names it, and the name of its icon; the repository or the image stays in `source`
   applicationId: string | null;
   icon: string | null;
