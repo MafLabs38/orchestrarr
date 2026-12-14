@@ -168,8 +168,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             reaches = true;
             notices.Add(Accepted($"{whose} {workflow.Path} runs on {trigger}, in the context of the base branch, where what the agent pushed could run with its credentials"));
         }
-        // The text as written and as the forge decodes it (a quoted scalar may spell a word with escapes): both are read
-        var powers = WorkflowPowers.Of(root, workflow.Text + "\n" + Yaml.Text(root), calls);
+        var powers = WorkflowPowers.Of(root, workflow.Text, calls);
         var onPushedBranch = triggers.FirstOrDefault(trigger => RunsOnAPushedBranch(trigger.Key, trigger.Value, defaultBranch)).Key;
         if (onPushedBranch is not null && powers.Reaches)
         {

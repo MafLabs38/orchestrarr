@@ -305,6 +305,14 @@ public sealed class RepositoryFrameTests
         frame.GivenSecrets.Should().Equal("SONAR_TOKEN");
     }
 
+    [Theory]
+    [InlineData("      - run: |\n          cat > cfg <<EOF\n          #${{ secrets.DEPLOY_KEY }}\n          EOF\n")]
+    [InlineData("      - uses: actions/github-script@v7\n        with:\n          body: |\n            # Report ${{ secrets.DEPLOY_KEY }}\n")]
+    public void A_line_that_starts_with_a_hash_inside_a_block_is_content_and_its_secret_is_seen(string step)
+    {
+        Judge(Workflow("  pull_request:\n", step)).GivenSecrets.Should().Equal("DEPLOY_KEY");
+    }
+
     [Fact]
     public void Every_secret_handed_to_a_called_workflow_is_noted()
     {
