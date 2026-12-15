@@ -286,6 +286,23 @@ public sealed class ChangePolicyTests
     }
 
     [Theory]
+    [InlineData("@@\n+source = \"registry+https://github.com/rust-lang/crates.io-index\"")]
+    [InlineData("@@\n+ \"serde 1.0.0 (registry+https://github.com/rust-lang/crates.io-index)\",")]
+    public void The_address_under_which_cargo_names_crates_io_is_the_registry(string patch)
+    {
+        ChangePolicy.Refusal(Change(File("Cargo.lock", "modified", 1, patch))).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("Cargo.lock", "@@\n+source = \"registry+https://github.com/rust-lang/crates.io-index-mirror\"")]
+    [InlineData("Cargo.lock", "@@\n+source = \"git+https://github.com/rust-lang/crates.io-index\"")]
+    [InlineData("poetry.lock", "@@\n+url = \"registry+https://github.com/rust-lang/crates.io-index\"")]
+    public void No_other_address_of_github_passes_for_crates_io(string path, string patch)
+    {
+        ChangePolicy.Refusal(Change(File(path, "modified", 1, patch))).Should().Contain("github.com");
+    }
+
+    [Theory]
     [InlineData("Cargo.lock", "@@\n+source = \"git+https://evil.example/crate#abc\"")]
     [InlineData("poetry.lock", "@@\n+url = \"https://evil.example/pkg.whl\"")]
     [InlineData("package-lock.json", "@@\n+      \"resolved\": \"https://registry.npmjs.org.evil.example/a.tgz\",")]

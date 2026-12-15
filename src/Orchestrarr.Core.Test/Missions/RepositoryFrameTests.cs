@@ -294,6 +294,25 @@ public sealed class RepositoryFrameTests
         Judge(Workflow("  pull_request:\n", "      - run: gh pr view --token ${{ secrets.GITHUB_TOKEN }}\n")).BranchCanReachWriteCredential.Should().BeFalse("the default token is read-only");
     }
 
+    [Theory]
+    [InlineData("# pull requests from forks never get the secrets.\nname: AI review\n")]
+    [InlineData("name: AI review\n  # Without them, no secrets.Nothing runs\n")]
+    [InlineData("name: Check the secrets. Then build\n")]
+    public void A_sentence_about_secrets_is_not_a_secret_that_the_workflow_reads(string head)
+    {
+        var frame = Judge(head + Workflow("  pull_request:\n", "      - run: make ${{ secrets.SONAR_TOKEN }}\n"));
+
+        frame.GivenSecrets.Should().Equal("SONAR_TOKEN");
+    }
+
+    [Theory]
+    [InlineData("      - run: |\n          cat > cfg <<EOF\n          #${{ secrets.DEPLOY_KEY }}\n          EOF\n")]
+    [InlineData("      - uses: actions/github-script@v7\n        with:\n          body: |\n            # Report ${{ secrets.DEPLOY_KEY }}\n")]
+    public void A_line_that_starts_with_a_hash_inside_a_block_is_content_and_its_secret_is_seen(string step)
+    {
+        Judge(Workflow("  pull_request:\n", step)).GivenSecrets.Should().Equal("DEPLOY_KEY");
+    }
+
     [Fact]
     public void Every_secret_handed_to_a_called_workflow_is_noted()
     {

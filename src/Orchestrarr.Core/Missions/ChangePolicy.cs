@@ -171,8 +171,10 @@ public static partial class ChangePolicy
         // The lock files of npm and yarn say where a package comes from in a few keys (and carry funding and homepage links beside them); the others (Cargo, poetry, Pipfile, composer, go) are read for every address that they add
         var everything = !NpmFamily.Contains(path[(path.LastIndexOf('/') + 1)..], StringComparer.Ordinal);
         // Only the lines that say where a package comes from (a funding link or a homepage is not where it is fetched from)
-        foreach (var line in addedLines.Where(line => everything || line.Contains("resolved", StringComparison.Ordinal) || line.Contains("tarball", StringComparison.Ordinal) || line.Contains("resolution", StringComparison.Ordinal)))
+        var cargo = path.EndsWith("Cargo.lock", StringComparison.Ordinal);
+        foreach (var added in addedLines.Where(line => everything || line.Contains("resolved", StringComparison.Ordinal) || line.Contains("tarball", StringComparison.Ordinal) || line.Contains("resolution", StringComparison.Ordinal)))
         {
+            var line = cargo ? CratesIoSource().Replace(added, string.Empty) : added;
             if (DependencySources.AddressHosts(line).FirstOrDefault(host => !DependencySources.IsRegistry(host, registries)) is { } foreign)
             {
                 return foreign;
@@ -180,6 +182,10 @@ public static partial class ChangePolicy
         }
         return null;
     }
+
+    // Cargo names crates.io, in every lock file that it writes, by the address of its index on GitHub: that exact source is the registry, not a repository of github.com
+    [System.Text.RegularExpressions.GeneratedRegex(@"registry\+https://github\.com/rust-lang/crates\.io-index(?=[""')]|\s*$)", System.Text.RegularExpressions.RegexOptions.None, 250)]
+    private static partial System.Text.RegularExpressions.Regex CratesIoSource();
 
     private static string? Text(IReadOnlyDictionary<string, string?>? texts, string path) => texts is not null && texts.TryGetValue(path, out var text) ? text : null;
 
