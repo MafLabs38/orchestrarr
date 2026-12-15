@@ -446,6 +446,29 @@ public sealed class MissionRunnerWorkerTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(answer(request));
     }
 
+    [Fact]
+    public async Task A_release_is_asked_for_and_its_state_read_from_the_routes_of_the_control_plane()
+    {
+        var seen = new List<string>();
+        var handler = new Answering(request =>
+        {
+            seen.Add($"{request.Method} {request.RequestUri!.AbsolutePath}");
+            var body = request.Method == HttpMethod.Post
+                ? """{ "allowed": true, "commit": "abc", "failures": [], "retry": false }"""
+                : """{ "state": "verified", "detail": "runs 1.2.3", "version": "1.2.3" }""";
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") };
+        });
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1" };
+        var plane = new MissionControlPlane(new HttpClient(handler), options);
+
+        var released = await plane.ReleaseAsync("m1", Ct);
+        var state = await plane.ReleaseStateAsync("m1", Ct);
+
+        released.Allowed.Should().BeTrue();
+        state.State.Should().Be(MissionReleaseState.Verified);
+        seen.Should().Equal("POST /api/v1/runner/missions/m1/acts/release", "GET /api/v1/runner/missions/m1/release");
+    }
+
     [Theory]
     [InlineData(502)]
     [InlineData(503)]

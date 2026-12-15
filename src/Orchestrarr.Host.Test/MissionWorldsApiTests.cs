@@ -1473,6 +1473,8 @@ public sealed class MissionWorldsApiTests
         var result = await new NoForgeActs().MergePullRequestAsync("example/shop", 7, Head, Ct);
 
         result.Merged.Should().BeFalse();
+        (await new NoForgeActs().MergeReleasePullRequestAsync("example/shop", 7, Head, Ct)).Merged.Should().BeFalse("no forge, no release either");
+        (await new NoForgeActs().OpenReleasePullRequestAsync("example/shop", "production", "main", Head, "t", "b", Ct)).Opened.Should().BeFalse();
     }
 
     [Fact]
