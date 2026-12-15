@@ -359,7 +359,8 @@ internal static class SandboxMissionsExtensions
         if (!string.IsNullOrWhiteSpace(missions.SandboxAgentAppClientId) && !string.IsNullOrWhiteSpace(missions.SandboxAgentAppKeyFile))
         {
             made = GitHubAppPushCredentials.Create(github, missions.SandboxAgentAppClientId, File.ReadAllText(missions.SandboxAgentAppKeyFile), TransportOf(provider).Handler(ForgeCallPriority.Act),
-                said: refusal => provider.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Missions.PushCredentials").LogWarning("{Refusal}", refusal));
+                said: refusal => provider.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Missions.PushCredentials").LogWarning("{Refusal}", refusal),
+                releaseBranchOf: repository => provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>().Find($"repository:{repository}")?.ReleaseBranch);
         }
         else if (!string.IsNullOrWhiteSpace(missions.SandboxAgentTokenFile))
         {

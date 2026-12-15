@@ -220,6 +220,8 @@ public sealed class ApplicationCatalogTests
     [InlineData("repository:example/a", "false", "-bad", "*is the name of a branch*")]
     [InlineData("repository:example/a", "false", "a b", "*is the name of a branch*")]
     [InlineData("repository:example/a", "false", "", "*is the name of a branch*")]
+    [InlineData("repository:example/a", "false", "a/../b", "*is the name of a branch*")]
+    [InlineData("repository:example/a", "false", "release/", "*is the name of a branch*")]
     [InlineData("shop", "false", "main", "*mergeDeploys of 'shop' is said of a repository*")]
     public void A_release_branch_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string mergeDeploys, string release, string message)
     {

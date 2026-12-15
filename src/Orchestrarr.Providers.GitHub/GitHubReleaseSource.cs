@@ -17,7 +17,7 @@ public sealed partial class GitHubReleaseSource : IReleaseSource
     [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}$", RegexOptions.None, 250)]
     private static partial Regex RepositoryName();
 
-    [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$", RegexOptions.None, 250)]
+    [GeneratedRegex(@"^(?!.*\.\.)(?!.*//)[A-Za-z0-9](?:[A-Za-z0-9._/-]{0,98}[A-Za-z0-9_-])?$", RegexOptions.None, 250)]
     private static partial Regex BranchName();
 
     public static GitHubReleaseSource Create(GitHubOptions options, HttpMessageHandler? handler = null)

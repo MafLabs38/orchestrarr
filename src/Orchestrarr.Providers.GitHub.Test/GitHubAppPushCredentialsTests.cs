@@ -15,7 +15,7 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
 
     public void Dispose() => _key.Dispose();
 
-    private sealed class Forge(string? granted, bool guarded = true, bool mainExists = true, bool mainGuarded = true, bool failRules = false) : HttpMessageHandler
+    private sealed class Forge(string? granted, bool guarded = true, bool mainExists = true, bool mainGuarded = true, bool failRules = false, bool productionGuarded = false) : HttpMessageHandler
     {
         public List<(HttpMethod Method, string Path, string? Authorization, string Body)> Requests { get; } = [];
 
@@ -36,6 +36,8 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
                 "/repos/example/shop/rules/branches/develop" => guarded ? """[ { "type": "pull_request" }, { "type": "update" }, { "type": "deletion" } ]""" : """[ { "type": "pull_request" }, { "type": "deletion" } ]""",
                 "/repos/example/shop/branches/main" when mainExists => """{ "name": "main" }""",
                 "/repos/example/shop/rules/branches/main" => mainGuarded ? """[ { "type": "update" }, { "type": "deletion" } ]""" : """[ { "type": "update" } ]""",
+                "/repos/example/shop/branches/production" => """{ "name": "production" }""",
+                "/repos/example/shop/rules/branches/production" => productionGuarded ? """[ { "type": "update" }, { "type": "deletion" } ]""" : """[ { "type": "deletion" } ]""",
                 "/installation/token" => "{}",
                 _ => null,
             };
@@ -134,6 +136,21 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
             (await noMain.IssueAsync("example/shop", pipelines: false, Ct)).Should().NotBeNull("a repository with no main has only its default branch to guard");
         }
         forge.Requests.Should().Contain(request => request.Method == HttpMethod.Delete && request.Path == "/installation/token" && request.Authorization == "ghs_the_token");
+    }
+
+    [Fact]
+    public async Task The_release_branch_that_the_description_declares_is_guarded_whatever_its_name()
+    {
+        GitHubAppPushCredentials Declared(Forge forge) => GitHubAppPushCredentials.Create(new GitHubOptions(), "Iv23example", _key.ExportRSAPrivateKeyPem(), forge, _time, releaseBranchOf: repository => repository == "example/shop" ? "production" : null);
+
+        using (var open = Declared(new Forge("""{ "contents": "write" }""")))
+        {
+            (await open.IssueAsync("example/shop", pipelines: false, Ct)).Should().BeNull("the agent could push to the branch that deploys, and nothing would have seen it");
+        }
+        using (var guarded = Declared(new Forge("""{ "contents": "write" }""", productionGuarded: true)))
+        {
+            (await guarded.IssueAsync("example/shop", pipelines: false, Ct)).Should().NotBeNull();
+        }
     }
 
     [Fact]

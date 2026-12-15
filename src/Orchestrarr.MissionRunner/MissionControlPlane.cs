@@ -173,9 +173,20 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
 
     public async Task<MissionReleaseResponse> ReleaseStateAsync(string missionId, CancellationToken cancellationToken)
     {
-        using var response = await _http.GetAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/release", cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<MissionReleaseResponse>(MissionWire.Json, cancellationToken) ?? new MissionReleaseResponse(MissionReleaseState.Waiting, "the control plane gave no answer", null);
+        // The release is already merged when this is asked: a control plane that restarts or a network that blinks is a wait, not the loss of the mission (the forge, not this process, holds the truth)
+        try
+        {
+            using var response = await _http.GetAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/release", cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return new MissionReleaseResponse(MissionReleaseState.Waiting, $"the control plane answered {(int)response.StatusCode}, asking again", null);
+            }
+            return await response.Content.ReadFromJsonAsync<MissionReleaseResponse>(MissionWire.Json, cancellationToken) ?? new MissionReleaseResponse(MissionReleaseState.Waiting, "the control plane gave no answer", null);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return new MissionReleaseResponse(MissionReleaseState.Waiting, "the control plane could not be reached, asking again", null);
+        }
     }
 
     private async Task<MissionActResponse> PostActAsync(string missionId, string act, CancellationToken cancellationToken)

@@ -171,7 +171,7 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
         return branch;
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$", System.Text.RegularExpressions.RegexOptions.None, 250)]
+    [System.Text.RegularExpressions.GeneratedRegex(@"^(?!.*\.\.)(?!.*//)[A-Za-z0-9](?:[A-Za-z0-9._/-]{0,98}[A-Za-z0-9_-])?$", System.Text.RegularExpressions.RegexOptions.None, 250)]
     private static partial System.Text.RegularExpressions.Regex ReleaseBranchName();
 
     // The registries, other than the public ones, that a repository takes its dependencies from (ADR 0084): host names only (no port, no IP address), said of a repository; an address, a path or a wildcard is a mistake said at the start

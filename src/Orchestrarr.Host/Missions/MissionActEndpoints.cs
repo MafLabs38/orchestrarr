@@ -262,9 +262,14 @@ internal static class MissionActEndpoints
             {
                 return Results.Ok(new MissionActResponse(false, "the repair of this problem is not in a pull request", [], Retry: false, null));
             }
-            if (conductor.AcceptedCommit(id) is not { } commit || await pulls.ReadAsync(repository, number, ct) is not { } read)
+            if (conductor.AcceptedCommit(id) is not { } commit)
             {
-                return Results.Ok(new MissionActResponse(false, "no commit was accepted for this release, or the pull request cannot be read now", [], Retry: false, null));
+                return Results.Ok(new MissionActResponse(false, "no commit was accepted for this release", [], Retry: false, null));
+            }
+            // A forge that does not answer now is a wait, not the end of the release
+            if (await pulls.ReadAsync(repository, number, ct) is not { } read)
+            {
+                return Results.Ok(new MissionActResponse(false, "the pull request cannot be read now", [], Retry: true, null));
             }
             var authorisation = await conductor.AuthoriseActAsync(id, GatedAct.Deploy, commit, ct, repository, read.BaseSha);
             if (!authorisation.Allowed)
