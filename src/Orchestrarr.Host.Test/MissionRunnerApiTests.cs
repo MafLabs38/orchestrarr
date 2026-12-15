@@ -394,6 +394,15 @@ public sealed class MissionRunnerApiTests
     }
 
     [Fact]
+    public void An_earlier_stop_at_the_staging_world_was_the_tables_and_a_raised_grant_is_followed()
+    {
+        var row = new ValidatedRow("finding:example/shop:DependencyAlerts", string.Empty);
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Production, earlier: World.Staging).Should().Be(World.Release, "a person never narrows to the staging world: the grant was lower then, and the table is read again");
+        PlanEndpoints.CeilingOf(row, Orchestrarr.Core.Decisions.Ceiling.Qualification, earlier: World.Staging).Should().Be(World.Staging, "the table still says staging");
+        PlanEndpoints.CeilingOf(new ValidatedRow("finding:example/shop:DependencyAlerts", string.Empty, StopBeforeProduction: true), Orchestrarr.Core.Decisions.Ceiling.Production, earlier: World.Staging).Should().Be(World.Git, "what the person ticks now still counts");
+    }
+
+    [Fact]
     public void One_selection_of_several_rows_gets_an_approval_for_each_by_the_account_that_validated()
     {
         using var factory = new SandboxFactory();
