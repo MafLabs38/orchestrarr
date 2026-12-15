@@ -513,6 +513,14 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public async Task The_agent_is_told_not_to_force_a_major_version_onto_a_tool_and_to_write_no_left_open_line_when_all_is_fixed()
+    {
+        var (_, machine, _) = await Run(new Machine());
+
+        machine.Prompt.Should().Contain("do not force it").And.Contain("Write no such line when everything is fixed");
+    }
+
+    [Fact]
     public async Task The_agent_is_told_to_read_the_rules_of_the_repository_first_and_that_they_lift_no_limit()
     {
         var (_, machine, _) = await Run(new Machine());

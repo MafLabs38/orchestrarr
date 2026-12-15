@@ -51,6 +51,12 @@ public interface IMissionControlPlane
     /// <summary>Asks the act gateway whether the commit that the controller accepted may be deployed now.</summary>
     Task<MissionActResponse> DeployAsync(string missionId, CancellationToken cancellationToken);
 
+    /// <summary>Asks the act gateway to release the commit that the controller accepted by the forge (ADR 0098): the pull request into the release branch is opened and merged by the control plane, with its own credential.</summary>
+    Task<MissionActResponse> ReleaseAsync(string missionId, CancellationToken cancellationToken);
+
+    /// <summary>Where the release stands, as the control plane reads it from the forge and from Portarr (ADR 0098).</summary>
+    Task<MissionReleaseResponse> ReleaseStateAsync(string missionId, CancellationToken cancellationToken);
+
     /// <summary>Asks the act gateway to open the pull request that carries the repair of the staging world, if there is one: it makes the branch and the commit itself. <c>Opened</c> false with no refusal: there was nothing to open.</summary>
     Task<MissionPullRequestResponse> OpenPullRequestAsync(string missionId, CancellationToken cancellationToken);
 
@@ -70,6 +76,8 @@ public interface IMissionControlPlane
 
 public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialSource
 {
+    private const string NoAnswer = "the control plane gave no answer";
+
     private readonly HttpClient _http;
     private readonly MissionRunnerOptions _options;
 
@@ -163,25 +171,45 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
 
     public Task<MissionActResponse> DeployAsync(string missionId, CancellationToken cancellationToken) => PostActAsync(missionId, "deploy", cancellationToken);
 
+    public Task<MissionActResponse> ReleaseAsync(string missionId, CancellationToken cancellationToken) => PostActAsync(missionId, "release", cancellationToken);
+
+    public async Task<MissionReleaseResponse> ReleaseStateAsync(string missionId, CancellationToken cancellationToken)
+    {
+        // The release is already merged when this is asked: a control plane that restarts or a network that blinks is a wait, not the loss of the mission (the forge, not this process, holds the truth)
+        try
+        {
+            using var response = await _http.GetAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/release", cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return new MissionReleaseResponse(MissionReleaseState.Waiting, $"the control plane answered {(int)response.StatusCode}, asking again", null);
+            }
+            return await response.Content.ReadFromJsonAsync<MissionReleaseResponse>(MissionWire.Json, cancellationToken) ?? new MissionReleaseResponse(MissionReleaseState.Waiting, NoAnswer, null);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return new MissionReleaseResponse(MissionReleaseState.Waiting, "the control plane could not be reached, asking again", null);
+        }
+    }
+
     private async Task<MissionActResponse> PostActAsync(string missionId, string act, CancellationToken cancellationToken)
     {
         using var response = await _http.PostAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/acts/{act}", content: null, cancellationToken);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<MissionActResponse>(MissionWire.Json, cancellationToken) ?? new MissionActResponse(false, "the control plane gave no answer", [], Retry: false, null);
+        return await response.Content.ReadFromJsonAsync<MissionActResponse>(MissionWire.Json, cancellationToken) ?? new MissionActResponse(false, NoAnswer, [], Retry: false, null);
     }
 
     public async Task<MissionPullRequestResponse> OpenPullRequestAsync(string missionId, CancellationToken cancellationToken)
     {
         using var response = await _http.PostAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/acts/open-pull-request", content: null, cancellationToken);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<MissionPullRequestResponse>(MissionWire.Json, cancellationToken) ?? new MissionPullRequestResponse(false, 0, null, "the control plane gave no answer");
+        return await response.Content.ReadFromJsonAsync<MissionPullRequestResponse>(MissionWire.Json, cancellationToken) ?? new MissionPullRequestResponse(false, 0, null, NoAnswer);
     }
 
     public async Task<PushCredentialResponse> PushCredentialAsync(string missionId, CancellationToken cancellationToken)
     {
         using var response = await _http.PostAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/acts/push-credential", content: null, cancellationToken);
         response.EnsureSuccessStatusCode();
-        return await response.Content.ReadFromJsonAsync<PushCredentialResponse>(MissionWire.Json, cancellationToken) ?? new PushCredentialResponse(false, "the control plane gave no answer", null, null, []);
+        return await response.Content.ReadFromJsonAsync<PushCredentialResponse>(MissionWire.Json, cancellationToken) ?? new PushCredentialResponse(false, NoAnswer, null, null, []);
     }
 
     public async Task<string?> BranchRefusalAsync(string missionId, string branch, string commit, CancellationToken cancellationToken)

@@ -26,8 +26,12 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
     // Why no credential was handed out, for the operator (never the token): a ruleset that is missing is not a forge that did not answer
     private readonly Action<string>? _said;
 
-    private GitHubAppPushCredentials(HttpClient http, string clientId, RSA key, TimeProvider time, Action<string>? said)
+    // The branch that a repository's description says deploys it (ADR 0098), when it has one: it is guarded as the default branch is, whatever its name
+    private readonly Func<string, string?>? _releaseBranchOf;
+
+    private GitHubAppPushCredentials(HttpClient http, string clientId, RSA key, TimeProvider time, Action<string>? said, Func<string, string?>? releaseBranchOf)
     {
+        _releaseBranchOf = releaseBranchOf;
         _http = http;
         _clientId = clientId;
         _key = key;
@@ -42,7 +46,7 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
     private static partial Regex ClientId();
 
     /// <summary>The App is named by its client id (or its numeric id) and its private key in PEM; the key is read once, here.</summary>
-    public static GitHubAppPushCredentials Create(GitHubOptions options, string clientId, string privateKeyPem, HttpMessageHandler? handler = null, TimeProvider? time = null, Action<string>? said = null)
+    public static GitHubAppPushCredentials Create(GitHubOptions options, string clientId, string privateKeyPem, HttpMessageHandler? handler = null, TimeProvider? time = null, Action<string>? said = null, Func<string, string?>? releaseBranchOf = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (string.IsNullOrWhiteSpace(clientId) || !ClientId().IsMatch(clientId))
@@ -63,7 +67,7 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("orchestrarr", "1"));
         http.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
-        return new GitHubAppPushCredentials(http, clientId, key, time ?? TimeProvider.System, said);
+        return new GitHubAppPushCredentials(http, clientId, key, time ?? TimeProvider.System, said, releaseBranchOf);
     }
 
     public async Task<PushCredential?> IssueAsync(string repositoryFullName, bool pipelines, CancellationToken cancellationToken)
@@ -132,8 +136,9 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
         {
             return false;
         }
-        // The branches a merge can integrate into: the default branch and the release branch (main), when it exists
-        foreach (var guarded in branch == "main" ? [branch] : new[] { branch, "main" })
+        // The branches a merge can integrate into: the default branch, main and the release branch that the description declares (a production branch of any name), when they exist
+        var branches = new[] { branch, "main", _releaseBranchOf?.Invoke(repository) }.OfType<string>().Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        foreach (var guarded in branches)
         {
             // Only a branch that the forge says does not exist is skipped: a read that failed for any other reason fails closed
             if (guarded != branch && await StatusAsync($"repos/{repository}/branches/{guarded}", token, cancellationToken) is var status && (int)status is < 200 or > 299)

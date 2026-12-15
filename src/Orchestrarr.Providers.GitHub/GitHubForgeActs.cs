@@ -44,7 +44,14 @@ public sealed partial class GitHubForgeActs : IForgeActs
         return new GitHubForgeActs(http, retryDelay ?? TimeSpan.FromSeconds(2));
     }
 
-    public async Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
+    public Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
+        MergeAsync(repositoryFullName, number, expectedHeadSha, "squash", cancellationToken);
+
+    // A release is merged with a merge commit and never squashed (ADR 0098): the release tooling reads the commits that it carries
+    public Task<MergeResult> MergeReleasePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
+        MergeAsync(repositoryFullName, number, expectedHeadSha, "merge", cancellationToken);
+
+    private async Task<MergeResult> MergeAsync(string repositoryFullName, int number, string expectedHeadSha, string method, CancellationToken cancellationToken)
     {
         if (!RepositoryName().IsMatch(repositoryFullName) || number < 1 || !Sha().IsMatch(expectedHeadSha))
         {
@@ -52,7 +59,7 @@ public sealed partial class GitHubForgeActs : IForgeActs
         }
         try
         {
-            using var response = await _http.PutAsJsonAsync(new Uri($"repos/{repositoryFullName}/pulls/{number}/merge", UriKind.Relative), new { sha = expectedHeadSha, merge_method = "squash" }, cancellationToken);
+            using var response = await _http.PutAsJsonAsync(new Uri($"repos/{repositoryFullName}/pulls/{number}/merge", UriKind.Relative), new { sha = expectedHeadSha, merge_method = method }, cancellationToken);
             using var body = await ReadAsync(response, cancellationToken);
             if (response.IsSuccessStatusCode && body?.RootElement.TryGetProperty("sha", out var sha) == true && sha.GetString() is { Length: > 0 } commit)
             {
@@ -65,6 +72,42 @@ public sealed partial class GitHubForgeActs : IForgeActs
         {
             // The merge may have been made before the answer was lost: it is said, and the next read of the pull request tells
             return new MergeResult(false, null, "the forge did not answer; the merge may have been made, the pull request is read again to know", Transient: true);
+        }
+    }
+
+
+    public async Task<OpenedPullRequest> OpenReleasePullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string expectedSha, string title, string body, CancellationToken cancellationToken)
+    {
+        if (!RepositoryName().IsMatch(repositoryFullName) || !Sha().IsMatch(expectedSha) || !BranchName.IsValid(releaseBranch) || !BranchName.IsValid(integrationBranch) || string.Equals(releaseBranch, integrationBranch, StringComparison.Ordinal))
+        {
+            return new OpenedPullRequest(false, 0, null, "the repository, the branches or the commit are not well formed");
+        }
+        try
+        {
+            // The release carries what the integration branch holds: it is opened only if that is the commit that the controller accepted (a commit pushed after it was read by nobody)
+            using var tip = await SendAsync(HttpMethod.Get, $"repos/{repositoryFullName}/git/ref/heads/{integrationBranch}", null, cancellationToken);
+            var now = tip.Body?.RootElement.TryGetProperty("object", out var target) == true && target.TryGetProperty("sha", out var sha) ? sha.GetString() : null;
+            if (!string.Equals(now, expectedSha, StringComparison.Ordinal))
+            {
+                return new OpenedPullRequest(false, 0, null, $"the {integrationBranch} branch is not at the commit that the controller accepted: it moved since, and a release carries it whole");
+            }
+            var owner = repositoryFullName[..repositoryFullName.IndexOf('/', StringComparison.Ordinal)];
+            using var pull = await SendAsync(HttpMethod.Post, $"repos/{repositoryFullName}/pulls", new { title, head = integrationBranch, @base = releaseBranch, body }, cancellationToken);
+            if (pull.Ok && pull.Body?.RootElement.TryGetProperty("number", out var number) == true && number.TryGetInt32(out var n))
+            {
+                return new OpenedPullRequest(true, n, expectedSha, null);
+            }
+            // The forge refuses a second pull request for the same pair of branches: the one that is open is the one to use
+            using var existing = await SendAsync(HttpMethod.Get, $"repos/{repositoryFullName}/pulls?state=open&base={Uri.EscapeDataString(releaseBranch)}&head={Uri.EscapeDataString($"{owner}:{integrationBranch}")}", null, cancellationToken);
+            if (existing.Ok && existing.Body?.RootElement is { ValueKind: JsonValueKind.Array } list && list.GetArrayLength() > 0 && list[0].TryGetProperty("number", out var found) && found.TryGetInt32(out var open))
+            {
+                return new OpenedPullRequest(true, open, expectedSha, null);
+            }
+            return Failed("the pull request of the release cannot be opened", pull);
+        }
+        catch (Exception failure) when (failure is HttpRequestException or JsonException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return new OpenedPullRequest(false, 0, null, "the forge did not answer");
         }
     }
 

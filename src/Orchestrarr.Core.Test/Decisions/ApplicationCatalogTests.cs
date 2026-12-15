@@ -203,6 +203,41 @@ public sealed class ApplicationCatalogTests
         read.Should().Throw<InvalidOperationException>().WithMessage(message);
     }
 
+    [Theory]
+    [InlineData("main", "main")]
+    [InlineData(" production ", "production")]
+    [InlineData("release/stable", "release/stable")]
+    public void A_release_branch_is_read_from_the_repository_whose_merge_does_not_deploy(string written, string branch)
+    {
+        var catalog = ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeDeploys": false, "release": "{{written}}" } } ] }""");
+
+        catalog.Find("repository:example/a")!.ReleaseBranch.Should().Be(branch);
+        ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeDeploys": false } } ] }""").Find("repository:example/a")!.ReleaseBranch.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("repository:example/a", "true", "main", "*needs promote.mergeDeploys: false*")]
+    [InlineData("repository:example/a", "false", "-bad", "*is the name of a branch*")]
+    [InlineData("repository:example/a", "false", "a b", "*is the name of a branch*")]
+    [InlineData("repository:example/a", "false", "", "*is the name of a branch*")]
+    [InlineData("repository:example/a", "false", "a/../b", "*is the name of a branch*")]
+    [InlineData("repository:example/a", "false", "release/", "*is the name of a branch*")]
+    [InlineData("shop", "false", "main", "*mergeDeploys of 'shop' is said of a repository*")]
+    public void A_release_branch_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string mergeDeploys, string release, string message)
+    {
+        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{mergeDeploys}}, "release": "{{release}}" } } ] }""");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+    }
+
+    [Fact]
+    public void A_release_branch_with_no_declaration_that_a_merge_does_not_deploy_stops_the_start()
+    {
+        var read = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "release": "main" } } ] }""");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage("*needs promote.mergeDeploys: false*");
+    }
+
     [Fact]
     public void The_version_changes_with_the_content_and_is_empty_without_descriptions()
     {

@@ -20,6 +20,7 @@ namespace Orchestrarr.Core.Applications;
 /// <param name="BackupCommand">A command the repository declares to save its data before a deployment (<c>promote.backup</c>, CASE-12, ADR 0074): it writes the backup into the file named by <c>ORCH_BACKUP</c>, from the container that runs now (<c>ORCH_CONTAINER</c>). Declared together with <paramref name="RestoreCommand"/> or not at all.</param>
 /// <param name="RestoreCommand">A command the repository declares to load a backup into the new deployment (<c>promote.restore</c>, CASE-12, ADR 0074): it reads <c>ORCH_BACKUP</c> and loads it into <c>ORCH_CONTAINER</c>, which is the new one, when it can take it.</param>
 /// <param name="CheckByPort">The application has no web route to ask: it is alive when its port accepts a connection (<c>promote.check: tcp</c>, a database, CASE-12).</param>
+/// <param name="ReleaseBranch">The branch whose merge deploys the application (<c>promote.release</c>, ADR 0098): a release is a pull request from the default branch into it, merged with a merge commit once the change is merged there. None: the description says nothing of a release by the forge.</param>
 /// <param name="Registries">The hosts, besides the registries of the ecosystems, that the dependencies of the repository may come from (<c>dependencies.registries</c>, ADR 0084): a private registry or a mirror. The maintainer's own list, never an agent's.</param>
 /// <param name="WholeStackInStaging">The description of the repository declares that the application needs its whole stack in staging (<c>staging.requirement: full-stack</c>, FR-STG-1, ADR 0066): its compose file is brought up there for every proof.</param>
 public sealed record ApplicationDescription(
@@ -34,7 +35,8 @@ public sealed record ApplicationDescription(
     string? BackupCommand = null,
     string? RestoreCommand = null,
     bool CheckByPort = false,
-    IReadOnlyList<string>? Registries = null)
+    IReadOnlyList<string>? Registries = null,
+    string? ReleaseBranch = null)
 {
     /// <summary>What the repository declares to be run around its deployment, or none.</summary>
     public DeclaredCommands? Declared => VerifyCommand is null && BackupCommand is null && !CheckByPort ? null : new DeclaredCommands(VerifyCommand, BackupCommand, RestoreCommand, CheckByPort);
@@ -142,8 +144,33 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             backup,
             restore,
             CheckByPortOf(raw),
-            RegistriesOf(raw));
+            RegistriesOf(raw),
+            ReleaseBranchOf(raw, mergeDeploys));
     }
+
+    // The branch that a release is merged into (ADR 0098): said of a repository whose merge into its default branch does not deploy (a release is what deploys it), one plain branch name that is not the default branch's own to guess
+    private static string? ReleaseBranchOf(RawApplication raw, bool? mergeDeploys)
+    {
+        if (raw.Promote?.Release is not { } text)
+        {
+            return null;
+        }
+        if (raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) != true)
+        {
+            throw new InvalidOperationException($"The promote.release of '{raw.Id}' is said of the repository that is released: write it on 'repository:<owner>/<name>'.");
+        }
+        if (mergeDeploys != false)
+        {
+            throw new InvalidOperationException($"The promote.release of '{raw.Id}' needs promote.mergeDeploys: false: a release is a merge into another branch, so the merge into the default branch must not deploy.");
+        }
+        var branch = text.Trim();
+        if (!Orchestrarr.Core.Missions.BranchName.IsValid(branch))
+        {
+            throw new InvalidOperationException($"The promote.release of '{raw.Id}' is the name of a branch (letters, digits, dot, dash, underscore and slash, at most 100 characters).");
+        }
+        return branch;
+    }
+
 
     // The registries, other than the public ones, that a repository takes its dependencies from (ADR 0084): host names only (no port, no IP address), said of a repository; an address, a path or a wildcard is a mistake said at the start
     private static List<string>? RegistriesOf(RawApplication raw)
@@ -286,5 +313,5 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
 
     private sealed record RawStaging(string? Requirement);
 
-    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null, string? Backup = null, string? Restore = null, JsonElement? Check = null);
+    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null, string? Backup = null, string? Restore = null, JsonElement? Check = null, string? Release = null);
 }

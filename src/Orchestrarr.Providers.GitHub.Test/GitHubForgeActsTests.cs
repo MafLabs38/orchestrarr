@@ -23,6 +23,75 @@ public sealed class GitHubForgeActsTests
 
     private static GitHubForgeActs Acts(Recorder handler) => GitHubForgeActs.Create(new GitHubOptions { Token = "ghp_secret" }, handler);
 
+    [Fact]
+    public async Task A_pull_request_is_squashed_and_the_one_of_a_release_is_merged_with_a_merge_commit()
+    {
+        var handler = new Recorder(HttpStatusCode.OK, $$"""{ "sha": "{{Merge}}", "merged": true }""");
+        var acts = Acts(handler);
+
+        (await acts.MergePullRequestAsync("example/shop", 7, Head, TestContext.Current.CancellationToken)).Merged.Should().BeTrue();
+        (await acts.MergeReleasePullRequestAsync("example/shop", 8, Head, TestContext.Current.CancellationToken)).Commit.Should().Be(Merge);
+
+        handler.Requests[0].Body.Should().Contain("\"merge_method\":\"squash\"").And.Contain(Head);
+        handler.Requests[1].Path.Should().EndWith("/pulls/8/merge");
+        handler.Requests[1].Body.Should().Contain("\"merge_method\":\"merge\"").And.Contain(Head);
+    }
+
+    [Fact]
+    public async Task The_pull_request_of_a_release_is_opened_only_if_the_integration_branch_is_at_the_commit_that_was_accepted()
+    {
+        var handler = new Recorder(HttpStatusCode.OK, $$"""{ "object": { "sha": "{{Head}}" }, "number": 12 }""");
+
+        var opened = await Acts(handler).OpenReleasePullRequestAsync("example/shop", "main", "develop", Head, "chore(release): release", "body", TestContext.Current.CancellationToken);
+
+        opened.Should().Be(new OpenedPullRequest(true, 12, Head, null));
+        handler.Requests[0].Path.Should().EndWith("/git/ref/heads/develop");
+        handler.Requests[1].Method.Should().Be(HttpMethod.Post);
+        handler.Requests[1].Body.Should().Contain("\"head\":\"develop\"").And.Contain("\"base\":\"main\"");
+    }
+
+    [Fact]
+    public async Task The_pull_request_of_a_release_is_not_opened_when_the_integration_branch_moved_or_the_names_are_not_names()
+    {
+        var moved = new Recorder(HttpStatusCode.OK, $$"""{ "object": { "sha": "{{Merge}}" } }""");
+        var refused = await Acts(moved).OpenReleasePullRequestAsync("example/shop", "main", "develop", Head, "t", "b", TestContext.Current.CancellationToken);
+        refused.Opened.Should().BeFalse();
+        refused.Error.Should().Contain("moved");
+        moved.Requests.Should().ContainSingle("nothing is written once the branch is known not to be at the commit");
+
+        var none = new Recorder(HttpStatusCode.OK, "{}");
+        foreach (var (release, integration) in new[] { ("main", "main"), ("-x", "develop"), ("main", "a b") })
+        {
+            (await Acts(none).OpenReleasePullRequestAsync("example/shop", release, integration, Head, "t", "b", TestContext.Current.CancellationToken)).Opened.Should().BeFalse();
+        }
+        none.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_second_pull_request_for_the_same_pair_of_branches_is_the_one_that_is_open()
+    {
+        var handler = new SequenceHandler(
+            (HttpStatusCode.OK, $$"""{ "object": { "sha": "{{Head}}" } }"""),
+            (HttpStatusCode.UnprocessableEntity, """{ "message": "A pull request already exists" }"""),
+            (HttpStatusCode.OK, """[ { "number": 31 } ]"""));
+        var acts = GitHubForgeActs.Create(new GitHubOptions { Token = "ghp_secret" }, handler);
+
+        var opened = await acts.OpenReleasePullRequestAsync("example/shop", "main", "develop", Head, "t", "b", TestContext.Current.CancellationToken);
+
+        opened.Should().Be(new OpenedPullRequest(true, 31, Head, null));
+    }
+
+    private sealed class SequenceHandler(params (HttpStatusCode Status, string Body)[] answers) : HttpMessageHandler
+    {
+        private int _next;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var (status, body) = answers[Math.Min(_next++, answers.Length - 1)];
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        }
+    }
+
     [Theory]
     [InlineData("Repository rule violations found\n\nRequired status check \"build\" is queued.", true)]
     [InlineData("Repository rule violations found\n\nRequired status check \"build\" is in progress.", true)]
