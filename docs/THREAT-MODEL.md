@@ -18,7 +18,7 @@
 
 ## Out of scope
 
-- **The fake secrets of the development test bed** (`Missions:Sandbox`, the `orchestrarr-sandbox` organisation, the lab VMs) and the lab's own scripts. **Its powers are not out of scope**: the act gateway, the runner of missions and the free agent are the product's path to its future powers, so a power wider than its mandate there matters as much as on a deployment.
+- **The fake secrets of the development test bed** (`Missions:Sandbox`, the `orchestrarr-sandbox` organisation, the lab VMs) and the lab's own scripts. **Its powers are not out of scope**: the act gateway, the runner of missions and the free agent are the product's path to its future powers, so a power wider than its mandate there matters as much as on a deployment. **Where the same host runs the production beta (ADR 0098), its secrets are real** (the merge token, the forge token, the access to Portarr, the subscription token): only the lab's own fake secrets are out of scope there.
 - An attacker who already holds the host, the maintainer's accounts or the forge organisation.
 - The maintainer's own machine and tools (the lab scripts are a developer's tool, never deployed).
 
