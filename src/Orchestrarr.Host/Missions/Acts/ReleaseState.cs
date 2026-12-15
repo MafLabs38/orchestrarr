@@ -1,0 +1,36 @@
+using Orchestrarr.Core.Applications;
+using Orchestrarr.Core.Forge;
+using Orchestrarr.Core.Missions;
+
+namespace Orchestrarr.Host.Missions.Acts;
+
+/// <summary>
+/// Where the release stands, read by the control plane itself from the forge and from Portarr, never from the worker's word: the pull request, the pipeline of the release branch on the merge, the release it published and what
+/// runs in production (ADR 0098).
+/// </summary>
+internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IProductionView production)
+{
+    public async Task<IResult> ReadAsync(string id, string runner, CancellationToken ct)
+    {
+        if (support.Followed(id, runner) is not { } target)
+        {
+            return Results.NotFound();
+        }
+        var repository = target.Repository;
+        if (applications.Find($"repository:{repository}")?.ReleaseBranch is not { } releaseBranch || support.Conductor.AcceptedCommit(id) is not { } commit || await defaults.ReadAsync(repository, ct) is not { } integration)
+        {
+            return Results.Ok(new MissionReleaseResponse(MissionReleaseState.Waiting, "the release cannot be followed now: its release branch, the accepted commit or the default branch is not known", null));
+        }
+        var pullRequest = await releases.LatestPullRequestAsync(repository, releaseBranch, integration.Branch, ct);
+        // Only the release of the commit that was accepted is this mission's: another pull request of the same pair of branches is somebody else's
+        if (pullRequest is not null && !string.Equals(pullRequest.HeadSha, commit, StringComparison.Ordinal))
+        {
+            pullRequest = null;
+        }
+        var merged = pullRequest is { State: ReleasePullRequest.Merged };
+        var pipeline = merged ? (await pulls.ReadAsync(repository, pullRequest!.Number, ct))?.MergeChecks ?? ChecksState.Unknown : ChecksState.Unknown;
+        var published = merged ? await releases.LatestReleaseAsync(repository, ct) : null;
+        var running = published is not null ? await production.ReadAsync(repository, ct) : null;
+        return Results.Ok(ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running));
+    }
+}
