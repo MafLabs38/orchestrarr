@@ -513,6 +513,24 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public async Task The_agent_is_told_to_read_the_rules_of_the_repository_first_and_that_they_lift_no_limit()
+    {
+        var (_, machine, _) = await Run(new Machine());
+
+        machine.Prompt.Should().Contain("read what the repository says about how it is worked on").And.Contain("docs/adr")
+            .And.Contain("held on purpose").And.Contain("never lifts a limit stated in this prompt");
+        machine.Prompt.Should().NotContain("notes on the application itself", "without a journal key there is no memory to search");
+    }
+
+    [Fact]
+    public async Task The_agent_with_a_journal_key_is_told_it_may_find_the_notes_of_the_application_there_too()
+    {
+        var (_, machine, _) = await Run(new Machine(), journal: true);
+
+        machine.Prompt.Should().Contain("If your key allows it").And.Contain("notes on the application itself");
+    }
+
+    [Fact]
     public async Task An_empty_key_file_of_the_journal_stops_the_mission_before_the_agent_is_given_a_tool_server_with_no_key()
     {
         _journalKeyText = "  \n";
