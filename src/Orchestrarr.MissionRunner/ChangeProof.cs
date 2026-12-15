@@ -540,17 +540,12 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
 
     private static string Short(string sha) => sha.Length > 8 ? sha[..8] : sha;
 
-    private const int MaxLeftOpen = 20;
-    private const int MaxLeftOpenLength = 600;
-
-    /// <summary>The findings that the agent says it left open, one for each line of its last answer that starts with "Left open:" (what the pull request hands to a person).</summary>
+    /// <summary>The findings that the agent says it left open, one for each line of its last answer that starts with "Left open:" (what the pull request hands to a person; the dossier bounds their number).</summary>
     internal static List<string> LeftOpen(string finalText) =>
     [
         .. finalText.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Select(line => line.TrimStart('-', '*', ' '))
-            .Where(line => line.StartsWith("Left open:", StringComparison.OrdinalIgnoreCase))
-            .Select(line => line.Length > MaxLeftOpenLength ? line[..MaxLeftOpenLength] : line)
-            .Take(MaxLeftOpen),
+            .Where(line => line.StartsWith("Left open:", StringComparison.OrdinalIgnoreCase)),
     ];
 
     private static string Last(string output)

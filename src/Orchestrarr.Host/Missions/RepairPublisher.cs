@@ -110,20 +110,22 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
         return work.Stop.Engaged ? (null, stopped) : (baseBranch, null);
     }
 
-    /// <summary>What the worker of staging handed over as still open (its dossier): what it could not fix, and why. Empty when nothing was handed over.</summary>
+    /// <summary>What the free agent of staging said it left open (the points of its dossier that start with "Left open:"): what it could not fix, and why. Empty when nothing was handed over.</summary>
     private IReadOnlyList<string> LeftOpenOf(string problemId) =>
-        work.Missions.ForProblem(problemId).Where(mission => mission.World == World.Staging).Select(mission => work.Dossiers.Get(mission.Id)).LastOrDefault(dossier => dossier is not null)?.OpenPoints ?? [];
+        work.Missions.ForProblem(problemId).Where(mission => mission.World == World.Staging).Select(mission => work.Dossiers.Get(mission.Id)).LastOrDefault(dossier => dossier is not null)?.OpenPoints
+            .Where(point => point.StartsWith(LeftOpenPrefix, StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
 
-    private const int MaxHandedOver = 20;
+    internal const string LeftOpenPrefix = "Left open:";
     private const int MaxPointLength = 600;
 
     /// <summary>
-    /// The body of the pull request, with what the agent could not do: a change that fixes part of a problem is delivered with a note for the person who takes the rest. The points are written by the agent (and masked
-    /// for secrets before they were kept); they are shown as plain text on one line each, never as markup of their own.
+    /// The body of the pull request, with what the agent could not do: a change that fixes part of a problem is delivered with a note for the person who takes the rest. The points are written by an agent that read
+    /// untrusted text (masked for secrets before they were kept; their number is bounded when the dossier is stored): each is shown as inert text, in a code span on one line, so that it can neither notify a
+    /// person, nor link, nor look like a statement of the control plane.
     /// </summary>
     internal static string WithHandOver(string body, IReadOnlyList<string> leftOpen)
     {
-        var points = leftOpen.Select(Flat).Where(point => point.Length > 0).Take(MaxHandedOver).ToList();
+        var points = leftOpen.Select(Inert).Where(point => point.Length > 0).ToList();
         if (points.Count == 0)
         {
             return body;
@@ -134,17 +136,17 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
         {
             text.Append("- ").AppendLine(point);
         }
-        if (leftOpen.Count > points.Count)
-        {
-            text.AppendLine().Append("(and ").Append(leftOpen.Count - points.Count).AppendLine(" more, in the mission of the problem)");
-        }
         return text.ToString();
     }
 
-    private static string Flat(string point)
+    private static string Inert(string point)
     {
-        var line = string.Join(' ', point.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        return line.Length > MaxPointLength ? line[..MaxPointLength] + "…" : line;
+        var line = string.Join(' ', point.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Replace('`', '\'');
+        if (line.Length == 0)
+        {
+            return string.Empty;
+        }
+        return $"`{(line.Length > MaxPointLength ? line[..MaxPointLength] + "…" : line)}`";
     }
 
     // The class of a problem as a few words for a title ("DependencyAlert" is "dependency alert"): plain letters only, whatever the problem carries

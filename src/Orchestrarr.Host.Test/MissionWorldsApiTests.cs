@@ -1493,14 +1493,14 @@ public sealed class MissionWorldsApiTests
         forge.Merged.Should().BeFalse();
     }
 
-    private static async Task<HttpResponseMessage> HandOverBranchAsync(HttpClient runner, string missionId, string? commit = null, bool start = true, string branch = "agent/p-worlds-1a2b3c")
+    private static async Task<HttpResponseMessage> HandOverBranchAsync(HttpClient runner, string missionId, string? commit = null, bool start = true, string branch = "agent/p-worlds-1a2b3c", string[]? openPoints = null)
     {
         if (start)
         {
             (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
         }
         return await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover",
-            new { claim = "pushed", whatChangedAndWhy = "a branch", evidenceDigests = new[] { $"artifact:tree={Tree}", "repair:files=1" }, openPoints = Array.Empty<string>(), complex = false, commit = commit ?? AgentSha, branch }, Ct);
+            new { claim = "pushed", whatChangedAndWhy = "a branch", evidenceDigests = new[] { $"artifact:tree={Tree}", "repair:files=1" }, openPoints = openPoints ?? [], complex = false, commit = commit ?? AgentSha, branch }, Ct);
     }
 
     [Fact]
@@ -1661,6 +1661,40 @@ public sealed class MissionWorldsApiTests
         (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
         forge.Opened.Should().BeEmpty("pushing a branch opens nothing");
         return (git, runner);
+    }
+
+    [Fact]
+    public async Task What_the_agent_left_open_is_handed_to_a_person_in_the_body_of_the_pull_request_as_inert_text_and_nothing_else_of_its_dossier_is()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartChangeProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await HandOverBranchAsync(runner, staging, openPoints: ["Left open: glib 0.18.5 is held by gtk 0.18, @someone ![x](https://host.example/p.png)", "a note of the control plane that is not the agent's list"])).EnsureSuccessStatusCode();
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+
+        var opened = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/open-pull-request", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        opened.GetProperty("opened").GetBoolean().Should().BeTrue(opened.ToString());
+        var body = forge.Texts.Single().Body;
+        body.Should().Contain("### Left for a person");
+        body.Should().Contain("- `Left open: glib 0.18.5 is held by gtk 0.18, @someone ![x](https://host.example/p.png)`", "the agent's words are shown in a code span, so that nothing in them notifies, links or renders");
+        body.Should().NotContain("a note of the control plane");
+    }
+
+    [Fact]
+    public async Task A_change_that_leaves_nothing_open_has_the_body_it_always_had()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        var (git, runner) = await FinishedBranchAsync(factory, forge);
+        using var _ = runner;
+
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/open-pull-request", null, Ct)).EnsureSuccessStatusCode();
+
+        forge.Texts.Single().Body.Should().NotContain("Left for a person");
     }
 
     [Fact]

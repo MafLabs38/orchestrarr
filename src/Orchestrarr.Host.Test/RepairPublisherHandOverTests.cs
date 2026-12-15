@@ -13,25 +13,22 @@ public sealed class RepairPublisherHandOverTests
     }
 
     [Fact]
-    public void What_is_left_open_is_listed_one_line_each_under_its_own_heading()
+    public void What_is_left_open_is_listed_one_line_each_in_a_code_span_under_its_own_heading()
     {
-        var body = RepairPublisher.WithHandOver("Opened by Orchestrarr.", ["Left open: glib 0.18.5\nheld by gtk 0.18", "Left open: minimatch 3.x"]);
+        var body = RepairPublisher.WithHandOver("Opened by Orchestrarr.", ["Left open: glib 0.18.5\nheld by gtk 0.18", "Left open: minimatch `3.x` @user"]);
 
         body.Should().StartWith("Opened by Orchestrarr.");
         body.Should().Contain("### Left for a person");
-        body.Should().Contain("- Left open: glib 0.18.5 held by gtk 0.18");
-        body.Should().Contain("- Left open: minimatch 3.x");
+        body.Should().Contain("- `Left open: glib 0.18.5 held by gtk 0.18`");
+        body.Should().Contain("- `Left open: minimatch '3.x' @user`", "a backtick of the agent cannot close the code span");
     }
 
     [Fact]
-    public void A_long_list_and_long_points_are_bounded()
+    public void A_long_point_is_cut()
     {
-        var points = Enumerable.Range(1, 25).Select(i => $"Left open: finding {i} {new string('x', 700)}").ToList();
+        var body = RepairPublisher.WithHandOver("b", [$"Left open: {new string('x', 700)}"]);
 
-        var body = RepairPublisher.WithHandOver("b", points);
-
-        body.Split('\n').Count(line => line.StartsWith("- Left open", StringComparison.Ordinal)).Should().Be(20);
-        body.Should().Contain("(and 5 more");
         body.Should().NotContain(new string('x', 700));
+        body.Should().Contain("…`");
     }
 }

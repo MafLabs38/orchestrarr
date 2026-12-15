@@ -574,6 +574,25 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public async Task What_the_agent_says_it_left_open_is_handed_over_as_the_open_points_when_the_steps_pass()
+    {
+        var stream = "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"Fixed lodash.\\nLeft open: glib 0.18.5, held by gtk 0.18\\nDone.\"}";
+
+        var (dossier, _, _) = await Run(new Machine { AgentOutput = stream });
+
+        dossier.Commit.Should().Be(Pushed);
+        dossier.OpenPoints.Should().Equal("Left open: glib 0.18.5, held by gtk 0.18");
+    }
+
+    [Fact]
+    public async Task A_change_that_leaves_nothing_open_has_no_open_points()
+    {
+        var (dossier, _, _) = await Run(new Machine());
+
+        dossier.OpenPoints.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task The_agent_is_asked_for_its_whole_conversation_and_what_it_said_is_read_from_the_end_of_it()
     {
         var stream = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"docker run redis\"}}]}}\n{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"Redis runs, nothing to push.\"}";
