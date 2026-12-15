@@ -9,13 +9,17 @@ public sealed record DependencyFinding(string Kind, string Package, string? Inst
 {
     private const int MaxField = 200;
 
+    /// <summary>The manifests or lock files of the repository that hold the dependency, when the source says them: a repository may have several, and a worker that is not told looks at the first one only.</summary>
+    public IReadOnlyList<string> Files { get; init; } = [];
+
     /// <summary>The finding on one line of plain text, every field bounded: this is what the lead reads of it.</summary>
     public string Line => string.Join("; ", Parts());
 
     private IEnumerable<string> Parts()
     {
         var installed = Installed is { } version ? $" (installed {Plain(version)})" : string.Empty;
-        yield return $"{Plain(Kind)} on {Plain(Package)}{installed}";
+        var files = Files.Count > 0 ? $" in {Plain(string.Join(", ", Files))}" : string.Empty;
+        yield return $"{Plain(Kind)} on {Plain(Package)}{installed}{files}";
         yield return FixText();
         if (Severity is { Length: > 0 } severity)
         {
