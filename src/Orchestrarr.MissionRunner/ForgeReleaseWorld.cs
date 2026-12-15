@@ -17,19 +17,7 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
         {
             return Refused(mission, $"This runner does not accept {mission.Repository} (MissionRunner:Repositories).");
         }
-        // The release is asked for until the control plane says it is merged, refuses it, or the pipeline of the release pull request is the only thing in the way for too long
-        var deadline = DateTimeOffset.UtcNow.AddMinutes(options.PipelineWaitMinutes);
-        MissionActResponse released;
-        while (true)
-        {
-            released = await controlPlane.ReleaseAsync(mission.MissionId, cancellationToken);
-            if (released.Allowed || !released.Retry || DateTimeOffset.UtcNow >= deadline)
-            {
-                break;
-            }
-            await report("Waiting for what stands in the way of the release (its pipeline)");
-            await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
-        }
+        var released = await AskForTheReleaseAsync(mission, report, cancellationToken);
         if (!released.Allowed || released.Commit is not { Length: > 0 } merge)
         {
             var why = released.Failures.Count > 0 ? string.Join(", ", released.Failures) : released.Refusal ?? "refused";
@@ -37,25 +25,7 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
         }
 
         await report($"Released: the pull request into the release branch is merged as {Short(merge)}. Waiting for the new version to run in production");
-        // The pipeline of the release branch makes the release, and then a cluster rolls it out: the wait is its own, longer than the one before the merge
-        deadline = DateTimeOffset.UtcNow.AddMinutes(options.ReleaseWaitMinutes);
-        MissionReleaseResponse state;
-        string? lastSaid = null;
-        while (true)
-        {
-            state = await controlPlane.ReleaseStateAsync(mission.MissionId, cancellationToken);
-            if (state.State != MissionReleaseState.Waiting || DateTimeOffset.UtcNow >= deadline)
-            {
-                break;
-            }
-            // A line only when it changes: the screen shows what is happening, not a clock
-            if (!string.Equals(lastSaid, state.Detail, StringComparison.Ordinal))
-            {
-                await report(state.Detail);
-                lastSaid = state.Detail;
-            }
-            await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
-        }
+        var state = await WaitForProductionAsync(mission, report, cancellationToken);
         await report(state.State == MissionReleaseState.Waiting ? $"Time is up: {state.Detail}" : state.Detail);
 
         // The same two steps as any release (what a grant of the release world reads): the release was merged, and it was verified. The digest is of what was said, as for any step
@@ -71,6 +41,44 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
             ? $"The release of {mission.Repository} merged as {Short(merge)} did not come to pass: {state.Detail}"
             : $"The release of {mission.Repository} merged as {Short(merge)} was not verified in production within {options.ReleaseWaitMinutes} minutes: {state.Detail}";
         return new MissionHandOver(claim, $"{claim} Nothing was rolled back: a release that does not verify is a failed push, and the loop goes on with the same problem (ADR 0040).", evidence, [claim], Complex: false, ComplexReason: null, Commit: mission.Commit);
+    }
+
+    // The release is asked for until the control plane says it is merged, refuses it, or the pipeline of the release pull request is the only thing in the way for too long
+    private async Task<MissionActResponse> AskForTheReleaseAsync(ClaimedMission mission, Func<string, Task> report, CancellationToken cancellationToken)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(options.PipelineWaitMinutes);
+        while (true)
+        {
+            var released = await controlPlane.ReleaseAsync(mission.MissionId, cancellationToken);
+            if (released.Allowed || !released.Retry || DateTimeOffset.UtcNow >= deadline)
+            {
+                return released;
+            }
+            await report("Waiting for what stands in the way of the release (its pipeline)");
+            await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
+        }
+    }
+
+    // The pipeline of the release branch makes the release, and then a cluster rolls it out: the wait is its own, longer than the one before the merge
+    private async Task<MissionReleaseResponse> WaitForProductionAsync(ClaimedMission mission, Func<string, Task> report, CancellationToken cancellationToken)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(options.ReleaseWaitMinutes);
+        string? lastSaid = null;
+        while (true)
+        {
+            var state = await controlPlane.ReleaseStateAsync(mission.MissionId, cancellationToken);
+            if (state.State != MissionReleaseState.Waiting || DateTimeOffset.UtcNow >= deadline)
+            {
+                return state;
+            }
+            // A line only when it changes: the screen shows what is happening, not a clock
+            if (!string.Equals(lastSaid, state.Detail, StringComparison.Ordinal))
+            {
+                await report(state.Detail);
+                lastSaid = state.Detail;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
+        }
     }
 
     private static MissionHandOver Refused(ClaimedMission mission, string reason) =>

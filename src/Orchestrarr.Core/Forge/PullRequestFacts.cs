@@ -88,19 +88,21 @@ public sealed record OpenedPullRequest(bool Opened, int Number, string? HeadSha,
 
 public sealed class NoForgeActs : IForgeActs
 {
+    private const string NoForge = "no forge is connected";
+
     public Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
-        Task.FromResult(new MergeResult(false, null, "no forge is connected"));
+        Task.FromResult(new MergeResult(false, null, NoForge));
 
     public Task<MergeResult> MergeReleasePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
-        Task.FromResult(new MergeResult(false, null, "no forge is connected"));
+        Task.FromResult(new MergeResult(false, null, NoForge));
 
     public Task<OpenedPullRequest> OpenReleasePullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string expectedSha, string title, string body, CancellationToken cancellationToken) =>
-        Task.FromResult(new OpenedPullRequest(false, 0, null, "no forge is connected"));
+        Task.FromResult(new OpenedPullRequest(false, 0, null, NoForge));
 
     public Task<bool> ClosePullRequestAsync(string repositoryFullName, int number, string comment, CancellationToken cancellationToken) => Task.FromResult(false);
 
     public Task<OpenedPullRequest> OpenPullRequestFromBranchAsync(string repositoryFullName, string baseBranch, string branch, string expectedSha, string title, string body, CancellationToken cancellationToken) =>
-        Task.FromResult(new OpenedPullRequest(false, 0, null, "no forge is connected"));
+        Task.FromResult(new OpenedPullRequest(false, 0, null, NoForge));
 
     public Task<bool> RequestBotRebaseAsync(string repositoryFullName, int number, string command, CancellationToken cancellationToken) => Task.FromResult(false);
 }

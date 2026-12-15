@@ -141,6 +141,12 @@ public sealed partial class MissionRunnerOptions
         {
             throw new InvalidOperationException("MissionRunner:Worlds must name at least one world.");
         }
+        ValidateRelease();
+    }
+
+    // How the release world releases (ADR 0098): the two ways, the wait, and the machine that only the way of the lab needs
+    private void ValidateRelease()
+    {
         if (!ReleasesByForge && !string.Equals(ReleaseBy, "Lab", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("MissionRunner:ReleaseBy is Lab or Forge.");
