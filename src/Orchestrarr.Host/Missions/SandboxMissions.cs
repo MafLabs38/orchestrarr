@@ -3,6 +3,7 @@ using Orchestrarr.Core.Fleet;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.SecondFactor;
+using Orchestrarr.Host.Missions.Acts;
 using Orchestrarr.Providers.GitHub;
 using Orchestrarr.Providers.Portarr;
 
@@ -337,6 +338,15 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<RepairWork>()
             .AddSingleton<RepairPublisher>()
             .AddSingleton<PushCredentialLedger>()
+            // The acts of the gateway (ADR 0043, ADR 0098): one class for each, which the routes of MissionActEndpoints call
+            .AddSingleton<ActSupport>()
+            .AddSingleton<MergeAct>()
+            .AddSingleton<DeployAct>()
+            .AddSingleton<ReleaseAct>()
+            .AddSingleton<ReleaseState>()
+            .AddSingleton<PushCredentialAct>()
+            .AddSingleton<OpenPullRequestAct>()
+            .AddSingleton<MissionReadings>()
             .AddSingleton<IRepositoryFrames>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoRepositoryFrames())
             // What the product read of the repositories' code (the lines that Flux rewrites) raises the frame (ADR 0063)
             .AddSingleton(provider => new FrameReadings(provider.GetRequiredService<IRepositoryFrames>(), provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>(),
