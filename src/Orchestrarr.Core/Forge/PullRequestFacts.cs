@@ -56,6 +56,18 @@ public interface IForgeActs
 {
     Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Merges the pull request of a release **with a merge commit**, never squashed (ADR 0098): the release branch keeps the history of the commits that the release carries, which the release tooling reads. The same checks as <see cref="MergePullRequestAsync"/>:
+    /// the head that was authorised is the one merged, and the protections of the repository still apply.
+    /// </summary>
+    Task<MergeResult> MergeReleasePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Opens the pull request of a release: <paramref name="integrationBranch"/> into <paramref name="releaseBranch"/>, **only if the integration branch is at <paramref name="expectedSha"/>** (the commit that the controller accepted). Nothing is written
+    /// but the pull request. A pull request that this branch pair already has open is returned, not made twice.
+    /// </summary>
+    Task<OpenedPullRequest> OpenReleasePullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string expectedSha, string title, string body, CancellationToken cancellationToken);
+
     /// <summary>Closes a pull request that another one replaces, saying so. False when the forge did not do it (it is said, not hidden).</summary>
     Task<bool> ClosePullRequestAsync(string repositoryFullName, int number, string comment, CancellationToken cancellationToken);
 
@@ -78,6 +90,12 @@ public sealed class NoForgeActs : IForgeActs
 {
     public Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
         Task.FromResult(new MergeResult(false, null, "no forge is connected"));
+
+    public Task<MergeResult> MergeReleasePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
+        Task.FromResult(new MergeResult(false, null, "no forge is connected"));
+
+    public Task<OpenedPullRequest> OpenReleasePullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string expectedSha, string title, string body, CancellationToken cancellationToken) =>
+        Task.FromResult(new OpenedPullRequest(false, 0, null, "no forge is connected"));
 
     public Task<bool> ClosePullRequestAsync(string repositoryFullName, int number, string comment, CancellationToken cancellationToken) => Task.FromResult(false);
 

@@ -35,7 +35,15 @@ public static class MissionRunnerProgram
         builder.Services.AddSingleton<ChangeProof>();
         builder.Services.AddSingleton<IWorldWork, StagingProof>();
         builder.Services.AddSingleton<IWorldWork, GitWorld>();
-        builder.Services.AddSingleton<IWorldWork, ReleaseWorld>();
+        // The release world releases by the forge (the control plane's gateway merges the release, ADR 0098) or deploys a container on a deployment machine (a test bed): one or the other, as the settings say
+        if (options.ReleasesByForge)
+        {
+            builder.Services.AddSingleton<IWorldWork, ForgeReleaseWorld>();
+        }
+        else
+        {
+            builder.Services.AddSingleton<IWorldWork, ReleaseWorld>();
+        }
         builder.Services.AddSingleton(_ => new MissionControlPlane(new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }), options));
         builder.Services.AddSingleton<IMissionControlPlane>(provider => provider.GetRequiredService<MissionControlPlane>());
         builder.Services.AddSingleton<IPushCredentialSource>(provider => provider.GetRequiredService<MissionControlPlane>());

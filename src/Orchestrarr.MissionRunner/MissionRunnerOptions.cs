@@ -53,6 +53,18 @@ public sealed partial class MissionRunnerOptions
     /// <summary>The repositories whose pull requests this runner accepts (patterns like <c>owner/name</c> or <c>owner/*</c>): the control plane shows a problem as actionable only for them.</summary>
     public string[] Repositories { get; set; } = [];
 
+    /// <summary>
+    /// How the release world releases: <c>Lab</c> (the default) deploys a container on <see cref="DeployMachine"/>, the way of a test bed; <c>Forge</c> asks the control plane's gateway for the release of the repository's description (a pull request from the default
+    /// branch into its release branch, ADR 0098) and waits for the release to reach production, which the control plane reads itself. A runner of the forge holds no machine and no credential.
+    /// </summary>
+    public string ReleaseBy { get; set; } = "Lab";
+
+    /// <summary>How long a release by the forge is waited for after its merge: the pipeline of the release branch, the rollout of the new version and the verification (ADR 0098). Generous: an image is built and a cluster rolls out.</summary>
+    public int ReleaseWaitMinutes { get; set; } = 90;
+
+    /// <summary>Whether the release world releases by the forge (ADR 0098).</summary>
+    public bool ReleasesByForge => string.Equals(ReleaseBy, "Forge", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The SSH alias of the machine that a release deploys to (the release world). Required when the runner serves it; never the staging machine, which is restored after each job.</summary>
     public string? DeployMachine { get; set; }
 
@@ -129,7 +141,15 @@ public sealed partial class MissionRunnerOptions
         {
             throw new InvalidOperationException("MissionRunner:Worlds must name at least one world.");
         }
-        if (Worlds.Contains("Release", StringComparer.OrdinalIgnoreCase) && DeployMachineList().Count == 0)
+        if (!ReleasesByForge && !string.Equals(ReleaseBy, "Lab", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("MissionRunner:ReleaseBy is Lab or Forge.");
+        }
+        if (ReleaseWaitMinutes < 1)
+        {
+            throw new InvalidOperationException("MissionRunner:ReleaseWaitMinutes must be at least 1.");
+        }
+        if (Worlds.Contains("Release", StringComparer.OrdinalIgnoreCase) && !ReleasesByForge && DeployMachineList().Count == 0)
         {
             throw new InvalidOperationException("MissionRunner:DeployMachine is required to serve the Release world: an SSH alias, and not the staging machine.");
         }

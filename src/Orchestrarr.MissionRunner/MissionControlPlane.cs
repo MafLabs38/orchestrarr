@@ -51,6 +51,12 @@ public interface IMissionControlPlane
     /// <summary>Asks the act gateway whether the commit that the controller accepted may be deployed now.</summary>
     Task<MissionActResponse> DeployAsync(string missionId, CancellationToken cancellationToken);
 
+    /// <summary>Asks the act gateway to release the commit that the controller accepted by the forge (ADR 0098): the pull request into the release branch is opened and merged by the control plane, with its own credential.</summary>
+    Task<MissionActResponse> ReleaseAsync(string missionId, CancellationToken cancellationToken);
+
+    /// <summary>Where the release stands, as the control plane reads it from the forge and from Portarr (ADR 0098).</summary>
+    Task<MissionReleaseResponse> ReleaseStateAsync(string missionId, CancellationToken cancellationToken);
+
     /// <summary>Asks the act gateway to open the pull request that carries the repair of the staging world, if there is one: it makes the branch and the commit itself. <c>Opened</c> false with no refusal: there was nothing to open.</summary>
     Task<MissionPullRequestResponse> OpenPullRequestAsync(string missionId, CancellationToken cancellationToken);
 
@@ -162,6 +168,15 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
     public Task<MissionActResponse> MergeAsync(string missionId, CancellationToken cancellationToken) => PostActAsync(missionId, "merge", cancellationToken);
 
     public Task<MissionActResponse> DeployAsync(string missionId, CancellationToken cancellationToken) => PostActAsync(missionId, "deploy", cancellationToken);
+
+    public Task<MissionActResponse> ReleaseAsync(string missionId, CancellationToken cancellationToken) => PostActAsync(missionId, "release", cancellationToken);
+
+    public async Task<MissionReleaseResponse> ReleaseStateAsync(string missionId, CancellationToken cancellationToken)
+    {
+        using var response = await _http.GetAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/release", cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<MissionReleaseResponse>(MissionWire.Json, cancellationToken) ?? new MissionReleaseResponse(MissionReleaseState.Waiting, "the control plane gave no answer", null);
+    }
 
     private async Task<MissionActResponse> PostActAsync(string missionId, string act, CancellationToken cancellationToken)
     {

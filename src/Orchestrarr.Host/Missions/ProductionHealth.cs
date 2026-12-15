@@ -1,0 +1,25 @@
+using Orchestrarr.Core.Applications;
+using Orchestrarr.Core.Missions;
+
+namespace Orchestrarr.Host.Missions;
+
+/// <summary>
+/// The health of a released application, read by the control plane itself for the controller (never the worker's word): for a repository whose description names a release branch, what Portarr says of the application in production
+/// (ADR 0098); for the others, what the test bed's own reader says, if there is one.
+/// </summary>
+internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog applications, IProductionView production) : ISandboxHealth
+{
+    public async Task<string?> ReadAsync(string repository, CancellationToken cancellationToken)
+    {
+        if (applications.Find($"repository:{repository}")?.ReleaseBranch is null)
+        {
+            return lab is null ? null : await lab.ReadAsync(repository, cancellationToken);
+        }
+        if (await production.ReadAsync(repository, cancellationToken) is not { } view)
+        {
+            return $"Portarr could not be read for {repository}, so what runs in production is not known";
+        }
+        var running = view.Images.Count == 0 ? "no image it can see" : string.Join(", ", view.Images);
+        return $"Portarr shows {view.AppId} as {view.Status} in production, running {running}, read by the control plane";
+    }
+}

@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Host.Live;
@@ -240,6 +241,100 @@ internal static class MissionActEndpoints
             progress.Add(id, authorisation.Allowed ? $"the deployment of {Short(commit)} is allowed" : $"the deployment is not allowed: {Describe(authorisation)}");
             live.Publish(LiveTopics.Missions, id);
             return Results.Ok(new MissionActResponse(authorisation.Allowed, authorisation.Refusal, [.. authorisation.Failures.Select(failure => failure.ToString())], Retry: false, authorisation.Allowed ? commit : null));
+        });
+
+        // The release of a repository whose merge into the default branch does not deploy and whose description names a release branch (ADR 0098): the gateway opens the pull request from the default branch into the release branch, **at the
+        // commit that the controller accepted**, and merges it with a merge commit once the conductor authorised the deployment of that commit with the power read now. The pipeline of the release branch then makes the release, and the
+        // runner waits for it, asking where it stands (below). The same act is asked again after a lost answer: a release that is already merged is reported, not made twice.
+        group.MapPost("/missions/{id}/acts/release", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, IPullRequestFacts pulls, IApplicationCatalog applications,
+            IReleaseSource releases, IDefaultBranchSource defaults, IForgeActs forge, ProblemConductor conductor, MissionProgress progress, RepairRegistry? repairs, IDossierStore dossiers, ILiveNotifier live, CancellationToken ct) =>
+        {
+            if (!Gate(id, runnerName(context), missions, mandates, problems, out var entry) || Effective(repairs, missions.Get(id)!.ProblemId, entry) is not var (number, _))
+            {
+                return Results.NotFound();
+            }
+            var repository = entry.Repositories[0];
+            if (applications.Find($"repository:{repository}")?.ReleaseBranch is not { } releaseBranch)
+            {
+                return Results.Ok(new MissionActResponse(false, "the description of this repository names no release branch (promote.release)", [], Retry: false, null));
+            }
+            if (RepairIsOutstanding(repairs, missions, dossiers, missions.Get(id)!.ProblemId))
+            {
+                return Results.Ok(new MissionActResponse(false, "the repair of this problem is not in a pull request", [], Retry: false, null));
+            }
+            if (conductor.AcceptedCommit(id) is not { } commit || await pulls.ReadAsync(repository, number, ct) is not { } read)
+            {
+                return Results.Ok(new MissionActResponse(false, "no commit was accepted for this release, or the pull request cannot be read now", [], Retry: false, null));
+            }
+            var authorisation = await conductor.AuthoriseActAsync(id, GatedAct.Deploy, commit, ct, repository, read.BaseSha);
+            if (!authorisation.Allowed)
+            {
+                progress.Add(id, $"the release is not allowed now: {Describe(authorisation)}");
+                live.Publish(LiveTopics.Missions, id);
+                return Results.Ok(new MissionActResponse(false, authorisation.Refusal, [.. authorisation.Failures.Select(failure => failure.ToString())], WaitingForPipeline(authorisation, read.MergeChecks), null));
+            }
+            if (await defaults.ReadAsync(repository, ct) is not { } integration)
+            {
+                return Results.Ok(new MissionActResponse(false, "the default branch cannot be read now", [], Retry: true, null));
+            }
+            var existing = await releases.LatestPullRequestAsync(repository, releaseBranch, integration.Branch, ct);
+            // A release that was merged at this commit is reported, not made twice (the answer of an earlier ask may have been lost)
+            if (existing is { State: ReleasePullRequest.Merged } done && string.Equals(done.HeadSha, commit, StringComparison.Ordinal) && done.MergeCommit is { } already)
+            {
+                _ = await conductor.RecordActPerformedAsync(id, GatedAct.Deploy, $"{repository}: the release of {commit} was found already merged into {releaseBranch} as {already}", ct);
+                return Results.Ok(new MissionActResponse(true, null, [], Retry: false, already));
+            }
+            int releaseNumber;
+            if (existing is { State: ReleasePullRequest.Open } open && string.Equals(open.HeadSha, commit, StringComparison.Ordinal))
+            {
+                releaseNumber = open.Number;
+            }
+            else
+            {
+                var opened = await forge.OpenReleasePullRequestAsync(repository, releaseBranch, integration.Branch, commit, $"chore(release): release {integration.Branch} into {releaseBranch}",
+                    $"Opened by Orchestrarr for a problem of {repository} that its mission solved: the change is merged into {integration.Branch} at {commit}, proved in staging, and the controller accepted that commit. This pull request carries {integration.Branch} whole into {releaseBranch}, and is merged with a merge commit; the pipeline of {releaseBranch} then makes the release.", ct);
+                progress.Add(id, opened.Opened ? $"opened pull request #{opened.Number} to release {Short(commit)} into {releaseBranch}" : $"the release pull request was not opened: {opened.Error}");
+                if (!opened.Opened)
+                {
+                    return Results.Ok(new MissionActResponse(false, opened.Error, [], Retry: false, null));
+                }
+                releaseNumber = opened.Number;
+            }
+            var merged = await forge.MergeReleasePullRequestAsync(repository, releaseNumber, commit, ct);
+            progress.Add(id, merged.Merged ? $"merged the release pull request #{releaseNumber} into {releaseBranch} ({Short(merged.Commit)})" : $"the forge refused the merge of the release: {merged.Error}");
+            if (!await conductor.RecordActPerformedAsync(id, GatedAct.Deploy, merged.Merged ? $"{repository}#{releaseNumber}: {commit} released into {releaseBranch} as {merged.Commit}" : $"{repository}#{releaseNumber}: the release of {commit} refused by the forge: {merged.Error}", ct))
+            {
+                progress.Add(id, "the audit trail could not be written after the release");
+            }
+            live.Publish(LiveTopics.Missions, id);
+            // A required check of the release pull request that has not reported yet is a wait, not a refusal: the runner asks again
+            return Results.Ok(new MissionActResponse(merged.Merged, merged.Merged ? null : merged.Error, [], Retry: !merged.Merged && (merged.ChecksPending || merged.Transient) && !merged.ReviewRequired, merged.Commit));
+        });
+
+        // Where the release stands, read by the control plane itself from the forge and from Portarr, never from the worker's word: the pull request, the pipeline of the release branch on the merge, the release it published and what runs
+        // in production (ADR 0098)
+        group.MapGet("/missions/{id}/release", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, IPullRequestFacts pulls, IApplicationCatalog applications,
+            IReleaseSource releases, IDefaultBranchSource defaults, IProductionView production, ProblemConductor conductor, CancellationToken ct) =>
+        {
+            if (!MissionRunnerEndpoints.Owns(id, runnerName(context), missions, mandates) || problems.Get(missions.Get(id)?.ProblemId ?? string.Empty)?.Entry is not { Repositories.Count: 1 } entry)
+            {
+                return Results.NotFound();
+            }
+            var repository = entry.Repositories[0];
+            if (applications.Find($"repository:{repository}")?.ReleaseBranch is not { } releaseBranch || conductor.AcceptedCommit(id) is not { } commit || await defaults.ReadAsync(repository, ct) is not { } integration)
+            {
+                return Results.Ok(new MissionReleaseResponse(MissionReleaseState.Waiting, "the release cannot be followed now: its release branch, the accepted commit or the default branch is not known", null));
+            }
+            var pullRequest = await releases.LatestPullRequestAsync(repository, releaseBranch, integration.Branch, ct);
+            // Only the release of the commit that was accepted is this mission's: another pull request of the same pair of branches is somebody else's
+            if (pullRequest is not null && !string.Equals(pullRequest.HeadSha, commit, StringComparison.Ordinal))
+            {
+                pullRequest = null;
+            }
+            var pipeline = pullRequest is { State: ReleasePullRequest.Merged } ? (await pulls.ReadAsync(repository, pullRequest.Number, ct))?.MergeChecks ?? ChecksState.Unknown : ChecksState.Unknown;
+            var published = pullRequest is { State: ReleasePullRequest.Merged } ? await releases.LatestReleaseAsync(repository, ct) : null;
+            var running = published is not null ? await production.ReadAsync(repository, ct) : null;
+            return Results.Ok(ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running));
         });
 
         group.MapGet("/missions/{id}/pipeline", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, IPullRequestFacts pulls, RepairRegistry? repairs, CancellationToken ct) =>

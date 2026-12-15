@@ -28,7 +28,7 @@ public sealed class MissionWorldsApiTests
     private static readonly object Hello = new { hello = new { name = "runner-staging", version = "1", kinds = new[] { "validatePullRequest" }, repositories = new[] { "example/*" }, delegations = Array.Empty<object>(), secondFactorRequired = false } };
 
     /// <summary>A forge in memory: a pull request that is green at its head, merged on demand, whose merge result has a tree and a pipeline of its own.</summary>
-    private sealed class FakeForge : IPullRequestFacts, IForgeActs, IDefaultBranchSource, IBranchSource, IPushCredentials, IReviewDecisions
+    private sealed class FakeForge : IPullRequestFacts, IForgeActs, IDefaultBranchSource, IBranchSource, IPushCredentials, IReviewDecisions, IReleaseSource
     {
         /// <summary>The push credentials that the control plane asked the forge to make: for which repository, and whether with the permission on the pipelines.</summary>
         public List<(string Repository, bool Pipelines)> CredentialsMade { get; } = [];
@@ -223,6 +223,59 @@ public sealed class MissionWorldsApiTests
             Merged = true;
             return Task.FromResult(new MergeResult(true, MergeCommit, null));
         }
+
+        public const int ReleaseNumber = 77;
+
+        public static readonly string ReleaseMergeCommit = new('9', 40);
+
+        /// <summary>The pull requests of a release that the gateway opened, as (release branch, integration branch, commit).</summary>
+        public List<(string Release, string Integration, string Commit)> ReleasesOpened { get; } = [];
+
+        /// <summary>The pull requests of a release that the gateway merged **with a merge commit**.</summary>
+        public List<int> ReleasesMerged { get; } = [];
+
+        /// <summary>The newest pull request between the two branches, as the forge lists it.</summary>
+        public ReleasePullRequest? ReleasePull { get; set; }
+
+        /// <summary>The release that the pipeline of the release branch published last.</summary>
+        public PublishedRelease? Published { get; set; }
+
+        /// <summary>The forge refuses the merge of the release because a required check has not reported yet.</summary>
+        public bool ReleaseChecksPending { get; set; }
+
+        public Task<OpenedPullRequest> OpenReleasePullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string expectedSha, string title, string body, CancellationToken cancellationToken)
+        {
+            if (!string.Equals(DefaultHead, expectedSha, StringComparison.Ordinal))
+            {
+                return Task.FromResult(new OpenedPullRequest(false, 0, null, "the integration branch is not at the commit that the controller accepted"));
+            }
+            ReleasesOpened.Add((releaseBranch, integrationBranch, expectedSha));
+            ReleasePull = new ReleasePullRequest(ReleaseNumber, ReleasePullRequest.Open, expectedSha, null, null);
+            return Task.FromResult(new OpenedPullRequest(true, ReleaseNumber, expectedSha, null));
+        }
+
+        public Task<MergeResult> MergeReleasePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
+        {
+            if (ReleaseChecksPending)
+            {
+                return Task.FromResult(new MergeResult(false, null, "405: Required status check \"build\" is queued.", ChecksPending: true));
+            }
+            ReleasesMerged.Add(number);
+            ReleasePull = new ReleasePullRequest(number, ReleasePullRequest.Merged, expectedHeadSha, DateTimeOffset.UtcNow, ReleaseMergeCommit);
+            return Task.FromResult(new MergeResult(true, ReleaseMergeCommit, null));
+        }
+
+        public Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, CancellationToken cancellationToken) => Task.FromResult(ReleasePull);
+
+        public Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken) => Task.FromResult(Published);
+    }
+
+    /// <summary>What Portarr shows of production: nothing until a test says what runs there.</summary>
+    private sealed class FakeProduction : IProductionView
+    {
+        public ProductionView? View { get; set; }
+
+        public Task<ProductionView?> ReadAsync(string repository, CancellationToken cancellationToken) => Task.FromResult(View);
     }
 
     /// <summary>Answers the decisions in turn, the last one for ever: a controller that sends a mission back once and then grants.</summary>
@@ -257,6 +310,9 @@ public sealed class MissionWorldsApiTests
         /// <summary>The controller of this host.</summary>
         public SaysGateway Controller { get; } = new(decisions);
 
+        /// <summary>What Portarr shows of production.</summary>
+        public FakeProduction Production { get; } = new();
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
@@ -271,6 +327,8 @@ public sealed class MissionWorldsApiTests
                 services.AddSingleton<IReviewDecisions>(forge);
                 services.AddSingleton<IRepositoryFrames>(Frames);
                 services.AddSingleton<IForgeActs>(forge);
+                services.AddSingleton<IReleaseSource>(forge);
+                services.AddSingleton<IProductionView>(Production);
                 services.AddSingleton<IDefaultBranchSource>(forge);
                 services.AddSingleton<IBranchSource>(forge);
                 services.AddSingleton<IPushCredentials>(forge);
@@ -407,6 +465,116 @@ public sealed class MissionWorldsApiTests
 
         factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.Closed);
         factory.Services.GetRequiredService<IMissionStore>().ForProblem("p-worlds").Select(mission => mission.World).Should().Equal(World.Staging, World.Git, World.Release);
+    }
+
+    private static readonly ApplicationCatalog ReleasedByBranch = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false, "release": "production" } } ] }""");
+
+    // The staging proof and the merge are done as in any problem; what comes back is the release mission of the problem, started
+    private static async Task<string> WalkToTheReleaseAsync(WorldsFactory factory, HttpClient runner)
+    {
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/handover", new { claim = "merged", whatChangedAndWhy = "squash", evidenceDigests = new[] { "pipeline:passing" }, openPoints = Array.Empty<string>(), complex = false, commit = MergeCommit }, Ct)).EnsureSuccessStatusCode();
+        var release = await NextMissionAsync(factory, runner, "Release");
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/started", null, Ct)).EnsureSuccessStatusCode();
+        return release;
+    }
+
+    [Fact]
+    public async Task A_release_by_the_release_branch_opens_the_pull_request_of_the_accepted_commit_and_merges_it_with_a_merge_commit_once()
+    {
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        asked.GetProperty("allowed").GetBoolean().Should().BeTrue(asked.ToString());
+        asked.GetProperty("commit").GetString().Should().Be(FakeForge.ReleaseMergeCommit, "the commit that the merge into the release branch made");
+        forge.ReleasesOpened.Should().Equal(("production", "main", MergeCommit));
+        forge.ReleasesMerged.Should().ContainSingle().Which.Should().Be(FakeForge.ReleaseNumber, "merged by the gateway, with a merge commit");
+
+        // The answer of the first ask may have been lost: asking again reports the release, it does not make another
+        var again = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        again.GetProperty("allowed").GetBoolean().Should().BeTrue(again.ToString());
+        again.GetProperty("commit").GetString().Should().Be(FakeForge.ReleaseMergeCommit);
+        forge.ReleasesOpened.Should().HaveCount(1);
+        forge.ReleasesMerged.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task A_release_is_followed_by_what_the_control_plane_reads_until_production_runs_the_published_version_healthy()
+    {
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).EnsureSuccessStatusCode();
+        // The pipeline of the release branch has just started on the merge
+        forge.MergeChecks = ChecksState.Pending;
+
+        async Task<(string State, string? Version)> StateAsync()
+        {
+            var answer = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+            return (answer.GetProperty("state").GetString()!, answer.GetProperty("version").GetString());
+        }
+
+        // The pipeline of the release branch is running and has published nothing: waiting
+        (await StateAsync()).State.Should().Be("waiting");
+        // A release is published, and production still runs the old version: waiting
+        forge.Published = new PublishedRelease("v1.2.3", DateTimeOffset.UtcNow.AddMinutes(5));
+        factory.Production.View = new ProductionView("shop", "Healthy", ["registry.example/shop:1.2.2"]);
+        (await StateAsync()).Should().Be(("waiting", "1.2.3"));
+        // Production runs it and Portarr says healthy: verified
+        factory.Production.View = new ProductionView("shop", "Healthy", ["registry.example/shop:1.2.3"]);
+        (await StateAsync()).Should().Be(("verified", "1.2.3"));
+        // The pipeline of the release branch failed: the release does not come to pass
+        forge.MergeChecks = ChecksState.Failing;
+        forge.Published = null;
+        (await StateAsync()).State.Should().Be("failed");
+    }
+
+    [Fact]
+    public async Task A_release_is_not_made_when_the_description_names_no_release_branch_or_when_the_integration_branch_moved_or_while_a_check_is_still_running()
+    {
+        // No release branch in the description of the repository: the gateway has nothing to release into
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        using var factory = new WorldsFactory(forge) { Catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false } } ] }""") };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        var none = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        none.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        none.GetProperty("refusal").GetString().Should().Contain("release branch");
+        forge.ReleasesOpened.Should().BeEmpty();
+
+        // The integration branch moved since the controller accepted the commit: a release carries it whole, so nothing is opened
+        var movedForge = new FakeForge { DefaultHead = MergeCommit };
+        using var movedFactory = new WorldsFactory(movedForge) { Catalog = ReleasedByBranch };
+        _ = await StartProblemAsync(movedFactory);
+        using var movedRunner = Runner(movedFactory);
+        var movedRelease = await WalkToTheReleaseAsync(movedFactory, movedRunner);
+        movedForge.DefaultHead = new string('b', 40);
+        var moved = await (await movedRunner.PostAsync($"/api/v1/runner/missions/{movedRelease}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        moved.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        moved.GetProperty("refusal").GetString().Should().Contain("accepted");
+        movedForge.ReleasesMerged.Should().BeEmpty();
+
+        // A check of the release pull request that has not reported yet is a wait: the runner asks again
+        var waitingForge = new FakeForge { DefaultHead = MergeCommit, ReleaseChecksPending = true };
+        using var waitingFactory = new WorldsFactory(waitingForge) { Catalog = ReleasedByBranch };
+        _ = await StartProblemAsync(waitingFactory);
+        using var waitingRunner = Runner(waitingFactory);
+        var waitingRelease = await WalkToTheReleaseAsync(waitingFactory, waitingRunner);
+        var waiting = await (await waitingRunner.PostAsync($"/api/v1/runner/missions/{waitingRelease}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        waiting.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        waiting.GetProperty("retry").GetBoolean().Should().BeTrue();
+        waitingForge.ReleasesMerged.Should().BeEmpty();
     }
 
     [Fact]

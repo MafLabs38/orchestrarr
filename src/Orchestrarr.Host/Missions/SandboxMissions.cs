@@ -4,6 +4,7 @@ using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.SecondFactor;
 using Orchestrarr.Providers.GitHub;
+using Orchestrarr.Providers.Portarr;
 
 namespace Orchestrarr.Host.Missions;
 
@@ -182,6 +183,16 @@ internal sealed class GuardedForgeActs(IForgeActs inner, IReadOnlyList<string> a
             ? inner.MergePullRequestAsync(repositoryFullName, number, expectedHeadSha, cancellationToken)
             : Task.FromResult(new MergeResult(false, null, "the gateway may not merge on this repository (Missions:SandboxMergeRepositories)"));
 
+    public Task<MergeResult> MergeReleasePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
+        Allowed(repositoryFullName)
+            ? inner.MergeReleasePullRequestAsync(repositoryFullName, number, expectedHeadSha, cancellationToken)
+            : Task.FromResult(new MergeResult(false, null, "the gateway may not merge on this repository (Missions:SandboxMergeRepositories)"));
+
+    public Task<OpenedPullRequest> OpenReleasePullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string expectedSha, string title, string body, CancellationToken cancellationToken) =>
+        Allowed(repositoryFullName)
+            ? inner.OpenReleasePullRequestAsync(repositoryFullName, releaseBranch, integrationBranch, expectedSha, title, body, cancellationToken)
+            : Task.FromResult(new OpenedPullRequest(false, 0, null, "the gateway may not write on this repository (Missions:SandboxMergeRepositories)"));
+
     public Task<bool> ClosePullRequestAsync(string repositoryFullName, int number, string comment, CancellationToken cancellationToken) =>
         Allowed(repositoryFullName) ? inner.ClosePullRequestAsync(repositoryFullName, number, comment, cancellationToken) : Task.FromResult(false);
 
@@ -286,8 +297,9 @@ internal static class SandboxMissionsExtensions
             {
                 throw new InvalidOperationException("Missions:SandboxDeployPortBase must leave room for 100 ports below 65535.");
             }
-            services.AddSingleton<ISandboxHealth>(provider => new HttpSandboxHealth(deployHost, missions.SandboxDeployPortBase, provider.GetRequiredService<IApplicationCatalog>()));
+            services.AddSingleton(provider => new HttpSandboxHealth(deployHost, missions.SandboxDeployPortBase, provider.GetRequiredService<IApplicationCatalog>()));
         }
+        var portarr = configuration.GetSection(PortarrOptions.SectionName).Get<PortarrOptions>() ?? new PortarrOptions();
         // One reader of the forge for the facts of a pull request and for the default branch, made when it is first needed, under the transport of the forge at the priority of a mission (ADR 0060)
         services.AddSingleton(provider => new SandboxFactsReader(string.IsNullOrWhiteSpace(github.Token) ? null : GitHubPullRequestFacts.Create(github, TransportOf(provider).Handler(ForgeCallPriority.Mission))));
         // The fake source of findings reaches the rows: the lab can plant an advisory that no real scanner reports (ADR 0055)
@@ -315,6 +327,10 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<IDefaultBranchSource>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoDefaultBranchSource())
             .AddSingleton<IBranchSource>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoBranchSource())
             .AddSingleton<IPipelineFailures>(provider => provider.GetRequiredService<SandboxFactsReader>().Facts is { } facts ? facts : new NoPipelineFailures())
+            // How a release by the release branch stands (ADR 0098): the forge says where its pull request and its pipeline are, Portarr says what runs. The control plane reads both itself
+            .AddSingleton<IReleaseSource>(provider => string.IsNullOrWhiteSpace(github.Token) ? new NoReleaseSource() : GitHubReleaseSource.Create(github, TransportOf(provider).Handler(ForgeCallPriority.Mission)))
+            .AddSingleton<IProductionView>(_ => portarr.BaseUrl is null ? new NoProductionView() : PortarrProductionView.Create(portarr))
+            .AddSingleton<ISandboxHealth>(provider => new ProductionHealth(provider.GetService<HttpSandboxHealth>(), provider.GetRequiredService<IApplicationCatalog>(), provider.GetRequiredService<IProductionView>()))
             .AddSingleton<IForgeActs>(provider => string.IsNullOrWhiteSpace(missions.SandboxMergeToken) ? new NoForgeActs() : new GuardedForgeActs(GitHubForgeActs.Create(github.WithToken(missions.SandboxMergeToken), TransportOf(provider).Handler(ForgeCallPriority.Act)), missions.SandboxMergeRepositories))
             .AddSingleton<IPushCredentials>(provider => PushCredentialsOf(provider, github, missions))
             .AddSingleton<RepairForge>()
