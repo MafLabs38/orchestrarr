@@ -226,6 +226,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                 return [];
             }
             var byPackage = new Dictionary<string, List<(string? Fix, string? Severity, string? Summary, string? Range)>>(StringComparer.OrdinalIgnoreCase);
+            var files = new Dictionary<string, SortedSet<string>>(StringComparer.OrdinalIgnoreCase);
             foreach (var alert in alerts.RootElement.EnumerateArray())
             {
                 if (!alert.TryGetProperty("dependency", out var dependency) || !dependency.TryGetProperty("package", out var package) || package.GetProperty("name").GetString() is not { Length: > 0 } name
@@ -241,10 +242,15 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                 if (!byPackage.TryGetValue(name, out var list))
                 {
                     byPackage[name] = list = [];
+                    files[name] = new SortedSet<string>(StringComparer.Ordinal);
+                }
+                if (dependency.TryGetProperty("manifest_path", out var manifest) && manifest.GetString() is { Length: > 0 } path)
+                {
+                    files[name].Add(Plain(path));
                 }
                 list.Add((fix, severity, summary, range));
             }
-            return [.. byPackage.Take(50).Select(package => Finding(package.Key, package.Value))];
+            return [.. byPackage.Take(50).Select(package => Finding(package.Key, package.Value) with { Files = [.. files[package.Key]] })];
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
