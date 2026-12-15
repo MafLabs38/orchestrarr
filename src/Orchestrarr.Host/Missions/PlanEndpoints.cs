@@ -228,7 +228,7 @@ internal static class PlanEndpoints
         };
         // An earlier run stopped at the staging world was stopped by the table, never by a person (a person narrows to the Git world, and no further): the table is read again now, and what the grant allowed then is not what it
         // allows today. Without this, an application whose grant is raised later could never reach it for a problem that was validated once before
-        return earlier is { } before && before >= World.Git && before < world ? before : world;
+        return earlier == World.Git && world > World.Git ? World.Git : world;
     }
 
     // What a person reads of a row being planned: the same name as the flow gives it once it is placed
