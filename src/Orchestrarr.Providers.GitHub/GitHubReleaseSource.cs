@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Missions;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -17,8 +18,6 @@ public sealed partial class GitHubReleaseSource : IReleaseSource
     [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}$", RegexOptions.None, 250)]
     private static partial Regex RepositoryName();
 
-    [GeneratedRegex(@"^(?!.*\.\.)(?!.*//)[A-Za-z0-9](?:[A-Za-z0-9._/-]{0,98}[A-Za-z0-9_-])?$", RegexOptions.None, 250)]
-    private static partial Regex BranchName();
 
     public static GitHubReleaseSource Create(GitHubOptions options, HttpMessageHandler? handler = null)
     {
@@ -37,7 +36,7 @@ public sealed partial class GitHubReleaseSource : IReleaseSource
 
     public async Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, CancellationToken cancellationToken)
     {
-        if (!RepositoryName().IsMatch(repositoryFullName) || !BranchName().IsMatch(releaseBranch) || !BranchName().IsMatch(integrationBranch))
+        if (!RepositoryName().IsMatch(repositoryFullName) || !BranchName.IsValid(releaseBranch) || !BranchName.IsValid(integrationBranch))
         {
             return null;
         }

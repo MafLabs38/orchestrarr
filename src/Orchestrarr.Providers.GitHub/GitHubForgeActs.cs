@@ -78,7 +78,7 @@ public sealed partial class GitHubForgeActs : IForgeActs
 
     public async Task<OpenedPullRequest> OpenReleasePullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string expectedSha, string title, string body, CancellationToken cancellationToken)
     {
-        if (!RepositoryName().IsMatch(repositoryFullName) || !Sha().IsMatch(expectedSha) || !BranchName().IsMatch(releaseBranch) || !BranchName().IsMatch(integrationBranch) || string.Equals(releaseBranch, integrationBranch, StringComparison.Ordinal))
+        if (!RepositoryName().IsMatch(repositoryFullName) || !Sha().IsMatch(expectedSha) || !BranchName.IsValid(releaseBranch) || !BranchName.IsValid(integrationBranch) || string.Equals(releaseBranch, integrationBranch, StringComparison.Ordinal))
         {
             return new OpenedPullRequest(false, 0, null, "the repository, the branches or the commit are not well formed");
         }
@@ -111,8 +111,6 @@ public sealed partial class GitHubForgeActs : IForgeActs
         }
     }
 
-    [GeneratedRegex(@"^(?!.*\.\.)(?!.*//)[A-Za-z0-9](?:[A-Za-z0-9._/-]{0,98}[A-Za-z0-9_-])?$", RegexOptions.None, 250)]
-    private static partial Regex BranchName();
 
     public async Task<OpenedPullRequest> OpenPullRequestFromBranchAsync(string repositoryFullName, string baseBranch, string branch, string expectedSha, string title, string body, CancellationToken cancellationToken)
     {

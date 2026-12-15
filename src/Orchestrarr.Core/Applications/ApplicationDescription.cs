@@ -164,15 +164,13 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             throw new InvalidOperationException($"The promote.release of '{raw.Id}' needs promote.mergeDeploys: false: a release is a merge into another branch, so the merge into the default branch must not deploy.");
         }
         var branch = text.Trim();
-        if (!ReleaseBranchName().IsMatch(branch))
+        if (!Orchestrarr.Core.Missions.BranchName.IsValid(branch))
         {
             throw new InvalidOperationException($"The promote.release of '{raw.Id}' is the name of a branch (letters, digits, dot, dash, underscore and slash, at most 100 characters).");
         }
         return branch;
     }
 
-    [System.Text.RegularExpressions.GeneratedRegex(@"^(?!.*\.\.)(?!.*//)[A-Za-z0-9](?:[A-Za-z0-9._/-]{0,98}[A-Za-z0-9_-])?$", System.Text.RegularExpressions.RegexOptions.None, 250)]
-    private static partial System.Text.RegularExpressions.Regex ReleaseBranchName();
 
     // The registries, other than the public ones, that a repository takes its dependencies from (ADR 0084): host names only (no port, no IP address), said of a repository; an address, a path or a wildcard is a mistake said at the start
     private static List<string>? RegistriesOf(RawApplication raw)

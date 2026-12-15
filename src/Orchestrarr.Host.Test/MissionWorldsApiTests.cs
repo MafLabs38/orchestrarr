@@ -540,6 +540,32 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_release_pull_request_that_is_already_open_at_the_accepted_commit_is_merged_and_not_opened_again_while_one_at_another_commit_is_not_reused()
+    {
+        var forge = new FakeForge { DefaultHead = MergeCommit, ReleasePull = new ReleasePullRequest(FakeForge.ReleaseNumber, ReleasePullRequest.Open, MergeCommit, null, null) };
+        using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        asked.GetProperty("allowed").GetBoolean().Should().BeTrue();
+        forge.ReleasesOpened.Should().BeEmpty("the open pull request of this commit is the one that is merged");
+        forge.ReleasesMerged.Should().ContainSingle().Which.Should().Be(FakeForge.ReleaseNumber);
+
+        // An open pull request at another commit is somebody else's: a new one is opened for the accepted commit
+        var otherForge = new FakeForge { DefaultHead = MergeCommit, ReleasePull = new ReleasePullRequest(5, ReleasePullRequest.Open, new string('c', 40), null, null) };
+        using var otherFactory = new WorldsFactory(otherForge) { Catalog = ReleasedByBranch };
+        _ = await StartProblemAsync(otherFactory);
+        using var otherRunner = Runner(otherFactory);
+        var otherRelease = await WalkToTheReleaseAsync(otherFactory, otherRunner);
+        _ = await otherRunner.PostAsync($"/api/v1/runner/missions/{otherRelease}/acts/release", null, Ct);
+        otherForge.ReleasesOpened.Should().Equal(("production", "main", MergeCommit));
+        otherForge.ReleasesMerged.Should().ContainSingle().Which.Should().Be(FakeForge.ReleaseNumber, "the one that was opened for this commit, not number 5");
+    }
+
+    [Fact]
     public async Task A_release_is_not_made_when_the_description_names_no_release_branch_or_when_the_integration_branch_moved_or_while_a_check_is_still_running()
     {
         // No release branch in the description of the repository: the gateway has nothing to release into

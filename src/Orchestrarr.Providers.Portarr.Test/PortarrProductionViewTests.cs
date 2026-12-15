@@ -55,6 +55,7 @@ public sealed class PortarrProductionViewTests
     [InlineData("example/")]
     [InlineData("example/a b")]
     [InlineData("example/../admin")]
+    [InlineData("example/..")]
     public async Task A_repository_name_that_is_not_a_plain_name_is_never_put_in_a_path(string repository)
     {
         var handler = new Handler(HttpStatusCode.OK, Geminarr);

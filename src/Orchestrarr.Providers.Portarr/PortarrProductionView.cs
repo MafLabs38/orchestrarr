@@ -33,7 +33,7 @@ public sealed class PortarrProductionView : IProductionView
     public async Task<ProductionView?> ReadAsync(string repository, CancellationToken cancellationToken)
     {
         var name = repository[(repository.IndexOf('/', StringComparison.Ordinal) + 1)..].ToLowerInvariant();
-        if (name.Length == 0 || name.Any(letter => !(char.IsAsciiLetterOrDigit(letter) || letter is '-' or '_' or '.')))
+        if (name.Length == 0 || name.All(letter => letter == '.') || name.Any(letter => !(char.IsAsciiLetterOrDigit(letter) || letter is '-' or '_' or '.')))
         {
             return null;
         }
