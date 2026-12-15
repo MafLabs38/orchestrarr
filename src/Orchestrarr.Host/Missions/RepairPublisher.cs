@@ -8,7 +8,7 @@ namespace Orchestrarr.Host.Missions;
 internal sealed record RepairForge(IPullRequestFacts Pulls, IDefaultBranchSource Defaults, IBranchSource Branches, IForgeActs Acts);
 
 /// <summary>What the control plane holds of the work: the missions, the problems, the conductor and the global stop.</summary>
-internal sealed record RepairWork(IMissionStore Missions, IProblemStore Problems, ProblemConductor Conductor, IStopSignal Stop);
+internal sealed record RepairWork(IMissionStore Missions, IProblemStore Problems, IDossierStore Dossiers, ProblemConductor Conductor, IStopSignal Stop);
 
 /// <summary>The branch of an agent made into a pull request: what the gateway opens for a mission of the Git world, and what the control plane opens itself for a repair that was proved where the work stops.</summary>
 internal sealed class RepairPublisher(RepairForge forge, RepairWork work, RepairRegistry repairs, MissionProgress progress, ILiveNotifier live)
@@ -51,7 +51,7 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
         var (title, body) = entry.PullRequest is { } replaced
             ? ($"fix: repair #{replaced} so that it passes", $"Opened by Orchestrarr for pull request #{replaced}, which did not pass in staging. The change of #{replaced} is carried here with a repair made in staging by an agent ({finished.Paths.Count} file(s) changed in all), proved there.")
             : ($"fix: {Titled(entry.ProblemClass)} of {repository}", $"Opened by Orchestrarr for a problem that has no pull request ({entry.ProblemClass}). A free agent made the change ({finished.Paths.Count} file(s)) in an isolated staging machine and pushed it to a branch; the control plane read that commit on the forge and audited it before this pull request was opened.");
-        var opened = await forge.Acts.OpenPullRequestFromBranchAsync(repository, baseBranch, finished.Name, finished.Sha, title, body, cancellationToken);
+        var opened = await forge.Acts.OpenPullRequestFromBranchAsync(repository, baseBranch, finished.Name, finished.Sha, title, WithHandOver(body, LeftOpenOf(problemId)), cancellationToken);
         if (opened.Opened && opened.HeadSha is { } head)
         {
             repairs.Opened(problemId, opened.Number, head, repair.OriginalHead);
@@ -108,6 +108,43 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
             return (null, "the audit trail cannot be written");
         }
         return work.Stop.Engaged ? (null, stopped) : (baseBranch, null);
+    }
+
+    /// <summary>What the worker of staging handed over as still open (its dossier): what it could not fix, and why. Empty when nothing was handed over.</summary>
+    private IReadOnlyList<string> LeftOpenOf(string problemId) =>
+        work.Missions.ForProblem(problemId).Where(mission => mission.World == World.Staging).Select(mission => work.Dossiers.Get(mission.Id)).LastOrDefault(dossier => dossier is not null)?.OpenPoints ?? [];
+
+    private const int MaxHandedOver = 20;
+    private const int MaxPointLength = 600;
+
+    /// <summary>
+    /// The body of the pull request, with what the agent could not do: a change that fixes part of a problem is delivered with a note for the person who takes the rest. The points are written by the agent (and masked
+    /// for secrets before they were kept); they are shown as plain text on one line each, never as markup of their own.
+    /// </summary>
+    internal static string WithHandOver(string body, IReadOnlyList<string> leftOpen)
+    {
+        var points = leftOpen.Select(Flat).Where(point => point.Length > 0).Take(MaxHandedOver).ToList();
+        if (points.Count == 0)
+        {
+            return body;
+        }
+        var text = new System.Text.StringBuilder(body).AppendLine().AppendLine().AppendLine("### Left for a person")
+            .AppendLine().AppendLine("The agent said that this is still open: this pull request does not close the problem. What remains is not changed here.").AppendLine();
+        foreach (var point in points)
+        {
+            text.Append("- ").AppendLine(point);
+        }
+        if (leftOpen.Count > points.Count)
+        {
+            text.AppendLine().Append("(and ").Append(leftOpen.Count - points.Count).AppendLine(" more, in the mission of the problem)");
+        }
+        return text.ToString();
+    }
+
+    private static string Flat(string point)
+    {
+        var line = string.Join(' ', point.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        return line.Length > MaxPointLength ? line[..MaxPointLength] + "…" : line;
     }
 
     // The class of a problem as a few words for a title ("DependencyAlert" is "dependency alert"): plain letters only, whatever the problem carries
