@@ -56,11 +56,14 @@ public sealed class PortarrProductionViewTests
         handler.Requests[1].Headers.GetValues("X-Api-Key").Should().Equal("key-1");
     }
 
-    [Fact]
-    public async Task A_list_of_workloads_that_cannot_be_read_leaves_the_status_and_no_image()
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("""{ "not": "a list" }""")]
+    [InlineData("""[ { "environmentId": 7, "name": { "x": 1 }, "image": ["no"] } ]""")]
+    public async Task A_list_of_workloads_that_cannot_be_read_leaves_the_status_and_no_image(string list)
     {
         var sheet = """{ "status": { "status": "Healthy" }, "workloads": [ { "environmentId": "k3s", "name": "geminarr-1" } ] }""";
-        var view = PortarrProductionView.Create(new PortarrOptions { BaseUrl = BaseUrl }, new Handler(HttpStatusCode.OK, sheet, "not json"));
+        var view = PortarrProductionView.Create(new PortarrOptions { BaseUrl = BaseUrl }, new Handler(HttpStatusCode.OK, sheet, list));
 
         var read = await view.ReadAsync("example/geminarr", TestContext.Current.CancellationToken);
 
