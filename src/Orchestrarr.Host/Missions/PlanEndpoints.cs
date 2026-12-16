@@ -215,7 +215,7 @@ internal static class PlanEndpoints
 
     /// <summary>
     /// How far the entry of a problem may go: what the person chose (the release, or the merge when stopped before production), **within what the table promised for the row** (the row says it: the missions' grants and the cap of its kind are read once, in `MissionCeilings`; a row shown as "merge" never has a certificate that
-    /// reaches the release, whatever the grant becomes while it waits) and within the ceiling of an earlier run of the same problem (validating again from the decisions taken never widens what the maintainer had narrowed).
+    /// reaches the release, whatever the grant becomes while it waits) and within the ceiling of an earlier run of the same problem when that run was narrowed by a person (validating again from the decisions taken never widens what the maintainer had narrowed; an earlier stop at the staging world was the table's, which is read again).
     /// </summary>
     internal static World CeilingOf(ValidatedRow chosen, Ceiling? shown = null, World? earlier = null)
     {
@@ -226,7 +226,9 @@ internal static class PlanEndpoints
             Ceiling.Qualification => World.Staging,
             _ => world,
         };
-        return earlier is { } before && before < world ? before : world;
+        // An earlier run stopped at the staging world was stopped by the table, never by a person (a person narrows to the Git world, and no further): the table is read again now, and what the grant allowed then is not what it
+        // allows today. Without this, an application whose grant is raised later could never reach it for a problem that was validated once before
+        return earlier == World.Git && world > World.Git ? World.Git : world;
     }
 
     // What a person reads of a row being planned: the same name as the flow gives it once it is placed
