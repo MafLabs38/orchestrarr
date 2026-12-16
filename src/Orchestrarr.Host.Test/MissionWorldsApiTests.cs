@@ -307,6 +307,9 @@ public sealed class MissionWorldsApiTests
         /// <summary>The descriptions of the applications, when a test needs one.</summary>
         public IApplicationCatalog? Catalog { get; init; }
 
+        /// <summary>A clock that a test moves, when it needs to wait for what the driver asks again after a while.</summary>
+        public Microsoft.Extensions.Time.Testing.FakeTimeProvider? Clock { get; init; }
+
         /// <summary>The controller of this host.</summary>
         public SaysGateway Controller { get; } = new(decisions);
 
@@ -321,6 +324,10 @@ public sealed class MissionWorldsApiTests
                 if (Catalog is not null)
                 {
                     services.AddSingleton(Catalog);
+                }
+                if (Clock is not null)
+                {
+                    services.AddSingleton<TimeProvider>(Clock);
                 }
                 services.AddSingleton<IAgentGateway>(Controller);
                 services.AddSingleton<IPullRequestFacts>(forge);
@@ -1499,6 +1506,60 @@ public sealed class MissionWorldsApiTests
         red.GetProperty("allowed").GetBoolean().Should().BeFalse();
         red.GetProperty("retry").GetBoolean().Should().BeFalse("a red pipeline is final");
         forge.Merged.Should().BeFalse("nothing is merged while a check of the code fails");
+    }
+
+    [Fact]
+    public async Task A_grant_into_the_git_world_waits_for_a_pipeline_that_is_not_over_then_goes_on_when_it_is_green_without_asking_the_controller_again()
+    {
+        var forge = new FakeForge { HeadChecks = ChecksState.Pending };
+        using var factory = new WorldsFactory(forge) { Clock = new(DateTimeOffset.UtcNow) };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var progress = factory.Services.GetRequiredService<MissionProgress>();
+        var store = factory.Services.GetRequiredService<IMissionStore>();
+
+        await driver.PassAsync(Ct);
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+
+        progress.Lines(staging).Should().Contain(line => line.Contains("grant waits for it", StringComparison.Ordinal));
+        progress.Lines(staging).Count(line => line.Contains("reads the dossier", StringComparison.Ordinal)).Should().Be(1, "the controller judged that dossier once");
+        store.Get(staging)!.State.Should().Be(MissionState.HandingOver, "the proof stands and is not made again");
+        store.Get(staging)!.SendBacks.Should().Be(0);
+        (await ClaimAsync(runner, "Git")).ValueKind.Should().NotBe(JsonValueKind.Object, "no mandate of the Git world before the pipeline is over");
+
+        forge.HeadChecks = ChecksState.Passing;
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+
+        store.Get(staging)!.State.Should().Be(MissionState.Accepted);
+        (await ClaimAsync(runner, "Git")).ValueKind.Should().Be(JsonValueKind.Object);
+        progress.Lines(staging).Count(line => line.Contains("reads the dossier", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_grant_that_waits_longer_than_the_time_allowed_for_the_pipeline_goes_to_a_person_and_says_why()
+    {
+        var forge = new FakeForge { HeadChecks = ChecksState.Pending };
+        using var factory = new WorldsFactory(forge) { Clock = new(DateTimeOffset.UtcNow) };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var limit = factory.Services.GetRequiredService<MissionsOptions>().PipelineWaitMinutes;
+
+        await driver.PassAsync(Ct);
+        factory.Clock.Advance(TimeSpan.FromMinutes(limit + 1));
+        await driver.PassAsync(Ct);
+
+        var mission = factory.Services.GetRequiredService<IMissionStore>().Get(staging)!;
+        mission.State.Should().Be(MissionState.Ended);
+        mission.EndReason.Should().Contain("gave no result");
+        factory.Services.GetRequiredService<IProblemStore>().Get(mission.ProblemId)!.State.Should().Be(ProblemState.Escalated);
     }
 
     [Fact]

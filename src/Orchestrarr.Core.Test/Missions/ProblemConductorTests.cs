@@ -1293,6 +1293,107 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_grant_waits_for_a_pipeline_that_is_not_over_and_is_applied_again_when_it_is_green_without_the_proof_being_made_again_or_the_decision_written_twice()
+    {
+        var conductor = Conductor();
+        var staging = (await StartStaged(conductor)).Mission!;
+        await conductor.StartedAsync(staging.Id, Ct);
+        await conductor.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
+        _facts.CiGreen = null;
+
+        var waiting = await conductor.DecideAsync(staging.Id, Grant(), Ct);
+        var stillWaiting = await conductor.ContinueGrantAsync(staging.Id, Grant(), Ct);
+
+        foreach (var result in new[] { waiting, stillWaiting })
+        {
+            result.Ok.Should().BeFalse();
+            result.Moved.Should().BeFalse("nothing failed: the mission stays handed over, it is not sent back to prove again");
+            result.Refusal.Should().Be(ProblemConductor.PipelineNotOver);
+        }
+        _missions.Get(staging.Id)!.State.Should().Be(MissionState.HandingOver);
+        _missions.Get(staging.Id)!.SendBacks.Should().Be(0);
+
+        _facts.CiGreen = true;
+        var granted = await conductor.ContinueGrantAsync(staging.Id, Grant(), Ct);
+
+        granted.Ok.Should().BeTrue();
+        granted.Mission!.World.Should().Be(World.Git);
+        _audit.Events.Count(line => line.StartsWith("controller.decided", StringComparison.Ordinal)).Should().Be(1, "the controller decided once, however many times the grant is applied");
+    }
+
+    [Fact]
+    public async Task A_grant_that_waited_is_read_again_in_full_when_it_is_applied_again_a_red_pipeline_is_sent_back_and_a_withdrawn_power_stops_it()
+    {
+        var conductor = Conductor();
+        var staging = (await StartStaged(conductor)).Mission!;
+        await conductor.StartedAsync(staging.Id, Ct);
+        await conductor.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
+        _facts.CiGreen = null;
+        (await conductor.DecideAsync(staging.Id, Grant(), Ct)).Refusal.Should().Be(ProblemConductor.PipelineNotOver);
+
+        _facts.CiGreen = false;
+        var red = await conductor.ContinueGrantAsync(staging.Id, Grant(), Ct);
+
+        red.Failures.Should().Contain(PreconditionFailure.CiNotGreenOnExactCommit);
+        red.Refusal.Should().NotBe(ProblemConductor.PipelineNotOver);
+        red.Moved.Should().BeTrue("a red pipeline is a failed check: the mission is sent back");
+        _missions.Get(staging.Id)!.SendBacks.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_grant_that_waited_is_stopped_by_a_power_withdrawn_meanwhile_and_only_a_grant_on_a_handed_over_mission_is_applied_again()
+    {
+        var conductor = Conductor();
+        var staging = (await StartStaged(conductor)).Mission!;
+        (await conductor.ContinueGrantAsync(staging.Id, Grant(), Ct)).Ok.Should().BeFalse("a mission that has not handed over has no grant to apply again");
+        await conductor.StartedAsync(staging.Id, Ct);
+        await conductor.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
+        (await conductor.ContinueGrantAsync(staging.Id, new ControllerDecision(ControllerDecisionKind.SendBack, ["no"], "fix"), Ct)).Ok.Should().BeFalse("only a grant waits");
+        _facts.CiGreen = null;
+        (await conductor.DecideAsync(staging.Id, Grant(), Ct)).Refusal.Should().Be(ProblemConductor.PipelineNotOver);
+
+        _grants.Withdrawn.Add("shop");
+        _facts.CiGreen = true;
+        var result = await conductor.ContinueGrantAsync(staging.Id, Grant(), Ct);
+
+        result.Mission!.World.Should().Be(World.Staging, "the power of the application was taken back while the grant waited");
+        _missions.Get(staging.Id)!.State.Should().Be(MissionState.Ended);
+        (await conductor.PipelineGaveNoResultAsync(staging.Id, TimeSpan.FromMinutes(1), Ct)).Ok.Should().BeFalse("an ended mission is escalated by nobody");
+    }
+
+    [Fact]
+    public async Task A_pipeline_that_gave_no_result_in_the_time_allowed_goes_to_a_person_with_that_reason()
+    {
+        var conductor = Conductor();
+        var staging = (await StartStaged(conductor)).Mission!;
+        await conductor.StartedAsync(staging.Id, Ct);
+        await conductor.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
+
+        var result = await conductor.PipelineGaveNoResultAsync(staging.Id, TimeSpan.FromMinutes(90), Ct);
+
+        result.Ok.Should().BeTrue();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
+        _missions.Get(staging.Id)!.EndReason.Should().Contain("gave no result in 90 minutes");
+    }
+
+    [Fact]
+    public async Task A_grant_with_a_failure_that_is_not_the_pipeline_is_never_waited_for()
+    {
+        var conductor = Conductor();
+        var staging = (await StartStaged(conductor)).Mission!;
+        await conductor.StartedAsync(staging.Id, Ct);
+        await conductor.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
+        _facts.CiGreen = null;
+        _facts.ClaimMatches = false;
+
+        var result = await conductor.DecideAsync(staging.Id, Grant(), Ct);
+
+        result.Failures.Should().Contain([PreconditionFailure.CiResultNotKnown, PreconditionFailure.ClaimDoesNotMatchFacts]);
+        result.Refusal.Should().NotBe(ProblemConductor.PipelineNotOver);
+        result.Moved.Should().BeTrue("a real failure is sent back, never waited for");
+    }
+
+    [Fact]
     public async Task Setting_the_priority_of_a_problem_in_progress_changes_its_order_and_nothing_else()
     {
         var conductor = Conductor();

@@ -84,6 +84,10 @@ public static class MandatePreconditions
         return failures;
     }
 
+    /// <summary>Whether the only thing that fails is the pipeline of the change (it is red, or its result is not known yet): the one family of failures that time can mend. The act gateway and the conductor both read it here.</summary>
+    public static bool OnlyThePipeline(IReadOnlyList<PreconditionFailure> failures) =>
+        failures.Count > 0 && failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit or PreconditionFailure.CiResultNotKnown);
+
     private static void Add(List<PreconditionFailure> failures, bool failed, PreconditionFailure failure)
     {
         if (failed)

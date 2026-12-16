@@ -395,6 +395,12 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
                 : await CloseAsync(run, mission, complex, $"done up to the {highest} world, the highest that its powers allow", Text($"highest world reached: {highest}"), "done up to the highest world its powers allow");
         }
         var failures = await CheckFactsAsync(run, new FactsCheck(next, mission.Frame, mission.Id, dossier, HasPreviousDossier: dossier is not null, Commit: dossier?.Commit, Issuing: true, new FactsScope()), cancellationToken);
+        // The pipeline of the change is not over: nothing failed, so the proof made in this world stands and the grant waits. Sending the mission back would make the worker prove it all again (a staging proof takes minutes)
+        // for a result that only needs time; a pipeline that is red is a failed check and goes the way of the others
+        if (IsPipelineNotOver(failures))
+        {
+            return ConductResult.Fail(PipelineNotOver, failures);
+        }
         if (!ControllerLimits.MayGrant(decision, next, highest, failures))
         {
             return failures.Count > 0 ? await RouteFailuresAsync(mission, run, failures) : ConductResult.Fail("the controller may not grant a world that the plan does not allow");
@@ -411,6 +417,37 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         await BestEffortAsync(MissionAuditEvents.MissionAccepted, mission.Id, Text($"next world {next}"));
         return await OpenAsync(run with { CurrentWorld = next }, next, MandateSource.Controller);
     }
+
+    /// <summary>What a grant that waits for the pipeline of the change says: the mission stays handed over, and the same grant is applied again later.</summary>
+    public const string PipelineNotOver = "the pipeline of the change is not over: the grant waits for its result";
+
+    private static bool IsPipelineNotOver(IReadOnlyList<PreconditionFailure> failures) =>
+        failures.Contains(PreconditionFailure.CiResultNotKnown) && MandatePreconditions.OnlyThePipeline(failures);
+
+    /// <summary>
+    /// Applies again a grant that waited for the pipeline of the change (<see cref="PipelineNotOver"/>). The controller decided once and the trail says so once; this reads the power and the facts again, as any grant does,
+    /// and moves the problem if the pipeline is green now, waits again if it is not over, sends the mission back if it is red.
+    /// </summary>
+    public async Task<ConductResult> ContinueGrantAsync(string missionId, ControllerDecision decision, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(decision);
+        return await OnMissionAsync(missionId, async mission =>
+        {
+            if (mission.State != MissionState.HandingOver || decision.Kind != ControllerDecisionKind.Grant || problems.Get(mission.ProblemId) is not { } run)
+            {
+                return ConductResult.Fail("only a grant that waited, on a mission that handed over, is applied again");
+            }
+            // A grant only waits after DecideAsync passed what overrules it (the dossier of a handed-over mission does not change): the power and the facts are what is read again
+            return await GrantAsync(run, mission, decision, cancellationToken);
+        }, cancellationToken);
+    }
+
+    /// <summary>The pipeline of the change gave no result in the time that was allowed (a repository with no check, a workflow that never starts): a person decides, and the trail says why, not "time limit".</summary>
+    public async Task<ConductResult> PipelineGaveNoResultAsync(string missionId, TimeSpan waited, CancellationToken cancellationToken) =>
+        await OnMissionAsync(missionId, async mission =>
+            mission.State != MissionState.HandingOver || problems.Get(mission.ProblemId) is not { } run
+                ? ConductResult.Fail("only a mission that handed over can be escalated for a pipeline that gave no result")
+                : await EscalateAsync(run, mission, $"the pipeline of the change gave no result in {(int)waited.TotalMinutes} minutes: a person decides"), cancellationToken);
 
     // The mission is accepted and the problem is closed: the mandate is revoked, the problem says how far it went
     private async Task<ConductResult> CloseAsync(ProblemRun run, Mission mission, bool complex, string? problemNote, string acceptedDetail, string? closedDetail)

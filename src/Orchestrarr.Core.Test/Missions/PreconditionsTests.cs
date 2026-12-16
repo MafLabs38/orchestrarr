@@ -93,4 +93,12 @@ public sealed class PreconditionsTests
         MandatePreconditions.Check(git with { MergeMayDeploy = null }, false).Should().Equal(PreconditionFailure.MergeMayDeployUnderGitMandate);
         MandatePreconditions.Check(git with { MergeMayDeploy = false }, false).Should().BeEmpty("a merge that does not deploy is a Git act");
     }
+
+    [Theory]
+    [InlineData(new[] { PreconditionFailure.CiResultNotKnown, PreconditionFailure.CiNotGreenOnExactCommit }, true)]
+    [InlineData(new[] { PreconditionFailure.CiNotGreenOnExactCommit }, true)]
+    [InlineData(new[] { PreconditionFailure.CiResultNotKnown, PreconditionFailure.DiffTouchesForbiddenPath }, false)]
+    [InlineData(new PreconditionFailure[0], false)]
+    public void Only_the_pipeline_is_what_time_can_mend(PreconditionFailure[] failures, bool only) =>
+        MandatePreconditions.OnlyThePipeline(failures).Should().Be(only);
 }
