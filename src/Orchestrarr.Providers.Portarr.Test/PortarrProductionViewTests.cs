@@ -56,6 +56,17 @@ public sealed class PortarrProductionViewTests
         handler.Requests[1].Headers.GetValues("X-Api-Key").Should().Equal("key-1");
     }
 
+    [Fact]
+    public async Task A_sheet_whose_workloads_all_carry_an_image_makes_no_second_request()
+    {
+        var sheet = """{ "status": { "status": "Healthy" }, "workloads": [ { "environmentId": "k3s", "name": "a", "image": "ghcr.io/example/a:1" } ] }""";
+        var handler = new Handler(HttpStatusCode.OK, sheet);
+        var view = PortarrProductionView.Create(new PortarrOptions { BaseUrl = BaseUrl }, handler);
+
+        (await view.ReadAsync("example/a", TestContext.Current.CancellationToken))!.Images.Should().Equal("ghcr.io/example/a:1");
+        handler.Requests.Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData("not json")]
     [InlineData("""{ "not": "a list" }""")]

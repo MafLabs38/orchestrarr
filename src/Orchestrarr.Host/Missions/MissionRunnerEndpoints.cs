@@ -313,7 +313,8 @@ internal static partial class MissionRunnerEndpoints
         var description = context.RequestServices.GetRequiredService<IApplicationCatalog>().Find($"repository:{entry.Repositories[0]}");
         // A release by the forge (a release branch is declared, ADR 0098) is worked through the forge: it holds no machine, and waits for none
         var leaseTaken = false;
-        if (TakesMachine(mission.World, description) && context.RequestServices.GetService<MachinePool>() is { } pool)
+        var takesMachine = TakesMachine(mission.World, description);
+        if (takesMachine && context.RequestServices.GetService<MachinePool>() is { } pool)
         {
             var (leased, taken) = MachineEndpoints.TryLeaseFor(pool, context.RequestServices.GetRequiredService<MissionsOptions>(), machine, name, mission);
             if (!leased)
@@ -338,7 +339,7 @@ internal static partial class MissionRunnerEndpoints
         }
         var current = repairs?.Effective(mission.ProblemId, entry);
         return Results.Ok(new MissionClaimResponse(new ClaimedMission(mission.Id, mission.ProblemId, mission.ApplicationId, mission.World.ToString(), mission.Objective, entry.Repositories[0], current?.Number ?? entry.PullRequest, current?.Head ?? entry.HeadSha,
-            mandate.ExpiresAt, [.. mandate.Acts.Select(act => act.ToString())], conductor.AcceptedCommit(mission.Id) ?? entry.HeadSha, rework, rework ? progress.RemarksOf(mission.Id) : null, repairs?.FixOf(mission.ProblemId) is not null ? entry.PullRequest : null, mission.Instruction, TakesMachine(mission.World, description) ? machine : null,
+            mandate.ExpiresAt, [.. mandate.Acts.Select(act => act.ToString())], conductor.AcceptedCommit(mission.Id) ?? entry.HeadSha, rework, rework ? progress.RemarksOf(mission.Id) : null, repairs?.FixOf(mission.ProblemId) is not null ? entry.PullRequest : null, mission.Instruction, takesMachine ? machine : null,
             // The description of the repository says whether the application is proved as its whole stack in staging (ADR 0066): what is not declared is proved by its tests alone, as before
             WholeStack: description?.WholeStackInStaging == true,
             // What the repository declares to be run around its deployment (CASE-18, CASE-12): only the release world reads it, and only the description of the maintainer can hold it
