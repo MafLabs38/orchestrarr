@@ -517,7 +517,7 @@ public sealed class ChangeProofTests : IDisposable
     {
         var (_, machine, _) = await Run(new Machine());
 
-        machine.Prompt.Should().Contain("is allowed, and the risk is yours to weigh").And.Contain("keep the entry only if it still runs").And.Contain("which command you ran and what it printed").And.NotContain("do not force it").And.Contain("Write no such line when everything is fixed");
+        machine.Prompt.Should().Contain("is allowed, and the risk is yours to weigh").And.Contain("keep the entry only if it still runs").And.Contain("one short line in your last answer").And.NotContain("do not force it").And.Contain("Write no such line when everything is fixed");
     }
 
     [Fact]
