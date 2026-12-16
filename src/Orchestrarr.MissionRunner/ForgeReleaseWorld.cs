@@ -31,6 +31,13 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
         // The same two steps as any release (what a grant of the release world reads): the release was merged, and it was verified. The digest is of what was said, as for any step
         var verified = state.State == MissionReleaseState.Verified;
         List<string> evidence = [MissionEvidence.StepExit(MissionEvidence.DeployStep, 0, timedOut: false, Digest($"merged as {merge}")), MissionEvidence.StepExit(MissionEvidence.VerifyStep, verified ? 0 : 1, timedOut: false, Digest(state.Detail))];
+        if (verified && state.Version is null)
+        {
+            // No release was due (the change is made of pipeline files only): what is verified is that production is up, and the words say so
+            return new MissionHandOver($"The change of {mission.Repository} ({Short(mission.Commit)}) is merged into the release branch as {Short(merge)}; it ships nothing and production is healthy: {state.Detail}",
+                $"Merged {mission.Commit}, the commit that the controller accepted for {mission.Repository}, into the release branch as {merge}. No release was due. The control plane read production on Portarr: {state.Detail} Nothing was rolled back.",
+                evidence, [], Complex: false, ComplexReason: null, Commit: mission.Commit);
+        }
         if (verified)
         {
             return new MissionHandOver($"The change of {mission.Repository} is released ({Short(mission.Commit)} merged into the release branch as {Short(merge)}) and verified in production: {state.Detail}",

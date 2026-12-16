@@ -562,6 +562,8 @@ public sealed class MissionWorldsApiTests
             (["package.json"], true, "Healthy", "failed"),
             ([".github/workflows/ci.yml"], false, "Healthy", "failed"),
         };
+        // A release older than the merge is not this merge's: it does not hide that nothing was published (and is not taken for the release of a change that ships something)
+        var older = DateTimeOffset.UtcNow.AddDays(-1);
         foreach (var (paths, complete, health, expected) in cases)
         {
             var forge = new FakeForge { DefaultHead = MergeCommit };
@@ -575,7 +577,7 @@ public sealed class MissionWorldsApiTests
             forge.PathsAreComplete = complete;
             // The pipeline of the release branch passed on the merge and published nothing; production runs the version it ran
             forge.MergeChecks = ChecksState.Passing;
-            forge.Published = null;
+            forge.Published = new PublishedRelease("v1.2.2", older);
             factory.Production.View = new ProductionView("shop", health, ["registry.example/shop:1.2.2"]);
 
             var answer = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
