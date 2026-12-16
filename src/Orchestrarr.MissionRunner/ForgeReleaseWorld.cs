@@ -29,10 +29,16 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
         await report(state.State == MissionReleaseState.Waiting ? $"Time is up: {state.Detail}" : state.Detail);
 
         // The same two steps as any release (what a grant of the release world reads): the release was merged, and it was verified. The digest is of what was said, as for any step
-        var verified = state.State == MissionReleaseState.Verified;
+        var verified = state.State is MissionReleaseState.Verified or MissionReleaseState.NothingToShip;
         List<string> evidence = [MissionEvidence.StepExit(MissionEvidence.DeployStep, 0, timedOut: false, Digest($"merged as {merge}")), MissionEvidence.StepExit(MissionEvidence.VerifyStep, verified ? 0 : 1, timedOut: false, Digest(state.Detail))];
         if (verified)
         {
+            if (state.State == MissionReleaseState.NothingToShip)
+            {
+                return new MissionHandOver($"The change of {mission.Repository} ({Short(mission.Commit)}) is merged into the release branch as {Short(merge)}; it ships nothing and production is healthy: {state.Detail}",
+                    $"Merged {mission.Commit}, the commit that the controller accepted for {mission.Repository}, into the release branch as {merge}. The change is to the pipeline: no release was due. The control plane read production on Portarr: {state.Detail}",
+                    evidence, [], Complex: false, ComplexReason: null, Commit: mission.Commit);
+            }
             return new MissionHandOver($"The change of {mission.Repository} is released ({Short(mission.Commit)} merged into the release branch as {Short(merge)}) and verified in production: {state.Detail}",
                 $"Released {mission.Commit}, the commit that the controller accepted for {mission.Repository}, by the pull request that the control plane merged into the release branch as {merge}. The control plane then read the release that the pipeline published and what Portarr shows in production: {state.Detail} Nothing was rolled back.",
                 evidence, [], Complex: false, ComplexReason: null, Commit: mission.Commit);

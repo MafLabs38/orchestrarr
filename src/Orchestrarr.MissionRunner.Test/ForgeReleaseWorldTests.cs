@@ -37,6 +37,20 @@ public sealed class ForgeReleaseWorldTests
     }
 
     [Fact]
+    public async Task A_change_that_ships_nothing_is_handed_over_as_done_with_the_two_steps_and_no_open_point()
+    {
+        var plane = Substitute.For<IMissionControlPlane>();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.NothingToShip, "only its pipeline; production runs 1.2.3 and Portarr says Healthy"));
+
+        var dossier = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.Claim.Should().Contain("ships nothing").And.Contain("healthy");
+        dossier.OpenPoints.Should().BeEmpty();
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeTrue();
+    }
+
+    [Fact]
     public async Task A_release_that_does_not_come_to_pass_says_so_and_is_never_taken_for_a_verified_one()
     {
         var plane = Substitute.For<IMissionControlPlane>();

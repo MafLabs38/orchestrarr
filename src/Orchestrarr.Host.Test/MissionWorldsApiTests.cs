@@ -385,10 +385,10 @@ public sealed class MissionWorldsApiTests
         return client;
     }
 
-    private static async Task<string> StartProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds")
+    private static async Task<string> StartProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds", ProblemBrief? brief = null)
     {
         var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
-        var entry = new PlanEntry(problemId, "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        var entry = new PlanEntry(problemId, "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head, brief);
         approvals.Prepare(entry, entry.Validation.By);
         var started = await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
         started.Ok.Should().BeTrue(started.Refusal);
@@ -544,6 +544,28 @@ public sealed class MissionWorldsApiTests
         forge.MergeChecks = ChecksState.Failing;
         forge.Published = null;
         (await StateAsync()).State.Should().Be("failed");
+    }
+
+    [Fact]
+    public async Task A_change_to_the_pipeline_that_published_no_release_is_done_when_production_is_healthy_but_a_change_to_the_application_is_not()
+    {
+        foreach (var (nature, expected) in new[] { (nameof(Orchestrarr.Core.Decisions.ProblemNature.PipelineToolUpdate), "nothingToShip"), (nameof(Orchestrarr.Core.Decisions.ProblemNature.LibraryUpdate), "failed") })
+        {
+            var forge = new FakeForge { DefaultHead = MergeCommit };
+            using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch };
+            _ = await StartProblemAsync(factory, brief: new ProblemBrief("DependencyUpdate", "example/shop", "a change", true, Nature: nature));
+            using var runner = Runner(factory);
+            var release = await WalkToTheReleaseAsync(factory, runner);
+            (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).EnsureSuccessStatusCode();
+            // The pipeline of the release branch passed on the merge and published nothing; production runs the version it ran and is healthy
+            forge.MergeChecks = ChecksState.Passing;
+            forge.Published = null;
+            factory.Production.View = new ProductionView("shop", "Healthy", ["registry.example/shop:1.2.2"]);
+
+            var answer = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+
+            answer.GetProperty("state").GetString().Should().Be(expected, nature);
+        }
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using Orchestrarr.Core.Applications;
+using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
 
@@ -30,7 +31,9 @@ internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, 
         var merged = pullRequest is { State: ReleasePullRequest.Merged };
         var pipeline = merged ? (await pulls.ReadAsync(repository, pullRequest!.Number, ct))?.MergeChecks ?? ChecksState.Unknown : ChecksState.Unknown;
         var published = merged ? await releases.LatestReleaseAsync(repository, ct) : null;
-        var running = published is not null ? await production.ReadAsync(repository, ct) : null;
-        return Results.Ok(ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running));
+        // A change to the pipeline ships nothing: a repository that releases by its commit types publishes no release for it, and what is left to see is that production is up
+        var shipsNothing = target.Entry.Brief is { Nature: nameof(ProblemNature.PipelineToolUpdate) };
+        var running = published is not null || (merged && shipsNothing) ? await production.ReadAsync(repository, ct) : null;
+        return Results.Ok(ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running, shipsNothing));
     }
 }
