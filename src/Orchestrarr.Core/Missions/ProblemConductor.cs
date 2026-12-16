@@ -437,10 +437,8 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             {
                 return ConductResult.Fail("only a grant that waited, on a mission that handed over, is applied again");
             }
-            // What overrules a grant in staging was read when the controller decided, and is read again here: the dossier is the same, the answer too
-            return StagingOverrule(mission, decision) is { } overruled
-                ? await EscalateAsync(run, mission, overruled.Why)
-                : await GrantAsync(run, mission, decision, cancellationToken);
+            // A grant only waits after DecideAsync passed what overrules it (the dossier of a handed-over mission does not change): the power and the facts are what is read again
+            return await GrantAsync(run, mission, decision, cancellationToken);
         }, cancellationToken);
     }
 
