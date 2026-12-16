@@ -177,15 +177,19 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     [GeneratedRegex(@"\bsecrets\s*(?:\.|\[\s*['""])([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex SecretName();
 
-    // What publishes or deploys: an image, a package, a release, a manifest or a chart applied to a cluster, an infrastructure applied, a playbook, a cloud deployment, a GitOps tool
-    [GeneratedRegex(@"docker\s+push|docker\s+image\s+push|buildx\s+build[^\n]*--push|\b(podman|buildah|crane)\s+push|skopeo\s+copy|docker/build-push-action|\b(npm|pnpm)\s+publish|\byarn\s+(npm\s+)?publish|twine\s+upload|\bgh\s+release\b|nuget\s+push|cargo\s+publish|helm\s+(push|upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook|docker(-|\s+)compose\s+(-f\s+\S+\s+)?up|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|semantic-release|goreleaser|action-gh-release|deploy-pages|actions-gh-pages",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
+    // What builds and publishes an artifact: an image, a package, a release, and the stack that a test starts on the runner (a repository released by a branch does this on its default branch, ADR 0098)
+    private const string BuildingPattern = @"docker\s+push|docker\s+image\s+push|buildx\s+build[^\n]*--push|\b(podman|buildah|crane)\s+push|skopeo\s+copy|docker/build-push-action|\b(npm|pnpm)\s+publish|\byarn\s+(npm\s+)?publish|twine\s+upload|\bgh\s+release\b|nuget\s+push|cargo\s+publish|helm\s+push|docker(-|\s+)compose\s+(-f\s+\S+\s+)?up|semantic-release|goreleaser|action-gh-release";
+
+    // What applies something to a cluster, an infrastructure, a site or a remote host, on a runner of the forge as well: a Docker host, a context or an SSH command that is not the runner's own
+    private const string ApplyingPattern = @"helm\s+(upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|deploy-pages|actions-gh-pages|\bDOCKER_HOST\b|\bdocker\s+(-H|--host|--context)\b|\bssh\s[^\n]*\b(docker|systemctl|kubectl|helm)\b|appleboy/ssh-action";
+
+    // What publishes or deploys: both
+    [GeneratedRegex(BuildingPattern + "|" + ApplyingPattern, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex Publishing();
 
-    // What applies something to a cluster, an infrastructure or a site, on a runner of the forge as well: kept apart from what builds and publishes an artifact (an image, a package, a release), which a repository released by a branch does on its default branch
-    [GeneratedRegex(@"helm\s+(upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|deploy-pages|actions-gh-pages",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
+    [GeneratedRegex(ApplyingPattern, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex Applying();
+
 
     // The labels of the forge's own runners, exactly: a self-hosted runner may be given any other label, ubuntu-prod as well as deploy
     [GeneratedRegex(@"^(ubuntu-(latest|24\.04|22\.04|20\.04|24\.04-arm|22\.04-arm)|windows-(latest|2025|2022|2019|11-arm)|macos-(latest|15|14|13)(-large|-xlarge)?)$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]

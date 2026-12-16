@@ -362,6 +362,14 @@ public sealed class RepositoryFrameTests
     [InlineData("      - run: terraform apply -auto-approve\n")]
     [InlineData("      - run: ansible-playbook site.yml\n")]
     [InlineData("      - uses: actions/deploy-pages@v4\n")]
+    [InlineData("      - run: tofu apply -auto-approve\n")]
+    [InlineData("      - run: gcloud run deploy app --image x\n")]
+    [InlineData("      - run: flux reconcile kustomization apps\n")]
+    [InlineData("      - run: argocd app sync app\n")]
+    [InlineData("      - uses: peaceiris/actions-gh-pages@v4\n")]
+    [InlineData("      - run: DOCKER_HOST=ssh://deploy@server-1 docker compose up -d\n")]
+    [InlineData("      - run: docker --context prod compose up -d\n")]
+    [InlineData("      - run: ssh deploy@server-1 'docker compose pull && docker compose up -d'\n")]
     public void A_step_that_applies_to_a_cluster_or_an_infrastructure_deploys_even_on_a_runner_of_the_forge_when_a_release_branch_is_named(string step)
     {
         var workflow = new WorkflowFile(".github/workflows/ci.yml", $"on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n{step}");
@@ -391,15 +399,23 @@ public sealed class RepositoryFrameTests
         RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true).MergeMayDeploy.Should().BeTrue("with no release branch the same steps may be a deployment");
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(null)]
-    public void The_default_token_that_can_write_still_counts_when_a_release_branch_is_named(bool? tokenReadOnly)
+    [Fact]
+    public void The_default_token_that_can_write_still_counts_when_a_release_branch_is_named_and_one_that_cannot_be_read_is_unknown()
     {
         var workflow = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n");
-        var settings = tokenReadOnly is { } readOnly ? new ActionsSettings(readOnly, false) : null;
 
-        RepositoryFrame.Judge("main", settings, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().NotBe(false, "a job with no permissions takes a token that writes: it is not told apart from a deployment");
+        RepositoryFrame.Judge("main", new ActionsSettings(false, false), [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue("a job with no permissions takes a token that writes");
+        RepositoryFrame.Judge("main", null, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeNull("a token that could not be read is not known");
+        RepositoryFrame.Judge("main", new ActionsSettings(true, false), [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("on:\n  push:\n    branches: [main]\npermissions: write-all\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n")]
+    [InlineData("on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n      contents: read\n    steps:\n      - run: make\n")]
+    [InlineData("on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions: write-all\n    steps:\n      - run: make\n")]
+    public void A_deploying_write_is_read_at_the_level_of_the_workflow_and_at_the_level_of_the_job(string workflow)
+    {
+        RepositoryFrame.Judge("main", Safe, [new WorkflowFile(".github/workflows/ci.yml", workflow)], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
     }
 
     [Fact]
