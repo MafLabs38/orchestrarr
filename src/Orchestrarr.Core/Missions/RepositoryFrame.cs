@@ -66,7 +66,8 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     /// <param name="workflows">The workflows of the default branch; null when they could not be read.</param>
     /// <param name="mergeDeclaredNotToDeploy">The description says that a merge into the default branch does not deploy.</param>
     /// <param name="ofTheChange">The workflows are the change's (its head), not the base's: the reasons say so.</param>
-    public static RepositoryFrame Judge(string defaultBranch, ActionsSettings? settings, IReadOnlyList<WorkflowFile>? workflows, bool mergeDeclaredNotToDeploy, bool ofTheChange = false)
+    /// <param name="releasedByBranch">The description names a release branch (<c>promote.release</c>, ADR 0098): a release is a merge of the default branch into it, so what the default branch's pipeline builds and publishes (an image, with the write right that needs) is its integration, not a deployment. A job that applies to an environment or runs on a runner of the repository's own still deploys.</param>
+    public static RepositoryFrame Judge(string defaultBranch, ActionsSettings? settings, IReadOnlyList<WorkflowFile>? workflows, bool mergeDeclaredNotToDeploy, bool ofTheChange = false, bool releasedByBranch = false)
     {
         var whose = ofTheChange ? "the change's workflow" : "the workflow";
         ArgumentException.ThrowIfNullOrWhiteSpace(defaultBranch);
@@ -107,7 +108,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         var calls = new WorkflowCalls(workflows.ToDictionary(workflow => workflow.Path, workflow => WorkflowStructure.Root(workflow.Text), StringComparer.Ordinal));
         foreach (var workflow in workflows)
         {
-            var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, new Told(reasons, notices, given), whose, settings?.DefaultTokenReadOnly);
+            var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, new Told(reasons, notices, given), whose, settings?.DefaultTokenReadOnly, releasedByBranch);
             deploys |= deploy;
             reaches |= reached;
             deployUnknown |= unreadable;
@@ -138,12 +139,12 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     // What the reading says, by kind: what decides of the merge, what is only noted, the secrets given
     private sealed record Told(List<string> Reasons, List<string> Notices, List<string> Given);
 
-    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose, bool? tokenReadOnly)
+    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose, bool? tokenReadOnly, bool releasedByBranch)
     {
         var (reasons, notices) = (said.Reasons, said.Notices);
         try
         {
-            return Workflow(workflow, calls, defaultBranch, said, whose, tokenReadOnly);
+            return Workflow(workflow, calls, defaultBranch, said, whose, tokenReadOnly, releasedByBranch);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -153,7 +154,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     }
 
     // One workflow: whether it runs on a merge with a power that deploys, whether it hands a write credential to a pushed branch, whether it could not be read
-    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose, bool? tokenReadOnly)
+    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose, bool? tokenReadOnly, bool releasedByBranch)
     {
         var (reasons, notices) = (said.Reasons, said.Notices);
         if (calls.Root(workflow.Path) is not { } root)
@@ -183,14 +184,17 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             said.Given.AddRange(powers.SecretNames);
         }
         var onMerge = OnMerge(triggers, defaultBranch);
-        if (onMerge is not null && powers.Deploys)
+        // A repository released by a branch (ADR 0098) integrates in its default branch and deploys from the release branch: what its default branch's pipeline builds and publishes does not deploy, a job that applies to an
+        // environment or runs on a runner of its own still does
+        var deploying = releasedByBranch ? powers.AppliesToAHost : powers.Deploys;
+        if (onMerge is not null && deploying)
         {
             deploys = true;
-            reasons.Add($"{whose} {workflow.Path} runs on {onMerge} and {Said(powers.DeployingParts())}");
+            reasons.Add($"{whose} {workflow.Path} runs on {onMerge} and {Said(releasedByBranch ? powers.ApplyingParts() : powers.DeployingParts())}");
         }
         // A job that declares no permissions runs with the default token of the repository: where that token can write, or could not be read, its run on a merge is judged the same way
         var defaultTokenUnknown = false;
-        if (onMerge is not null && !powers.Deploys && tokenReadOnly is not true && WorkflowPowers.TakesDefaultToken(root))
+        if (onMerge is not null && !deploying && !releasedByBranch && tokenReadOnly is not true && WorkflowPowers.TakesDefaultToken(root))
         {
             deploys |= tokenReadOnly is false;
             defaultTokenUnknown = tokenReadOnly is null;
@@ -256,7 +260,8 @@ public interface IRepositoryFrames
     /// <summary>The frame of a repository as the forge has it now.</summary>
     /// <param name="repository">The repository.</param>
     /// <param name="mergeDeclaredNotToDeploy">What its description declares.</param>
+    /// <param name="releasedByBranch">Its description names a release branch (ADR 0098).</param>
     /// <param name="changeHead">The head of the change, when there is one: its workflows are judged too, and the stricter answer is kept.</param>
     /// <param name="cancellationToken">The time of the forge.</param>
-    Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken);
+    Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, bool releasedByBranch, string? changeHead, CancellationToken cancellationToken);
 }

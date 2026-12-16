@@ -32,7 +32,7 @@ public sealed class GitHubRepositoryFramesTests
     {
         Serve("on: [push, pull_request]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n");
 
-        var frame = await Frames().ReadAsync("example/app", mergeDeclaredNotToDeploy: true, null, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", mergeDeclaredNotToDeploy: true, false, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeFalse();
         frame.BranchCanReachWriteCredential.Should().BeFalse();
@@ -44,7 +44,7 @@ public sealed class GitHubRepositoryFramesTests
     {
         Serve("on: pull_request_target\njobs: {}\n", """{ "default_workflow_permissions": "write", "can_approve_pull_request_reviews": true }""");
 
-        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         frame.BranchCanReachWriteCredential.Should().BeTrue();
         frame.Notices.Should().Contain(reason => reason.Contains("ci.yml") && reason.Contains("pull_request_target"))
@@ -57,7 +57,7 @@ public sealed class GitHubRepositoryFramesTests
         Serve("on: push\n");
         _routes.Remove("/repos/example/app/contents/.github/workflows");
 
-        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeFalse();
         frame.BranchCanReachWriteCredential.Should().BeFalse();
@@ -69,7 +69,7 @@ public sealed class GitHubRepositoryFramesTests
         Serve("on: push\n");
         _routes.Remove("/repos/example/app/actions/permissions/workflow");
 
-        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         frame.BranchCanReachWriteCredential.Should().BeNull();
         frame.MergeMayDeploy.Should().BeFalse("the workflows were read");
@@ -95,7 +95,7 @@ public sealed class GitHubRepositoryFramesTests
                 break;
         }
 
-        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeNull();
         frame.BranchCanReachWriteCredential.Should().BeNull();
@@ -112,12 +112,12 @@ public sealed class GitHubRepositoryFramesTests
         _byRef[Change] = $$"""[ { "type": "file", "path": ".github/workflows/ci.yml", "sha": "{{Blob}}" }, { "type": "file", "path": ".github/workflows/release.yml", "sha": "{{Publish}}" } ]""";
         _routes[$"/repos/example/app/git/blobs/{Publish}"] = $$"""{ "encoding": "base64", "content": "{{Base64("on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker push example/app\n")}}" }""";
 
-        var frame = await Frames().ReadAsync("example/app", true, Change, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, false, Change, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeTrue("the change brings a workflow that publishes on a merge");
         frame.Reasons.Should().Contain(reason => reason.Contains("the change's workflow .github/workflows/release.yml"));
-        (await Frames().ReadAsync("example/app", true, "not a commit", TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull("a change whose workflows cannot be read is unknown");
-        (await Frames().ReadAsync("example/app", true, "7777777777777777777777777777777777777777", TestContext.Current.CancellationToken)).MergeMayDeploy
+        (await Frames().ReadAsync("example/app", true, false, "not a commit", TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull("a change whose workflows cannot be read is unknown");
+        (await Frames().ReadAsync("example/app", true, false, "7777777777777777777777777777777777777777", TestContext.Current.CancellationToken)).MergeMayDeploy
             .Should().BeNull("a commit the forge does not find is not a change with no workflow, when the base has some");
     }
 
@@ -127,7 +127,7 @@ public sealed class GitHubRepositoryFramesTests
         Serve("on: push\n");
         _routes.Remove("/repos/example/app");
 
-        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeNull();
         frame.Reasons.Should().ContainSingle().Which.Should().Contain("default branch");
@@ -136,7 +136,7 @@ public sealed class GitHubRepositoryFramesTests
     [Fact]
     public async Task A_name_that_is_not_a_repository_is_not_asked_for()
     {
-        (await Frames().ReadAsync("not a name", true, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
+        (await Frames().ReadAsync("not a name", true, false, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
         _asked.Should().BeEmpty();
     }
 
@@ -146,7 +146,7 @@ public sealed class GitHubRepositoryFramesTests
         Serve("on: push\n");
         _routes["/repos/example/app/contents/.github/workflows"] = "[" + string.Join(",", Enumerable.Range(0, 51).Select(n => $$"""{ "type": "file", "path": ".github/workflows/w{{n}}.yml", "sha": "{{Blob}}" }""")) + "]";
 
-        (await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
+        (await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
     }
 
     [Fact]
@@ -159,7 +159,7 @@ public sealed class GitHubRepositoryFramesTests
               { "type": "dir", "path": ".github/workflows/shared", "sha": "{{Readme}}" } ]
             """;
 
-        var frame = await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeFalse("the README has no readable blob and is not a workflow: it does not make the frame unknown");
         _asked.Should().NotContain(path => path.Contains(Readme, StringComparison.Ordinal));
@@ -171,7 +171,7 @@ public sealed class GitHubRepositoryFramesTests
         Serve("on: push\n");
         _routes["/repos/example/app/contents/.github/workflows"] = $$"""[ { "type": "symlink", "path": ".github/workflows/ci.yml", "sha": "{{Blob}}" } ]""";
 
-        (await Frames().ReadAsync("example/app", true, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
+        (await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeNull();
     }
 
     [Fact]
@@ -190,9 +190,9 @@ public sealed class GitHubRepositoryFramesTests
         _routes["/repos/example/app/contents/.github/workflows"] = "[" + string.Join(",", listing) + "]";
         var frames = Frames();
 
-        await frames.ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        await frames.ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
         var first = _asked.Count(path => path.Contains("/git/blobs/", StringComparison.Ordinal));
-        await frames.ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        await frames.ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         first.Should().Be(17);
         _asked.Count(path => path.Contains("/git/blobs/", StringComparison.Ordinal)).Should().BeGreaterThan(17, "what passed the bound was cleared and is read again");
@@ -203,7 +203,7 @@ public sealed class GitHubRepositoryFramesTests
     {
         var frames = GitHubPullRequestFacts.Create(new GitHubOptions { Token = "ghp_secret" }, new Failing());
 
-        var frame = await frames.ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        var frame = await frames.ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeNull();
         frame.BranchCanReachWriteCredential.Should().BeNull();
@@ -215,8 +215,8 @@ public sealed class GitHubRepositoryFramesTests
         Serve("on: push\n");
         var frames = Frames();
 
-        await frames.ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
-        await frames.ReadAsync("example/app", true, null, TestContext.Current.CancellationToken);
+        await frames.ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
+        await frames.ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         _asked.Count(path => path.Contains("/git/blobs/", StringComparison.Ordinal)).Should().Be(1);
     }

@@ -19,6 +19,9 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
 
     public bool Deploys => Reaches || Environment || Publishes;
 
+    /// <summary>What applies to a host whoever builds it: a job that deploys to an environment, or runs on a runner of the repository's own.</summary>
+    public bool AppliesToAHost => Environment || OwnRunner;
+
     public static WorkflowPowers None { get; } = new(false, false, false, false, false, false);
 
     public WorkflowPowers With(WorkflowPowers other) =>
@@ -36,6 +39,18 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         if (OwnRunner)
         {
             yield return "a runner that is not one of the forge's (it has the powers of its host)";
+        }
+    }
+
+    public IEnumerable<string> ApplyingParts()
+    {
+        if (OwnRunner)
+        {
+            yield return "a runner that is not one of the forge's (it has the powers of its host)";
+        }
+        if (Environment)
+        {
+            yield return "an environment it deploys to";
         }
     }
 

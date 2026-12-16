@@ -13,7 +13,7 @@ internal sealed class FixedFrames(RepositoryFrame? frame = null) : IRepositoryFr
     /// <summary>The frame read from now on (a repository whose workflows changed meanwhile).</summary>
     public RepositoryFrame? Frame { get; set; } = frame;
 
-    public Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken)
+    public Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, bool releasedByBranch, string? changeHead, CancellationToken cancellationToken)
     {
         lock (Read)
         {

@@ -12,7 +12,8 @@ internal sealed class FrameReadings(IRepositoryFrames frames, IApplicationCatalo
 {
     public async Task<RepositoryFrame> ReadAsync(string repository, string? changeHead, CancellationToken cancellationToken)
     {
-        var frame = await frames.ReadAsync(repository, applications.Find($"repository:{repository}")?.MergeDoesNotDeploy == true, changeHead, cancellationToken);
+        var declared = applications.Find($"repository:{repository}");
+        var frame = await frames.ReadAsync(repository, declared?.MergeDoesNotDeploy == true, declared?.ReleaseBranch is not null, changeHead, cancellationToken);
         if (code?.Invoke() is not { } view)
         {
             return frame;
@@ -36,5 +37,5 @@ internal sealed record CodeView(bool Read, IReadOnlyList<CodeLocation> Locations
 /// <summary>A control plane with no reader of the forge: the frame is unknown, so it counts as failing.</summary>
 internal sealed class NoRepositoryFrames : IRepositoryFrames
 {
-    public Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken) => Task.FromResult(RepositoryFrame.Unknown("no reader of the forge is configured"));
+    public Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, bool releasedByBranch, string? changeHead, CancellationToken cancellationToken) => Task.FromResult(RepositoryFrame.Unknown("no reader of the forge is configured"));
 }

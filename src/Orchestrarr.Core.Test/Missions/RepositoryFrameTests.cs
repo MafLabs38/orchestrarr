@@ -334,6 +334,36 @@ public sealed class RepositoryFrameTests
         Judge("on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make\n").BranchCanReachWriteCredential.Should().BeFalse();
     }
 
+    // The shape of a repository released by a branch (ADR 0098): on a push to its default branch the pipeline builds an image and publishes it with the write right that needs, a release job being skipped there
+    private const string IntegrationBuild = "on:\n  push:\n    branches: [main]\njobs:\n  image:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      packages: write\n    steps:\n      - uses: docker/build-push-action@v7\n";
+
+    [Fact]
+    public void A_pipeline_that_publishes_an_image_on_the_default_branch_may_deploy_unless_a_release_branch_is_named()
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", IntegrationBuild);
+
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true).MergeMayDeploy.Should().BeTrue("with no release branch a published image may be what a controller deploys");
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse("the release is a merge into the release branch, and the build of the default branch is its integration");
+    }
+
+    [Fact]
+    public void A_job_that_applies_to_an_environment_or_runs_on_a_runner_of_its_own_deploys_even_when_a_release_branch_is_named()
+    {
+        var environment = new WorkflowFile(".github/workflows/ci.yml", IntegrationBuild + "  apply:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: make\n");
+        var ownRunner = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: self-hosted\n    steps:\n      - run: make\n");
+
+        RepositoryFrame.Judge("main", Safe, [environment], mergeDeclaredNotToDeploy: true, releasedByBranch: true).Reasons.Should().ContainSingle().Which.Should().Contain("an environment it deploys to");
+        RepositoryFrame.Judge("main", Safe, [ownRunner], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_release_branch_does_not_stand_for_the_declaration_that_a_merge_does_not_deploy()
+    {
+        var frame = RepositoryFrame.Judge("main", Safe, [new WorkflowFile(".github/workflows/ci.yml", IntegrationBuild)], mergeDeclaredNotToDeploy: false, releasedByBranch: true);
+
+        frame.MergeMayDeploy.Should().BeTrue("a merge is known not to deploy only on the positive declaration (ADR 0063)");
+    }
+
     [Fact]
     public void A_called_workflow_of_the_repository_adds_its_powers_to_its_caller()
     {

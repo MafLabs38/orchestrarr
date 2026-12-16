@@ -25,7 +25,7 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
 
     private readonly ConcurrentDictionary<string, string> _blobs = new(StringComparer.Ordinal);
 
-    public async Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken)
+    public async Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, bool releasedByBranch, string? changeHead, CancellationToken cancellationToken)
     {
         if (!RepositoryName().IsMatch(repository))
         {
@@ -39,7 +39,7 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
         {
             var settings = await SettingsAsync(repository, cancellationToken);
             var based = await WorkflowsAsync(repository, head.HeadSha, absentIsNone: true, cancellationToken);
-            var frame = RepositoryFrame.Judge(head.Branch, settings, based, mergeDeclaredNotToDeploy);
+            var frame = RepositoryFrame.Judge(head.Branch, settings, based, mergeDeclaredNotToDeploy, releasedByBranch: releasedByBranch);
             // The change's own workflows run on its branch and come in with its merge: judged as well, the stricter answer kept
             if (changeHead is null || string.Equals(changeHead, head.HeadSha, StringComparison.Ordinal))
             {
@@ -50,7 +50,7 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             {
                 return frame.Worse(RepositoryFrame.Unknown("the workflows of the change could not be read"));
             }
-            return frame.Worse(RepositoryFrame.Judge(head.Branch, settings, change, mergeDeclaredNotToDeploy, ofTheChange: true));
+            return frame.Worse(RepositoryFrame.Judge(head.Branch, settings, change, mergeDeclaredNotToDeploy, ofTheChange: true, releasedByBranch: releasedByBranch));
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
