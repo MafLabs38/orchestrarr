@@ -7,14 +7,15 @@ public sealed class PortarrProductionViewTests
 {
     private static readonly Uri BaseUrl = new("http://portarr.example:8484");
 
-    private sealed class Handler(HttpStatusCode status, string body) : HttpMessageHandler
+    private sealed class Handler(HttpStatusCode status, string body, string? workloadsBody = null) : HttpMessageHandler
     {
         public List<HttpRequestMessage> Requests { get; } = [];
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+            var answer = request.RequestUri!.AbsolutePath == "/api/v1/workloads" && workloadsBody is not null ? workloadsBody : body;
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(answer, Encoding.UTF8, "application/json") });
         }
     }
 
@@ -35,8 +36,50 @@ public sealed class PortarrProductionViewTests
         read.AppId.Should().Be("geminarr");
         read.Status.Should().Be("Healthy");
         read.Images.Should().Equal("ghcr.io/example/geminarr:0.2.4");
-        handler.Requests.Should().ContainSingle().Which.RequestUri!.AbsolutePath.Should().Be("/api/v1/apps/geminarr");
+        handler.Requests[0].RequestUri!.AbsolutePath.Should().Be("/api/v1/apps/geminarr");
         handler.Requests[0].Headers.GetValues("X-Api-Key").Should().Equal("key-1");
+    }
+
+    [Fact]
+    public async Task The_image_of_a_workload_that_its_sheet_does_not_carry_is_read_from_the_list_of_workloads_by_environment_and_name()
+    {
+        // The real sheet of an application names its workloads and their status, and no image; the list of workloads holds the image
+        var sheet = """{ "id": "geminarr", "status": { "status": "Healthy" }, "workloads": [ { "environmentId": "k3s", "name": "geminarr-54b785fcdc-f9vv9", "state": "running" } ] }""";
+        var list = """[ { "environmentId": "berlin", "name": "geminarr-54b785fcdc-f9vv9", "image": "Proxmox LXC" }, { "environmentId": "k3s", "name": "geminarr-54b785fcdc-f9vv9", "image": "ghcr.io/example/geminarr:0.2.5" }, { "environmentId": "k3s", "name": "other", "image": "ghcr.io/example/other:1" } ]""";
+        var handler = new Handler(HttpStatusCode.OK, sheet, list);
+        var view = PortarrProductionView.Create(new PortarrOptions { BaseUrl = BaseUrl, ApiKey = "key-1" }, handler);
+
+        var read = await view.ReadAsync("example/geminarr", TestContext.Current.CancellationToken);
+
+        read!.Images.Should().Equal("ghcr.io/example/geminarr:0.2.5");
+        handler.Requests.Select(request => request.RequestUri!.AbsolutePath).Should().Equal("/api/v1/apps/geminarr", "/api/v1/workloads");
+        handler.Requests[1].Headers.GetValues("X-Api-Key").Should().Equal("key-1");
+    }
+
+    [Fact]
+    public async Task A_sheet_whose_workloads_all_carry_an_image_makes_no_second_request()
+    {
+        var sheet = """{ "status": { "status": "Healthy" }, "workloads": [ { "environmentId": "k3s", "name": "a", "image": "ghcr.io/example/a:1" } ] }""";
+        var handler = new Handler(HttpStatusCode.OK, sheet);
+        var view = PortarrProductionView.Create(new PortarrOptions { BaseUrl = BaseUrl }, handler);
+
+        (await view.ReadAsync("example/a", TestContext.Current.CancellationToken))!.Images.Should().Equal("ghcr.io/example/a:1");
+        handler.Requests.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("not json")]
+    [InlineData("""{ "not": "a list" }""")]
+    [InlineData("""[ { "environmentId": 7, "name": { "x": 1 }, "image": ["no"] } ]""")]
+    public async Task A_list_of_workloads_that_cannot_be_read_leaves_the_status_and_no_image(string list)
+    {
+        var sheet = """{ "status": { "status": "Healthy" }, "workloads": [ { "environmentId": "k3s", "name": "geminarr-1" } ] }""";
+        var view = PortarrProductionView.Create(new PortarrOptions { BaseUrl = BaseUrl }, new Handler(HttpStatusCode.OK, sheet, list));
+
+        var read = await view.ReadAsync("example/geminarr", TestContext.Current.CancellationToken);
+
+        read!.Status.Should().Be("Healthy");
+        read.Images.Should().BeEmpty();
     }
 
     [Theory]

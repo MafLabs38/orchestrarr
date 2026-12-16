@@ -37,25 +37,64 @@ public sealed class PortarrProductionView : IProductionView
         {
             return null;
         }
+        using var app = await GetJsonAsync($"api/v1/apps/{Uri.EscapeDataString(name)}", cancellationToken);
+        if (app is null || Read(name, app.RootElement) is not { } read)
+        {
+            return null;
+        }
+        // The sheet of an application says which workloads it has, not their image: the image is in the list of the workloads, found by environment and name (read once, and only when a workload of the sheet has none)
+        return read with { Images = [.. read.Images, .. await ImagesOfListedAsync(app.RootElement, cancellationToken)] };
+    }
+
+    // One read of Portarr, with the key and without following a redirect: what cannot be read is nothing, never an exception
+    private async Task<JsonDocument?> GetJsonAsync(string path, CancellationToken cancellationToken)
+    {
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"api/v1/apps/{Uri.EscapeDataString(name)}");
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
             if (!string.IsNullOrEmpty(_apiKey))
             {
                 request.Headers.Add(PortarrFleetSource.ApiKeyHeader, _apiKey);
             }
             using var response = await _http.SendAsync(request, cancellationToken);
-            if (!response.IsSuccessStatusCode)
-            {
-                return null;
-            }
-            using var app = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
-            return Read(name, app.RootElement);
+            return response.IsSuccessStatusCode ? await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken) : null;
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             return null;
         }
+    }
+
+    private static string? TextOf(JsonElement element, string property) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text ? text : null;
+
+    // The images of the workloads of the sheet that carry none, read from the list of the workloads of Portarr (api/v1/workloads) by environment and name; what cannot be read is no image, as before
+    private async Task<List<string>> ImagesOfListedAsync(JsonElement app, CancellationToken cancellationToken)
+    {
+        var found = new List<string>();
+        if (!app.TryGetProperty("workloads", out var sheet) || sheet.ValueKind != JsonValueKind.Array)
+        {
+            return found;
+        }
+        var wanted = sheet.EnumerateArray().Where(workload => TextOf(workload, "image") is null && TextOf(workload, "name") is not null)
+            .Select(workload => (Environment: TextOf(workload, "environmentId") ?? string.Empty, Name: TextOf(workload, "name")!)).ToHashSet();
+        if (wanted.Count == 0)
+        {
+            return found;
+        }
+        using var list = await GetJsonAsync("api/v1/workloads", cancellationToken);
+        if (list is null || list.RootElement.ValueKind != JsonValueKind.Array)
+        {
+            return found;
+        }
+        foreach (var item in list.RootElement.EnumerateArray())
+        {
+            if (TextOf(item, "name") is { } workloadName && wanted.Contains((TextOf(item, "environmentId") ?? string.Empty, workloadName)) && TextOf(item, "image") is { } reference)
+            {
+                found.Add(reference);
+            }
+        }
+        return found;
     }
 
     // The status is a word in an object (<c>status.status</c>); the images are those of the workloads that were found. Anything else is left alone.
@@ -81,13 +120,7 @@ public sealed class PortarrProductionView : IProductionView
         var images = new List<string>();
         if (app.TryGetProperty("workloads", out var workloads) && workloads.ValueKind == JsonValueKind.Array)
         {
-            foreach (var workload in workloads.EnumerateArray())
-            {
-                if (workload.TryGetProperty("image", out var image) && image.ValueKind == JsonValueKind.String && image.GetString() is { Length: > 0 } reference)
-                {
-                    images.Add(reference);
-                }
-            }
+            images.AddRange(workloads.EnumerateArray().Select(workload => TextOf(workload, "image")).OfType<string>());
         }
         return new ProductionView(appId, status, images);
     }

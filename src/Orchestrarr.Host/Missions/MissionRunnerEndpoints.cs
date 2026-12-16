@@ -310,8 +310,11 @@ internal static partial class MissionRunnerEndpoints
             return Results.Ok(new MissionClaimResponse(null));
         }
         // A mission of a world that works on a lab machine is claimed with a lease on its machine (ADR 0047): one holder, and only an Idle machine. No machine free, the mission waits
+        var description = context.RequestServices.GetRequiredService<IApplicationCatalog>().Find($"repository:{entry.Repositories[0]}");
+        // A release by the forge (a release branch is declared, ADR 0098) is worked through the forge: it holds no machine, and waits for none
         var leaseTaken = false;
-        if (mission.World is World.Staging or World.Release && context.RequestServices.GetService<MachinePool>() is { } pool)
+        var takesMachine = TakesMachine(mission.World, description);
+        if (takesMachine && context.RequestServices.GetService<MachinePool>() is { } pool)
         {
             var (leased, taken) = MachineEndpoints.TryLeaseFor(pool, context.RequestServices.GetRequiredService<MissionsOptions>(), machine, name, mission);
             if (!leased)
@@ -335,14 +338,17 @@ internal static partial class MissionRunnerEndpoints
             progress.Offered(mission.Id, machine);
         }
         var current = repairs?.Effective(mission.ProblemId, entry);
-        var description = context.RequestServices.GetRequiredService<IApplicationCatalog>().Find($"repository:{entry.Repositories[0]}");
         return Results.Ok(new MissionClaimResponse(new ClaimedMission(mission.Id, mission.ProblemId, mission.ApplicationId, mission.World.ToString(), mission.Objective, entry.Repositories[0], current?.Number ?? entry.PullRequest, current?.Head ?? entry.HeadSha,
-            mandate.ExpiresAt, [.. mandate.Acts.Select(act => act.ToString())], conductor.AcceptedCommit(mission.Id) ?? entry.HeadSha, rework, rework ? progress.RemarksOf(mission.Id) : null, repairs?.FixOf(mission.ProblemId) is not null ? entry.PullRequest : null, mission.Instruction, mission.World is World.Staging or World.Release ? machine : null,
+            mandate.ExpiresAt, [.. mandate.Acts.Select(act => act.ToString())], conductor.AcceptedCommit(mission.Id) ?? entry.HeadSha, rework, rework ? progress.RemarksOf(mission.Id) : null, repairs?.FixOf(mission.ProblemId) is not null ? entry.PullRequest : null, mission.Instruction, takesMachine ? machine : null,
             // The description of the repository says whether the application is proved as its whole stack in staging (ADR 0066): what is not declared is proved by its tests alone, as before
             WholeStack: description?.WholeStackInStaging == true,
             // What the repository declares to be run around its deployment (CASE-18, CASE-12): only the release world reads it, and only the description of the maintainer can hold it
             Declared: mission.World == World.Release ? description?.Declared : null)));
     }
+
+    /// <summary>Whether a mission of this world works on a lab machine: the staging world does, the release world does unless the repository is released through its release branch (ADR 0098), which the forge does without a machine.</summary>
+    internal static bool TakesMachine(World world, ApplicationDescription? description) =>
+        world == World.Staging || (world == World.Release && description?.ReleaseBranch is null);
 
     private static bool IsSentBack(Mission candidate, IDossierStore dossiers) => candidate.State == MissionState.Running && candidate.SendBacks > 0 && dossiers.Get(candidate.Id) is not null;
 
