@@ -50,12 +50,68 @@ public sealed class PortarrProductionView : IProductionView
                 return null;
             }
             using var app = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
-            return Read(name, app.RootElement);
+            var read = Read(name, app.RootElement);
+            // The sheet of an application says which workloads it has, not their image: the image is in the list of the workloads, found by environment and name (read once, and only when a workload of the sheet has none)
+            return read is null || !HasWorkloadWithoutImage(app.RootElement) ? read : read with { Images = [.. read.Images, .. await ImagesOfListedAsync(app.RootElement, cancellationToken)] };
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             return null;
         }
+    }
+
+    private static bool HasWorkloadWithoutImage(JsonElement app) =>
+        app.TryGetProperty("workloads", out var workloads) && workloads.ValueKind == JsonValueKind.Array
+        && workloads.EnumerateArray().Any(workload => !(workload.TryGetProperty("image", out var image) && image.ValueKind == JsonValueKind.String && image.GetString() is { Length: > 0 }));
+
+    // The images of the workloads of the sheet that carry none, read from the list of the workloads of Portarr (api/v1/workloads) by environment and name; what cannot be read is no image, as before
+    private async Task<List<string>> ImagesOfListedAsync(JsonElement app, CancellationToken cancellationToken)
+    {
+        var wanted = new HashSet<(string Environment, string Name)>();
+        foreach (var workload in app.GetProperty("workloads").EnumerateArray())
+        {
+            var hasImage = workload.TryGetProperty("image", out var image) && image.ValueKind == JsonValueKind.String && image.GetString() is { Length: > 0 };
+            if (!hasImage && workload.TryGetProperty("name", out var name) && name.GetString() is { Length: > 0 } workloadName)
+            {
+                _ = wanted.Add((workload.TryGetProperty("environmentId", out var environment) ? environment.GetString() ?? string.Empty : string.Empty, workloadName));
+            }
+        }
+        var found = new List<string>();
+        if (wanted.Count == 0)
+        {
+            return found;
+        }
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "api/v1/workloads");
+            if (!string.IsNullOrEmpty(_apiKey))
+            {
+                request.Headers.Add(PortarrFleetSource.ApiKeyHeader, _apiKey);
+            }
+            using var response = await _http.SendAsync(request, cancellationToken);
+            if (!response.IsSuccessStatusCode)
+            {
+                return found;
+            }
+            using var list = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken);
+            if (list.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return found;
+            }
+            foreach (var item in list.RootElement.EnumerateArray())
+            {
+                var key = (item.TryGetProperty("environmentId", out var environment) ? environment.GetString() ?? string.Empty : string.Empty, item.TryGetProperty("name", out var name) ? name.GetString() ?? string.Empty : string.Empty);
+                if (wanted.Contains(key) && item.TryGetProperty("image", out var image) && image.ValueKind == JsonValueKind.String && image.GetString() is { Length: > 0 } reference)
+                {
+                    found.Add(reference);
+                }
+            }
+        }
+        catch (Exception failure) when (failure is HttpRequestException or JsonException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return found;
+        }
+        return found;
     }
 
     // The status is a word in an object (<c>status.status</c>); the images are those of the workloads that were found. Anything else is left alone.
