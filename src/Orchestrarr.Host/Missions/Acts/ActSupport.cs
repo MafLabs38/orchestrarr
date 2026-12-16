@@ -75,8 +75,7 @@ internal sealed class ActSupport(RepairWork work, IMandateLedger mandates, Missi
     /// <summary>Only a pipeline that is not over yet is worth asking again about: a red one, or any other check that failed, is final. A pull request that was just opened has the checks of its push and none yet of the pull
     /// request: the forge reads green while the result that counts is not known. Only a red pipeline is a reason not to wait (ADR 0055).</summary>
     public static bool WaitingForPipeline(ActAuthorisation authorisation, ChecksState checks) =>
-        checks is not ChecksState.Failing && authorisation.Failures.Count > 0
-        && authorisation.Failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit or PreconditionFailure.CiResultNotKnown);
+        checks is not ChecksState.Failing && MandatePreconditions.OnlyThePipeline(authorisation.Failures);
 
     public static string Describe(ActAuthorisation authorisation) =>
         authorisation.Failures.Count > 0 ? string.Join(", ", authorisation.Failures) : authorisation.Refusal ?? "refused";

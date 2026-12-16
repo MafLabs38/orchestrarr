@@ -421,10 +421,28 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
     /// <summary>What a grant that waits for the pipeline of the change says: the mission stays handed over, and the same grant is applied again later.</summary>
     public const string PipelineNotOver = "the pipeline of the change is not over: the grant waits for its result";
 
-    /// <summary>Whether the only thing that stops a crossing is a pipeline result that is not known yet (nothing is red): the one case where time, not work, is what is missing.</summary>
-    public static bool IsPipelineNotOver(IReadOnlyList<PreconditionFailure> failures) =>
-        failures.Contains(PreconditionFailure.CiResultNotKnown)
-        && failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit or PreconditionFailure.CiResultNotKnown);
+    private static bool IsPipelineNotOver(IReadOnlyList<PreconditionFailure> failures) =>
+        failures.Contains(PreconditionFailure.CiResultNotKnown) && MandatePreconditions.OnlyThePipeline(failures);
+
+    /// <summary>
+    /// Applies again a grant that waited for the pipeline of the change (<see cref="PipelineNotOver"/>). The controller decided once and the trail says so once; this reads the power and the facts again, as any grant does,
+    /// and moves the problem if the pipeline is green now, waits again if it is not over, sends the mission back if it is red.
+    /// </summary>
+    public async Task<ConductResult> ContinueGrantAsync(string missionId, ControllerDecision decision, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(decision);
+        return await OnMissionAsync(missionId, async mission =>
+            mission.State != MissionState.HandingOver || decision.Kind != ControllerDecisionKind.Grant || problems.Get(mission.ProblemId) is not { } run
+                ? ConductResult.Fail("only a grant that waited, on a mission that handed over, is applied again")
+                : await GrantAsync(run, mission, decision, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>The pipeline of the change gave no result in the time that was allowed (a repository with no check, a workflow that never starts): a person decides, and the trail says why, not "time limit".</summary>
+    public async Task<ConductResult> PipelineGaveNoResultAsync(string missionId, TimeSpan waited, CancellationToken cancellationToken) =>
+        await OnMissionAsync(missionId, async mission =>
+            mission.State != MissionState.HandingOver || problems.Get(mission.ProblemId) is not { } run
+                ? ConductResult.Fail("only a mission that handed over can be escalated for a pipeline that gave no result")
+                : await EscalateAsync(run, mission, $"the pipeline of the change gave no result in {(int)waited.TotalMinutes} minutes: a person decides"), cancellationToken);
 
     // The mission is accepted and the problem is closed: the mandate is revoked, the problem says how far it went
     private async Task<ConductResult> CloseAsync(ProblemRun run, Mission mission, bool complex, string? problemNote, string acceptedDetail, string? closedDetail)

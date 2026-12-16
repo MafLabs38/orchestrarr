@@ -9,7 +9,7 @@ namespace Orchestrarr.Host.Missions;
 /// conductor, which makes its own checks first and can refuse a grant that the controller gave. A controller that cannot answer is never a grant: the mission waits and is asked again later.
 /// </summary>
 internal sealed class MissionDriver(IMissionStore missions, IProblemStore problems, IDossierStore dossiers, IFactsSource facts, ControllerAgent controller, ProblemConductor conductor, MissionProgress progress, ILiveNotifier live, TimeProvider time,
-    IServiceProvider services, ILogger<MissionDriver> logger) : BackgroundService
+    MissionsOptions options, IServiceProvider services, ILogger<MissionDriver> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan Retry = TimeSpan.FromSeconds(45);
@@ -23,8 +23,8 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
     // The repositories that the forge said moved since the last pass, and the missions whose controller gave no decision (an event never makes the controller be asked again sooner for those)
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _nudges = new();
     private readonly HashSet<string> _controllerFailed = new(StringComparer.Ordinal);
-    // The grants that wait for a pipeline that is not over: the same decision is applied again at the next asking, the controller is not asked again for it (it already judged that dossier)
-    private readonly Dictionary<string, ControllerDecision> _waitingGrants = new(StringComparer.Ordinal);
+    // The grants that wait for a pipeline that is not over, and since when: the same decision is applied again at the next asking, the controller is not asked again for it (it already judged that dossier)
+    private readonly Dictionary<string, (ControllerDecision Decision, DateTimeOffset Since)> _waitingGrants = new(StringComparer.Ordinal);
     private static readonly TimeSpan NudgedRetry = TimeSpan.FromSeconds(10);
 
     /// <summary>
@@ -216,7 +216,7 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         }
         if (_waitingGrants.TryGetValue(mission.Id, out var waiting))
         {
-            await ApplyAsync(mission, waiting, cancellationToken);
+            await ApplyAsync(mission, waiting.Decision, waiting.Since, cancellationToken);
             return;
         }
         progress.Add(mission.Id, "the controller reads the dossier and the facts");
@@ -236,21 +236,30 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             progress.Remark(mission.Id, remarks);
         }
         progress.Add(mission.Id, $"the controller decided: {decision.Kind} ({string.Join(" | ", decision.Reasons)})");
-        await ApplyAsync(mission, decision, cancellationToken);
+        await ApplyAsync(mission, decision, null, cancellationToken);
     }
 
-    // The decision is applied by the conductor, which makes its own checks first; a grant that only waits for a pipeline is kept to be applied again, without asking the controller
-    private async Task ApplyAsync(Mission mission, ControllerDecision decision, CancellationToken cancellationToken)
+    // The decision is applied by the conductor, which makes its own checks first. A grant that only waits for the pipeline of the change is kept, with the moment it began to wait, and applied again without asking the
+    // controller (the conductor reads the power and the facts again each time); after the time allowed a person decides
+    private async Task ApplyAsync(Mission mission, ControllerDecision decision, DateTimeOffset? waitingSince, CancellationToken cancellationToken)
     {
-        var result = await conductor.DecideAsync(mission.Id, decision, cancellationToken);
-        if (decision.Kind == ControllerDecisionKind.Grant && !result.Ok && !result.Moved && ProblemConductor.IsPipelineNotOver(result.Failures))
+        var result = waitingSince is null
+            ? await conductor.DecideAsync(mission.Id, decision, cancellationToken)
+            : await conductor.ContinueGrantAsync(mission.Id, decision, cancellationToken);
+        if (result is { Ok: false, Mission: null, Refusal: ProblemConductor.PipelineNotOver })
         {
-            if (_waitingGrants.TryAdd(mission.Id, decision))
+            var since = waitingSince ?? time.GetUtcNow();
+            var allowed = TimeSpan.FromMinutes(options.PipelineWaitMinutes);
+            if (time.GetUtcNow() - since < allowed)
             {
-                progress.Add(mission.Id, "the pipeline of the change is not over: the grant waits for it, and the controller is not asked again");
+                if (_waitingGrants.TryAdd(mission.Id, (decision, since)))
+                {
+                    progress.Add(mission.Id, "the pipeline of the change is not over: the grant waits for it, and the controller is not asked again");
+                }
+                live.Publish(LiveTopics.Missions, mission.Id);
+                return;
             }
-            live.Publish(LiveTopics.Missions, mission.Id);
-            return;
+            result = await conductor.PipelineGaveNoResultAsync(mission.Id, allowed, cancellationToken);
         }
         _waitingGrants.Remove(mission.Id);
         var failed = result.Failures.Count > 0 ? $", its own checks failed: {string.Join(", ", result.Failures)}" : string.Empty;
