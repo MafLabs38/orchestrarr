@@ -11,6 +11,16 @@ public sealed class PipelineChangesTests
             Brief: new ProblemBrief(kind, "o/r", "d", true, Nature: nature));
 
     [Theory]
+    [InlineData(true, true, ".github/workflows/ci.yml")]
+    [InlineData(true, true, ".github/dependabot.yml", ".gitlab-ci.yml")]
+    [InlineData(false, true, ".github/workflows/ci.yml", "src/app.cs")]
+    [InlineData(false, true, "package.json")]
+    [InlineData(false, false, ".github/workflows/ci.yml")]
+    [InlineData(false, true)]
+    public void A_change_ships_nothing_only_when_it_is_read_in_full_and_every_file_of_it_is_a_pipeline_file(bool expected, bool complete, params string[] paths) =>
+        PipelineChanges.ShipsNothing(paths, complete).Should().Be(expected);
+
+    [Theory]
     [InlineData("FailingCi", null, true)]
     [InlineData("NoPipeline", "MissingPipeline", true)]
     [InlineData("DependencyUpdate", "PipelineToolUpdate", true)]

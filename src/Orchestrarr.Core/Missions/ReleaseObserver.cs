@@ -28,9 +28,6 @@ public static class MissionReleaseState
 
     /// <summary>The release cannot come to pass as it is: its pipeline failed, or it published nothing, or the pull request was closed. The loop goes on with the problem, through the same process (ADR 0040).</summary>
     public const string Failed = "failed";
-
-    /// <summary>The change touches only the pipeline, so no release was due and none was published; production runs what it ran, and Portarr says it is healthy.</summary>
-    public const string NothingToShip = "nothingToShip";
 }
 
 /// <summary>The state of a release, with the sentence that says why and the version it is about when there is one. Read by the control plane, handed to the runner, and written in the dossier as what was seen.</summary>
@@ -42,7 +39,7 @@ public sealed record MissionReleaseResponse(string State, string Detail, string?
 /// </summary>
 public static class ReleaseObserver
 {
-    // shipsNothing: the change is to the pipeline of the repository, not to what it ships; a repository that releases by its commit types publishes nothing for it, and that is not a failure
+    // shipsNothing: every file of the change is a pipeline file (PipelineChanges.ShipsNothing), not something the repository ships; a repository that releases by its commit types publishes nothing for it, and that is not a failure
     public static MissionReleaseResponse Observe(string repository, ReleasePullRequest? pullRequest, ChecksState pipeline, PublishedRelease? published, ProductionView? production, bool shipsNothing = false)
     {
         if (pullRequest is not { State: ReleasePullRequest.Merged, MergedAt: { } mergedAt })
@@ -76,7 +73,7 @@ public static class ReleaseObserver
         {
             return new MissionReleaseResponse(MissionReleaseState.Waiting, $"Release {published.Tag} of {repository} is published; production still runs {Names(production.Images)}.", version);
         }
-        return string.Equals(production.Status, "Healthy", StringComparison.OrdinalIgnoreCase)
+        return IsHealthy(production)
             ? new MissionReleaseResponse(MissionReleaseState.Verified, $"Release {published.Tag} of {repository} runs in production ({running[0]}) and Portarr says {production.Status}.", version)
             : new MissionReleaseResponse(MissionReleaseState.Waiting, $"Release {published.Tag} of {repository} runs in production ({running[0]}) but Portarr says {production.Status}.", version);
     }
@@ -88,10 +85,12 @@ public static class ReleaseObserver
         {
             return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The change #{number} of {repository} ships nothing and published no release; what runs in production cannot be read now.", null);
         }
-        return string.Equals(production.Status, "Healthy", StringComparison.OrdinalIgnoreCase)
-            ? new MissionReleaseResponse(MissionReleaseState.NothingToShip, $"The change #{number} of {repository} touches only its pipeline: no release was due and none was published. Production still runs {Names(production.Images)} and Portarr says {production.Status}.", null)
+        return IsHealthy(production)
+            ? new MissionReleaseResponse(MissionReleaseState.Verified, $"The change #{number} of {repository} touches only its pipeline: no release was due and none was published. Production still runs {Names(production.Images)} and Portarr says {production.Status}.", null)
             : new MissionReleaseResponse(MissionReleaseState.Waiting, $"The change #{number} of {repository} ships nothing, but Portarr says production is {production.Status}.", null);
     }
+
+    private static bool IsHealthy(ProductionView production) => string.Equals(production.Status, "Healthy", StringComparison.OrdinalIgnoreCase);
 
     // The tag of an image reference: what follows the last colon after the last slash; a reference that names a digest or has no tag has none
     internal static string? TagOf(string image)

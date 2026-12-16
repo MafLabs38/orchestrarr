@@ -62,7 +62,7 @@ public sealed class ReleaseObserverTests
     {
         var seen = ReleaseObserver.Observe("example/shop", Merged(), ChecksState.Passing, Published(minutesAfter: -30), Running("Healthy", "registry.example/shop:1.2.3"), shipsNothing: true);
 
-        seen.State.Should().Be(MissionReleaseState.NothingToShip);
+        seen.State.Should().Be(MissionReleaseState.Verified);
         seen.Detail.Should().Contain("only its pipeline").And.Contain("1.2.3").And.Contain("Healthy");
         // The pipeline is not over, production is sick or cannot be read: it is waited for, as for a release
         ReleaseObserver.Observe("example/shop", Merged(), ChecksState.Pending, null, Running("Healthy"), shipsNothing: true).State.Should().Be(MissionReleaseState.Waiting);
