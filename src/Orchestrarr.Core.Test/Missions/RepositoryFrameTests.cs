@@ -356,6 +356,52 @@ public sealed class RepositoryFrameTests
         RepositoryFrame.Judge("main", Safe, [ownRunner], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("      - run: kubectl apply -f k8s/\n")]
+    [InlineData("      - run: helm upgrade app ./chart\n")]
+    [InlineData("      - run: terraform apply -auto-approve\n")]
+    [InlineData("      - run: ansible-playbook site.yml\n")]
+    [InlineData("      - uses: actions/deploy-pages@v4\n")]
+    public void A_step_that_applies_to_a_cluster_or_an_infrastructure_deploys_even_on_a_runner_of_the_forge_when_a_release_branch_is_named(string step)
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", $"on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n{step}");
+
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("id-token: write")]
+    [InlineData("deployments: write")]
+    [InlineData("pages: write")]
+    [InlineData("actions: write")]
+    public void A_write_permission_that_deploys_on_its_own_deploys_when_a_release_branch_is_named_and_one_that_builds_does_not(string permission)
+    {
+        static string Workflow(string granted) => $"on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions:\n      {granted}\n    steps:\n      - run: make\n";
+
+        RepositoryFrame.Judge("main", Safe, [new WorkflowFile(".github/workflows/ci.yml", Workflow(permission))], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
+        RepositoryFrame.Judge("main", Safe, [new WorkflowFile(".github/workflows/ci.yml", Workflow("contents: write"))], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse("a tag is the repository's own release job, skipped where it does not apply");
+    }
+
+    [Fact]
+    public void A_throwaway_stack_of_the_tests_and_the_release_tooling_do_not_deploy_when_a_release_branch_is_named()
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker compose -f tests/stack.yml up -d --build\n      - run: npx semantic-release\n");
+
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse();
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true).MergeMayDeploy.Should().BeTrue("with no release branch the same steps may be a deployment");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(null)]
+    public void The_default_token_that_can_write_still_counts_when_a_release_branch_is_named(bool? tokenReadOnly)
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n");
+        var settings = tokenReadOnly is { } readOnly ? new ActionsSettings(readOnly, false) : null;
+
+        RepositoryFrame.Judge("main", settings, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().NotBe(false, "a job with no permissions takes a token that writes: it is not told apart from a deployment");
+    }
+
     [Fact]
     public void A_release_branch_does_not_stand_for_the_declaration_that_a_merge_does_not_deploy()
     {

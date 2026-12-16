@@ -12,6 +12,10 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
 {
     private const string PermissionsKey = "permissions";
 
+    private const string OnOwnRunnerText = "a runner that is not one of the forge's (it has the powers of its host)";
+
+    private const string EnvironmentText = "an environment it deploys to";
+
     /// <summary>The secrets the workflow reads, by name ("every secret" when it hands the whole context over).</summary>
     public IReadOnlyList<string> SecretNames { get; init; } = [];
 
@@ -19,8 +23,17 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
 
     public bool Deploys => Reaches || Environment || Publishes;
 
-    /// <summary>What applies to a host whoever builds it: a job that deploys to an environment, or runs on a runner of the repository's own.</summary>
-    public bool AppliesToAHost => Environment || OwnRunner;
+    /// <summary>A step that applies something to a cluster, an infrastructure or a site (not a build or a published artifact).</summary>
+    public bool Applies { get; init; }
+
+    /// <summary>A write permission that deploys on its own: an id token (a cloud role), deployments, pages, actions (it runs other workflows), or every right.</summary>
+    public bool WritesToDeploy { get; init; }
+
+    /// <summary>
+    /// What still deploys in a repository released by a branch (ADR 0098), where building and publishing an artifact from the default branch is its integration: an environment, a runner of the repository's own,
+    /// a step that applies to a cluster or an infrastructure, a write permission that deploys.
+    /// </summary>
+    public bool DeploysBeyondIntegration => Environment || OwnRunner || Applies || WritesToDeploy;
 
     public static WorkflowPowers None { get; } = new(false, false, false, false, false, false);
 
@@ -28,6 +41,8 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         new(Writes || other.Writes, Secrets || other.Secrets, Environment || other.Environment, Publishes || other.Publishes, OwnRunner || other.OwnRunner, Unreadable || other.Unreadable)
         {
             SecretNames = [.. SecretNames.Concat(other.SecretNames).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+            Applies = Applies || other.Applies,
+            WritesToDeploy = WritesToDeploy || other.WritesToDeploy,
         };
 
     public IEnumerable<string> ReachingParts()
@@ -38,7 +53,7 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         }
         if (OwnRunner)
         {
-            yield return "a runner that is not one of the forge's (it has the powers of its host)";
+            yield return OnOwnRunnerText;
         }
     }
 
@@ -46,11 +61,19 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     {
         if (OwnRunner)
         {
-            yield return "a runner that is not one of the forge's (it has the powers of its host)";
+            yield return OnOwnRunnerText;
         }
         if (Environment)
         {
-            yield return "an environment it deploys to";
+            yield return EnvironmentText;
+        }
+        if (Applies)
+        {
+            yield return "a step that applies to a cluster, an infrastructure or a site";
+        }
+        if (WritesToDeploy)
+        {
+            yield return "a write permission that deploys (an id token, deployments, pages, actions)";
         }
     }
 
@@ -62,7 +85,7 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         }
         if (Environment)
         {
-            yield return "an environment it deploys to";
+            yield return EnvironmentText;
         }
         if (Publishes)
         {
@@ -79,14 +102,19 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         var text = written + "\n" + decoded;
         var code = CommentLine().Replace(written, string.Empty) + "\n" + decoded;
         var secrets = SecretUse().IsMatch(code);
-        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, PermissionsKey)), secrets, false, Publishing().IsMatch(text), false, false) { SecretNames = secrets ? Names(code) : [] };
+        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, PermissionsKey)), secrets, false, Publishing().IsMatch(text), false, false)
+        {
+            SecretNames = secrets ? Names(code) : [],
+            Applies = Applying().IsMatch(text),
+            WritesToDeploy = GrantsDeployingWrite(Yaml.Child(root, PermissionsKey)),
+        };
         if (Yaml.Child(root, "jobs") is not YamlMappingNode jobs)
         {
             return powers;
         }
         foreach (var job in jobs.Children.Values.OfType<YamlMappingNode>())
         {
-            powers = powers.With(new WorkflowPowers(GrantsWrite(Yaml.Child(job, PermissionsKey)), false, Yaml.Child(job, "environment") is not null, false, OnOwnRunner(job), false));
+            powers = powers.With(new WorkflowPowers(GrantsWrite(Yaml.Child(job, PermissionsKey)), false, Yaml.Child(job, "environment") is not null, false, OnOwnRunner(job), false) { WritesToDeploy = GrantsDeployingWrite(Yaml.Child(job, PermissionsKey)) });
             if (Yaml.Child(job, "uses") is YamlScalarNode { Value: { } called })
             {
                 powers = powers.With(calls.Of(called));
@@ -119,6 +147,16 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         _ => true,
     };
 
+    private static readonly string[] DeployingScopes = ["id-token", "deployments", "pages", "actions"];
+
+    private static bool GrantsDeployingWrite(YamlNode? permissions) => permissions switch
+    {
+        YamlScalarNode { Value: "write-all" } => true,
+        YamlMappingNode map => map.Children.Any(scope => scope.Key is YamlScalarNode { Value: { } name } && DeployingScopes.Contains(name, StringComparer.Ordinal)
+            && scope.Value is YamlScalarNode { Value: "write" }),
+        _ => false,
+    };
+
     private static bool GrantsWrite(YamlNode? permissions) => permissions switch
     {
         YamlScalarNode { Value: "write-all" } => true,
@@ -143,6 +181,11 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     [GeneratedRegex(@"docker\s+push|docker\s+image\s+push|buildx\s+build[^\n]*--push|\b(podman|buildah|crane)\s+push|skopeo\s+copy|docker/build-push-action|\b(npm|pnpm)\s+publish|\byarn\s+(npm\s+)?publish|twine\s+upload|\bgh\s+release\b|nuget\s+push|cargo\s+publish|helm\s+(push|upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook|docker(-|\s+)compose\s+(-f\s+\S+\s+)?up|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|semantic-release|goreleaser|action-gh-release|deploy-pages|actions-gh-pages",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
     private static partial Regex Publishing();
+
+    // What applies something to a cluster, an infrastructure or a site, on a runner of the forge as well: kept apart from what builds and publishes an artifact (an image, a package, a release), which a repository released by a branch does on its default branch
+    [GeneratedRegex(@"helm\s+(upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|deploy-pages|actions-gh-pages",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
+    private static partial Regex Applying();
 
     // The labels of the forge's own runners, exactly: a self-hosted runner may be given any other label, ubuntu-prod as well as deploy
     [GeneratedRegex(@"^(ubuntu-(latest|24\.04|22\.04|20\.04|24\.04-arm|22\.04-arm)|windows-(latest|2025|2022|2019|11-arm)|macos-(latest|15|14|13)(-large|-xlarge)?)$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]

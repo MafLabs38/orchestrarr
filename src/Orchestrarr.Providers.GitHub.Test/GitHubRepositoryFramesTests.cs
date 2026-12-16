@@ -40,6 +40,15 @@ public sealed class GitHubRepositoryFramesTests
     }
 
     [Fact]
+    public async Task The_release_branch_that_the_description_names_reaches_the_judgement_of_the_workflows()
+    {
+        Serve("on:\n  push:\n    branches: [main]\njobs:\n  image:\n    runs-on: ubuntu-latest\n    permissions:\n      packages: write\n    steps:\n      - uses: docker/build-push-action@v7\n");
+
+        (await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeTrue();
+        (await Frames().ReadAsync("example/app", true, true, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeFalse("what the default branch builds and publishes is the integration of a repository released by a branch");
+    }
+
+    [Fact]
     public async Task A_workflow_of_the_base_context_and_a_setting_of_the_repository_are_read()
     {
         Serve("on: pull_request_target\njobs: {}\n", """{ "default_workflow_permissions": "write", "can_approve_pull_request_reviews": true }""");

@@ -66,7 +66,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     /// <param name="workflows">The workflows of the default branch; null when they could not be read.</param>
     /// <param name="mergeDeclaredNotToDeploy">The description says that a merge into the default branch does not deploy.</param>
     /// <param name="ofTheChange">The workflows are the change's (its head), not the base's: the reasons say so.</param>
-    /// <param name="releasedByBranch">The description names a release branch (<c>promote.release</c>, ADR 0098): a release is a merge of the default branch into it, so what the default branch's pipeline builds and publishes (an image, with the write right that needs) is its integration, not a deployment. A job that applies to an environment or runs on a runner of the repository's own still deploys.</param>
+    /// <param name="releasedByBranch">The description names a release branch (<c>promote.release</c>, ADR 0098): a release is a merge of the default branch into it, so what the default branch's pipeline builds and publishes (an image, with the write right that needs) is its integration, not a deployment. What still deploys: an environment, a runner of the repository's own, a step that applies to a cluster, an infrastructure or a site, a write permission that deploys (an id token, deployments, pages, actions).</param>
     public static RepositoryFrame Judge(string defaultBranch, ActionsSettings? settings, IReadOnlyList<WorkflowFile>? workflows, bool mergeDeclaredNotToDeploy, bool ofTheChange = false, bool releasedByBranch = false)
     {
         var whose = ofTheChange ? "the change's workflow" : "the workflow";
@@ -184,9 +184,9 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             said.Given.AddRange(powers.SecretNames);
         }
         var onMerge = OnMerge(triggers, defaultBranch);
-        // A repository released by a branch (ADR 0098) integrates in its default branch and deploys from the release branch: what its default branch's pipeline builds and publishes does not deploy, a job that applies to an
-        // environment or runs on a runner of its own still does
-        var deploying = releasedByBranch ? powers.AppliesToAHost : powers.Deploys;
+        // A repository released by a branch (ADR 0098) integrates in its default branch and deploys from the release branch: what its default branch's pipeline builds and publishes (an image, a package) does not deploy;
+        // an environment, a runner of its own, a step that applies to a cluster or an infrastructure, a write permission that deploys still do
+        var deploying = releasedByBranch ? powers.DeploysBeyondIntegration : powers.Deploys;
         if (onMerge is not null && deploying)
         {
             deploys = true;
@@ -194,7 +194,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         }
         // A job that declares no permissions runs with the default token of the repository: where that token can write, or could not be read, its run on a merge is judged the same way
         var defaultTokenUnknown = false;
-        if (onMerge is not null && !deploying && !releasedByBranch && tokenReadOnly is not true && WorkflowPowers.TakesDefaultToken(root))
+        if (onMerge is not null && !deploying && tokenReadOnly is not true && WorkflowPowers.TakesDefaultToken(root))
         {
             deploys |= tokenReadOnly is false;
             defaultTokenUnknown = tokenReadOnly is null;
