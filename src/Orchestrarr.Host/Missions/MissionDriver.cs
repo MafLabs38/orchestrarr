@@ -23,6 +23,8 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
     // The repositories that the forge said moved since the last pass, and the missions whose controller gave no decision (an event never makes the controller be asked again sooner for those)
     private readonly System.Collections.Concurrent.ConcurrentQueue<string> _nudges = new();
     private readonly HashSet<string> _controllerFailed = new(StringComparer.Ordinal);
+    // The grants that wait for a pipeline that is not over: the same decision is applied again at the next asking, the controller is not asked again for it (it already judged that dossier)
+    private readonly Dictionary<string, ControllerDecision> _waitingGrants = new(StringComparer.Ordinal);
     private static readonly TimeSpan NudgedRetry = TimeSpan.FromSeconds(10);
 
     /// <summary>
@@ -71,6 +73,11 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         var waiting = missions.Open().Where(candidate => candidate.State == MissionState.HandingOver).ToList();
         // What is kept of a mission goes when it no longer waits
         _controllerFailed.IntersectWith(waiting.Select(mission => mission.Id));
+        var stillWaiting = waiting.Select(mission => mission.Id).ToHashSet(StringComparer.Ordinal);
+        foreach (var gone in _waitingGrants.Keys.Where(id => !stillWaiting.Contains(id)).ToList())
+        {
+            _waitingGrants.Remove(gone);
+        }
         foreach (var mission in waiting)
         {
             DateTimeOffset? asked = _askedAt.TryGetValue(mission.Id, out var at) ? at : null;
@@ -207,6 +214,11 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             live.Publish(LiveTopics.Missions, mission.Id);
             return;
         }
+        if (_waitingGrants.TryGetValue(mission.Id, out var waiting))
+        {
+            await ApplyAsync(mission, waiting, cancellationToken);
+            return;
+        }
         progress.Add(mission.Id, "the controller reads the dossier and the facts");
         var observed = await facts.FactsAsync(new FactsQuery(mission.ProblemId, mission.Id, mission.World, mission.Frame, dossier, dossier.Commit), cancellationToken);
         var view = new FactsView(observed.ChangedPaths ?? [], $"checks of the head commit: {observed.CiGreenOnExactCommit?.ToString() ?? "not known"}", mission.World == World.Staging ? "not applicable in the staging world" : observed.Health ?? "not read", [], observed.ChangeReading, observed.PullRequestReading);
@@ -224,7 +236,23 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             progress.Remark(mission.Id, remarks);
         }
         progress.Add(mission.Id, $"the controller decided: {decision.Kind} ({string.Join(" | ", decision.Reasons)})");
+        await ApplyAsync(mission, decision, cancellationToken);
+    }
+
+    // The decision is applied by the conductor, which makes its own checks first; a grant that only waits for a pipeline is kept to be applied again, without asking the controller
+    private async Task ApplyAsync(Mission mission, ControllerDecision decision, CancellationToken cancellationToken)
+    {
         var result = await conductor.DecideAsync(mission.Id, decision, cancellationToken);
+        if (decision.Kind == ControllerDecisionKind.Grant && !result.Ok && !result.Moved && ProblemConductor.IsPipelineNotOver(result.Failures))
+        {
+            if (_waitingGrants.TryAdd(mission.Id, decision))
+            {
+                progress.Add(mission.Id, "the pipeline of the change is not over: the grant waits for it, and the controller is not asked again");
+            }
+            live.Publish(LiveTopics.Missions, mission.Id);
+            return;
+        }
+        _waitingGrants.Remove(mission.Id);
         var failed = result.Failures.Count > 0 ? $", its own checks failed: {string.Join(", ", result.Failures)}" : string.Empty;
         progress.Add(mission.Id, result.Ok || result.Moved ? $"the conductor applied it: {result.Mission?.World} {result.Mission?.State}{failed}" : $"the conductor refused: {result.Refusal}");
         // A repair accepted where the work stops has no Git world to open its pull request

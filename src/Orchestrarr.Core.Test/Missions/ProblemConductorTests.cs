@@ -1293,6 +1293,48 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_grant_waits_for_a_pipeline_that_is_not_over_and_applies_when_it_is_green_without_the_proof_being_made_again()
+    {
+        var conductor = Conductor();
+        var staging = (await StartStaged(conductor)).Mission!;
+        await conductor.StartedAsync(staging.Id, Ct);
+        await conductor.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
+        _facts.CiGreen = null;
+
+        var waiting = await conductor.DecideAsync(staging.Id, Grant(), Ct);
+
+        waiting.Ok.Should().BeFalse();
+        waiting.Moved.Should().BeFalse("nothing failed: the mission stays handed over, it is not sent back to prove again");
+        waiting.Refusal.Should().Be(ProblemConductor.PipelineNotOver);
+        ProblemConductor.IsPipelineNotOver(waiting.Failures).Should().BeTrue();
+        _missions.Get(staging.Id)!.State.Should().Be(MissionState.HandingOver);
+        _missions.Get(staging.Id)!.SendBacks.Should().Be(0);
+
+        _facts.CiGreen = true;
+        var granted = await conductor.DecideAsync(staging.Id, Grant(), Ct);
+
+        granted.Ok.Should().BeTrue();
+        granted.Mission!.World.Should().Be(World.Git);
+    }
+
+    [Fact]
+    public async Task A_grant_on_a_red_pipeline_is_still_a_failed_check_and_the_mission_is_sent_back()
+    {
+        var conductor = Conductor();
+        var staging = (await StartStaged(conductor)).Mission!;
+        await conductor.StartedAsync(staging.Id, Ct);
+        await conductor.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
+        _facts.CiGreen = false;
+
+        var result = await conductor.DecideAsync(staging.Id, Grant(), Ct);
+
+        ProblemConductor.IsPipelineNotOver(result.Failures).Should().BeFalse();
+        result.Failures.Should().Contain(PreconditionFailure.CiNotGreenOnExactCommit);
+        result.Moved.Should().BeTrue();
+        _missions.Get(staging.Id)!.SendBacks.Should().Be(1);
+    }
+
+    [Fact]
     public async Task Setting_the_priority_of_a_problem_in_progress_changes_its_order_and_nothing_else()
     {
         var conductor = Conductor();

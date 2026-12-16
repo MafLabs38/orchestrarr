@@ -1502,6 +1502,26 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_grant_into_the_git_world_waits_for_a_pipeline_that_is_not_over_and_does_not_send_the_staging_proof_back()
+    {
+        var forge = new FakeForge { HeadChecks = ChecksState.Pending };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+
+        await driver.PassAsync(Ct);
+
+        var progress = factory.Services.GetRequiredService<MissionProgress>().Lines(staging);
+        progress.Should().Contain(line => line.Contains("grant waits for it", StringComparison.Ordinal));
+        factory.Services.GetRequiredService<IMissionStore>().Get(staging)!.State.Should().Be(MissionState.HandingOver, "the proof stands and is not made again");
+        factory.Services.GetRequiredService<IMissionStore>().Get(staging)!.SendBacks.Should().Be(0);
+        (await ClaimAsync(runner, "Git")).ValueKind.Should().NotBe(JsonValueKind.Object, "no mandate of the Git world before the pipeline is over");
+    }
+
+    [Fact]
     public async Task A_merge_held_for_a_review_pauses_holding_nothing_and_goes_on_by_itself_once_the_forge_lets_it_be_merged()
     {
         // CASE-15, the maintainer's answer to Q-14 (2026-12-01): no agent and no credential gives the review; the work pauses, the maintainer is told, and it goes on once the review is given

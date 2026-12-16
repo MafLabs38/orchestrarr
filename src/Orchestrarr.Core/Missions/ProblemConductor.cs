@@ -395,6 +395,12 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
                 : await CloseAsync(run, mission, complex, $"done up to the {highest} world, the highest that its powers allow", Text($"highest world reached: {highest}"), "done up to the highest world its powers allow");
         }
         var failures = await CheckFactsAsync(run, new FactsCheck(next, mission.Frame, mission.Id, dossier, HasPreviousDossier: dossier is not null, Commit: dossier?.Commit, Issuing: true, new FactsScope()), cancellationToken);
+        // The pipeline of the change is not over: nothing failed, so the proof made in this world stands and the grant waits. Sending the mission back would make the worker prove it all again (a staging proof takes minutes)
+        // for a result that only needs time; a pipeline that is red is a failed check and goes the way of the others
+        if (IsPipelineNotOver(failures))
+        {
+            return ConductResult.Fail(PipelineNotOver, failures);
+        }
         if (!ControllerLimits.MayGrant(decision, next, highest, failures))
         {
             return failures.Count > 0 ? await RouteFailuresAsync(mission, run, failures) : ConductResult.Fail("the controller may not grant a world that the plan does not allow");
@@ -411,6 +417,14 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         await BestEffortAsync(MissionAuditEvents.MissionAccepted, mission.Id, Text($"next world {next}"));
         return await OpenAsync(run with { CurrentWorld = next }, next, MandateSource.Controller);
     }
+
+    /// <summary>What a grant that waits for the pipeline of the change says: the mission stays handed over, and the same grant is applied again later.</summary>
+    public const string PipelineNotOver = "the pipeline of the change is not over: the grant waits for its result";
+
+    /// <summary>Whether the only thing that stops a crossing is a pipeline result that is not known yet (nothing is red): the one case where time, not work, is what is missing.</summary>
+    public static bool IsPipelineNotOver(IReadOnlyList<PreconditionFailure> failures) =>
+        failures.Contains(PreconditionFailure.CiResultNotKnown)
+        && failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit or PreconditionFailure.CiResultNotKnown);
 
     // The mission is accepted and the problem is closed: the mandate is revoked, the problem says how far it went
     private async Task<ConductResult> CloseAsync(ProblemRun run, Mission mission, bool complex, string? problemNote, string acceptedDetail, string? closedDetail)
