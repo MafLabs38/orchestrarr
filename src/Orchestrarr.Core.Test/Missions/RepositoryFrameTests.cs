@@ -334,6 +334,114 @@ public sealed class RepositoryFrameTests
         Judge("on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make\n").BranchCanReachWriteCredential.Should().BeFalse();
     }
 
+    // The shape of a repository released by a branch (ADR 0098): on a push to its default branch the pipeline builds an image and publishes it with the write right that needs, a release job being skipped there
+    private const string IntegrationBuild = "on:\n  push:\n    branches: [main]\njobs:\n  image:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      packages: write\n    steps:\n      - uses: docker/build-push-action@v7\n";
+
+    [Fact]
+    public void A_pipeline_that_publishes_an_image_on_the_default_branch_may_deploy_unless_a_release_branch_is_named()
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", IntegrationBuild);
+
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true).MergeMayDeploy.Should().BeTrue("with no release branch a published image may be what a controller deploys");
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse("the release is a merge into the release branch, and the build of the default branch is its integration");
+    }
+
+    [Fact]
+    public void A_job_that_applies_to_an_environment_or_runs_on_a_runner_of_its_own_deploys_even_when_a_release_branch_is_named()
+    {
+        var environment = new WorkflowFile(".github/workflows/ci.yml", IntegrationBuild + "  apply:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: make\n");
+        var ownRunner = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: self-hosted\n    steps:\n      - run: make\n");
+
+        RepositoryFrame.Judge("main", Safe, [environment], mergeDeclaredNotToDeploy: true, releasedByBranch: true).Reasons.Should().ContainSingle().Which.Should().Contain("an environment it deploys to");
+        RepositoryFrame.Judge("main", Safe, [ownRunner], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("      - run: kubectl apply -f k8s/\n")]
+    [InlineData("      - run: helm upgrade app ./chart\n")]
+    [InlineData("      - run: terraform apply -auto-approve\n")]
+    [InlineData("      - run: ansible-playbook site.yml\n")]
+    [InlineData("      - uses: actions/deploy-pages@v4\n")]
+    [InlineData("      - run: tofu apply -auto-approve\n")]
+    [InlineData("      - run: gcloud run deploy app --image x\n")]
+    [InlineData("      - run: flux reconcile kustomization apps\n")]
+    [InlineData("      - run: argocd app sync app\n")]
+    [InlineData("      - uses: peaceiris/actions-gh-pages@v4\n")]
+    [InlineData("      - run: DOCKER_HOST=ssh://deploy@server-1 docker compose up -d\n")]
+    [InlineData("      - run: docker --context prod compose up -d\n")]
+    [InlineData("      - run: docker context use prod && docker compose up -d\n")]
+    [InlineData("      - run: DOCKER_CONTEXT=prod docker compose up -d\n")]
+    [InlineData("      - run: DOCKER_HOST=tcp://localhost:2375 docker compose up -d\n")]
+    [InlineData("      - run: DOCKER_HOST=$TARGET docker compose up -d\n")]
+    [InlineData("      - env:\n          DOCKER_HOST: ${{ secrets.PROD_DOCKER_HOST }}\n        run: docker compose up -d\n")]
+    [InlineData("      - run: ssh deploy@server-1 'docker compose pull && docker compose up -d'\n")]
+    public void A_step_that_applies_to_a_cluster_or_an_infrastructure_deploys_even_on_a_runner_of_the_forge_when_a_release_branch_is_named(string step)
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", $"on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n{step}");
+
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData("id-token: write")]
+    [InlineData("deployments: write")]
+    [InlineData("pages: write")]
+    [InlineData("actions: write")]
+    public void A_write_permission_that_deploys_on_its_own_deploys_when_a_release_branch_is_named_and_one_that_builds_does_not(string permission)
+    {
+        static string Workflow(string granted) => $"on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions:\n      {granted}\n    steps:\n      - run: make\n";
+
+        RepositoryFrame.Judge("main", Safe, [new WorkflowFile(".github/workflows/ci.yml", Workflow(permission))], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
+        RepositoryFrame.Judge("main", Safe, [new WorkflowFile(".github/workflows/ci.yml", Workflow("contents: write"))], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse("a tag is the repository's own release job, skipped where it does not apply");
+    }
+
+    [Theory]
+    [InlineData("      - run: docker build -t app . && docker run --rm app npm test\n")]
+    [InlineData("      - run: ssh-keyscan github.com >> ~/.ssh/known_hosts\n")]
+    [InlineData("      - uses: docker/login-action@v4\n")]
+    public void A_build_a_local_stack_or_a_harmless_ssh_line_does_not_deploy_when_a_release_branch_is_named(string step)
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", $"on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n{step}");
+
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse();
+    }
+
+    [Fact]
+    public void A_throwaway_stack_of_the_tests_and_the_release_tooling_do_not_deploy_when_a_release_branch_is_named()
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker compose -f tests/stack.yml up -d --build\n      - run: npx semantic-release\n");
+
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse();
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true).MergeMayDeploy.Should().BeTrue("with no release branch the same steps may be a deployment");
+    }
+
+    [Fact]
+    public void The_default_token_that_can_write_still_counts_when_a_release_branch_is_named_and_one_that_cannot_be_read_is_unknown()
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n");
+
+        RepositoryFrame.Judge("main", new ActionsSettings(false, false), [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue("a job with no permissions takes a token that writes");
+        RepositoryFrame.Judge("main", null, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeNull("a token that could not be read is not known");
+        RepositoryFrame.Judge("main", new ActionsSettings(true, false), [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("on:\n  push:\n    branches: [main]\npermissions: write-all\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n")]
+    [InlineData("on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions:\n      id-token: write\n      contents: read\n    steps:\n      - run: make\n")]
+    [InlineData("on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    permissions: write-all\n    steps:\n      - run: make\n")]
+    public void A_deploying_write_is_read_at_the_level_of_the_workflow_and_at_the_level_of_the_job(string workflow)
+    {
+        RepositoryFrame.Judge("main", Safe, [new WorkflowFile(".github/workflows/ci.yml", workflow)], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
+    }
+
+    [Fact]
+    public void A_release_branch_does_not_stand_for_the_declaration_that_a_merge_does_not_deploy()
+    {
+        var frame = RepositoryFrame.Judge("main", Safe, [new WorkflowFile(".github/workflows/ci.yml", IntegrationBuild)], mergeDeclaredNotToDeploy: false, releasedByBranch: true);
+
+        frame.MergeMayDeploy.Should().BeTrue("a merge is known not to deploy only on the positive declaration (ADR 0063)");
+    }
+
     [Fact]
     public void A_called_workflow_of_the_repository_adds_its_powers_to_its_caller()
     {

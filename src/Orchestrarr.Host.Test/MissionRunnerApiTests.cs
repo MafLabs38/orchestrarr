@@ -549,7 +549,7 @@ public sealed class MissionRunnerApiTests
     // A forge that answers only when the time of the forge is up
     private sealed class HangingFrames : IRepositoryFrames
     {
-        public async Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, string? changeHead, CancellationToken cancellationToken)
+        public async Task<RepositoryFrame> ReadAsync(string repository, bool mergeDeclaredNotToDeploy, bool releasedByBranch, string? changeHead, CancellationToken cancellationToken)
         {
             await Task.Delay(Timeout.Infinite, cancellationToken);
             return FixedFrames.Admitted;

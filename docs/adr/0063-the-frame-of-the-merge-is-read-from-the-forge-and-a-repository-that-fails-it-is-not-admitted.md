@@ -1,6 +1,6 @@
 # 0063: The frame of the merge is read from the forge, and a repository that does not meet it is not admitted
 
-- **Status**: accepted; superseded by [ADR 0092](0092-a-write-credential-within-reach-of-the-agents-branch-is-noted-and-refuses-nothing.md) where it refuses a repository for what a branch of the agent can reach
+- **Status**: accepted; superseded by [ADR 0092](0092-a-write-credential-within-reach-of-the-agents-branch-is-noted-and-refuses-nothing.md) where it refuses a repository for what a branch of the agent can reach; amended by [ADR 0098](0098-a-release-is-a-pull-request-into-the-release-branch-merged-by-the-gateway-and-verified-in-production.md) point 11 where the repository is released by a branch (what its default branch builds and publishes is not a deployment)
 - **Date**: 2026-11-30
 - **Spec**: D-118 ([SPEC.md](../SPEC.md)), FR-WLD-10b and FR-WLD-11a of [FUNCTIONAL.md](../FUNCTIONAL.md), CASE-21 of [USE-CASES.md](../USE-CASES.md). Builds on [ADR 0035](0035-the-frame-is-enforced-by-the-environment.md) point 7, which decided the checks, and on [ADR 0057](0057-the-control-plane-justifies-the-powers-on-a-pipeline.md) (the structure of a workflow read as YAML).
 
