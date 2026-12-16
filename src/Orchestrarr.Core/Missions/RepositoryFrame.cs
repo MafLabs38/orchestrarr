@@ -184,13 +184,12 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             said.Given.AddRange(powers.SecretNames);
         }
         var onMerge = OnMerge(triggers, defaultBranch);
-        // A repository released by a branch (ADR 0098) integrates in its default branch and deploys from the release branch: what its default branch's pipeline builds and publishes (an image, a package) does not deploy;
-        // an environment, a runner of its own, a step that applies to a cluster or an infrastructure, a write permission that deploys still do
-        var deploying = releasedByBranch ? powers.DeploysBeyondIntegration : powers.Deploys;
+        // A repository released by a branch (ADR 0098) integrates in its default branch and deploys from the release branch, so what the pipeline of its default branch builds and publishes does not deploy
+        var deploying = powers.DeploysIn(releasedByBranch);
         if (onMerge is not null && deploying)
         {
             deploys = true;
-            reasons.Add($"{whose} {workflow.Path} runs on {onMerge} and {Said(releasedByBranch ? powers.ApplyingParts() : powers.DeployingParts())}");
+            reasons.Add($"{whose} {workflow.Path} runs on {onMerge} and {Said(powers.DeployingPartsIn(releasedByBranch))}");
         }
         // A job that declares no permissions runs with the default token of the repository: where that token can write, or could not be read, its run on a merge is judged the same way
         var defaultTokenUnknown = false;

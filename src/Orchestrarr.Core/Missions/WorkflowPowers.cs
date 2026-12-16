@@ -35,6 +35,12 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     /// </summary>
     public bool DeploysBeyondIntegration => Environment || OwnRunner || Applies || WritesToDeploy;
 
+    /// <summary>Whether a run on a merge deploys: in a repository released by a branch only what goes beyond its integration does.</summary>
+    public bool DeploysIn(bool releasedByBranch) => releasedByBranch ? DeploysBeyondIntegration : Deploys;
+
+    /// <summary>What makes it deploy, in words, as <see cref="DeploysIn"/> judges it.</summary>
+    public IEnumerable<string> DeployingPartsIn(bool releasedByBranch) => releasedByBranch ? ApplyingParts() : DeployingParts();
+
     public static WorkflowPowers None { get; } = new(false, false, false, false, false, false);
 
     public WorkflowPowers With(WorkflowPowers other) =>

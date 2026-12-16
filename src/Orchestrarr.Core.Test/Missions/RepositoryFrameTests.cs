@@ -371,6 +371,7 @@ public sealed class RepositoryFrameTests
     [InlineData("      - run: docker --context prod compose up -d\n")]
     [InlineData("      - run: docker context use prod && docker compose up -d\n")]
     [InlineData("      - run: DOCKER_CONTEXT=prod docker compose up -d\n")]
+    [InlineData("      - run: DOCKER_HOST=tcp://localhost:2375 docker compose up -d\n")]
     [InlineData("      - run: DOCKER_HOST=$TARGET docker compose up -d\n")]
     [InlineData("      - env:\n          DOCKER_HOST: ${{ secrets.PROD_DOCKER_HOST }}\n        run: docker compose up -d\n")]
     [InlineData("      - run: ssh deploy@server-1 'docker compose pull && docker compose up -d'\n")]
