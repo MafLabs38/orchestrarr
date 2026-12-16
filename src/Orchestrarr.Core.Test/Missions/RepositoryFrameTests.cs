@@ -369,6 +369,7 @@ public sealed class RepositoryFrameTests
     [InlineData("      - uses: peaceiris/actions-gh-pages@v4\n")]
     [InlineData("      - run: DOCKER_HOST=ssh://deploy@server-1 docker compose up -d\n")]
     [InlineData("      - run: docker --context prod compose up -d\n")]
+    [InlineData("      - run: docker context use prod && docker compose up -d\n")]
     [InlineData("      - run: ssh deploy@server-1 'docker compose pull && docker compose up -d'\n")]
     public void A_step_that_applies_to_a_cluster_or_an_infrastructure_deploys_even_on_a_runner_of_the_forge_when_a_release_branch_is_named(string step)
     {
@@ -388,6 +389,18 @@ public sealed class RepositoryFrameTests
 
         RepositoryFrame.Judge("main", Safe, [new WorkflowFile(".github/workflows/ci.yml", Workflow(permission))], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
         RepositoryFrame.Judge("main", Safe, [new WorkflowFile(".github/workflows/ci.yml", Workflow("contents: write"))], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse("a tag is the repository's own release job, skipped where it does not apply");
+    }
+
+    [Theory]
+    [InlineData("      - run: docker build -t app . && docker run --rm app npm test\n")]
+    [InlineData("      - run: ssh-keyscan github.com >> ~/.ssh/known_hosts\n")]
+    [InlineData("      - run: DOCKER_HOST=tcp://localhost:2375 docker compose -f tests/stack.yml up -d\n")]
+    [InlineData("      - uses: docker/login-action@v4\n")]
+    public void A_build_a_local_stack_or_a_harmless_ssh_line_does_not_deploy_when_a_release_branch_is_named(string step)
+    {
+        var workflow = new WorkflowFile(".github/workflows/ci.yml", $"on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n{step}");
+
+        RepositoryFrame.Judge("main", Safe, [workflow], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse();
     }
 
     [Fact]
