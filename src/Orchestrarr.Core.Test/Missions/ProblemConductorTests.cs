@@ -1322,7 +1322,7 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
-    public async Task A_grant_that_waited_is_read_again_in_full_when_it_is_applied_again_the_pipeline_red_or_the_power_withdrawn_stops_it()
+    public async Task A_grant_that_waited_is_read_again_in_full_when_it_is_applied_again_a_red_pipeline_is_sent_back_and_a_withdrawn_power_stops_it()
     {
         var conductor = Conductor();
         var staging = (await StartStaged(conductor)).Mission!;
@@ -1338,6 +1338,27 @@ public sealed class ProblemConductorTests
         red.Refusal.Should().NotBe(ProblemConductor.PipelineNotOver);
         red.Moved.Should().BeTrue("a red pipeline is a failed check: the mission is sent back");
         _missions.Get(staging.Id)!.SendBacks.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_grant_that_waited_is_stopped_by_a_power_withdrawn_meanwhile_and_only_a_grant_on_a_handed_over_mission_is_applied_again()
+    {
+        var conductor = Conductor();
+        var staging = (await StartStaged(conductor)).Mission!;
+        (await conductor.ContinueGrantAsync(staging.Id, Grant(), Ct)).Ok.Should().BeFalse("a mission that has not handed over has no grant to apply again");
+        await conductor.StartedAsync(staging.Id, Ct);
+        await conductor.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
+        (await conductor.ContinueGrantAsync(staging.Id, new ControllerDecision(ControllerDecisionKind.SendBack, ["no"], "fix"), Ct)).Ok.Should().BeFalse("only a grant waits");
+        _facts.CiGreen = null;
+        (await conductor.DecideAsync(staging.Id, Grant(), Ct)).Refusal.Should().Be(ProblemConductor.PipelineNotOver);
+
+        _grants.Withdrawn.Add("shop");
+        _facts.CiGreen = true;
+        var result = await conductor.ContinueGrantAsync(staging.Id, Grant(), Ct);
+
+        result.Mission!.World.Should().Be(World.Staging, "the power of the application was taken back while the grant waited");
+        _missions.Get(staging.Id)!.State.Should().Be(MissionState.Ended);
+        (await conductor.PipelineGaveNoResultAsync(staging.Id, TimeSpan.FromMinutes(1), Ct)).Ok.Should().BeFalse("an ended mission is escalated by nobody");
     }
 
     [Fact]

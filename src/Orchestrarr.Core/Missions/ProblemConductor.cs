@@ -432,9 +432,16 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
     {
         ArgumentNullException.ThrowIfNull(decision);
         return await OnMissionAsync(missionId, async mission =>
-            mission.State != MissionState.HandingOver || decision.Kind != ControllerDecisionKind.Grant || problems.Get(mission.ProblemId) is not { } run
-                ? ConductResult.Fail("only a grant that waited, on a mission that handed over, is applied again")
-                : await GrantAsync(run, mission, decision, cancellationToken), cancellationToken);
+        {
+            if (mission.State != MissionState.HandingOver || decision.Kind != ControllerDecisionKind.Grant || problems.Get(mission.ProblemId) is not { } run)
+            {
+                return ConductResult.Fail("only a grant that waited, on a mission that handed over, is applied again");
+            }
+            // What overrules a grant in staging was read when the controller decided, and is read again here: the dossier is the same, the answer too
+            return StagingOverrule(mission, decision) is { } overruled
+                ? await EscalateAsync(run, mission, overruled.Why)
+                : await GrantAsync(run, mission, decision, cancellationToken);
+        }, cancellationToken);
     }
 
     /// <summary>The pipeline of the change gave no result in the time that was allowed (a repository with no check, a workflow that never starts): a person decides, and the trail says why, not "time limit".</summary>
