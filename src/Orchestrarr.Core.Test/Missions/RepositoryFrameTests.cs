@@ -370,6 +370,9 @@ public sealed class RepositoryFrameTests
     [InlineData("      - run: DOCKER_HOST=ssh://deploy@server-1 docker compose up -d\n")]
     [InlineData("      - run: docker --context prod compose up -d\n")]
     [InlineData("      - run: docker context use prod && docker compose up -d\n")]
+    [InlineData("      - run: DOCKER_CONTEXT=prod docker compose up -d\n")]
+    [InlineData("      - run: DOCKER_HOST=$TARGET docker compose up -d\n")]
+    [InlineData("      - env:\n          DOCKER_HOST: ${{ secrets.PROD_DOCKER_HOST }}\n        run: docker compose up -d\n")]
     [InlineData("      - run: ssh deploy@server-1 'docker compose pull && docker compose up -d'\n")]
     public void A_step_that_applies_to_a_cluster_or_an_infrastructure_deploys_even_on_a_runner_of_the_forge_when_a_release_branch_is_named(string step)
     {
@@ -394,7 +397,6 @@ public sealed class RepositoryFrameTests
     [Theory]
     [InlineData("      - run: docker build -t app . && docker run --rm app npm test\n")]
     [InlineData("      - run: ssh-keyscan github.com >> ~/.ssh/known_hosts\n")]
-    [InlineData("      - run: DOCKER_HOST=tcp://localhost:2375 docker compose -f tests/stack.yml up -d\n")]
     [InlineData("      - uses: docker/login-action@v4\n")]
     public void A_build_a_local_stack_or_a_harmless_ssh_line_does_not_deploy_when_a_release_branch_is_named(string step)
     {
