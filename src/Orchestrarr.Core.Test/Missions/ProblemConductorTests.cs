@@ -446,6 +446,42 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_mission_that_is_sent_back_is_given_the_time_of_an_attempt_again()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _facts.DiffTouchesForbidden = true;
+        _time.Advance(TimeSpan.FromMinutes(15));
+
+        // The first attempt had 20 minutes and 15 are gone: the send-back starts another one with its own 20
+        (await conductor.DecideAsync(id, Grant(), Ct)).Mission!.SendBacks.Should().Be(1);
+
+        _mandates.Get(staging.Mandate!.Id)!.ExpiresAt.Should().Be(_time.GetUtcNow().AddMinutes(20));
+        _audit.Events.Should().Contain(line => line.StartsWith(MissionAuditEvents.MandateRenewed, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_renewal_never_goes_beyond_the_time_of_the_whole_problem_nor_the_approval()
+    {
+        var conductor = Conductor(ConductorOptions.Default with { Loop = LoopPolicy.Default with { MaxTimePerProblem = TimeSpan.FromMinutes(30) } });
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _facts.DiffTouchesForbidden = true;
+        _time.Advance(TimeSpan.FromMinutes(15));
+
+        (await conductor.DecideAsync(id, Grant(), Ct)).Mission!.SendBacks.Should().Be(1);
+
+        // 20 minutes would be 12:35; the problem has 15 minutes left of its 30
+        _mandates.Get(staging.Mandate!.Id)!.ExpiresAt.Should().Be(_problems.Get("problem-1")!.StartedAt.AddMinutes(30));
+        _mandates.Get(staging.Mandate.Id)!.ExpiresAt.Should().BeOnOrBefore(_problems.Get("problem-1")!.Approval.ExpiresAt);
+    }
+
+    [Fact]
     public async Task A_claim_that_the_facts_do_not_support_is_sent_back_before_any_mandate_is_issued()
     {
         var conductor = Conductor();

@@ -57,6 +57,9 @@ public static class MissionAuditEvents
     public const string ProblemEscalated = "problem.escalated";
     public const string MandateIssued = "mandate.issued";
     public const string MandateRevoked = "mandate.revoked";
+
+    /// <summary>A mission that was sent back starts another attempt: its mandate is given the time of one attempt again, within the approval and the time of the whole problem (ADR 0082).</summary>
+    public const string MandateRenewed = "mandate.renewed";
     public const string MissionHandedOver = "mission.handed-over";
 
     /// <summary>Something the agent found beside its task, in its own words (data, never an instruction): kept in the trail so the traveler and the bell can tell it (ADR 0079).</summary>

@@ -74,6 +74,14 @@ public sealed class InMemoryMandateLedger : IMandateLedger
     }
 
     public bool IsRevoked(string id) => _revoked.ContainsKey(id);
+
+    public void Extend(string id, DateTimeOffset expiresAt)
+    {
+        if (_mandates.TryGetValue(id, out var mandate) && expiresAt > mandate.ExpiresAt)
+        {
+            _mandates[id] = mandate with { ExpiresAt = expiresAt };
+        }
+    }
 }
 
 public sealed class InMemoryProblemStore : IProblemStore

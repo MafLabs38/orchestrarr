@@ -12,6 +12,10 @@ A mandate lived at most 60 minutes (`Missions:MandateMinutes`), whatever the bud
 
 **A mandate lasts exactly as long as the approved budget of minutes**, within the approval it falls inside. The 60-minute cap and `Missions:MandateMinutes` are removed; `MaxHoursPerProblem` is what bounds a problem whose budget was mistyped. The agent's own time in one run (`MissionRunner:Repair:FreeTimeoutMinutes`) is the runner's setting and is unchanged.
 
+## Revision, 2026-12-17: the time is of an attempt
+
+The first real run of a free agent on a red pipeline showed that "the approved budget of minutes" was counted from the first attempt of the mission: the checks of the unchanged base and the preparation of the machine take about ten minutes each time, the agent was sent back twice by the controller (rightly: it asked for the failure to be reproduced), and the mandate expired while the agent was making progress. **A mission that is sent back starts another attempt, and the mandate is given the budget of minutes again** (`mandate.renewed` in the trail), never beyond the approval it falls inside nor beyond `MaxHoursPerProblem` for the whole problem. The number of attempts is still the budget's (`MaxAttempts`).
+
 ## Consequences
 
 - A deployment that still sets `Missions:MandateMinutes` is not harmed: the key is ignored.

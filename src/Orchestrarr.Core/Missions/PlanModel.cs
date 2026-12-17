@@ -118,6 +118,9 @@ public interface IMandateLedger
     void Revoke(string id);
 
     bool IsRevoked(string id);
+
+    /// <summary>Moves the end of a mandate later (never earlier): a mission that is sent back starts another attempt, with its own time. The mandate is otherwise unchanged.</summary>
+    void Extend(string id, DateTimeOffset expiresAt);
 }
 
 public interface IProblemStore

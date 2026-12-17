@@ -73,6 +73,22 @@ public sealed class SqliteMissionStoresTests : IDisposable
     }
 
     [Fact]
+    public void The_end_of_a_mandate_moves_later_across_a_restart_and_never_earlier()
+    {
+        var ledger = new SqliteMandateLedger(_file.Open());
+        ledger.Record(Mandate());
+        var end = Mandate().ExpiresAt;
+
+        ledger.Extend("mandate-1", end.AddMinutes(30));
+        ledger.Extend("mandate-1", end.AddMinutes(10));
+        ledger.Extend("unknown", end.AddMinutes(30));
+
+        var read = new SqliteMandateLedger(_file.Reopen()).Get("mandate-1")!;
+        read.ExpiresAt.Should().Be(end.AddMinutes(30));
+        read.Should().BeEquivalentTo(Mandate() with { ExpiresAt = end.AddMinutes(30) });
+    }
+
+    [Fact]
     public void An_approval_is_kept_whole_with_its_problem_across_a_restart()
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero));

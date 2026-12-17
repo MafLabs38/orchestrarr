@@ -180,6 +180,24 @@ public sealed class SqliteMandateLedger(SqliteDatabase database) : IMandateLedge
     });
 
     public bool IsRevoked(string id) => SqliteDatabase.Guard(() => Convert.ToInt32(SqliteMissionStore.Scalar(database, "SELECT revoked FROM mandates WHERE id = $key;", id), System.Globalization.CultureInfo.InvariantCulture) == 1);
+
+    public void Extend(string id, DateTimeOffset expiresAt)
+    {
+        if (Get(id) is not { } mandate || expiresAt <= mandate.ExpiresAt)
+        {
+            return;
+        }
+        SqliteDatabase.Guard(() =>
+        {
+            using var connection = database.ConnectShared();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE mandates SET body = $body WHERE id = $id;";
+            command.Parameters.AddWithValue("$id", id);
+            command.Parameters.AddWithValue("$body", MissionJson.Write(mandate with { ExpiresAt = expiresAt }));
+            command.ExecuteNonQuery();
+            return true;
+        });
+    }
 }
 
 public sealed class SqliteProblemStore(SqliteDatabase database) : IProblemStore

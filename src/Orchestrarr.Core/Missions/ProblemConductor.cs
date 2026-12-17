@@ -503,8 +503,27 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             missions.Save(sent);
             await BestEffortAsync(sentBack);
+            await RenewTheTimeAsync(sent, run);
         }
         return ConductResult.Success(sent);
+    }
+
+    // A mission that is sent back starts another attempt, and an attempt has the time that the approved budget gives it: the checks and the preparation of the machine alone take minutes, so a mandate that counted
+    // from the first attempt cut an agent that was making progress. What bounds the whole is the time of the problem (MaxHoursPerProblem) and the approval it falls inside (ADR 0082)
+    private async Task RenewTheTimeAsync(Mission mission, ProblemRun run)
+    {
+        if (mission.MandateId is not { } id || mandates.Get(id) is not { } mandate)
+        {
+            return;
+        }
+        var now = time.GetUtcNow();
+        var until = new[] { now + TimeSpan.FromMinutes(mission.Budget.MaxMinutes), run.Approval.ExpiresAt, now + (options.Loop.MaxTimePerProblem - run.WorkedFor(now)) }.Min();
+        if (until <= mandate.ExpiresAt)
+        {
+            return;
+        }
+        mandates.Extend(id, until);
+        await BestEffortAsync(MissionAuditEvents.MandateRenewed, id, Text($"attempt {mission.SendBacks + 1}, until {until:u}"));
     }
 
     // The controller escalated: a decision for the maintainer. The mission ends, its mandate is revoked, and the problem waits as Escalated, told, never as a failure.
