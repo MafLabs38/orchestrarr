@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Orchestrarr.Core.Metrics;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.Traces;
 using Orchestrarr.Core.Tasks;
@@ -105,7 +106,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             {
                 var first = evidence.Count;
                 await report($"Fetching {mission.Repository} (its default branch)");
-                var clone = await OnMachineAsync(machine, $"rm -rf ~/work ~/agentin ~/agentout && mkdir -p ~/work ~/agentin ~/agentout && cd ~/work && git clone --quiet {string.Format(CultureInfo.InvariantCulture, settings.FreeRepositoryUrl, mission.Repository)} repo && cd repo && echo \"HEAD $(git rev-parse HEAD)\" && echo \"BRANCH $(git rev-parse --abbrev-ref HEAD)\"", quick, cancellationToken);
+                var clone = await StepReport.RunAsync(StepNames.Fetch, () => OnMachineAsync(machine, $"rm -rf ~/work ~/agentin ~/agentout && mkdir -p ~/work ~/agentin ~/agentout && cd ~/work && git clone --quiet {string.Format(CultureInfo.InvariantCulture, settings.FreeRepositoryUrl, mission.Repository)} repo && cd repo && echo \"HEAD $(git rev-parse HEAD)\" && echo \"BRANCH $(git rev-parse --abbrev-ref HEAD)\"", quick, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
                 var cloned = HeadLine().Match(clone.Output) is { Success: true } headFound ? headFound.Groups[1].Value : null;
                 var named = BranchLine().Match(clone.Output) is { Success: true } branchFound ? branchFound.Groups[1].Value : null;
                 Keep(evidence, "clone", clone);
@@ -116,7 +117,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
 
                 (head, branch) = (cloned, named);
                 // The application's checks on the default branch as it is, before the agent works: a fact for the controller, never a stop (FR-WLD-13, ADR 0059); on a repair a failure here is what is expected
-                before = await RunBeforeAsync(machine, head, mission.WholeStack, evidence, report, cancellationToken);
+                before = await StepReport.RunAsync(StepNames.BaseRun, () => RunBeforeAsync(machine, head, mission.WholeStack, evidence, report, cancellationToken), result => result.Failure is not null);
                 // What was found is kept with the clone, for the tries that follow
                 memory.KeepResume(machine, mission.ProblemId, new StagingMemory.Resume(head, branch, [.. evidence.Skip(first)], before.Steps, before.Failure));
             }
@@ -126,7 +127,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         var dockerfile = await File.ReadAllTextAsync(settings.FreeDockerfileFile!, cancellationToken);
         // The tag follows the content of the Dockerfile: a new Dockerfile is a new image, an old one is never run by mistake
         var tag = $"{settings.FreeImage}:{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(dockerfile)))[..12].ToLowerInvariant()}";
-        var image = await OnMachineAsync(machine, $"docker image inspect {tag} >/dev/null 2>&1 || docker build -q -t {tag} -", TimeSpan.FromMinutes(20), cancellationToken, input: dockerfile);
+        var image = await StepReport.RunAsync(StepNames.PrepareAgent, () => OnMachineAsync(machine, $"docker image inspect {tag} >/dev/null 2>&1 || docker build -q -t {tag} -", TimeSpan.FromMinutes(20), cancellationToken, input: dockerfile), result => result.ExitCode != 0);
         if (image.ExitCode != 0)
         {
             return Refused(mission, $"The free agent's image could not be built: {Last(image.Output)}");
@@ -181,7 +182,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             using (var renewal = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken))
             {
                 var renewing = RenewAsync(mission, machine, expiresAt, issued, report, renewal.Token);
-                run = await OnMachineAsync(machine, AgentScript(settings, tag, journalKey is not null), TimeSpan.FromMinutes(settings.FreeTimeoutMinutes), cancellationToken, input: token + "\n");
+                run = await StepReport.RunAsync(StepNames.Agent, () => OnMachineAsync(machine, AgentScript(settings, tag, journalKey is not null), TimeSpan.FromMinutes(settings.FreeTimeoutMinutes), cancellationToken, input: token + "\n"), result => result.ExitCode != 0 || result.TimedOut);
                 await renewal.CancelAsync();
                 await renewing;
             }
@@ -266,7 +267,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
                 $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The agent said: {said}. What the change is, the control plane reads on the forge.",
                 evidence, leftOpen, Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
         }
-        var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
+        var build = await StepReport.RunAsync(StepNames.Proof, () => OnMachineAsync(machine, $"cd ~/work/repo && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
         // The first run of a pull request stays in the audit under another name: the change failed before the agent worked
         StagingProof.KeepFirstRun(evidence, kind);
         Keep(evidence, kind, build);

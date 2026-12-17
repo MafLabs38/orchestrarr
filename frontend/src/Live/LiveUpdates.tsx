@@ -13,11 +13,13 @@ const topicPaths: Readonly<Record<string, readonly string[]>> = {
   // What a run ended with changes what the table offers for that pull request
   runs: ['/api/v1/runs', '/api/v1/problems'],
   // A mission that moves changes what the table offers for its pull request
-  missions: ['/api/v1/missions', '/api/v1/flow', '/api/v1/problems'],
+  missions: ['/api/v1/missions', '/api/v1/flow', '/api/v1/problems', '/api/v1/metrics'],
   // A machine that changes state is told at once: what holds it, whether it is fit to work
   machines: ['/api/v1/machines', '/api/v1/flow/board'],
+  // A step that begins or ends changes the times of the Metrics screen
+  metrics: ['/api/v1/metrics'],
   approvals: ['/api/v1/approvals'],
-  audit: ['/api/v1/audit'],
+  audit: ['/api/v1/audit', '/api/v1/metrics'],
   status: ['/api/v1/system/status'],
   problems: ['/api/v1/problems', '/api/v1/work-items'],
   accounts: ['/api/v1/accounts', '/api/v1/auth/me'],

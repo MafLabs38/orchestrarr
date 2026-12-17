@@ -21,6 +21,7 @@ export default defineConfig({
       Options: src('Options'),
       System: src('System'),
       Live: src('Live'),
+      Metrics: src('Metrics'),
       Missions: src('Missions'),
       Runs: src('Runs'),
       Utilities: src('Utilities'),

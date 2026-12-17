@@ -93,6 +93,55 @@ public sealed class MissionRunnerApiTests
     }
 
     [Fact]
+    public async Task A_runner_tells_the_steps_of_its_work_and_the_dashboard_shows_the_one_that_runs_and_the_one_that_ended()
+    {
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        _ = await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct);
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/steps", new { step = "fetch", state = "begin" }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/steps", new { step = "fetch", state = "end", outcome = "done" }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/steps", new { step = "agent", state = "begin" }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var person = await SignedIn(factory);
+        var report = await person.GetFromJsonAsync<JsonElement>("/api/v1/metrics/steps?hours=1", Ct);
+        report.GetProperty("steps").EnumerateArray().Select(stat => (stat.GetProperty("step").GetString(), stat.GetProperty("world").GetString(), stat.GetProperty("count").GetInt32())).Should().Contain(("fetch", "Staging", 1));
+        report.GetProperty("running").EnumerateArray().Select(step => (step.GetProperty("step").GetString(), step.GetProperty("problemId").GetString())).Should().Contain(("agent", "p-test"));
+        report.GetProperty("series").GetArrayLength().Should().Be(24);
+    }
+
+    [Theory]
+    [InlineData("nonsense", "begin")]
+    [InlineData("fetch", "pause")]
+    [InlineData("work", "begin")]
+    public async Task A_step_that_is_not_one_of_the_runner_steps_or_a_state_that_is_not_begin_or_end_is_refused(string step, string state)
+    {
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        _ = await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct);
+
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/steps", new { step, state }, Ct)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task A_step_of_a_mission_that_is_not_the_runners_or_is_handed_over_is_not_taken_and_the_dashboard_needs_a_sign_in()
+    {
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        _ = await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct);
+        (await runner.PostAsJsonAsync("/api/v1/runner/missions/unknown/steps", new { step = "fetch", state = "begin" }, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        using var stranger = Runner(factory, new string('x', 48));
+        (await stranger.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/steps", new { step = "fetch", state = "begin" }, Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        using var anonymous = factory.CreateClient();
+        (await anonymous.GetAsync("/api/v1/metrics/steps", Ct)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
     public async Task A_runner_takes_its_mission_says_it_started_reports_and_hands_the_dossier_over()
     {
         using var factory = new SandboxFactory();

@@ -1,0 +1,30 @@
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 14px 16px;
+  border: var(--borderWidth) solid var(--hairline);
+  border-radius: var(--radiusMedium);
+  background: var(--paperCard);
+  box-shadow: var(--shadowCard);
+}
+
+.value {
+  font-family: var(--displayFontFamily);
+  font-size: var(--fontSizePage);
+  line-height: 1;
+}
+
+.label {
+  color: var(--inkMuted);
+  font-size: var(--fontSizeMeta);
+}

@@ -180,6 +180,7 @@ api.MapMissionEndpoints();
 api.MapFlowEndpoints();
 api.MapPlanEndpoints();
 api.MapMachineEndpoints();
+api.MapMetricsEndpoints();
 if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
 {
     // Fake agents and fake facts, no power: for the sandbox and the tests, never for a deployment

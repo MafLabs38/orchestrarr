@@ -120,6 +120,7 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
             using var stopped = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var watcher = WatchStopAsync(stopped, machine, mission.MissionId);
             using var scope = TraceScope.Begin($"{mission.World}-{mission.MissionId}");
+            using var measured = StepReport.Use((step, state, outcome) => controlPlane.StepAsync(mission.MissionId, step, state, outcome, cancellationToken));
             try
             {
                 var dossier = await work.RunAsync(mission, line =>

@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Metrics;
 using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.MissionRunner;
@@ -71,11 +72,16 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
     {
         var deadline = DateTimeOffset.UtcNow.AddMinutes(options.ReleaseWaitMinutes);
         string? lastSaid = null;
+        await using var waiting = await StepReport.BeginAsync(StepNames.ReleaseWait);
         while (true)
         {
             var state = await controlPlane.ReleaseStateAsync(mission.MissionId, cancellationToken);
             if (state.State != MissionReleaseState.Waiting || DateTimeOffset.UtcNow >= deadline)
             {
+                if (state.State != MissionReleaseState.Verified)
+                {
+                    waiting.Fail();
+                }
                 return state;
             }
             // A line only when it changes: the screen shows what is happening, not a clock

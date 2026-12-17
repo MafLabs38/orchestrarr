@@ -27,6 +27,7 @@ public static class LiveTopics
     public const string Options = "options";
     public const string Missions = "missions";
     public const string Machines = "machines";
+    public const string Metrics = "metrics";
 }
 
 public interface ILiveNotifier

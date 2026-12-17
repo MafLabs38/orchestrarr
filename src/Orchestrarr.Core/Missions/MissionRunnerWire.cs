@@ -11,6 +11,9 @@ public sealed record MissionClaimResponse(ClaimedMission? Mission);
 
 public sealed record MissionProgressRequest(string? Line);
 
+/// <summary>A step of the work of a runner begins or ends (ADR 0100): <c>State</c> is <c>begin</c> or <c>end</c>, and an end says how it ended (<c>done</c> or <c>failed</c>). The name is one of <c>StepNames.Runner</c>.</summary>
+public sealed record MissionStepRequest(string? Step, string? State, string? Outcome = null);
+
 /// <summary>
 /// What the act gateway answers to a runner that asks for a merge or a deployment (ADR 0043): whether the act may be done, and for a merge that was done the commit that it made. A refusal says why, in the words of the checks;
 /// <c>Retry</c> says that only a pipeline that is not over yet stands in the way, so that asking again later may change the answer.

@@ -18,6 +18,7 @@ export {
   Info as INFO,
   Scale as JUDGING,
   Server as MACHINE,
+  ChartNoAxesColumn as METRICS,
   ArrowRight as NEXT,
   SlidersHorizontal as OPTIONS,
   Clock as PENDING,

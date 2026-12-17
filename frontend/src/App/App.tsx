@@ -10,6 +10,7 @@ import FlowPage from 'Flow/FlowPage';
 import FlowHistoryPage from 'Flow/HistoryPage';
 import QueuePage from 'Flow/QueuePage';
 import LiveUpdates from 'Live/LiveUpdates';
+import Metrics from 'Metrics/MetricsPage';
 import Missions from 'Missions/Missions';
 import Options from 'Options/Options';
 import Status from 'System/Status';
@@ -28,6 +29,7 @@ export default function App() {
             <Route path="/queue" element={<QueuePage />} />
             <Route path="/flow" element={<FlowPage />} />
             <Route path="/missions" element={<Missions />} />
+            <Route path="/metrics" element={<Metrics />} />
             <Route path="/system/status" element={<Status />} />
             <Route path="/system/activity" element={<Activity />} />
             <Route path="/system/accounts" element={<Accounts />} />

@@ -517,3 +517,72 @@ export interface TravelerView {
   note: string | null;
   steps: TravelerStep[];
 }
+
+// The times of the steps (ADR 0100): what the dashboard of the Metrics screen shows of a period, in seconds
+export interface StepStat {
+  world: string;
+  kind: string | null;
+  step: string;
+  count: number;
+  meanSeconds: number;
+  p50Seconds: number;
+  p90Seconds: number;
+  maxSeconds: number;
+  totalSeconds: number;
+}
+
+export interface CycleStat {
+  kind: string | null;
+  count: number;
+  closed: number;
+  failed: number;
+  escalated: number;
+  p50Seconds: number;
+  p90Seconds: number;
+  maxSeconds: number;
+}
+
+export interface SeriesPoint {
+  at: string;
+  closed: number;
+  notClosed: number;
+  p50Seconds: number;
+}
+
+export interface RunningStep {
+  problemId: string;
+  world: string;
+  kind: string | null;
+  repository: string | null;
+  step: string;
+  elapsedSeconds: number;
+}
+
+export interface BarPart {
+  world: string;
+  step: string;
+  offsetSeconds: number;
+  seconds: number;
+  outcome: string;
+}
+
+export interface ProblemBar {
+  problemId: string;
+  kind: string | null;
+  repository: string | null;
+  outcome: string;
+  startedAt: string;
+  totalSeconds: number;
+  parts: BarPart[];
+}
+
+export interface MetricsReport {
+  from: string;
+  to: string;
+  bucketSeconds: number;
+  steps: StepStat[];
+  cycles: CycleStat[];
+  series: SeriesPoint[];
+  running: RunningStep[];
+  recent: ProblemBar[];
+}

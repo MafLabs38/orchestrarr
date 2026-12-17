@@ -42,6 +42,11 @@ export default function PageSidebar() {
         icon={<icons.RUNS size={iconSizes.LARGE} aria-hidden="true" />}
         label={translate('Missions')}
       />
+      <SidebarLink
+        to="/metrics"
+        icon={<icons.METRICS size={iconSizes.LARGE} aria-hidden="true" />}
+        label={translate('Metrics')}
+      />
       <div className={styles.group}>{translate('System')}</div>
       <SidebarLink
         to="/system/status"
