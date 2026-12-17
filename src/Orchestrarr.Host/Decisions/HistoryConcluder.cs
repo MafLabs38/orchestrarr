@@ -63,14 +63,14 @@ public sealed class HistoryConcluder(IProblemHistory history, WorkItemCatalog ca
         {
             return 0;
         }
-        if (catalog.Peek() is not { } report || report.Stale || report.Error is not null || report.SourceKind == FleetSourceKinds.None || report.ReadAt is not { } readAt)
+        if (catalog.Peek() is not { } report || !TableWholeness.IsRead(report) || report.ReadAt is not { } readAt)
         {
             return 0;
         }
         // One reading of the code for the table and for the guard: a reading that ends in between would give the two different inputs
         var code = infrastructure.Peek();
         var table = ProblemsEndpoints.FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, time, policy);
-        if (table.Any(row => row.Kind == ProblemKind.PullRequestsNotRead))
+        if (TableWholeness.PullRequestsAreUnread(table))
         {
             return 0;
         }
@@ -106,7 +106,7 @@ public sealed class HistoryConcluder(IProblemHistory history, WorkItemCatalog ca
     internal static IReadOnlyList<ActiveSkip> MissingSkips(IReadOnlyList<ActiveSkip> skips, IReadOnlyList<ProblemRow> table, IReadOnlyList<WorkItem> items)
     {
         var present = table.Select(row => (row.Id, row.Description)).ToHashSet();
-        var pullRequestsWhole = items.All(item => item.PullRequests is { Status: PullRequestsStatus.Read or PullRequestsStatus.NotNeeded, Truncated: false });
+        var pullRequestsWhole = TableWholeness.PullRequestsAreWhole(items);
         return [.. skips.Where(skip => !present.Contains((skip.RowId, skip.Target))
             && (pullRequestsWhole || !skip.RowId.StartsWith(DecisionTable.PullRequestRowPrefix, StringComparison.Ordinal))).Distinct()];
     }

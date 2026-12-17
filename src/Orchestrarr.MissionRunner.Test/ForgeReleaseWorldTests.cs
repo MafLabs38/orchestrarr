@@ -9,7 +9,7 @@ public sealed class ForgeReleaseWorldTests
     private static readonly string Accepted = new('b', 40);
     private static readonly string ReleaseMerge = new('c', 40);
 
-    private static MissionRunnerOptions Options() => new() { Repositories = ["example/*"], ReleaseBy = "Forge", PipelineAskSeconds = 0, PipelineWaitMinutes = 1, ReleaseWaitMinutes = 1, SmokeWaitMinutes = 1, SourceWaitMinutes = 1, SourceAskSeconds = 0 };
+    private static MissionRunnerOptions Options() => new() { Repositories = ["example/*"], ReleaseBy = "Forge", PipelineAskSeconds = 0, PipelineWaitMinutes = 1, ReleaseWaitMinutes = 1, SmokeWaitMinutes = 1, SourceWaitMinutes = 1 };
 
     private static ClaimedMission Mission(string repository = "example/shop") => new("m1", "p1", "shop", "Release", "Release it", repository, 7, new string('a', 40), DateTimeOffset.UtcNow.AddHours(1), [], Accepted);
 
@@ -173,7 +173,7 @@ public sealed class ForgeReleaseWorldTests
 
     private static readonly DateTimeOffset Noon = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
 
-    private static MissionReleaseResponse Verified(DateTimeOffset readAt, DateTimeOffset checkedAt) => State(MissionReleaseState.Verified, "runs 1.2.3 and Portarr says Healthy", "1.2.3") with { ReadAt = readAt, CheckedAt = checkedAt };
+    private static MissionReleaseResponse Verified(DateTimeOffset checkedAt) => State(MissionReleaseState.Verified, "runs 1.2.3 and Portarr says Healthy", "1.2.3") with { CheckedAt = checkedAt };
 
     [Fact]
     public async Task A_healthy_production_is_not_verified_until_the_http_check_of_Portarr_has_run_again_on_the_new_version()
@@ -181,7 +181,7 @@ public sealed class ForgeReleaseWorldTests
         var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
         // The first sight of the new version carries a check that ran before it; the next read has a check that ran after
-        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(Verified(Noon, Noon.AddMinutes(-1)), Verified(Noon.AddMinutes(1), Noon.AddMinutes(1)));
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(Verified(Noon.AddMinutes(-1)), Verified(Noon.AddMinutes(1)));
         var told = new List<string>();
         using var scope = StepReport.Use((step, state, outcome) => { told.Add(state == "end" ? $"{step}:end:{outcome}" : $"{step}:{state}"); return Task.CompletedTask; });
         var lines = new List<string>();
@@ -199,14 +199,18 @@ public sealed class ForgeReleaseWorldTests
     {
         var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
-        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(Verified(Noon, Noon.AddMinutes(-1)));
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(Verified(Noon.AddMinutes(-1)));
         var options = Options();
         options.SmokeWaitMinutes = 0;
+        var told = new List<string>();
+        using var scope = StepReport.Use((step, state, outcome) => { told.Add(state == "end" ? $"{step}:end:{outcome}" : $"{step}:{state}"); return Task.CompletedTask; });
 
         var dossier = await new ForgeReleaseWorld(plane, options).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
         MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeFalse();
         dossier.Claim.Should().Contain("has not run again");
+        told.Should().Contain("smoke-wait:end:failed");
+        await plane.DidNotReceive().SourceAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -228,13 +232,29 @@ public sealed class ForgeReleaseWorldTests
         var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
         plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "runs 1.2.3", "1.2.3"));
-        plane.SourceAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionSourceResponse(MissionSourceState.Reported, "still"), new MissionSourceResponse(MissionSourceState.Unknown, "cannot read"), new MissionSourceResponse(MissionSourceState.Cleared, "gone"));
+        plane.SourceAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionSourceResponse(MissionSourceState.Reported, "still"), new MissionSourceResponse(MissionSourceState.Reported, "still"), new MissionSourceResponse(MissionSourceState.Cleared, "gone"));
 
         var dossier = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
         dossier.EvidenceDigests.Should().Contain("source:cleared");
         dossier.OpenPoints.Should().BeEmpty();
         await plane.Received(3).SourceAsync("m1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_source_that_cannot_be_read_is_asked_once_and_said_as_unknown_since_asking_again_changes_nothing()
+    {
+        var plane = Plane();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "runs 1.2.3", "1.2.3"));
+        plane.SourceAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionSourceResponse(MissionSourceState.Unknown, "The source cannot be read whole now."));
+
+        var dossier = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeTrue();
+        dossier.EvidenceDigests.Should().Contain("source:unknown");
+        dossier.OpenPoints.Should().BeEmpty();
+        await plane.Received(1).SourceAsync("m1", Arg.Any<CancellationToken>());
     }
 
     [Fact]

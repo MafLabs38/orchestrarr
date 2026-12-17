@@ -37,6 +37,16 @@ public sealed class SourceReadingTests
     }
 
     [Fact]
+    public void A_problem_missing_from_a_table_whose_pull_requests_were_cut_short_is_not_said_to_be_gone_but_one_that_is_listed_still_is_reported()
+    {
+        static WorkItem Item(PullRequestsRead read) => new("repository:example/shop", "example/shop", "example/shop", [], Severity.Info, [], [], read);
+        var cut = Report() with { Items = [Item(new PullRequestsRead(PullRequestsStatus.Read, [], Truncated: true))] };
+
+        SourceReading.Judge(PlanEntryFactory.ProblemIdOf("row-2"), cut, [Row("row-1")]).State.Should().Be(MissionSourceState.Unknown);
+        SourceReading.Judge(PlanEntryFactory.ProblemIdOf("row-1"), cut, [Row("row-1")]).State.Should().Be(MissionSourceState.Reported);
+    }
+
+    [Fact]
     public void Pull_requests_that_were_not_read_or_no_source_at_all_say_nothing_too()
     {
         SourceReading.Judge(PlanEntryFactory.ProblemIdOf("row-2"), Report(), [Row("row-1", ProblemKind.PullRequestsNotRead)]).State.Should().Be(MissionSourceState.Unknown);

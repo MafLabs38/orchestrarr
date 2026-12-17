@@ -40,6 +40,19 @@ public sealed class ReleaseObserverTests
         seen.Detail.Should().Contain("HTTP 302 in 28 ms");
     }
 
+    [Theory]
+    [InlineData("Critical", "HTTP 502 in 12 ms")]
+    [InlineData("Warning", "timeout")]
+    public void A_check_that_sees_an_error_on_the_address_is_not_a_verified_release_whatever_the_status_of_the_application(string status, string reason)
+    {
+        var view = new ProductionView("shop", "Healthy", ["registry.example/shop:1.2.3"], new ProductionCheck(status, reason, MergedAt.AddMinutes(9)));
+
+        var seen = ReleaseObserver.Observe("example/shop", Merged(), ChecksState.Passing, Published(), view);
+
+        seen.State.Should().Be(MissionReleaseState.Waiting);
+        seen.Detail.Should().Contain(reason);
+    }
+
     [Fact]
     public void An_application_with_no_check_is_verified_with_no_moment_of_check()
     {

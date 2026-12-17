@@ -21,7 +21,8 @@ internal sealed class SourceReading(ActSupport support, WorkItemCatalog catalog,
         {
             return Results.NotFound();
         }
-        var report = await catalog.GetAsync(refresh: true, ct);
+        // Not forced: the catalog keeps a reading for a few seconds, and this is asked again and again for as long as the release waits (ADR 0060: the forge is read sparingly)
+        var report = await catalog.GetAsync(refresh: false, ct);
         var code = await infrastructure.GetAsync(refresh: false, ct);
         var table = ProblemsEndpoints.FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, time, policy);
         return Results.Ok(Judge(target.ProblemId, report, table));
@@ -30,12 +31,16 @@ internal sealed class SourceReading(ActSupport support, WorkItemCatalog catalog,
     // What the table says of one problem: still there (with its present words), gone, or not known because the table is not whole
     internal static MissionSourceResponse Judge(string problemId, WorkItemReport report, IReadOnlyList<ProblemRow> table)
     {
-        if (report.Stale || report.Error is not null || report.SourceKind == FleetSourceKinds.None || table.Any(row => row.Kind == ProblemKind.PullRequestsNotRead))
+        var unknown = new MissionSourceResponse(MissionSourceState.Unknown, "The source cannot be read whole now: nothing can be said of the problem.");
+        if (!TableWholeness.IsRead(report) || TableWholeness.PullRequestsAreUnread(table))
         {
-            return new MissionSourceResponse(MissionSourceState.Unknown, "The source cannot be read whole now: nothing can be said of the problem.");
+            return unknown;
         }
-        return table.FirstOrDefault(row => row.ProblemId == problemId) is { } still
-            ? new MissionSourceResponse(MissionSourceState.Reported, $"The source still reports the problem: {still.Description}")
-            : new MissionSourceResponse(MissionSourceState.Cleared, "The source no longer reports the problem.");
+        if (table.FirstOrDefault(row => row.ProblemId == problemId) is { } still)
+        {
+            return new MissionSourceResponse(MissionSourceState.Reported, $"The source still reports the problem: {still.Description}");
+        }
+        // The problem may be a pull request, and a list of pull requests cut short or still being read does not say it is gone
+        return TableWholeness.PullRequestsAreWhole(report.Items) ? new MissionSourceResponse(MissionSourceState.Cleared, "The source no longer reports the problem.") : unknown;
     }
 }

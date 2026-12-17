@@ -75,11 +75,12 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
         {
             return state;
         }
-        var seenAt = state.ReadAt ?? DateTimeOffset.UtcNow;
+        // Portarr's clock against Portarr's clock: the check seen when the version first showed is not a verdict on it, the next one is (a check later than the one the control plane read began after it read it)
+        var firstCheck = state.CheckedAt.Value;
         var deadline = DateTimeOffset.UtcNow.AddMinutes(options.SmokeWaitMinutes);
         await using var smoke = await StepReport.BeginAsync(StepNames.SmokeWait);
         var said = false;
-        while (state.State == MissionReleaseState.Verified && state.CheckedAt is { } checkedAt && checkedAt <= seenAt)
+        while (state.State == MissionReleaseState.Verified && state.CheckedAt is { } checkedAt && checkedAt <= firstCheck)
         {
             if (DateTimeOffset.UtcNow >= deadline)
             {
@@ -109,7 +110,8 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
         while (true)
         {
             var source = await controlPlane.SourceAsync(mission.MissionId, cancellationToken);
-            if (source.State == MissionSourceState.Cleared)
+            // A source that cannot be read whole says nothing, and asking again does not change what it is (no source, pull requests not read): the controller is told so
+            if (source.State != MissionSourceState.Reported)
             {
                 waiting.Done();
                 await report(source.Detail);
@@ -125,7 +127,7 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
                 await report("Production runs the change: waiting for the source of the problem to stop reporting it");
                 said = true;
             }
-            await Task.Delay(TimeSpan.FromSeconds(options.SourceAskSeconds), cancellationToken);
+            await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
         }
     }
 

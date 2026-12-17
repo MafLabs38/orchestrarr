@@ -35,9 +35,9 @@ public static class MissionReleaseState
 
 /// <summary>
 /// The state of a release, with the sentence that says why and the version it is about when there is one. Read by the control plane, handed to the runner, and written in the dossier as what was seen. <paramref name="CheckedAt"/> is
-/// when Portarr's HTTP check on the address of the application last ran, and <paramref name="ReadAt"/> the control plane's own time of this reading: the runner does not trust a "healthy" that was said before the new version was seen (ADR 0101).
+/// when Portarr's HTTP check on the address of the application last ran, by Portarr's own clock: the runner does not trust a "healthy" that was said before the new version was seen, so it waits for a check later than the one it first saw (ADR 0101).
 /// </summary>
-public sealed record MissionReleaseResponse(string State, string Detail, string? Version, DateTimeOffset? CheckedAt = null, DateTimeOffset? ReadAt = null);
+public sealed record MissionReleaseResponse(string State, string Detail, string? Version, DateTimeOffset? CheckedAt = null);
 
 /// <summary>What a re-reading of the source of a problem says, after the release (ADR 0101).</summary>
 public static class MissionSourceState
@@ -97,7 +97,7 @@ public static class ReleaseObserver
         }
         return IsHealthy(production)
             ? new MissionReleaseResponse(MissionReleaseState.Verified, $"Release {published.Tag} of {repository} runs in production ({running[0]}) and Portarr says {production.Status}{Checked(production)}.", version, production.Check?.At)
-            : new MissionReleaseResponse(MissionReleaseState.Waiting, $"Release {published.Tag} of {repository} runs in production ({running[0]}) but Portarr says {production.Status}.", version);
+            : new MissionReleaseResponse(MissionReleaseState.Waiting, $"Release {published.Tag} of {repository} runs in production ({running[0]}) but Portarr says {production.Status}{Checked(production)}.", version);
     }
 
     // What Portarr's HTTP check on the address of the application saw, when it has one: the smoke test that production answers
@@ -113,10 +113,13 @@ public static class ReleaseObserver
         }
         return IsHealthy(production)
             ? new MissionReleaseResponse(MissionReleaseState.Verified, $"The change #{number} of {repository} touches only its pipeline: no release was due and none was published. Production still runs {Names(production.Images)} and Portarr says {production.Status}{Checked(production)}.", null, production.Check?.At)
-            : new MissionReleaseResponse(MissionReleaseState.Waiting, $"The change #{number} of {repository} ships nothing, but Portarr says production is {production.Status}.", null);
+            : new MissionReleaseResponse(MissionReleaseState.Waiting, $"The change #{number} of {repository} ships nothing, but Portarr says production is {production.Status}{Checked(production)}.", null);
     }
 
-    private static bool IsHealthy(ProductionView production) => string.Equals(production.Status, "Healthy", StringComparison.OrdinalIgnoreCase);
+    // The application is healthy as Portarr says, and its HTTP check on the address, when it has one, says it too: a check that sees an error on the address is not a smoke test passed
+    private static bool IsHealthy(ProductionView production) => Healthy(production.Status) && (production.Check is not { Status: { Length: > 0 } check } || Healthy(check));
+
+    private static bool Healthy(string status) => string.Equals(status, "Healthy", StringComparison.OrdinalIgnoreCase);
 
     // The tag of an image reference: what follows the last colon after the last slash; a reference that names a digest or has no tag has none
     internal static string? TagOf(string image)

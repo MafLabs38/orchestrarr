@@ -194,7 +194,7 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
                 ? await response.Content.ReadFromJsonAsync<MissionSourceResponse>(MissionWire.Json, cancellationToken) ?? new MissionSourceResponse(MissionSourceState.Unknown, NoAnswer)
                 : new MissionSourceResponse(MissionSourceState.Unknown, $"the control plane answered {(int)response.StatusCode}");
         }
-        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException && !cancellationToken.IsCancellationRequested)
         {
             return new MissionSourceResponse(MissionSourceState.Unknown, "the control plane could not be reached");
         }
