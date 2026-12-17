@@ -26,6 +26,7 @@
       "Helpers/*": ["./src/Helpers/*"],
       "Options/*": ["./src/Options/*"],
       "Live/*": ["./src/Live/*"],
+      "Metrics/*": ["./src/Metrics/*"],
       "Missions/*": ["./src/Missions/*"],
       "Runs/*": ["./src/Runs/*"],
       "System/*": ["./src/System/*"],

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Mvc;
 using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Machines;
+using Orchestrarr.Core.Metrics;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.Tasks;
 using Orchestrarr.Host.Live;
@@ -171,6 +172,31 @@ internal static partial class MissionRunnerEndpoints
             }
             progress.Add(id, request.Line);
             live.Publish(LiveTopics.Missions, id);
+            return Results.Ok();
+        });
+
+        // A step of the runner's work begins or ends (ADR 0100): the time is the control plane's own, so that the clocks of two machines are never compared
+        group.MapPost("/missions/{id}/steps", (string id, MissionStepRequest request, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, IStepSpanStore steps, TimeProvider time, ILiveNotifier live) =>
+        {
+            if (!Owns(id, runnerName(context), missions, mandates) || missions.Get(id) is not { State: MissionState.Mandated or MissionState.Running } mission)
+            {
+                return Results.NotFound();
+            }
+            if (request.Step is not { } step || !StepNames.IsRunnerStep(step) || request.State is not ("begin" or "end"))
+            {
+                return Results.BadRequest(new { error = "the step is one of the steps that a runner reports, and its state is begin or end" });
+            }
+            var now = time.GetUtcNow();
+            if (request.State == "begin")
+            {
+                var run = problems.Get(mission.ProblemId);
+                steps.Begin(new StepSpan(mission.ProblemId, mission.Id, mission.World.ToString(), StepSpan.KindOf(run), StepSpan.RepositoryOf(run), step, now, null, StepOutcomes.Running));
+            }
+            else
+            {
+                _ = steps.End(mission.Id, step, now, request.Outcome == StepOutcomes.Failed ? StepOutcomes.Failed : StepOutcomes.Done);
+            }
+            live.Publish(LiveTopics.Metrics, mission.Id);
             return Results.Ok();
         });
 

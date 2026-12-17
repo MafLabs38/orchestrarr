@@ -68,6 +68,9 @@ public interface IMissionControlPlane
 
     Task ProgressAsync(string missionId, string line, CancellationToken cancellationToken);
 
+    /// <summary>A step of the work begins (<c>begin</c>) or ends (<c>end</c>, with its outcome): the control plane stamps the time (ADR 0100).</summary>
+    Task StepAsync(string missionId, string step, string state, string? outcome, CancellationToken cancellationToken);
+
     Task<bool> HandOverAsync(string missionId, MissionHandOver dossier, CancellationToken cancellationToken);
 
     /// <summary>Whether the global stop is engaged: read while a mission runs, so that the stop reaches the work that is going on.</summary>
@@ -159,6 +162,12 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
     {
         // A line that is refused is lost, not a reason to stop the work
         using var response = await _http.PostAsJsonAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/progress", new MissionProgressRequest(line), MissionWire.Json, cancellationToken);
+    }
+
+    public async Task StepAsync(string missionId, string step, string state, string? outcome, CancellationToken cancellationToken)
+    {
+        // A step that is refused is lost, not a reason to stop the work
+        using var response = await _http.PostAsJsonAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/steps", new MissionStepRequest(step, state, outcome), MissionWire.Json, cancellationToken);
     }
 
     public async Task<bool> HandOverAsync(string missionId, MissionHandOver dossier, CancellationToken cancellationToken)

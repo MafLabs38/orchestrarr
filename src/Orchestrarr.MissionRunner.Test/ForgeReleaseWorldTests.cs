@@ -37,6 +37,21 @@ public sealed class ForgeReleaseWorldTests
     }
 
     [Fact]
+    public async Task The_wait_for_production_is_told_as_a_step_that_ends_done_when_it_is_verified_and_failed_when_it_is_not()
+    {
+        var plane = Substitute.For<IMissionControlPlane>();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "runs 1.2.3", "1.2.3"), State(MissionReleaseState.Failed, "the pipeline failed"));
+        var told = new List<string>();
+        using var scope = StepReport.Use((step, state, outcome) => { told.Add(state == "end" ? $"{step}:end:{outcome}" : $"{step}:{state}"); return Task.CompletedTask; });
+
+        _ = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+        _ = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        told.Should().Equal("release-wait:begin", "release-wait:end:done", "release-wait:begin", "release-wait:end:failed");
+    }
+
+    [Fact]
     public async Task A_change_that_ships_nothing_is_handed_over_without_saying_that_a_release_was_made()
     {
         var plane = Substitute.For<IMissionControlPlane>();

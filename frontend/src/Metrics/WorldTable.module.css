@@ -1,0 +1,68 @@
+.panel {
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  border: var(--borderWidth) solid var(--hairline);
+  border-radius: var(--radiusMedium);
+  background: var(--paperCard);
+  box-shadow: var(--shadowCard);
+}
+
+.title {
+  margin: 0;
+  font-family: var(--displayFontFamily);
+  font-size: var(--fontSizeBody);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.sum {
+  margin: 0;
+  color: var(--inkMuted);
+  font-size: var(--fontSizeMeta);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fontSizeBody);
+}
+
+.table th,
+.table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+}
+
+.table th {
+  color: var(--inkMuted);
+  font-size: var(--fontSizeMeta);
+  font-weight: 600;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right !important;
+  white-space: nowrap;
+}
+
+.barCell {
+  width: 22%;
+  min-width: 80px;
+}
+
+.bar {
+  display: block;
+  height: 8px;
+  border-radius: var(--radiusPill);
+}
+
+.hidden {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}

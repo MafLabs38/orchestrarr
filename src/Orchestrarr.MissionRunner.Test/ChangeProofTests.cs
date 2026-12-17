@@ -294,6 +294,21 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public async Task The_steps_of_a_try_are_told_as_they_happen_in_the_order_they_take_place_and_a_failed_proof_ends_as_failed()
+    {
+        var told = new List<string>();
+        using var scope = StepReport.Use((step, state, outcome) =>
+        {
+            told.Add(state == "end" ? $"{step}={outcome}" : step);
+            return Task.CompletedTask;
+        });
+
+        _ = await Run(new Machine { BeforeExit = 1, BuildExit = 1 });
+
+        told.Should().Equal("fetch", "fetch=done", "base-run", "base-run=failed", "prepare-agent", "prepare-agent=done", "agent", "agent=done", "proof", "proof=failed");
+    }
+
+    [Fact]
     public async Task A_try_that_was_sent_back_goes_on_from_the_tree_and_the_notes_the_previous_one_left_and_does_not_clone_or_run_the_base_again()
     {
         var memory = Held();

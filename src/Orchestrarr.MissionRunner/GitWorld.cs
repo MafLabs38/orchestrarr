@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Metrics;
 using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.MissionRunner;
@@ -26,15 +27,22 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
         }
         var deadline = DateTimeOffset.UtcNow.AddMinutes(options.PipelineWaitMinutes);
         MissionActResponse merge;
-        while (true)
+        await using (var waiting = await StepReport.BeginAsync(StepNames.PipelineWait))
         {
-            merge = await controlPlane.MergeAsync(mission.MissionId, cancellationToken);
-            if (merge.Allowed || !merge.Retry || DateTimeOffset.UtcNow >= deadline)
+            while (true)
             {
-                break;
+                merge = await controlPlane.MergeAsync(mission.MissionId, cancellationToken);
+                if (merge.Allowed || !merge.Retry || DateTimeOffset.UtcNow >= deadline)
+                {
+                    break;
+                }
+                await report("Waiting for the pipeline of the pull request before the merge");
+                await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
             }
-            await report("Waiting for the pipeline of the pull request before the merge");
-            await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
+            if (merge.Allowed)
+            {
+                waiting.Done();
+            }
         }
         if (merge.Conflict)
         {
@@ -52,14 +60,21 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
         // The pipeline of the integration branch has its own time: the wait before the merge does not eat it
         deadline = DateTimeOffset.UtcNow.AddMinutes(options.PipelineWaitMinutes);
         string state;
-        while (true)
+        await using (var waiting = await StepReport.BeginAsync(StepNames.PipelineWait))
         {
-            state = (await controlPlane.PipelineAsync(mission.MissionId, cancellationToken)).State;
-            if (state is MissionPipelineState.Passing or MissionPipelineState.Failing || DateTimeOffset.UtcNow >= deadline)
+            while (true)
             {
-                break;
+                state = (await controlPlane.PipelineAsync(mission.MissionId, cancellationToken)).State;
+                if (state is MissionPipelineState.Passing or MissionPipelineState.Failing || DateTimeOffset.UtcNow >= deadline)
+                {
+                    break;
+                }
+                await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
             }
-            await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
+            if (state == MissionPipelineState.Passing)
+            {
+                waiting.Done();
+            }
         }
         await report($"The pipeline of the integration branch is {state}");
         var claim = state == MissionPipelineState.Passing

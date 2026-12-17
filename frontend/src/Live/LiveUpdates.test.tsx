@@ -154,6 +154,17 @@ describe('invalidateTopic', () => {
     expect(stale()).toEqual(['/api/v1/missions', '/api/v1/problems']);
   });
 
+  it('reads again the times of the steps when a step begins or ends', async () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(['/api/v1/metrics/steps?hours=24'], {});
+    queryClient.setQueryData(['/api/v1/accounts'], []);
+
+    await invalidateTopic(queryClient, 'metrics');
+
+    expect(queryClient.getQueryState(['/api/v1/metrics/steps?hours=24'])?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(['/api/v1/accounts'])?.isInvalidated).toBe(false);
+  });
+
   it('reads again the accounts and the options when they change', async () => {
     const { queryClient, stale } = setup();
     queryClient.setQueryData(['/api/v1/accounts'], {});

@@ -27,6 +27,7 @@ public static class LiveTopics
     public const string Options = "options";
     public const string Missions = "missions";
     public const string Machines = "machines";
+    public const string Metrics = "metrics";
 }
 
 public interface ILiveNotifier
@@ -44,8 +45,16 @@ public sealed class LiveBroadcaster(IHubContext<LiveHub> hub, ILogger<LiveBroadc
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(250);
 
     private readonly ConcurrentDictionary<(string Topic, string? Id), byte> _changed = new();
+    private long _changes;
 
-    public void Publish(string topic, string? id = null) => _changed[(topic, id)] = 0;
+    /// <summary>How many times something was said to change: a read that is kept is valid only while this has not moved.</summary>
+    public long Changes => Interlocked.Read(ref _changes);
+
+    public void Publish(string topic, string? id = null)
+    {
+        _ = Interlocked.Increment(ref _changes);
+        _changed[(topic, id)] = 0;
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {

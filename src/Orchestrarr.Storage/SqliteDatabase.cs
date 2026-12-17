@@ -246,7 +246,7 @@ public sealed class SqliteDatabase : IDisposable
     // A new step is appended here, and SchemaVersion goes up with it.
     private delegate void Step(SqliteConnection connection, bool created, bool startEngagedWhenNew, TimeProvider time);
 
-    private static readonly Step[] Steps = [CreateVersion1, CreateVersion2, CreateVersion3, CreateVersion4, CreateVersion5, CreateVersion6, CreateVersion7, CreateVersion8, CreateVersion9];
+    private static readonly Step[] Steps = [CreateVersion1, CreateVersion2, CreateVersion3, CreateVersion4, CreateVersion5, CreateVersion6, CreateVersion7, CreateVersion8, CreateVersion9, CreateVersion10];
 
     private static int SchemaVersion => Steps.Length;
 
@@ -506,6 +506,17 @@ public sealed class SqliteDatabase : IDisposable
             CREATE TABLE IF NOT EXISTS machines (id TEXT PRIMARY KEY, body TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS machine_transitions (id INTEGER PRIMARY KEY AUTOINCREMENT, machine_id TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS machine_transitions_by_machine ON machine_transitions (machine_id, id);
+            """);
+    }
+
+    private static void CreateVersion10(SqliteConnection connection, bool created, bool startEngagedWhenNew, TimeProvider time)
+    {
+        // The steps that the runners report as they begin and end (ADR 0100); an open step has no end
+        Run(connection, """
+            CREATE TABLE IF NOT EXISTS step_spans (id INTEGER PRIMARY KEY AUTOINCREMENT, problem_id TEXT NOT NULL, mission_id TEXT NOT NULL, world TEXT NOT NULL, kind TEXT, repository TEXT, step TEXT NOT NULL,
+                started_at TEXT NOT NULL, ended_at TEXT, outcome TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS step_spans_by_end ON step_spans (ended_at);
+            CREATE INDEX IF NOT EXISTS step_spans_by_mission ON step_spans (mission_id, step);
             """);
     }
 

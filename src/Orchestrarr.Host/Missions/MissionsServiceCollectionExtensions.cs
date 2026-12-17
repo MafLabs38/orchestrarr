@@ -5,6 +5,7 @@ using Orchestrarr.Core.Launch;
 using Orchestrarr.Core.Machines;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Journal;
+using Orchestrarr.Core.Metrics;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.Traces;
 using Orchestrarr.Host.Agents;
@@ -39,12 +40,14 @@ internal static class MissionsServiceCollectionExtensions
                 .AddSingleton<IMandateLedger>(provider => new SqliteMandateLedger(provider.GetRequiredService<SqliteDatabase>()))
                 .AddSingleton<IProblemStore>(provider => new SqliteProblemStore(provider.GetRequiredService<SqliteDatabase>()))
                 .AddSingleton<IDossierStore>(provider => new SqliteDossierStore(provider.GetRequiredService<SqliteDatabase>()))
-                .AddSingleton<IMissionUnit>(provider => new SqliteMissionUnit(provider.GetRequiredService<SqliteDatabase>()));
+                .AddSingleton<IMissionUnit>(provider => new SqliteMissionUnit(provider.GetRequiredService<SqliteDatabase>()))
+                .AddSingleton<IStepSpanStore>(provider => new SqliteStepSpanStore(provider.GetRequiredService<SqliteDatabase>()));
         }
         else
         {
             services.AddSingleton<IMissionStore, InMemoryMissionStore>().AddSingleton<IMandateLedger, InMemoryMandateLedger>()
-                .AddSingleton<IProblemStore, InMemoryProblemStore>().AddSingleton<IDossierStore, InMemoryDossierStore>().AddSingleton<IMissionUnit, InMemoryMissionUnit>();
+                .AddSingleton<IProblemStore, InMemoryProblemStore>().AddSingleton<IDossierStore, InMemoryDossierStore>().AddSingleton<IMissionUnit, InMemoryMissionUnit>()
+                .AddSingleton<IStepSpanStore, InMemoryStepSpanStore>();
         }
         services
             .AddSingleton<ProblemLocks>()
@@ -67,7 +70,7 @@ internal static class MissionsServiceCollectionExtensions
                 provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>(), provider.GetService<RepairRegistry>()))
             .AddSingleton(provider => new ProblemConductor(
                 provider.GetRequiredService<MissionStores>(), provider.GetRequiredService<PowerSources>(), provider.GetRequiredService<ConductorServices>(), options.Conductor(), provider.GetRequiredService<ProblemLocks>()));
-        services.AddSingleton<MissionProgress>();
+        services.AddSingleton<MissionProgress>().AddSingleton<StepMetricsSource>();
         services.TryAddSingleton<IDependencyFindings>(_ => new NoDependencyFindings());
         services.TryAddSingleton<IPipelineFailures>(_ => new NoPipelineFailures());
         services.TryAddSingleton<IExposedSecrets>(_ => new NoExposedSecrets());

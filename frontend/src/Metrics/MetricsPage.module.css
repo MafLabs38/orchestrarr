@@ -1,0 +1,61 @@
+.board {
+  display: grid;
+  gap: 24px;
+}
+
+.section {
+  display: grid;
+  gap: 10px;
+}
+
+.title {
+  margin: 0;
+  font-family: var(--displayFontFamily);
+  font-size: var(--fontSizeCardTitle);
+}
+
+.worlds {
+  display: grid;
+  gap: 16px;
+}
+
+.periods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.period {
+  padding: 6px 14px;
+  border: var(--borderWidth) solid var(--hairline);
+  border-radius: var(--radiusPill);
+  background: var(--paperCard);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+}
+
+.period[aria-pressed='true'] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--inkOnAccent);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fontSizeBody);
+}
+
+.table th,
+.table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+}
+
+.table th {
+  color: var(--inkMuted);
+  font-size: var(--fontSizeMeta);
+}

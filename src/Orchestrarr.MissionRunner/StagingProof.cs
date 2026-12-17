@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Orchestrarr.Core.Metrics;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.Tasks;
 
@@ -43,9 +44,9 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var timeout = TimeSpan.FromMinutes(options.StepTimeoutMinutes);
         var evidence = new List<string>();
         await report($"Fetching {mission.Repository} pull request #{number}");
-        var checkout = await OnMachineAsync(machine,
+        var checkout = await StepReport.RunAsync(StepNames.Fetch, () => OnMachineAsync(machine,
             $"rm -rf ~/work && mkdir -p ~/work && cd ~/work && git clone --quiet https://github.com/{mission.Repository}.git repo && cd repo && git fetch --quiet origin pull/{number}/head:pr && git checkout --quiet pr && echo \"HEAD $(git rev-parse HEAD)\" && {MergeResult}",
-            timeout, cancellationToken);
+            timeout, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
         Keep(evidence, "checkout", checkout);
         var head = HeadLine().Match(checkout.Output) is { Success: true } found ? found.Groups[1].Value : null;
         var tree = TreeLine().Match(checkout.Output) is { Success: true } treeFound ? treeFound.Groups[1].Value : null;
@@ -96,7 +97,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         }
 
         await report($"Building and testing ({kind}) in a container");
-        var build = await OnMachineAsync(machine, $"cd ~/work/repo && {command}", timeout, cancellationToken);
+        var build = await StepReport.RunAsync(StepNames.Proof, () => OnMachineAsync(machine, $"cd ~/work/repo && {command}", timeout, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
         Keep(evidence, kind, build);
         var passed = build.ExitCode == 0 && !build.TimedOut;
         string? agentSaid = null, agentFailure = null;
@@ -196,7 +197,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             return new BaseRun(BaseResult.NotRun, "nothing to build", string.Empty);
         }
         await report($"Running the application's checks on the unchanged base ({kind}), before the change");
-        var run = await OnMachineAsync(machine, $"cd ~/work/base && {command}", timeout, cancellationToken);
+        var run = await StepReport.RunAsync(StepNames.BaseRun, () => OnMachineAsync(machine, $"cd ~/work/base && {command}", timeout, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
         Keep(evidence, MissionEvidence.BaselineStep, run);
         var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
         var held = run.ExitCode == 0 && !run.TimedOut;
