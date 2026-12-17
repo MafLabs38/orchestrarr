@@ -131,7 +131,7 @@ public sealed class MissionRunnerApiTests
     }
 
     [Fact]
-    public async Task The_dashboard_answers_again_from_the_same_read_for_a_few_seconds()
+    public async Task The_dashboard_is_read_again_as_soon_as_something_was_said_to_change_and_is_not_between_two_changes()
     {
         using var factory = new SandboxFactory();
         var missionId = await StartProblemAsync(factory);
@@ -140,9 +140,11 @@ public sealed class MissionRunnerApiTests
         _ = await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct);
         using var person = await SignedIn(factory);
         var first = await person.GetStringAsync("/api/v1/metrics/steps?hours=1", Ct);
+        (await person.GetStringAsync("/api/v1/metrics/steps?hours=1", Ct)).Should().Be(first, "nothing changed in between: one read answers both");
+
         _ = await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/steps", new { step = "fetch", state = "begin" }, Ct);
 
-        (await person.GetStringAsync("/api/v1/metrics/steps?hours=1", Ct)).Should().Be(first);
+        (await person.GetStringAsync("/api/v1/metrics/steps?hours=1", Ct)).Should().Contain("\"step\":\"fetch\"", "a step that begins is a change: the next read sees it");
     }
 
     [Theory]

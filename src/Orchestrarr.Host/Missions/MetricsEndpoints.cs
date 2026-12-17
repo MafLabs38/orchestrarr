@@ -3,6 +3,7 @@ using Orchestrarr.Core.Approvals;
 using Orchestrarr.Core.Metrics;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Host.Approvals;
+using Orchestrarr.Host.Live;
 
 namespace Orchestrarr.Host.Missions;
 
@@ -10,26 +11,27 @@ namespace Orchestrarr.Host.Missions;
 /// The measures of the steps (ADR 0100): where the time goes, for each world, each kind of problem and each step. The steps of the control plane are read from the audit trail, which holds the time of everything it did,
 /// and the steps of the runners from the store that they report to; a step of a runner that was left open by a mission that is no longer at work is no step in progress.
 /// </summary>
-internal sealed class StepMetricsSource(IProblemStore problems, IMissionStore missions, IAuditLog audit, IStepSpanStore runnerSteps, TimeProvider time)
+internal sealed class StepMetricsSource(IProblemStore problems, IMissionStore missions, IAuditLog audit, IStepSpanStore runnerSteps, LiveBroadcaster live, TimeProvider time)
 {
     private const int MaxFinished = 500;
     private const int MaxRowsOfAProblem = 2000;
-    // Every open page reads again at each step that begins or ends: a read of a few seconds ago answers them all
+    // Every open page reads again at each step that begins or ends: one read answers them all, as long as nothing was said to change since (and never for longer than a few seconds)
     private static readonly TimeSpan KeepFor = TimeSpan.FromSeconds(5);
     private readonly Lock gate = new();
-    private readonly Dictionary<TimeSpan, (DateTimeOffset At, MetricsReport Report)> kept = [];
+    private readonly Dictionary<TimeSpan, (DateTimeOffset At, long Changes, MetricsReport Report)> kept = [];
 
     public MetricsReport Report(TimeSpan period)
     {
         var to = time.GetUtcNow();
         lock (gate)
         {
-            if (kept.TryGetValue(period, out var last) && to >= last.At && to - last.At < KeepFor)
+            var changes = live.Changes;
+            if (kept.TryGetValue(period, out var last) && last.Changes == changes && to >= last.At && to - last.At < KeepFor)
             {
                 return last.Report;
             }
             var report = Read(period, to);
-            kept[period] = (to, report);
+            kept[period] = (to, changes, report);
             return report;
         }
     }
