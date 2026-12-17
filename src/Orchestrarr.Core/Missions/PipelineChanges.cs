@@ -48,6 +48,9 @@ public static partial class PipelineChanges
     /// <summary>The paths that the frame of this operation's missions forbids beyond the floor: the pipelines, unless the operation is about them.</summary>
     public static IReadOnlyList<string> ForbiddenFor(PlanEntry entry) => MayChange(entry) ? [] : Paths;
 
+    /// <summary>Whether a change ships nothing: it is read in full and every file of it is a pipeline file, so a repository that releases by its commit types publishes no release for it. Judged from the files of the merged change, never from the nature of the problem or the title of the pull request.</summary>
+    public static bool ShipsNothing(IReadOnlyList<string> changedPaths, bool pathsComplete) => pathsComplete && changedPaths.Count > 0 && changedPaths.All(IsPipeline);
+
     /// <summary>Whether a path is a pipeline file.</summary>
     public static bool IsPipeline(string path) => PathPatterns.AnyMatches(Paths, [path]);
 

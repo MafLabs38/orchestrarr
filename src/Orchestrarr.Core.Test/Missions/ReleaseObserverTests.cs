@@ -58,6 +58,34 @@ public sealed class ReleaseObserverTests
     }
 
     [Fact]
+    public void A_change_that_ships_nothing_is_done_when_the_pipeline_passed_and_production_is_healthy_and_never_before()
+    {
+        var seen = ReleaseObserver.Observe("example/shop", Merged(), ChecksState.Passing, Published(minutesAfter: -30), Running("Healthy", "registry.example/shop:1.2.3"), shipsNothing: true);
+
+        seen.State.Should().Be(MissionReleaseState.Verified);
+        seen.Detail.Should().Contain("only its pipeline").And.Contain("1.2.3").And.Contain("Healthy");
+        // The pipeline is not over, production is sick or cannot be read: it is waited for, as for a release
+        ReleaseObserver.Observe("example/shop", Merged(), ChecksState.Pending, null, Running("Healthy"), shipsNothing: true).State.Should().Be(MissionReleaseState.Waiting);
+        ReleaseObserver.Observe("example/shop", Merged(), ChecksState.Passing, null, Running("Critical", "registry.example/shop:1.2.3"), shipsNothing: true).State.Should().Be(MissionReleaseState.Waiting);
+        ReleaseObserver.Observe("example/shop", Merged(), ChecksState.Passing, null, null, shipsNothing: true).State.Should().Be(MissionReleaseState.Waiting);
+        // A red pipeline is a failure whatever the change is
+        ReleaseObserver.Observe("example/shop", Merged(), ChecksState.Failing, null, Running("Healthy"), shipsNothing: true).State.Should().Be(MissionReleaseState.Failed);
+    }
+
+    [Fact]
+    public void A_change_that_ships_something_and_published_nothing_is_still_a_failure()
+    {
+        ReleaseObserver.Observe("example/shop", Merged(), ChecksState.Passing, null, Running("Healthy", "registry.example/shop:1.2.3")).State.Should().Be(MissionReleaseState.Failed);
+    }
+
+    [Fact]
+    public void A_release_that_follows_a_change_that_ships_nothing_is_verified_as_any_release()
+    {
+        // A fix that was already waiting is released with it: what was published counts
+        ReleaseObserver.Observe("example/shop", Merged(), ChecksState.Passing, Published(), Running("Healthy", "registry.example/shop:1.2.3"), shipsNothing: true).State.Should().Be(MissionReleaseState.Verified);
+    }
+
+    [Fact]
     public void A_pipeline_that_failed_on_the_merge_ends_the_release_whatever_an_older_release_shows()
     {
         var failed = Observe(Merged(), ChecksState.Failing, Published(minutesAfter: -30), Running("Healthy", "registry.example/shop:1.2.3"));

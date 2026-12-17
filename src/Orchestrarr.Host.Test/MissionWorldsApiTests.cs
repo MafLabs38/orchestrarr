@@ -162,7 +162,7 @@ public sealed class MissionWorldsApiTests
         public string BaseRef { get; set; } = "main";
 
         public Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
-            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ["package.json"], PathsComplete: true, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMergeReadings.TryDequeue(out var reading) ? reading : PullMerge, Closed: Closed.Contains(number), BehindBy: PullBehindBy, CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
+            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ChangedPaths ?? ["package.json"], PathsComplete: PathsAreComplete, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMergeReadings.TryDequeue(out var reading) ? reading : PullMerge, Closed: Closed.Contains(number), BehindBy: PullBehindBy, CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
 
         public Task<DefaultBranchHead?> ReadAsync(string repositoryFullName, CancellationToken cancellationToken) =>
             Task.FromResult<DefaultBranchHead?>(DefaultReadable ? new DefaultBranchHead("main", DefaultHead) : null);
@@ -236,6 +236,11 @@ public sealed class MissionWorldsApiTests
 
         /// <summary>The newest pull request between the two branches, as the forge lists it.</summary>
         public ReleasePullRequest? ReleasePull { get; set; }
+
+        /// <summary>The files of every pull request, as the forge says them; a change of the application by default.</summary>
+        public IReadOnlyList<string>? ChangedPaths { get; set; }
+
+        public bool PathsAreComplete { get; set; } = true;
 
         /// <summary>The release that the pipeline of the release branch published last.</summary>
         public PublishedRelease? Published { get; set; }
@@ -544,6 +549,41 @@ public sealed class MissionWorldsApiTests
         forge.MergeChecks = ChecksState.Failing;
         forge.Published = null;
         (await StateAsync()).State.Should().Be("failed");
+    }
+
+    [Fact]
+    public async Task A_change_made_only_of_pipeline_files_that_published_no_release_is_done_when_production_is_healthy_but_any_other_is_not()
+    {
+        var cases = new (string[] Paths, bool Complete, string Health, string Expected)[]
+        {
+            ([".github/workflows/ci.yml"], true, "Healthy", "verified"),
+            ([".github/workflows/ci.yml"], true, "Critical", "waiting"),
+            ([".github/workflows/ci.yml", "src/app.cs"], true, "Healthy", "failed"),
+            (["package.json"], true, "Healthy", "failed"),
+            ([".github/workflows/ci.yml"], false, "Healthy", "failed"),
+        };
+        // A release older than the merge is not this merge's: it does not hide that nothing was published (and is not taken for the release of a change that ships something)
+        var older = DateTimeOffset.UtcNow.AddDays(-1);
+        foreach (var (paths, complete, health, expected) in cases)
+        {
+            var forge = new FakeForge { DefaultHead = MergeCommit };
+            using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch };
+            _ = await StartProblemAsync(factory);
+            using var runner = Runner(factory);
+            var release = await WalkToTheReleaseAsync(factory, runner);
+            (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).EnsureSuccessStatusCode();
+            // What the forge says of the files of the change is read when the release is followed
+            forge.ChangedPaths = paths;
+            forge.PathsAreComplete = complete;
+            // The pipeline of the release branch passed on the merge and published nothing; production runs the version it ran
+            forge.MergeChecks = ChecksState.Passing;
+            forge.Published = new PublishedRelease("v1.2.2", older);
+            factory.Production.View = new ProductionView("shop", health, ["registry.example/shop:1.2.2"]);
+
+            var answer = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+
+            answer.GetProperty("state").GetString().Should().Be(expected, $"{string.Join(",", paths)} complete={complete} {health}");
+        }
     }
 
     [Fact]
