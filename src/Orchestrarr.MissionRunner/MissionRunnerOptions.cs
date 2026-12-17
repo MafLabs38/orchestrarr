@@ -65,7 +65,7 @@ public sealed partial class MissionRunnerOptions
     /// <summary>Whether the release world releases by the forge (ADR 0098).</summary>
     public bool ReleasesByForge => string.Equals(ReleaseBy, "Forge", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The SSH alias of the machine that a release deploys to (the release world). Required when the runner serves it; never the staging machine, which is restored after each job.</summary>
+    /// <summary>The SSH alias of the machine that a release deploys to (the release world). Required when the runner serves it; never the staging machine, which is restored when a mission of another problem takes it (ADR 0099).</summary>
     public string? DeployMachine { get; set; }
 
     /// <summary>The address under which the deployed applications are reachable, only to say it in the dossier (default: the alias of the machine).</summary>
@@ -118,7 +118,7 @@ public sealed partial class MissionRunnerOptions
         }
         if (staging.Concat(DeployMachineList()).GroupBy(machine => machine, StringComparer.OrdinalIgnoreCase).FirstOrDefault(group => group.Count() > 1) is { } twice)
         {
-            throw new InvalidOperationException($"MissionRunner: '{twice.Key}' is listed twice (StagingMachine, StagingMachines, DeployMachine, DeployMachines): a machine is a lane of one world only, and a deployment machine is never a staging machine, which is restored after each job.");
+            throw new InvalidOperationException($"MissionRunner: '{twice.Key}' is listed twice (StagingMachine, StagingMachines, DeployMachine, DeployMachines): a machine is a lane of one world only, and a deployment machine is never a staging machine, which is restored when a mission of another problem takes it (ADR 0099).");
         }
         if (DeployMachineList().Count > 1)
         {

@@ -149,10 +149,10 @@ public sealed class MachineQualifierTests
         validate.Should().Throw<InvalidOperationException>().WithMessage("*host:port*");
     }
 
-    private static MissionRunnerWorker Worker(IMissionControlPlane plane, IShell shell, MissionRunnerOptions options)
+    private static MissionRunnerWorker Worker(IMissionControlPlane plane, IShell shell, MissionRunnerOptions options, StagingMemory? memory = null)
     {
         plane.MachineHeartbeatAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(true);
-        return new MissionRunnerWorker(plane, [new StagingProof(shell, options), new ReleaseWorld(plane, shell, options)], options, NullLogger<MissionRunnerWorker>.Instance, new MachineQualifier(shell, options));
+        return new MissionRunnerWorker(plane, [new StagingProof(shell, options), new ReleaseWorld(plane, shell, options)], options, NullLogger<MissionRunnerWorker>.Instance, new MachineQualifier(shell, options, memory));
     }
 
     [Fact]
@@ -174,6 +174,139 @@ public sealed class MachineQualifierTests
             plane.MachineQualifyingAsync("staging-1", Arg.Any<CancellationToken>());
             plane.MachineQualifiedAsync("staging-1", Arg.Is<IReadOnlyList<MachineCheck>>(checks => checks.All(check => check.Passed)), Arg.Any<CancellationToken>());
         });
+    }
+
+    private static MachineQualifier Qualifier(IShell shell, StagingMemory memory) => new(shell, Options(), memory);
+
+    private static async Task ResetCountAsync(IShell shell, int times) =>
+        await shell.Received(times).RunAsync("/lab/lab.sh", Arg.Any<IReadOnlyList<string>>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>());
+
+    [Fact]
+    public async Task A_machine_that_worked_on_the_same_problem_is_kept_as_it_is()
+    {
+        var shell = Shell(Isolated);
+        var memory = new StagingMemory();
+        memory.MarkClean("staging-1");
+        _ = memory.Take("staging-1", "p-1");
+
+        var prepared = await Qualifier(shell, memory).PrepareForProblemAsync("staging-1", "p-1", Ct);
+
+        (prepared.Restored, prepared.Failed).Should().Be((false, null));
+        await ResetCountAsync(shell, 0);
+    }
+
+    [Fact]
+    public async Task A_machine_that_worked_on_another_problem_is_restored_and_checked_before_this_one_and_is_then_held_by_it()
+    {
+        var shell = Shell(Isolated);
+        var memory = new StagingMemory();
+        memory.MarkClean("staging-1");
+        _ = memory.Take("staging-1", "p-other");
+        var qualifier = Qualifier(shell, memory);
+
+        var prepared = await qualifier.PrepareForProblemAsync("staging-1", "p-1", Ct);
+
+        (prepared.Restored, prepared.Failed).Should().Be((true, null));
+        await ResetCountAsync(shell, 1);
+        (await qualifier.PrepareForProblemAsync("staging-1", "p-1", Ct)).Restored.Should().BeFalse("it is held by p-1 now");
+        await ResetCountAsync(shell, 1);
+    }
+
+    [Fact]
+    public async Task A_machine_that_the_runner_does_not_know_is_restored_and_never_trusted()
+    {
+        var shell = Shell(Isolated);
+
+        var prepared = await Qualifier(shell, new StagingMemory()).PrepareForProblemAsync("staging-1", "p-1", Ct);
+
+        prepared.Restored.Should().BeTrue("a runner that restarted, or a machine that was never restored by it, may hold anything");
+        await ResetCountAsync(shell, 1);
+    }
+
+    [Fact]
+    public async Task A_machine_that_the_runner_restored_itself_is_clean_and_is_not_restored_again()
+    {
+        var shell = Shell(Isolated);
+        var memory = new StagingMemory();
+        var qualifier = Qualifier(shell, memory);
+        _ = await qualifier.QualifyAsync("staging-1", restore: true, Ct);
+
+        var prepared = await qualifier.PrepareForProblemAsync("staging-1", "p-1", Ct);
+
+        (prepared.Restored, prepared.Failed).Should().Be((false, null));
+        await ResetCountAsync(shell, 1);
+    }
+
+    [Fact]
+    public async Task A_machine_that_cannot_be_restored_for_another_problem_is_not_worked_on_and_is_forgotten()
+    {
+        var shell = Shell(Isolated, resetExit: 1);
+        var memory = new StagingMemory();
+        memory.MarkClean("staging-1");
+        _ = memory.Take("staging-1", "p-other");
+
+        var prepared = await Qualifier(shell, memory).PrepareForProblemAsync("staging-1", "p-1", Ct);
+
+        prepared.Failed.Should().NotBeNull().And.Match<MachineCheck>(check => check.Name == "restored" && !check.Passed);
+        memory.Take("staging-1", "p-other").Should().BeFalse("what the machine holds is unknown: it is restored before any problem takes it");
+    }
+
+    [Fact]
+    public async Task A_machine_that_fails_a_check_after_the_idle_restore_is_not_known_to_be_clean()
+    {
+        var shell = Shell("OPEN C 10.0.0.1:22\nCLOSED C 10.0.0.1:5180\nOPEN R registry.example:443\n");
+        var memory = new StagingMemory();
+        var qualifier = Qualifier(shell, memory);
+
+        _ = await qualifier.QualifyAsync("staging-1", restore: true, Ct);
+
+        memory.Take("staging-1", "p-1").Should().BeFalse("the restore passed but the isolation check did not: the machine is restored again before any problem takes it");
+    }
+
+    [Fact]
+    public async Task A_machine_whose_isolation_check_fails_after_the_restore_is_not_worked_on()
+    {
+        var shell = Shell("OPEN C 10.0.0.1:22\nCLOSED C 10.0.0.1:5180\nOPEN R registry.example:443\n");
+
+        var prepared = await Qualifier(shell, new StagingMemory()).PrepareForProblemAsync("staging-1", "p-1", Ct);
+
+        prepared.Failed.Should().Match<MachineCheck>(check => check.Name == "isolation");
+    }
+
+    [Fact]
+    public async Task A_mission_gives_its_staging_machine_back_without_restoring_it_so_that_the_next_try_of_the_problem_goes_on()
+    {
+        var plane = Substitute.For<IMissionControlPlane>();
+        plane.ClaimAsync("Staging", "staging-1", Arg.Any<CancellationToken>()).Returns(new ClaimedMission("m1", "p1", "app", "Staging", "Prove it", "example/shop", 7, new string('a', 40), DateTimeOffset.UtcNow.AddHours(1), []));
+        plane.MachineStateAsync("staging-1", Arg.Any<CancellationToken>()).Returns(new MachineStateInfo("InProcess", "Staging", "m1"));
+        plane.StartedAsync("m1", Arg.Any<CancellationToken>()).Returns(true);
+        plane.HandOverAsync("m1", Arg.Any<MissionHandOver>(), Arg.Any<CancellationToken>()).Returns(true);
+        var shell = Shell(Isolated);
+        var memory = new StagingMemory();
+        memory.MarkClean("staging-1");
+        var worker = Worker(plane, shell, Options(), memory);
+
+        (await worker.TakeOneAsync(Ct)).Should().BeTrue();
+
+        await ResetCountAsync(shell, 0);
+        await plane.Received(1).MachineQualifiedAsync("staging-1", Arg.Is<IReadOnlyList<MachineCheck>>(checks => checks.All(check => check.Passed) && checks.All(check => check.Name != "restored")), Arg.Any<CancellationToken>());
+        memory.Take("staging-1", "p1").Should().BeTrue("the machine is still held by the problem, for its next try");
+    }
+
+    [Fact]
+    public async Task A_machine_that_cannot_be_made_ready_for_a_problem_is_not_worked_on_and_is_restored_when_it_is_given_back()
+    {
+        var plane = Substitute.For<IMissionControlPlane>();
+        plane.ClaimAsync("Staging", "staging-1", Arg.Any<CancellationToken>()).Returns(new ClaimedMission("m1", "p1", "app", "Staging", "Prove it", "example/shop", 7, new string('a', 40), DateTimeOffset.UtcNow.AddHours(1), []));
+        plane.MachineStateAsync("staging-1", Arg.Any<CancellationToken>()).Returns(new MachineStateInfo("InProcess", "Staging", "m1"));
+        var shell = Shell(Isolated, resetExit: 1);
+        var worker = Worker(plane, shell, Options(), new StagingMemory());
+
+        (await worker.TakeOneAsync(Ct)).Should().BeFalse();
+
+        await plane.DidNotReceive().StartedAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await plane.Received(1).MachineReleaseAsync("staging-1", "m1", Arg.Any<string?>(), Arg.Any<CancellationToken>());
+        await ResetCountAsync(shell, 2);
     }
 
     [Fact]

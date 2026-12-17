@@ -31,6 +31,7 @@ public static class MissionRunnerProgram
         var traces = configuration.GetSection(TraceOptions.SectionName).Get<TraceOptions>() ?? new TraceOptions();
         builder.Services.AddSingleton(traces).AddSingleton<ITraceLog>(new FileTraceLog(traces));
         builder.Services.AddSingleton<IShell>(provider => new TracingShell(new ProcessShell(), provider.GetRequiredService<ITraceLog>()));
+        builder.Services.AddSingleton<StagingMemory>();
         builder.Services.AddSingleton<MachineQualifier>();
         builder.Services.AddSingleton<ChangeProof>();
         builder.Services.AddSingleton<IWorldWork, StagingProof>();

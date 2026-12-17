@@ -89,8 +89,24 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
             LogFailure($"the control plane did not confirm that mission {mission.MissionId} holds {machine}: nothing is done on it");
             return false;
         }
+        // A staging machine is given back without being restored (the next attempt of the same problem goes on from what is on it); it is restored when a mission of another problem takes it, or when this one cannot use it
+        var restoreAtEnd = false;
         try
         {
+            if (machine is not null && qualifier is not null && options.StagingMachineList().Contains(machine, StringComparer.OrdinalIgnoreCase))
+            {
+                var prepared = await qualifier.PrepareForProblemAsync(machine, mission.ProblemId, cancellationToken);
+                if (prepared.Failed is { } failed)
+                {
+                    restoreAtEnd = true;
+                    LogFailure($"{machine} could not be made ready for problem {mission.ProblemId}: {failed.Name}: {failed.Detail}");
+                    return false;
+                }
+                if (prepared.Restored)
+                {
+                    await controlPlane.ProgressAsync(mission.MissionId, "The staging machine had worked on another problem: it was restored to its reference first", cancellationToken);
+                }
+            }
             // A mission that was sent back is already started: it goes on, told what the controller asked
             if (mission.Rework)
             {
@@ -134,7 +150,7 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
             // The mission is over, in any way: the machine is given back, then restored and checked before it can take another job (ADR 0047)
             if (machine is not null)
             {
-                await GiveBackAsync(machine, mission.MissionId, cancellationToken);
+                await GiveBackAsync(machine, mission.MissionId, restoreAtEnd, cancellationToken);
             }
         }
     }
@@ -209,12 +225,12 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
     }
 
     // The mission is over: give the machine back, then qualify it. The give-back is not cancelled with the runner (it is short and it must be said); a qualification that is cut short is made again when the runner starts
-    private async Task GiveBackAsync(string machine, string missionId, CancellationToken cancellationToken)
+    private async Task GiveBackAsync(string machine, string missionId, bool restore, CancellationToken cancellationToken)
     {
         try
         {
             await controlPlane.MachineReleaseAsync(machine, missionId, null, CancellationToken.None);
-            await QualifyAsync(machine, cancellationToken);
+            await QualifyAsync(machine, restore, cancellationToken);
         }
         catch (Exception failure) when (!IsShutdown(failure, cancellationToken))
         {
@@ -227,14 +243,15 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
     private static bool IsShutdown(Exception failure, CancellationToken cancellationToken) => failure is OperationCanceledException && cancellationToken.IsCancellationRequested;
 
     // The restore and the checks of one machine, and what they found told to the control plane: Idle if every check passed, Down with why if one failed
-    private async Task QualifyAsync(string machine, CancellationToken cancellationToken)
+    // restore: whether a staging machine is put back to its reference (always, unless the mission that ends leaves it to the next attempt of the same problem)
+    private async Task QualifyAsync(string machine, bool restore, CancellationToken cancellationToken)
     {
         if (qualifier is null)
         {
             return;
         }
         await controlPlane.MachineQualifyingAsync(machine, cancellationToken);
-        var checks = await qualifier.QualifyAsync(machine, restore: options.StagingMachineList().Contains(machine, StringComparer.OrdinalIgnoreCase), cancellationToken);
+        var checks = await qualifier.QualifyAsync(machine, restore: restore && options.StagingMachineList().Contains(machine, StringComparer.OrdinalIgnoreCase), cancellationToken);
         await controlPlane.MachineQualifiedAsync(machine, checks, cancellationToken);
     }
 
@@ -266,7 +283,7 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
         }
         else if (state.State is "Finished" or "Qualifying")
         {
-            await QualifyAsync(machine, cancellationToken);
+            await QualifyAsync(machine, restore: true, cancellationToken);
         }
     }
 

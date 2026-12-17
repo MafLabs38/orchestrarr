@@ -8,8 +8,10 @@ namespace Orchestrarr.MissionRunner;
 /// Then, **from inside the machine**: it is reachable, it reaches **none** of the addresses it must not reach (the canaries: the control plane, the other lab machine, the hypervisor), and it reaches what the work needs
 /// (the registries, the forge). A machine that reaches a canary, or that cannot be checked, is not qualified.
 /// </summary>
-public sealed class MachineQualifier(IShell shell, MissionRunnerOptions options)
+public sealed class MachineQualifier(IShell shell, MissionRunnerOptions options, StagingMemory? remembered = null)
 {
+    private readonly StagingMemory memory = remembered ?? new();
+
     private static readonly TimeSpan ResetTimeout = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromMinutes(2);
 
@@ -24,12 +26,46 @@ public sealed class MachineQualifier(IShell shell, MissionRunnerOptions options)
             if (!restored.Passed)
             {
                 // A machine that could not be restored is not probed: what it holds is unknown
+                memory.Forget(machine);
                 return checks;
             }
         }
         var probe = await ProbeAsync(machine, cancellationToken);
         checks.AddRange(probe);
+        if (restore)
+        {
+            // Clean only when the restore and every check passed: a machine that failed a check is not known to be clean
+            if (checks.All(check => check.Passed))
+            {
+                memory.MarkClean(machine);
+            }
+            else
+            {
+                memory.Forget(machine);
+            }
+        }
         return checks;
+    }
+
+    /// <summary>
+    /// A staging machine is clean for each **problem**, not for each attempt (ADR 0099): the machine keeps what one problem's earlier attempt left on it (the clone with the agent's changes, its notes, the images it built, what it
+    /// downloaded), so that a try that was sent back goes on instead of starting again. Which problem holds the machine is the runner's own memory, never a file on the machine (the agent is root there). A mission of
+    /// another problem, or of a machine that the runner does not know, restores it first, with the isolation checks, and takes it only if they pass: nothing of a problem reaches another.
+    /// The answer says whether the machine had to be restored, and the check that failed when it cannot be worked on.
+    /// </summary>
+    public async Task<MachinePreparation> PrepareForProblemAsync(string machine, string problemId, CancellationToken cancellationToken)
+    {
+        if (memory.Take(machine, problemId))
+        {
+            return new MachinePreparation(false, null);
+        }
+        var checks = await QualifyAsync(machine, restore: true, cancellationToken);
+        if (checks.FirstOrDefault(check => !check.Passed) is { } failed)
+        {
+            return new MachinePreparation(false, failed);
+        }
+        _ = memory.Take(machine, problemId);
+        return new MachinePreparation(true, null);
     }
 
     private async Task<MachineCheck> RestoreAsync(string machine, CancellationToken cancellationToken)
@@ -96,3 +132,6 @@ public sealed class MachineQualifier(IShell shell, MissionRunnerOptions options)
 
     private static string Tail(string output) => string.Join(" | ", output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).TakeLast(3));
 }
+
+/// <summary>What was done to a staging machine before a mission works on it: whether it had to be restored (another problem had worked on it), and the check that failed, when it cannot be worked on.</summary>
+public sealed record MachinePreparation(bool Restored, MachineCheck? Failed);
