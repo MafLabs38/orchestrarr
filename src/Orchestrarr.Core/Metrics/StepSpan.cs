@@ -53,9 +53,11 @@ public static class StepNames
     public const string Proof = "proof";
     public const string PipelineWait = "pipeline-wait";
     public const string ReleaseWait = "release-wait";
+    public const string SmokeWait = "smoke-wait";
+    public const string SourceWait = "source-wait";
 
     /// <summary>The steps that a runner reports, and so the only names that the control plane accepts from one.</summary>
-    public static readonly IReadOnlyList<string> Runner = [Fetch, BaseRun, PrepareAgent, Agent, Proof, PipelineWait, ReleaseWait];
+    public static readonly IReadOnlyList<string> Runner = [Fetch, BaseRun, PrepareAgent, Agent, Proof, PipelineWait, ReleaseWait, SmokeWait, SourceWait];
 
     public static bool IsRunnerStep(string name) => Runner.Contains(name);
 }

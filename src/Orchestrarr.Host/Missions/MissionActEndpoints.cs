@@ -30,6 +30,8 @@ internal static class MissionActEndpoints
 
         group.MapGet("/missions/{id}/release", (string id, HttpContext context, ReleaseState state, CancellationToken ct) => state.ReadAsync(id, runnerName(context), ct));
 
+        group.MapGet("/missions/{id}/source", (string id, HttpContext context, SourceReading reading, CancellationToken ct) => reading.ReadAsync(id, runnerName(context), ct));
+
         group.MapGet("/missions/{id}/pipeline", (string id, HttpContext context, MissionReadings readings, CancellationToken ct) => readings.PipelineAsync(id, runnerName(context), ct));
     }
 }

@@ -57,6 +57,9 @@ public interface IMissionControlPlane
     /// <summary>Where the release stands, as the control plane reads it from the forge and from Portarr (ADR 0098).</summary>
     Task<MissionReleaseResponse> ReleaseStateAsync(string missionId, CancellationToken cancellationToken);
 
+    /// <summary>Whether the source of the problem still reports it, read again by the control plane (ADR 0101). A control plane that cannot be reached says nothing: unknown.</summary>
+    Task<MissionSourceResponse> SourceAsync(string missionId, CancellationToken cancellationToken);
+
     /// <summary>Asks the act gateway to open the pull request that carries the repair of the staging world, if there is one: it makes the branch and the commit itself. <c>Opened</c> false with no refusal: there was nothing to open.</summary>
     Task<MissionPullRequestResponse> OpenPullRequestAsync(string missionId, CancellationToken cancellationToken);
 
@@ -181,6 +184,21 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
     public Task<MissionActResponse> DeployAsync(string missionId, CancellationToken cancellationToken) => PostActAsync(missionId, "deploy", cancellationToken);
 
     public Task<MissionActResponse> ReleaseAsync(string missionId, CancellationToken cancellationToken) => PostActAsync(missionId, "release", cancellationToken);
+
+    public async Task<MissionSourceResponse> SourceAsync(string missionId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await _http.GetAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/source", cancellationToken);
+            return response.IsSuccessStatusCode
+                ? await response.Content.ReadFromJsonAsync<MissionSourceResponse>(MissionWire.Json, cancellationToken) ?? new MissionSourceResponse(MissionSourceState.Unknown, NoAnswer)
+                : new MissionSourceResponse(MissionSourceState.Unknown, $"the control plane answered {(int)response.StatusCode}");
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException && !cancellationToken.IsCancellationRequested)
+        {
+            return new MissionSourceResponse(MissionSourceState.Unknown, "the control plane could not be reached");
+        }
+    }
 
     public async Task<MissionReleaseResponse> ReleaseStateAsync(string missionId, CancellationToken cancellationToken)
     {

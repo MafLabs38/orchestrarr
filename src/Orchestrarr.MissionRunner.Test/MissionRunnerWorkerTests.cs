@@ -490,4 +490,39 @@ public sealed class MissionRunnerWorkerTests
 
         (await plane.ReleaseStateAsync("m1", Ct)).State.Should().Be(MissionReleaseState.Waiting);
     }
+
+    [Theory]
+    [InlineData(404, "")]
+    [InlineData(500, "")]
+    [InlineData(200, "null")]
+    [InlineData(200, "not json")]
+    public async Task A_source_that_the_control_plane_cannot_read_or_that_it_answers_badly_is_never_said_to_be_cleared(int status, string body)
+    {
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1" };
+        var plane = new MissionControlPlane(new HttpClient(new Answering(_ => new HttpResponseMessage((HttpStatusCode)status) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") })), options);
+
+        (await plane.SourceAsync("m1", Ct)).State.Should().Be(MissionSourceState.Unknown);
+    }
+
+    [Fact]
+    public async Task A_source_that_cannot_be_reached_is_never_said_to_be_cleared()
+    {
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1" };
+        var plane = new MissionControlPlane(new HttpClient(new Answering(_ => throw new HttpRequestException("refused"))), options);
+
+        (await plane.SourceAsync("m1", Ct)).State.Should().Be(MissionSourceState.Unknown);
+    }
+
+    [Theory]
+    [InlineData("SmokeWaitMinutes")]
+    [InlineData("SourceWaitMinutes")]
+    public void The_waits_after_a_release_must_be_at_least_a_minute(string option)
+    {
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1", LabTool = "lab" };
+        typeof(MissionRunnerOptions).GetProperty(option)!.SetValue(options, 0);
+
+        var validate = () => options.Validate();
+
+        validate.Should().Throw<InvalidOperationException>().WithMessage($"*{option}*");
+    }
 }

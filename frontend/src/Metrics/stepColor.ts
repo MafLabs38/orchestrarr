@@ -13,6 +13,8 @@ const colors: Readonly<Record<string, string>> = {
   judgement: 'hsl(335deg 70% 72%)',
   'pipeline-wait': 'var(--infoColor)',
   'release-wait': 'var(--pink)',
+  'smoke-wait': 'hsl(160deg 55% 60%)',
+  'source-wait': 'hsl(45deg 80% 65%)',
   act: 'var(--secondary)',
 };
 
