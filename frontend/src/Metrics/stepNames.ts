@@ -28,6 +28,7 @@ const worlds = {
   Staging: 'FlowWorkshopStaging',
   Git: 'FlowWorkshopForge',
   Release: 'FlowWorkshopRelease',
+  Control: 'MetricsWorldControl',
 } as const;
 
 export function worldName(world: string): string {

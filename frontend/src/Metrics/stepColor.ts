@@ -1,31 +1,21 @@
-// One colour per step, the same on every panel, so that a step is recognised by its colour from the table to the bars
-const palette = [
-  'var(--accent)',
-  'var(--secondary)',
-  'var(--infoColor)',
-  'var(--purple)',
-  'var(--pink)',
-  'var(--warningColor)',
-  'var(--successColor)',
-] as const;
-
-const order = [
-  'waiting',
-  'planning',
-  'handoff',
-  'work',
-  'fetch',
-  'base-run',
-  'prepare-agent',
-  'agent',
-  'proof',
-  'pipeline-wait',
-  'release-wait',
-  'judgement',
-  'act',
-];
+// One colour per step, the same on every panel, so that a step is recognised by its colour from the table to the bars.
+// What is only waiting is grey; the steps that follow each other in one problem never share a colour.
+const colors: Readonly<Record<string, string>> = {
+  waiting: 'var(--inkMuted)',
+  planning: 'var(--secondary)',
+  handoff: 'var(--infoColor)',
+  work: 'var(--purple)',
+  fetch: 'hsl(200deg 75% 62%)',
+  'base-run': 'var(--warningColor)',
+  'prepare-agent': 'hsl(280deg 55% 72%)',
+  agent: 'var(--accent)',
+  proof: 'var(--successColor)',
+  judgement: 'var(--purple)',
+  'pipeline-wait': 'var(--infoColor)',
+  'release-wait': 'var(--pink)',
+  act: 'var(--secondary)',
+};
 
 export function stepColor(step: string): string {
-  const index = order.indexOf(step);
-  return palette[(index < 0 ? order.length : index) % palette.length] ?? 'var(--inkMuted)';
+  return colors[step] ?? 'var(--inkMuted)';
 }

@@ -632,6 +632,7 @@
   "MetricsColBar": "Length of the step",
   "MetricsEnds": "{closed} closed, {failed} failed, {escalated} escalated",
   "MetricsNoKind": "No kind",
+  "MetricsWorldControl": "Control plane",
   "MetricsStepCycle": "Whole problem",
   "MetricsStepWaiting": "Wait in the line",
   "MetricsStepPlanning": "Planning",
