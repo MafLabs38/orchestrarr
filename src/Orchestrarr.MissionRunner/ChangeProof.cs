@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.Traces;
@@ -78,6 +79,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
 
         string head, branch;
         BeforeRun? before = null;
+        var resumed = false;
         if (pullRequest is not null)
         {
             // A pull request that did not pass is worked in the clone that the runner prepared (the merge result): nothing is fetched again, and the machine keeps what it holds (ADR 0076)
@@ -89,19 +91,35 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
         else
         {
-            await report($"Fetching {mission.Repository} (its default branch)");
-            var clone = await OnMachineAsync(machine, $"rm -rf ~/work ~/agentin ~/agentout && mkdir -p ~/work ~/agentin ~/agentout && cd ~/work && git clone --quiet {string.Format(CultureInfo.InvariantCulture, settings.FreeRepositoryUrl, mission.Repository)} repo && cd repo && echo \"HEAD $(git rev-parse HEAD)\" && echo \"BRANCH $(git rev-parse --abbrev-ref HEAD)\"", quick, cancellationToken);
-            var cloned = HeadLine().Match(clone.Output) is { Success: true } headFound ? headFound.Groups[1].Value : null;
-            var named = BranchLine().Match(clone.Output) is { Success: true } branchFound ? branchFound.Groups[1].Value : null;
-            Keep(evidence, "clone", clone);
-            if (clone.ExitCode != 0 || cloned is null || named is null)
+            // A try that was sent back goes on from what the previous one left on the machine (its tree with the changes it did not commit, its notes), and the run before is not made again: the machine is restored only
+            // when another problem takes it (the staging machine is clean for each problem, not for each try)
+            var kept = mission.Rework ? await ResumeAsync(machine, quick, cancellationToken) : null;
+            if (kept is not null)
             {
-                return Refused(mission, $"The repository could not be fetched on the staging machine: {Last(clone.Output)}");
+                await report("The previous try left its tree and its notes on the staging machine: the agent goes on from there");
+                evidence.AddRange(kept.Evidence);
+                (head, branch, before, resumed) = (kept.Head, kept.Branch, new BeforeRun(kept.Steps, kept.Failure), true);
             }
+            else
+            {
+                var first = evidence.Count;
+                await report($"Fetching {mission.Repository} (its default branch)");
+                var clone = await OnMachineAsync(machine, $"rm -rf ~/work ~/agentin ~/agentout && mkdir -p ~/work ~/agentin ~/agentout && cd ~/work && git clone --quiet {string.Format(CultureInfo.InvariantCulture, settings.FreeRepositoryUrl, mission.Repository)} repo && cd repo && echo \"HEAD $(git rev-parse HEAD)\" && echo \"BRANCH $(git rev-parse --abbrev-ref HEAD)\"", quick, cancellationToken);
+                var cloned = HeadLine().Match(clone.Output) is { Success: true } headFound ? headFound.Groups[1].Value : null;
+                var named = BranchLine().Match(clone.Output) is { Success: true } branchFound ? branchFound.Groups[1].Value : null;
+                Keep(evidence, "clone", clone);
+                if (clone.ExitCode != 0 || cloned is null || named is null)
+                {
+                    return Refused(mission, $"The repository could not be fetched on the staging machine: {Last(clone.Output)}");
+                }
 
-            (head, branch) = (cloned, named);
-            // The application's checks on the default branch as it is, before the agent works: a fact for the controller, never a stop (FR-WLD-13, ADR 0059); on a repair a failure here is what is expected
-            before = await RunBeforeAsync(machine, head, mission.WholeStack, evidence, report, cancellationToken);
+                (head, branch) = (cloned, named);
+                // The application's checks on the default branch as it is, before the agent works: a fact for the controller, never a stop (FR-WLD-13, ADR 0059); on a repair a failure here is what is expected
+                before = await RunBeforeAsync(machine, head, mission.WholeStack, evidence, report, cancellationToken);
+                // What was found is kept with the clone, for the tries that follow
+                var saved = JsonSerializer.Serialize(new Resume(head, branch, [.. evidence.Skip(first)], before.Steps, before.Failure));
+                _ = await OnMachineAsync(machine, "cat > ~/work/resume.json", quick, cancellationToken, input: saved);
+            }
         }
 
         await report("Preparing the free agent on the staging machine");
@@ -133,7 +151,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
         // What the agent said is its own words, kept short; the tokens are never in what comes back
         string Scrubbed(string text) => issued.Aggregate(text.Replace(token, "***", StringComparison.Ordinal), (output, secret) => output.Replace(secret, "***", StringComparison.Ordinal));
-        var baseline = Prompt(mission, head, branch, agentBranch, pullRequest, journalKey is not null, before);
+        var baseline = Prompt(mission, head, branch, agentBranch, pullRequest, journalKey is not null, before, resumed, settings.FreeTimeoutMinutes);
         var promptText = baseline;
         ShellResult run = default!;
         // The agent works, pushes its branch, and the control plane says whether it would accept it: a refusal goes back to the same agent, which mends its branch on the machine where its work is, like a developer
@@ -268,6 +286,35 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             evidence, leftOpen, Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
     }
 
+    // What the first try of a problem found before the agent worked, kept on the machine beside the clone for the tries that follow
+    private sealed record Resume(string Head, string Branch, List<string> Evidence, string? Steps, string? Failure);
+
+    // The clone and the notes that a previous try left, made ready for the next one: the default branch is fetched (what it moved to is the agent's to rebase on), and what the try before produced for the
+    // controller to read (the findings, the pipeline justification) is cleared, so that it is not read twice. Null when there is nothing to go on from
+    private async Task<Resume?> ResumeAsync(string machine, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var read = await OnMachineAsync(machine, "test -d ~/work/repo/.git && cat ~/work/resume.json", timeout, cancellationToken);
+        if (read.ExitCode != 0 || read.TimedOut)
+        {
+            return null;
+        }
+        Resume? kept;
+        try
+        {
+            kept = JsonSerializer.Deserialize<Resume>(read.Output);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+        if (kept is null || !Sha().IsMatch(kept.Head) || !BranchName().IsMatch(kept.Branch))
+        {
+            return null;
+        }
+        _ = await OnMachineAsync(machine, "rm -rf ~/agentin ~/agentout/findings ~/agentout/pipeline-changes.md && mkdir -p ~/agentin ~/agentout && cd ~/work/repo && git fetch -q origin; true", timeout, cancellationToken);
+        return kept;
+    }
+
     private static string BeforeSaid(List<string> evidence) => (MissionEvidence.BeforeHeld(evidence), MissionEvidence.BeforeTimedOut(evidence)) switch
     {
         (true, _) => "; they passed on the default branch before the change too",
@@ -318,7 +365,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     private sealed record BeforeRun(string? Steps, string? Failure);
 
     // What is told to the agent: the frame of the runner (what the machine is, what must not leave it, how the work is handed over), then the task of the lead, then what the controller said of a try that was sent back
-    private static string Prompt(ClaimedMission mission, string head, string branch, string agentBranch, PullRequestWork? pullRequest, bool journal, BeforeRun? before)
+    private static string Prompt(ClaimedMission mission, string head, string branch, string agentBranch, PullRequestWork? pullRequest, bool journal, BeforeRun? before, bool resumed = false, int minutes = 0)
     {
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"You are a developer working alone on an isolated machine, on a clone of the repository {mission.Repository} at /work (branch {branch}, commit {head[..8]}). ");
@@ -372,6 +419,12 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         {
             text.Append(CultureInfo.InvariantCulture, $"This is a new try: the controller sent your previous one back with this remark: {remarks.ReplaceLineEndings(" ")} ");
         }
+        if (resumed)
+        {
+            text.Append("This is not the first try: the tree at /work is as the previous try left it, with the changes it did not commit, and what it learnt is in /out/notes.md. Read the notes and `git status` first and go on from there; do not start again and do not repeat what the notes say was done. ");
+        }
+        text.Append(CultureInfo.InvariantCulture, $"Keep notes as you go in /out/notes.md (what you ran, what you found, what is left to do): a try that is cut at its time limit ({minutes} minutes here) or sent back is taken up by the next one from its tree and these notes, so nothing you learnt is lost. Commit and push a first change as soon as you have one that is plausible, then improve it. ");
+        text.Append("End-to-end suites (a browser, a composed stack, a suite that takes many minutes) are optional here: the pipeline of the forge runs them on the pull request, and the change is judged on that. Run the unit tests, the linters, the type check and the build; run an end-to-end suite only when the problem is a failure of that suite, and then only the failing test, never the whole suite, and do not spend your time building an environment for it. Say in your last answer what you could not run. ");
         text.Append("Finish with 3 to 6 plain sentences: what you changed and why, what you tested, and what a person should look at.");
         return text.ToString();
     }
@@ -568,6 +621,12 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
 
     [GeneratedRegex(@"^BRANCH ([A-Za-z0-9._/-]{1,100})\s*$", RegexOptions.Multiline, 250)]
     private static partial Regex BranchLine();
+
+    [GeneratedRegex("^[0-9a-f]{40}$", RegexOptions.None, 250)]
+    private static partial Regex Sha();
+
+    [GeneratedRegex("^[A-Za-z0-9._/-]{1,100}$", RegexOptions.None, 250)]
+    private static partial Regex BranchName();
 
     [GeneratedRegex(@"^TREE ([0-9a-f]{40})\s*$", RegexOptions.Multiline, 250)]
     private static partial Regex TreeLine();
