@@ -1,6 +1,6 @@
 namespace Orchestrarr.Core.Machines;
 
-/// <summary>What a lab machine is for: the staging worlds work in one that is restored after each job; the release world deploys on one that keeps what it runs.</summary>
+/// <summary>What a lab machine is for: the staging worlds work in one that is restored when a mission of another problem takes it (ADR 0099); the release world deploys on one that keeps what it runs.</summary>
 public enum MachineRole
 {
     Staging,

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.Traces;
@@ -43,8 +42,10 @@ public sealed class PullRequestWork(int number, string head, string failure, str
 /// change a workflow only when the operation and its approved frame justify it, else the forge refuses the push), then asks the forge where the branch is, runs the steps of the repository on that commit as evidence, and hands over the
 /// branch and the commit. **The runner reads no file and writes no diff**: the control plane reads the commit on the forge, applies the policy of what may be integrated and judges that, never what the machine says of it.
 /// </summary>
-public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions options, IPushCredentialSource credentials, TimeProvider? time = null)
+public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions options, IPushCredentialSource credentials, TimeProvider? time = null, StagingMemory? remembered = null)
 {
+    private readonly StagingMemory memory = remembered ?? new();
+
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
     private const string Prelude = "export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock; set -e; ";
@@ -93,7 +94,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         {
             // A try that was sent back goes on from what the previous one left on the machine (its tree with the changes it did not commit, its notes), and the run before is not made again: the machine is restored only
             // when another problem takes it (the staging machine is clean for each problem, not for each try)
-            var kept = mission.Rework ? await ResumeAsync(machine, quick, cancellationToken) : null;
+            var kept = mission.Rework ? await ResumeAsync(machine, mission.ProblemId, quick, cancellationToken) : null;
             if (kept is not null)
             {
                 await report("The previous try left its tree and its notes on the staging machine: the agent goes on from there");
@@ -117,8 +118,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
                 // The application's checks on the default branch as it is, before the agent works: a fact for the controller, never a stop (FR-WLD-13, ADR 0059); on a repair a failure here is what is expected
                 before = await RunBeforeAsync(machine, head, mission.WholeStack, evidence, report, cancellationToken);
                 // What was found is kept with the clone, for the tries that follow
-                var saved = JsonSerializer.Serialize(new Resume(head, branch, [.. evidence.Skip(first)], before.Steps, before.Failure));
-                _ = await OnMachineAsync(machine, "cat > ~/work/resume.json", quick, cancellationToken, input: saved);
+                memory.KeepResume(machine, mission.ProblemId, new StagingMemory.Resume(head, branch, [.. evidence.Skip(first)], before.Steps, before.Failure));
             }
         }
 
@@ -286,28 +286,17 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             evidence, leftOpen, Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
     }
 
-    // What the first try of a problem found before the agent worked, kept on the machine beside the clone for the tries that follow
-    private sealed record Resume(string Head, string Branch, List<string> Evidence, string? Steps, string? Failure);
-
     // The clone and the notes that a previous try left, made ready for the next one: the default branch is fetched (what it moved to is the agent's to rebase on), and what the try before produced for the
-    // controller to read (the findings, the pipeline justification) is cleared, so that it is not read twice. Null when there is nothing to go on from
-    private async Task<Resume?> ResumeAsync(string machine, TimeSpan timeout, CancellationToken cancellationToken)
+    // controller to read (the findings, the pipeline justification) is cleared, so that it is not read twice. What the first try found is the runner's own memory (the agent is root on the machine and could forge a file there).
+    // Null when there is nothing to go on from
+    private async Task<StagingMemory.Resume?> ResumeAsync(string machine, string problemId, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var read = await OnMachineAsync(machine, "test -d ~/work/repo/.git && cat ~/work/resume.json", timeout, cancellationToken);
-        if (read.ExitCode != 0 || read.TimedOut)
+        if (memory.ResumeOf(machine, problemId) is not { } kept)
         {
             return null;
         }
-        Resume? kept;
-        try
-        {
-            kept = JsonSerializer.Deserialize<Resume>(read.Output);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-        if (kept is null || !Sha().IsMatch(kept.Head) || !BranchName().IsMatch(kept.Branch))
+        var tree = await OnMachineAsync(machine, "test -d ~/work/repo/.git", timeout, cancellationToken);
+        if (tree.ExitCode != 0 || tree.TimedOut)
         {
             return null;
         }
@@ -365,7 +354,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     private sealed record BeforeRun(string? Steps, string? Failure);
 
     // What is told to the agent: the frame of the runner (what the machine is, what must not leave it, how the work is handed over), then the task of the lead, then what the controller said of a try that was sent back
-    private static string Prompt(ClaimedMission mission, string head, string branch, string agentBranch, PullRequestWork? pullRequest, bool journal, BeforeRun? before, bool resumed = false, int minutes = 0)
+    private static string Prompt(ClaimedMission mission, string head, string branch, string agentBranch, PullRequestWork? pullRequest, bool journal, BeforeRun? before, bool resumed, int minutes)
     {
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"You are a developer working alone on an isolated machine, on a clone of the repository {mission.Repository} at /work (branch {branch}, commit {head[..8]}). ");
@@ -621,12 +610,6 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
 
     [GeneratedRegex(@"^BRANCH ([A-Za-z0-9._/-]{1,100})\s*$", RegexOptions.Multiline, 250)]
     private static partial Regex BranchLine();
-
-    [GeneratedRegex("^[0-9a-f]{40}$", RegexOptions.None, 250)]
-    private static partial Regex Sha();
-
-    [GeneratedRegex("^[A-Za-z0-9._/-]{1,100}$", RegexOptions.None, 250)]
-    private static partial Regex BranchName();
 
     [GeneratedRegex(@"^TREE ([0-9a-f]{40})\s*$", RegexOptions.Multiline, 250)]
     private static partial Regex TreeLine();

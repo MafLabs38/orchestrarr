@@ -65,7 +65,7 @@ public sealed partial class MissionRunnerOptions
     /// <summary>Whether the release world releases by the forge (ADR 0098).</summary>
     public bool ReleasesByForge => string.Equals(ReleaseBy, "Forge", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>The SSH alias of the machine that a release deploys to (the release world). Required when the runner serves it; never the staging machine, which is restored after each job.</summary>
+    /// <summary>The SSH alias of the machine that a release deploys to (the release world). Required when the runner serves it; never the staging machine, which is restored when a mission of another problem takes it (ADR 0099).</summary>
     public string? DeployMachine { get; set; }
 
     /// <summary>The address under which the deployed applications are reachable, only to say it in the dossier (default: the alias of the machine).</summary>

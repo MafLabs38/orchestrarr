@@ -116,10 +116,6 @@ public sealed class ChangeProofTests : IDisposable
         public bool McpWriteFails { get; set; }
         public string? Prompt { get; private set; }
 
-        /// <summary>What a previous try left beside the clone (null: nothing); and what this try saved there.</summary>
-        public string? KeptResume { get; init; }
-        public string? SavedResume { get; private set; }
-
         /// <summary>Every task written for the agent, in order: a refused branch is mended by the same agent with the reason added.</summary>
         public List<string> Prompts { get; } = [];
         public string? Setup { get; private set; }
@@ -165,15 +161,6 @@ public sealed class ChangeProofTests : IDisposable
         private ShellResult Answer(string script, string? input)
         {
             Scripts.Add(script);
-            if (script.Contains("cat ~/work/resume.json", StringComparison.Ordinal))
-            {
-                return KeptResume is null ? new ShellResult(1, string.Empty, false) : new ShellResult(0, KeptResume, false);
-            }
-            if (script.Contains("cat > ~/work/resume.json", StringComparison.Ordinal))
-            {
-                SavedResume = input;
-                return new ShellResult(0, string.Empty, false);
-            }
             if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
             {
                 if (BaseCloneFails)
@@ -250,10 +237,10 @@ public sealed class ChangeProofTests : IDisposable
 
     }
 
-    private async Task<(MissionHandOver Dossier, Machine Machine, List<string> Lines)> Run(Machine machine, ClaimedMission? mission = null, bool free = true, IPushCredentialSource? credentials = null, TimeProvider? time = null, bool journal = false)
+    private async Task<(MissionHandOver Dossier, Machine Machine, List<string> Lines)> Run(Machine machine, ClaimedMission? mission = null, bool free = true, IPushCredentialSource? credentials = null, TimeProvider? time = null, bool journal = false, StagingMemory? memory = null)
     {
         var lines = new List<string>();
-        var dossier = await new ChangeProof(machine.Shell(), Options(free, journal), credentials ?? Issued(), time).RunAsync(mission ?? Mission(), line => { lock (lines) { lines.Add(line); } return Task.CompletedTask; }, Ct);
+        var dossier = await new ChangeProof(machine.Shell(), Options(free, journal), credentials ?? Issued(), time, memory).RunAsync(mission ?? Mission(), line => { lock (lines) { lines.Add(line); } return Task.CompletedTask; }, Ct);
         return (dossier, machine, lines);
     }
 
@@ -276,29 +263,58 @@ public sealed class ChangeProofTests : IDisposable
         machine.Prompt.Should().Contain("<<<STEPS docker run").And.Contain("npm ci", "the command that will prove the branch is told on this path too").And.NotContain("apart from what the steps above need", "what failed here is the pull request's own checks, told as such");
     }
 
-    [Fact]
-    public async Task A_first_try_keeps_what_it_found_beside_the_clone_for_the_tries_that_follow()
+    // The machine as the runner knows it when a mission of the problem has taken it
+    private static StagingMemory Held(string problem = "p-1a2b3c")
     {
-        var machine = new Machine { BeforeExit = 1 };
+        var memory = new StagingMemory();
+        memory.MarkClean("staging-1");
+        _ = memory.Take("staging-1", problem);
+        return memory;
+    }
 
-        _ = await Run(machine);
+    [Fact]
+    public async Task A_first_try_keeps_what_it_found_before_the_agent_worked_in_the_memory_of_the_runner_for_the_tries_that_follow()
+    {
+        var memory = Held();
 
-        machine.SavedResume.Should().Contain(Head).And.Contain("develop").And.Contain("before:exit=1");
+        _ = await Run(new Machine { BeforeExit = 1 }, memory: memory);
+
+        var kept = memory.ResumeOf("staging-1", "p-1a2b3c");
+        kept.Should().NotBeNull();
+        (kept.Head, kept.Branch).Should().Be((Head, "develop"));
+        kept.Evidence.Should().Contain(entry => entry.StartsWith("before:exit=1", StringComparison.Ordinal));
+        memory.ResumeOf("staging-1", "p-other").Should().BeNull("what was kept is for the problem that held the machine");
     }
 
     [Fact]
     public async Task A_try_that_was_sent_back_goes_on_from_the_tree_and_the_notes_the_previous_one_left_and_does_not_clone_or_run_the_base_again()
     {
-        var kept = $$"""{"Head":"{{Head}}","Branch":"develop","Evidence":["baseline:exit=1:sha256=bb"],"Steps":"npm ci && npm test","Failure":"1 failing: the pipeline is red"}""";
-        var machine = new Machine { KeptResume = kept };
+        var memory = Held();
+        _ = await Run(new Machine { BeforeExit = 1 }, memory: memory);
+        var machine = new Machine { BeforeExit = 1 };
 
-        var (dossier, _, lines) = await Run(machine, Mission(remarks: "push what you found") with { Rework = true });
+        var (dossier, _, lines) = await Run(machine, Mission(remarks: "push what you found") with { Rework = true }, memory: memory);
 
         machine.Scripts.Should().NotContain(script => script.Contains("git clone", StringComparison.Ordinal) || script.Contains("rm -rf ~/work ", StringComparison.Ordinal) || script.Contains("clone --quiet repo base", StringComparison.Ordinal));
         machine.Scripts.Should().Contain(script => script.Contains("~/agentout/findings", StringComparison.Ordinal) && script.Contains("git fetch -q origin", StringComparison.Ordinal), "what the try before produced is cleared and the default branch is fetched");
         machine.Prompt.Should().Contain("not the first try").And.Contain("/out/notes.md").And.Contain("apart from what the steps above need", "the failure that the first try found is told again");
-        dossier.EvidenceDigests.Should().Contain("baseline:exit=1:sha256=bb");
+        dossier.EvidenceDigests.Should().Contain(entry => entry.StartsWith("before:exit=1", StringComparison.Ordinal), "what the runner proved before the agent worked is still in the dossier");
         lines.Should().Contain(line => line.Contains("goes on from there", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_try_that_was_sent_back_goes_on_only_if_the_machine_is_still_held_by_its_problem()
+    {
+        var memory = Held();
+        _ = await Run(new Machine { BeforeExit = 1 }, memory: memory);
+        memory.MarkClean("staging-1");
+        _ = memory.Take("staging-1", "p-other");
+        var machine = new Machine();
+
+        _ = await Run(machine, Mission() with { Rework = true }, memory: memory);
+
+        machine.Scripts.Should().Contain(script => script.Contains("git clone", StringComparison.Ordinal), "the machine was taken by another problem: nothing of the first one is kept");
+        machine.Prompt.Should().NotContain("not the first try");
     }
 
     [Fact]
