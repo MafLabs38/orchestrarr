@@ -45,8 +45,9 @@ export default function WorldTable({ world, steps }: Readonly<{ world: string; s
               <td className={styles.num}>{formatDuration(stat.p50Seconds)}</td>
               <td className={styles.num}>{formatDuration(stat.p90Seconds)}</td>
               <td className={styles.num}>{formatDuration(stat.maxSeconds)}</td>
-              <td className={styles.barCell} aria-hidden="true">
+              <td className={styles.barCell}>
                 <span
+                  aria-hidden="true"
                   className={styles.bar}
                   style={{
                     width: `${Math.max((stat.p90Seconds / slowest) * 100, 2)}%`,

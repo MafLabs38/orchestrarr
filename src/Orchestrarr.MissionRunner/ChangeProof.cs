@@ -152,7 +152,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
         // What the agent said is its own words, kept short; the tokens are never in what comes back
         string Scrubbed(string text) => issued.Aggregate(text.Replace(token, "***", StringComparison.Ordinal), (output, secret) => output.Replace(secret, "***", StringComparison.Ordinal));
-        var baseline = Prompt(mission, head, branch, agentBranch, pullRequest, journalKey is not null, before, resumed, settings.FreeTimeoutMinutes);
+        var baseline = Prompt(mission, new Checkout(head, branch, agentBranch), pullRequest, journalKey is not null, before, new Attempt(resumed, settings.FreeTimeoutMinutes));
         var promptText = baseline;
         ShellResult run = default!;
         // The agent works, pushes its branch, and the control plane says whether it would accept it: a refusal goes back to the same agent, which mends its branch on the machine where its work is, like a developer
@@ -354,9 +354,17 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     // What the run before says to the agent itself: the command that will prove its branch, and what failed on the default branch when it did
     private sealed record BeforeRun(string? Steps, string? Failure);
 
+    // Where the clone is: the commit and the branch it was made at, and the branch the agent pushes to
+    private sealed record Checkout(string Head, string Branch, string AgentBranch);
+
+    // The try that is being told: whether it goes on from a previous one, and the minutes it has
+    private sealed record Attempt(bool Resumed, int Minutes);
+
     // What is told to the agent: the frame of the runner (what the machine is, what must not leave it, how the work is handed over), then the task of the lead, then what the controller said of a try that was sent back
-    private static string Prompt(ClaimedMission mission, string head, string branch, string agentBranch, PullRequestWork? pullRequest, bool journal, BeforeRun? before, bool resumed, int minutes)
+    private static string Prompt(ClaimedMission mission, Checkout checkout, PullRequestWork? pullRequest, bool journal, BeforeRun? before, Attempt attempt)
     {
+        var (head, branch, agentBranch) = checkout;
+        var (resumed, minutes) = attempt;
         var text = new StringBuilder();
         text.Append(CultureInfo.InvariantCulture, $"You are a developer working alone on an isolated machine, on a clone of the repository {mission.Repository} at /work (branch {branch}, commit {head[..8]}). ");
         text.Append("You have every tool of a developer: run any command, install any package, edit any file, and use docker (the socket of the machine is mounted, so `docker run` works). You yourself run in the container named orchestrarr-agent on that same docker: never stop, kill or remove it (a cleanup of every container, `docker rm -f $(docker ps -aq)` and the like, ends your work at once); name the containers you start and remove only those. The machine is thrown away after this job and cannot reach anything but the Internet, so try what you need: build, run and break things freely. ");

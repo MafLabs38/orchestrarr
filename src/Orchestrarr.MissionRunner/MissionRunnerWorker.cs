@@ -93,26 +93,12 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
         var restoreAtEnd = false;
         try
         {
-            if (machine is not null && qualifier is not null && options.StagingMachineList().Contains(machine, StringComparer.OrdinalIgnoreCase))
+            if (!await PrepareMachineAsync(machine, mission, cancellationToken))
             {
-                var prepared = await qualifier.PrepareForProblemAsync(machine, mission.ProblemId, cancellationToken);
-                if (prepared.Failed is { } failed)
-                {
-                    restoreAtEnd = true;
-                    LogFailure($"{machine} could not be made ready for problem {mission.ProblemId}: {failed.Name}: {failed.Detail}");
-                    return false;
-                }
-                if (prepared.Restored)
-                {
-                    await controlPlane.ProgressAsync(mission.MissionId, "The staging machine had worked on another problem: it was restored to its reference first", cancellationToken);
-                }
+                restoreAtEnd = true;
+                return false;
             }
-            // A mission that was sent back is already started: it goes on, told what the controller asked
-            if (mission.Rework)
-            {
-                await controlPlane.ProgressAsync(mission.MissionId, $"Sent back by the controller: {mission.Remarks ?? "no remarks"}", cancellationToken);
-            }
-            else if (!await controlPlane.StartedAsync(mission.MissionId, cancellationToken))
+            if (!await BeginAsync(mission, cancellationToken))
             {
                 return false;
             }
@@ -201,6 +187,37 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
         {
             // The work ended, or the runner is stopping
         }
+    }
+
+    // A staging machine that worked on another problem is restored first, and one that cannot be made ready is not worked on
+    private async Task<bool> PrepareMachineAsync(string? machine, ClaimedMission mission, CancellationToken cancellationToken)
+    {
+        if (machine is null || qualifier is null || !options.StagingMachineList().Contains(machine, StringComparer.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+        var prepared = await qualifier.PrepareForProblemAsync(machine, mission.ProblemId, cancellationToken);
+        if (prepared.Failed is { } failed)
+        {
+            LogFailure($"{machine} could not be made ready for problem {mission.ProblemId}: {failed.Name}: {failed.Detail}");
+            return false;
+        }
+        if (prepared.Restored)
+        {
+            await controlPlane.ProgressAsync(mission.MissionId, "The staging machine had worked on another problem: it was restored to its reference first", cancellationToken);
+        }
+        return true;
+    }
+
+    // A mission that was sent back is already started: it goes on, told what the controller asked
+    private async Task<bool> BeginAsync(ClaimedMission mission, CancellationToken cancellationToken)
+    {
+        if (!mission.Rework)
+        {
+            return await controlPlane.StartedAsync(mission.MissionId, cancellationToken);
+        }
+        await controlPlane.ProgressAsync(mission.MissionId, $"Sent back by the controller: {mission.Remarks ?? "no remarks"}", cancellationToken);
+        return true;
     }
 
     private async Task<bool> HoldsLeaseAsync(string machine, string missionId, CancellationToken cancellationToken) =>
