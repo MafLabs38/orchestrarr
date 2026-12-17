@@ -29,10 +29,21 @@ public sealed class MachineQualifier(IShell shell, MissionRunnerOptions options,
                 memory.Forget(machine);
                 return checks;
             }
-            memory.MarkClean(machine);
         }
         var probe = await ProbeAsync(machine, cancellationToken);
         checks.AddRange(probe);
+        if (restore)
+        {
+            // Clean only when the restore and every check passed: a machine that failed a check is not known to be clean
+            if (checks.All(check => check.Passed))
+            {
+                memory.MarkClean(machine);
+            }
+            else
+            {
+                memory.Forget(machine);
+            }
+        }
         return checks;
     }
 
@@ -51,7 +62,6 @@ public sealed class MachineQualifier(IShell shell, MissionRunnerOptions options,
         var checks = await QualifyAsync(machine, restore: true, cancellationToken);
         if (checks.FirstOrDefault(check => !check.Passed) is { } failed)
         {
-            memory.Forget(machine);
             return new MachinePreparation(false, failed);
         }
         _ = memory.Take(machine, problemId);

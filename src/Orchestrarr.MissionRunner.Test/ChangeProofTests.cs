@@ -110,6 +110,9 @@ public sealed class ChangeProofTests : IDisposable
         public bool BeforeTimesOut { get; set; }
 
         public bool BaseCloneFails { get; set; }
+
+        /// <summary>The clone that a previous try left is gone from the machine.</summary>
+        public bool CloneGone { get; set; }
         public bool LeakTokens { get; set; }
 
         /// <summary>The write of the tool server's file fails on the machine (a full disk).</summary>
@@ -161,6 +164,10 @@ public sealed class ChangeProofTests : IDisposable
         private ShellResult Answer(string script, string? input)
         {
             Scripts.Add(script);
+            if (script.Contains("test -d ~/work/repo/.git", StringComparison.Ordinal))
+            {
+                return new ShellResult(CloneGone ? 1 : 0, string.Empty, false);
+            }
             if (script.Contains("clone --quiet repo base", StringComparison.Ordinal))
             {
                 if (BaseCloneFails)
@@ -300,6 +307,19 @@ public sealed class ChangeProofTests : IDisposable
         machine.Prompt.Should().Contain("not the first try").And.Contain("/out/notes.md").And.Contain("apart from what the steps above need", "the failure that the first try found is told again");
         dossier.EvidenceDigests.Should().Contain(entry => entry.StartsWith("before:exit=1", StringComparison.Ordinal), "what the runner proved before the agent worked is still in the dossier");
         lines.Should().Contain(line => line.Contains("goes on from there", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_try_that_was_sent_back_starts_again_when_the_clone_it_would_go_on_from_is_gone_from_the_machine()
+    {
+        var memory = Held();
+        _ = await Run(new Machine { BeforeExit = 1 }, memory: memory);
+        var machine = new Machine { CloneGone = true };
+
+        _ = await Run(machine, Mission() with { Rework = true }, memory: memory);
+
+        machine.Scripts.Should().Contain(script => script.Contains("git clone", StringComparison.Ordinal));
+        machine.Prompt.Should().NotContain("not the first try");
     }
 
     [Fact]

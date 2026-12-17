@@ -56,7 +56,7 @@ FR-STG-1 says that every application has a staging requirement: a blank machine,
   4. The worker agent repairs it: the app goes back on the port that the front end uses, at the new version.
   5. Only the repaired change is merged.
 - **The stack is not confined like the tests.** The tests run with every capability dropped and with limits on processes, memory and CPU. The stack runs with what its compose file asks for: privileges, published ports and no resource limits, within the policy of point 3.
-  - What contains it is the staging machine: it is isolated from the local network (ADR 0047), holds no secret of the application, and is put back to its baseline after each job.
+  - What contains it is the staging machine: it is isolated from the local network (ADR 0047), holds no secret of the application, and is put back to its baseline before another problem works on it ([ADR 0099](0099-a-staging-machine-is-clean-for-each-problem-and-an-attempt-goes-on-from-the-last.md)).
   - A call that the stack makes to the internet is not blocked.
   - In the same job, a worker agent may then run on the same container engine with the Claude subscription token. The policy of point 3 is what keeps a container of the stack from reaching the engine or the files of the user (and from leaving a container behind that would). `--remove-orphans` brings down what the project started.
 - A proof of a declared application takes longer: its images are built and its services started, once for the base and once for the change.

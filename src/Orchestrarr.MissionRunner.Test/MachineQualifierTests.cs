@@ -252,6 +252,18 @@ public sealed class MachineQualifierTests
     }
 
     [Fact]
+    public async Task A_machine_that_fails_a_check_after_the_idle_restore_is_not_known_to_be_clean()
+    {
+        var shell = Shell("OPEN C 10.0.0.1:22\nCLOSED C 10.0.0.1:5180\nOPEN R registry.example:443\n");
+        var memory = new StagingMemory();
+        var qualifier = Qualifier(shell, memory);
+
+        _ = await qualifier.QualifyAsync("staging-1", restore: true, Ct);
+
+        memory.Take("staging-1", "p-1").Should().BeFalse("the restore passed but the isolation check did not: the machine is restored again before any problem takes it");
+    }
+
+    [Fact]
     public async Task A_machine_whose_isolation_check_fails_after_the_restore_is_not_worked_on()
     {
         var shell = Shell("OPEN C 10.0.0.1:22\nCLOSED C 10.0.0.1:5180\nOPEN R registry.example:443\n");

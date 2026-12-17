@@ -118,7 +118,7 @@ public sealed partial class MissionRunnerOptions
         }
         if (staging.Concat(DeployMachineList()).GroupBy(machine => machine, StringComparer.OrdinalIgnoreCase).FirstOrDefault(group => group.Count() > 1) is { } twice)
         {
-            throw new InvalidOperationException($"MissionRunner: '{twice.Key}' is listed twice (StagingMachine, StagingMachines, DeployMachine, DeployMachines): a machine is a lane of one world only, and a deployment machine is never a staging machine, which is restored after each job.");
+            throw new InvalidOperationException($"MissionRunner: '{twice.Key}' is listed twice (StagingMachine, StagingMachines, DeployMachine, DeployMachines): a machine is a lane of one world only, and a deployment machine is never a staging machine, which is restored when a mission of another problem takes it (ADR 0099).");
         }
         if (DeployMachineList().Count > 1)
         {
