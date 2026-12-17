@@ -445,6 +445,63 @@ public sealed class ProblemConductorTests
         _missions.ForProblem("problem-1").Should().ContainSingle("no mandate for the next world was issued");
     }
 
+    // The mission is staged with its budget of 20 minutes, handed over, and a check of the code fails after 15: the grant is refused and the mission is sent back
+    private async Task<(Mission Mission, Mandate Mandate, ProblemConductor Conductor)> SendBackAfterAsync(TimeSpan elapsed, Action? beforeSendBack = null)
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _facts.DiffTouchesForbidden = true;
+        _time.Advance(elapsed);
+        beforeSendBack?.Invoke();
+        var sent = (await conductor.DecideAsync(id, Grant(), Ct)).Mission!;
+        return (sent, staging.Mandate!, conductor);
+    }
+
+    [Fact]
+    public async Task A_mission_that_is_sent_back_is_given_the_time_of_an_attempt_again_and_keeps_it_past_the_end_it_had()
+    {
+        // The first attempt had 20 minutes and 15 are gone: the send-back starts another one with its own 20
+        var (sent, mandate, conductor) = await SendBackAfterAsync(TimeSpan.FromMinutes(15));
+
+        sent.SendBacks.Should().Be(1);
+        _mandates.Get(mandate.Id)!.ExpiresAt.Should().Be(_time.GetUtcNow().AddMinutes(20));
+        _audit.Events.Should().Contain(line => line.StartsWith(MissionAuditEvents.MandateRenewed, StringComparison.Ordinal));
+        // The end it had (12:20 of the test) is past: the sweep does not stop a mission that has time left
+        _time.Advance(TimeSpan.FromMinutes(10));
+        (await conductor.SweepAsync(Ct)).Should().Be(0);
+        _missions.Get(sent.Id)!.State.Should().Be(MissionState.Running);
+    }
+
+    [Fact]
+    public async Task A_renewal_never_goes_beyond_the_approval()
+    {
+        // The approval ends 5 minutes after the send-back, before the 20 minutes of a new attempt
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _facts.DiffTouchesForbidden = true;
+        var approvalEnd = _problems.Get("problem-1")!.Approval.ExpiresAt;
+        _time.Advance(approvalEnd - _time.GetUtcNow() - TimeSpan.FromMinutes(5));
+
+        (await conductor.DecideAsync(id, Grant(), Ct)).Mission!.SendBacks.Should().Be(1);
+
+        _mandates.Get(staging.Mandate!.Id)!.ExpiresAt.Should().Be(approvalEnd);
+    }
+
+    [Fact]
+    public async Task A_renewal_that_the_audit_trail_cannot_write_is_not_made()
+    {
+        var (_, mandate, _) = await SendBackAfterAsync(TimeSpan.FromMinutes(15), () => _audit.Writable = false);
+
+        _mandates.Get(mandate.Id)!.ExpiresAt.Should().Be(mandate.ExpiresAt, "a longer power is never granted on an entry that cannot be written");
+        _audit.Events.Should().NotContain(line => line.StartsWith(MissionAuditEvents.MandateRenewed, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task A_claim_that_the_facts_do_not_support_is_sent_back_before_any_mandate_is_issued()
     {

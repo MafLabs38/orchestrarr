@@ -503,8 +503,33 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             missions.Save(sent);
             await BestEffortAsync(sentBack);
+            await RenewTheTimeAsync(sent, run);
         }
         return ConductResult.Success(sent);
+    }
+
+    // The end of a mandate, at its issue and at each attempt: the approved budget of minutes from now, within the approval it falls inside
+    private static DateTimeOffset MandateEnd(DateTimeOffset now, MissionBudget budget, DateTimeOffset approvalEnd)
+    {
+        var end = now + TimeSpan.FromMinutes(budget.MaxMinutes);
+        return end < approvalEnd ? end : approvalEnd;
+    }
+
+    // A mission that is sent back starts another attempt, and an attempt has the time that the approved budget gives it: the checks and the preparation of the machine alone take minutes, so a mandate that counted
+    // from the first attempt cut an agent that was making progress. The time of the whole problem is the sweep's (MaxHoursPerProblem), and the approval bounds the end (ADR 0082). Like the issue of a mandate, the
+    // longer power is written to the audit trail first: if the trail cannot take it, the mandate keeps the end it has (the order is not crossed by the save of the mission, which holds no power)
+    private async Task RenewTheTimeAsync(Mission mission, ProblemRun run)
+    {
+        if (mission.MandateId is not { } id || mandates.Get(id) is not { } mandate || mandates.IsRevoked(id))
+        {
+            return;
+        }
+        var until = MandateEnd(time.GetUtcNow(), mission.Budget, run.Approval.ExpiresAt);
+        if (until <= mandate.ExpiresAt || !await RequiredAsync(MissionAuditEvents.MandateRenewed, id, Text($"attempt {mission.SendBacks + 1}, until {until:u}"), CancellationToken.None))
+        {
+            return;
+        }
+        mandates.Extend(id, until);
     }
 
     // The controller escalated: a decision for the maintainer. The mission ends, its mandate is revoked, and the problem waits as Escalated, told, never as a failure.
@@ -609,8 +634,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             return await FailedAsync(run, "the approval has expired");
         }
         // A mandate lives as long as the budget of minutes that the maintainer approved allows, within the approval (CASE-14); the whole problem is bounded by MaxHoursPerProblem (ADR 0082)
-        var lifetime = TimeSpan.FromMinutes(entry.Budget.MaxMinutes);
-        var expires = now + lifetime < run.Approval.ExpiresAt ? now + lifetime : run.Approval.ExpiresAt;
+        var expires = MandateEnd(now, entry.Budget, run.Approval.ExpiresAt);
         var mandate = new Mandate(newId(), mission.Id, run.ProblemId, world, runners.RunnerFor(world, run.ApplicationId), WorldActs.Of(world), frame, entry.Budget, now, expires, source, run.Approval.Id, entry.ApplicationId);
         // The mandate is written to the audit trail before it exists: a power is never granted on an entry that cannot be written
         if (!await RequiredAsync(MissionAuditEvents.MandateIssued, mandate.Id, Text($"{world} for {mandate.RunnerId}, {source}, until {mandate.ExpiresAt:u}, acts {string.Join(",", mandate.Acts)}"), CancellationToken.None))
