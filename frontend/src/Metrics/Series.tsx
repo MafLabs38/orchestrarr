@@ -23,13 +23,9 @@ export default function Series({ series, hours }: Readonly<{ series: SeriesPoint
     .join(' ');
   const total = series.reduce((sum, point) => sum + point.closed + point.notClosed, 0);
   return (
-    <div className={styles.series}>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        role="img"
-        aria-label={translate('MetricsSeriesLabel', { total, hours })}
-        className={styles.chart}
-      >
+    <figure className={styles.series}>
+      <figcaption className={styles.hidden}>{translate('MetricsSeriesLabel', { total, hours })}</figcaption>
+      <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true" className={styles.chart}>
         <line x1="0" x2={width} y1={top + plot} y2={top + plot} className={styles.axis} />
         {series.map((point, index) => {
           const closed = (point.closed / maxCount) * plot;
@@ -69,6 +65,6 @@ export default function Series({ series, hours }: Readonly<{ series: SeriesPoint
         <span className={styles.keyOther}>{translate('MetricsLegendNotClosed')}</span>
         <span className={styles.keyMedian}>{translate('MetricsLegendMedian')}</span>
       </p>
-    </div>
+    </figure>
   );
 }

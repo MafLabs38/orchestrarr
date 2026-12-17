@@ -135,7 +135,7 @@ describe('MetricsPage', () => {
   });
 
   it('lists what runs now with how long it has been running', async () => {
-    stubApi({ [day]: report });
+    stubApi({ [day]: { ...report, to: new Date().toISOString() } });
     renderWithProviders(<MetricsPage />);
     const running = await screen.findByRole('region', { name: 'Running now' });
     expect(within(running).getByText(/Agent at work/)).toBeInTheDocument();

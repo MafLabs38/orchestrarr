@@ -115,7 +115,8 @@ export default function MetricsPage() {
     <PageContent title={translate('Metrics')}>
       <PageContentBody>
         <PageHeading title={translate('Metrics')} description={translate('MetricsDescription')} />
-        <div className={styles.periods} role="group" aria-label={translate('MetricsPeriod')}>
+        <fieldset className={styles.periods}>
+          <legend className={styles.hidden}>{translate('MetricsPeriod')}</legend>
           {periods.map((period) => (
             <button
               key={period}
@@ -127,7 +128,7 @@ export default function MetricsPage() {
               {periodName(period)}
             </button>
           ))}
-        </div>
+        </fieldset>
         {isPending ? <CapabilityHint>{translate('Loading')}</CapabilityHint> : null}
         {error ? <Alert kind={kinds.DANGER}>{translate('CannotReadMetrics', { error: error.message })}</Alert> : null}
         {report ? <Dashboard report={report} hours={hours} /> : null}

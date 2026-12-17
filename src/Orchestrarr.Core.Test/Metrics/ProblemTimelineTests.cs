@@ -13,8 +13,8 @@ public sealed class ProblemTimelineTests
         new("p-1", "app", ProblemState.InProgress, T0, new PlanEntry("p-1", "app", "class", "o", ["o/shop"], World.Release, new MissionBudget(1, 1, 1), new Validation("x"), T0) { Brief = new ProblemBrief(kind, "o/shop", "d", false) },
             World.Release, true, new Approval("c", "p-1", "app", ["o/shop"], World.Release, new MissionBudget(1, 1, 1), T0, T0.AddHours(1), "x"));
 
-    private static Mission Mission(string id, World world, string mandate) =>
-        new(id, "p-1", "app", world, "o", new MissionFrame(["o/shop"], [], ""), new MissionBudget(1, 1, 1), MissionState.Accepted, MandateId: mandate);
+    private static Mission Mission(string id, World world, string mandate, MissionState state = MissionState.Running) =>
+        new(id, "p-1", "app", world, "o", new MissionFrame(["o/shop"], [], ""), new MissionBudget(1, 1, 1), state, MandateId: mandate);
 
     private static AuditRow Row(int minute, string name, string subject, string? detail = null) => new(minute, new AuditEntry(T0.AddMinutes(minute), name, subject, null, detail));
 
@@ -39,6 +39,22 @@ public sealed class ProblemTimelineTests
             ("handoff", "Control", 1, "done"), ("work", "Git", 25, "done"), ("judgement", "Git", 1, "grant"),
             ("act", "Git", 1, "done"), ("cycle", "Control", 70, "closed"));
         spans.Should().OnlyContain(span => span.Kind == "CiRed" && span.Repository == "o/shop" && span.ProblemId == "p-1");
+    }
+
+    [Fact]
+    public void A_mission_that_ended_with_no_hand_over_is_closed_at_its_end_and_a_lost_one_is_no_step_in_progress()
+    {
+        var ended = new[] { Mission("m-s", World.Staging, "md-s", MissionState.Ended), Mission("m-g", World.Git, "md-g", MissionState.Ended) };
+        var rows = new[]
+        {
+            Row(0, "problem.started", "p-1"), Row(1, "lead.planned", "p-1"), Row(2, "mandate.issued", "md-s"), Row(40, "mission.ended", "m-s"),
+            Row(41, "mandate.issued", "md-g"),
+        };
+
+        var spans = ProblemTimeline.Derive(Problem(), ended, rows);
+
+        spans.Where(span => span.Step == "work").Select(span => (span.World, span.Outcome, (int)(span.EndedAt!.Value - span.StartedAt).TotalMinutes)).Should().Equal(("Staging", "ended", 38));
+        spans.Should().NotContain(span => span.IsRunning && span.Step == "work", "the mission of the Git world is over and said nothing: it does not work any more");
     }
 
     [Fact]
