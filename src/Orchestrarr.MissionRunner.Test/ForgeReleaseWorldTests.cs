@@ -242,7 +242,7 @@ public sealed class ForgeReleaseWorldTests
     }
 
     [Fact]
-    public async Task A_source_that_cannot_be_read_is_asked_once_and_said_as_unknown_since_asking_again_changes_nothing()
+    public async Task A_source_that_cannot_be_read_is_asked_three_times_then_said_as_unknown_without_waiting_out_the_twenty_minutes()
     {
         var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
@@ -254,7 +254,21 @@ public sealed class ForgeReleaseWorldTests
         MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeTrue();
         dossier.EvidenceDigests.Should().Contain("source:unknown");
         dossier.OpenPoints.Should().BeEmpty();
-        await plane.Received(1).SourceAsync("m1", Arg.Any<CancellationToken>());
+        await plane.Received(3).SourceAsync("m1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_source_that_fails_to_be_read_once_and_then_answers_is_judged_on_its_answer()
+    {
+        var plane = Plane();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "runs 1.2.3", "1.2.3"));
+        plane.SourceAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionSourceResponse(MissionSourceState.Unknown, "pull requests are being read"), new MissionSourceResponse(MissionSourceState.Cleared, "gone"));
+
+        var dossier = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.EvidenceDigests.Should().Contain("source:cleared");
+        await plane.Received(2).SourceAsync("m1", Arg.Any<CancellationToken>());
     }
 
     [Fact]

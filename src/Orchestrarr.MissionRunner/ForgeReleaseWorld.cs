@@ -60,6 +60,8 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
         return new MissionHandOver(claim, $"{claim} Nothing was rolled back: a release that does not verify is a failed push, and the loop goes on with the same problem (ADR 0040).", evidence, [claim], Complex: false, ComplexReason: null, Commit: mission.Commit);
     }
 
+    private const int UnknownReadingsBeforeGivingUp = 3;
+
     // What the dossier says of the re-reading of the source: nothing when it is cleared (the evidence says it), what was read when the problem is still reported or cannot be read
     private string SourceSentence(MissionSourceResponse? source) => source?.State switch
     {
@@ -107,11 +109,13 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
         var deadline = DateTimeOffset.UtcNow.AddMinutes(options.SourceWaitMinutes);
         await using var waiting = await StepReport.BeginAsync(StepNames.SourceWait);
         var said = false;
+        var unknown = 0;
         while (true)
         {
             var source = await controlPlane.SourceAsync(mission.MissionId, cancellationToken);
-            // A source that cannot be read whole says nothing, and asking again does not change what it is (no source, pull requests not read): the controller is told so
-            if (source.State != MissionSourceState.Reported)
+            // A source that cannot be read whole says nothing: that may pass (pull requests still being read, one failed read) or last (no source), so it is asked a few times, then the controller is told so
+            unknown = source.State == MissionSourceState.Unknown ? unknown + 1 : 0;
+            if (source.State == MissionSourceState.Cleared || unknown >= UnknownReadingsBeforeGivingUp)
             {
                 waiting.Done();
                 await report(source.Detail);
