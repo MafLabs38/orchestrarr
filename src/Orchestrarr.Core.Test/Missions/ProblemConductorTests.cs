@@ -499,6 +499,7 @@ public sealed class ProblemConductorTests
         var (_, mandate, _) = await SendBackAfterAsync(TimeSpan.FromMinutes(15), () => _audit.Writable = false);
 
         _mandates.Get(mandate.Id)!.ExpiresAt.Should().Be(mandate.ExpiresAt, "a longer power is never granted on an entry that cannot be written");
+        _audit.Events.Should().NotContain(line => line.StartsWith(MissionAuditEvents.MandateRenewed, StringComparison.Ordinal));
     }
 
     [Fact]
