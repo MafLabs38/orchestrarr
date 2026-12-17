@@ -66,4 +66,7 @@ public static class StepOutcomes
     public const string Done = "done";
     public const string Failed = "failed";
     public const string Running = "running";
+
+    /// <summary>A step of a mission that ended with no hand-over: stopped, refused or lost.</summary>
+    public const string Ended = "ended";
 }

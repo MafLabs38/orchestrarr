@@ -95,6 +95,14 @@ public static class ProblemTimeline
                 case MissionAuditEvents.ActPerformed when authorised.Remove(entry.Subject, out var allowed):
                     spans.Add(Span(StepNames.Act, byId.GetValueOrDefault(entry.Subject)?.World.ToString(), entry.Subject, allowed, at, StepOutcomes.Done));
                     break;
+                case MissionAuditEvents.MissionEnded or MissionAuditEvents.RunnerRefused:
+                    // A mission that ended with no hand-over (stopped, refused, lost) stops working at that instant: it is no step in progress
+                    if (opened.Remove(entry.Subject, out var interrupted))
+                    {
+                        spans.Add(Span(StepNames.Work, byId.GetValueOrDefault(entry.Subject)?.World.ToString(), entry.Subject, interrupted, at, StepOutcomes.Ended));
+                    }
+                    _ = judging.Remove(entry.Subject);
+                    break;
                 case MissionAuditEvents.ProblemClosed:
                 case MissionAuditEvents.ProblemFailed:
                 case MissionAuditEvents.ProblemEscalated:
@@ -105,11 +113,11 @@ public static class ProblemTimeline
             }
         }
         // What is still open is running: the mission that works, the controller that reads, the problem that has not ended
-        foreach (var (missionId, since) in opened)
+        foreach (var (missionId, since) in opened.Where(open => byId.GetValueOrDefault(open.Key) is not { IsOver: true }))
         {
             spans.Add(Span(StepNames.Work, byId.GetValueOrDefault(missionId)?.World.ToString(), missionId, since, null, StepOutcomes.Running));
         }
-        foreach (var (missionId, since) in judging)
+        foreach (var (missionId, since) in judging.Where(open => byId.GetValueOrDefault(open.Key) is not { IsOver: true }))
         {
             spans.Add(Span(StepNames.Judgement, byId.GetValueOrDefault(missionId)?.World.ToString(), missionId, since, null, StepOutcomes.Running));
         }
