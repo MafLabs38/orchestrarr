@@ -7,6 +7,8 @@ namespace Orchestrarr.Storage;
 /// <summary>The steps that the runners report, in the SQLite file of the control plane (ADR 0100): they are kept, so that the dashboard still has the history after a restart.</summary>
 public sealed class SqliteStepSpanStore(SqliteDatabase database) : IStepSpanStore
 {
+    private const int Retention = 31;
+
     public void Begin(StepSpan span)
     {
         ArgumentNullException.ThrowIfNull(span);
@@ -23,6 +25,13 @@ public sealed class SqliteStepSpanStore(SqliteDatabase database) : IStepSpanStor
                     close.Parameters.AddWithValue("$mission", span.MissionId ?? string.Empty);
                     close.Parameters.AddWithValue("$step", span.Step);
                     close.ExecuteNonQuery();
+                }
+                using (var purge = connection.CreateCommand())
+                {
+                    // Nothing older than the longest period of the dashboard (thirty days) is read again
+                    purge.CommandText = "DELETE FROM step_spans WHERE started_at < $before;";
+                    purge.Parameters.AddWithValue("$before", Text(span.StartedAt.AddDays(-Retention)));
+                    purge.ExecuteNonQuery();
                 }
                 using var insert = connection.CreateCommand();
                 insert.CommandText = "INSERT INTO step_spans (problem_id, mission_id, world, kind, repository, step, started_at, ended_at, outcome) VALUES ($problem, $mission, $world, $kind, $repository, $step, $at, NULL, $outcome);";

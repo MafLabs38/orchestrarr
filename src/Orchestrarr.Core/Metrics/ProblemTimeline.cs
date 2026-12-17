@@ -35,8 +35,8 @@ public static class ProblemTimeline
 
     private static List<StepSpan> Run(ProblemRun problem, IReadOnlyList<Mission> missions, List<AuditRow> rows)
     {
-        var kind = problem.Entry.Brief?.Kind ?? problem.Entry.ProblemClass;
-        var repository = problem.Entry.Repositories.FirstOrDefault();
+        var kind = StepSpan.KindOf(problem);
+        var repository = StepSpan.RepositoryOf(problem);
         var byId = missions.ToDictionary(mission => mission.Id, StringComparer.Ordinal);
         var byMandate = missions.Where(mission => mission.MandateId is not null).ToDictionary(mission => mission.MandateId!, StringComparer.Ordinal);
         var spans = new List<StepSpan>();

@@ -59,6 +59,37 @@ public sealed class GitAndReleaseWorldTests
     }
 
     [Fact]
+    public async Task The_two_waits_for_a_pipeline_are_told_as_steps_and_end_as_done_when_the_merge_is_allowed_and_the_pipeline_passes()
+    {
+        var plane = Plane();
+        plane.MergeAsync("m1", Arg.Any<CancellationToken>()).Returns(Waiting(), Merged());
+        plane.PipelineAsync("m1", Arg.Any<CancellationToken>()).Returns(Pipeline("passing"));
+        var told = new List<string>();
+        using var scope = StepReport.Use((step, state, outcome) => { told.Add(state == "end" ? $"{step}:end:{outcome}" : $"{step}:{state}"); return Task.CompletedTask; });
+
+        _ = await new GitWorld(plane, Options()).RunAsync(Mission("Git"), Quiet, Ct);
+
+        told.Should().Equal("pipeline-wait:begin", "pipeline-wait:end:done", "pipeline-wait:begin", "pipeline-wait:end:done");
+    }
+
+    [Fact]
+    public async Task A_pipeline_wait_that_ends_in_a_refusal_or_a_red_pipeline_is_told_as_failed()
+    {
+        var refused = Plane();
+        refused.MergeAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionActResponse(false, "refused", ["why"], Retry: false, null));
+        var red = Plane();
+        red.MergeAsync("m1", Arg.Any<CancellationToken>()).Returns(Merged());
+        red.PipelineAsync("m1", Arg.Any<CancellationToken>()).Returns(Pipeline("failing"));
+        var told = new List<string>();
+        using var scope = StepReport.Use((step, state, outcome) => { told.Add(state == "end" ? $"{step}:end:{outcome}" : $"{step}:{state}"); return Task.CompletedTask; });
+
+        _ = await new GitWorld(refused, Options()).RunAsync(Mission("Git"), Quiet, Ct);
+        _ = await new GitWorld(red, Options()).RunAsync(Mission("Git"), Quiet, Ct);
+
+        told.Should().Equal("pipeline-wait:begin", "pipeline-wait:end:failed", "pipeline-wait:begin", "pipeline-wait:end:done", "pipeline-wait:begin", "pipeline-wait:end:failed");
+    }
+
+    [Fact]
     public async Task A_repair_is_carried_by_a_pull_request_that_the_gateway_opens_before_the_merge_and_the_dossier_says_that_it_replaces_the_original()
     {
         var plane = Plane();

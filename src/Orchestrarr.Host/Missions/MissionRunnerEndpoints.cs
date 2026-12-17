@@ -190,7 +190,7 @@ internal static partial class MissionRunnerEndpoints
             if (request.State == "begin")
             {
                 var run = problems.Get(mission.ProblemId);
-                steps.Begin(new StepSpan(mission.ProblemId, mission.Id, mission.World.ToString(), run?.Entry.Brief?.Kind ?? run?.Entry.ProblemClass, run?.Entry.Repositories.FirstOrDefault(), step, now, null, StepOutcomes.Running));
+                steps.Begin(new StepSpan(mission.ProblemId, mission.Id, mission.World.ToString(), run is null ? null : StepSpan.KindOf(run), run is null ? null : StepSpan.RepositoryOf(run), step, now, null, StepOutcomes.Running));
             }
             else
             {

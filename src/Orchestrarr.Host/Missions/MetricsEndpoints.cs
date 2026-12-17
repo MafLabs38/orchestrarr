@@ -1,24 +1,41 @@
+using Orchestrarr.Core.Accounts;
 using Orchestrarr.Core.Approvals;
 using Orchestrarr.Core.Metrics;
 using Orchestrarr.Core.Missions;
-using Orchestrarr.Core.Accounts;
 using Orchestrarr.Host.Approvals;
 
 namespace Orchestrarr.Host.Missions;
 
 /// <summary>
 /// The measures of the steps (ADR 0100): where the time goes, for each world, each kind of problem and each step. The steps of the control plane are read from the audit trail, which holds the time of everything it did,
-/// and the steps of the runners from the store that they report to; a step of a runner that was left open by a mission that is over is no step in progress.
+/// and the steps of the runners from the store that they report to; a step of a runner that was left open by a mission that is no longer at work is no step in progress.
 /// </summary>
 internal sealed class StepMetricsSource(IProblemStore problems, IMissionStore missions, IAuditLog audit, IStepSpanStore runnerSteps, TimeProvider time)
 {
     private const int MaxFinished = 500;
     private const int MaxRowsOfAProblem = 2000;
-    private static readonly TimeSpan LongestStep = TimeSpan.FromHours(12);
+    // Every open page reads again at each step that begins or ends: a read of a few seconds ago answers them all
+    private static readonly TimeSpan KeepFor = TimeSpan.FromSeconds(5);
+    private readonly Lock gate = new();
+    private readonly Dictionary<TimeSpan, (DateTimeOffset At, MetricsReport Report)> kept = [];
 
     public MetricsReport Report(TimeSpan period)
     {
         var to = time.GetUtcNow();
+        lock (gate)
+        {
+            if (kept.TryGetValue(period, out var last) && to >= last.At && to - last.At < KeepFor)
+            {
+                return last.Report;
+            }
+            var report = Read(period, to);
+            kept[period] = (to, report);
+            return report;
+        }
+    }
+
+    private MetricsReport Read(TimeSpan period, DateTimeOffset to)
+    {
         var from = to - period;
         var runs = problems.InProgress().Concat(problems.Escalated()).Concat(problems.Finished(MaxFinished))
             .DistinctBy(run => run.ProblemId)
@@ -29,15 +46,15 @@ internal sealed class StepMetricsSource(IProblemStore problems, IMissionStore mi
         foreach (var run in runs)
         {
             var ofProblem = missions.ForProblem(run.ProblemId);
-            foreach (var mission in ofProblem.Where(mission => !mission.IsOver))
+            foreach (var mission in ofProblem.Where(mission => mission.State is MissionState.Mandated or MissionState.Running))
             {
                 _ = inProgress.Add(mission.Id);
             }
             var subjects = new HashSet<string>([run.ProblemId, .. ofProblem.Select(mission => mission.Id), .. ofProblem.Where(mission => mission.MandateId is not null).Select(mission => mission.MandateId!)], StringComparer.Ordinal);
             spans.AddRange(ProblemTimeline.Derive(run, ofProblem, audit.About(subjects, MaxRowsOfAProblem)));
         }
-        // What a runner reported: an open step counts as running only while its mission is, and not for longer than a step can last
-        spans.AddRange(runnerSteps.Since(from).Where(span => !span.IsRunning || (span.MissionId is { } mission && inProgress.Contains(mission) && to - span.StartedAt < LongestStep)));
+        // What a runner reported: an open step counts as running only while its mission is at work (a runner says nothing after the hand-over)
+        spans.AddRange(runnerSteps.Since(from).Where(span => !span.IsRunning || (span.MissionId is { } mission && inProgress.Contains(mission))));
         return StepMetrics.Report(spans, from, to);
     }
 }

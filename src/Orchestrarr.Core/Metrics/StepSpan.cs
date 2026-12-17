@@ -1,3 +1,5 @@
+using Orchestrarr.Core.Missions;
+
 namespace Orchestrarr.Core.Metrics;
 
 /// <summary>
@@ -8,6 +10,12 @@ namespace Orchestrarr.Core.Metrics;
 public sealed record StepSpan(string ProblemId, string? MissionId, string World, string? Kind, string? Repository, string Step, DateTimeOffset StartedAt, DateTimeOffset? EndedAt, string Outcome)
 {
     public bool IsRunning => EndedAt is null;
+
+    /// <summary>The kind a step is grouped under: the one the problem carries. One place, so that the steps of the control plane and those of a runner of the same problem always land together.</summary>
+    public static string? KindOf(ProblemRun problem) => problem.Entry.Brief?.Kind ?? problem.Entry.ProblemClass;
+
+    /// <summary>The repository a step is shown with: the first one of the problem.</summary>
+    public static string? RepositoryOf(ProblemRun problem) => problem.Entry.Repositories.FirstOrDefault();
 
     /// <summary>How long it took, or how long it has been running at <paramref name="now"/>.</summary>
     public TimeSpan DurationAt(DateTimeOffset now) => (EndedAt ?? now) - StartedAt;

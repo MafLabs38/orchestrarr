@@ -43,16 +43,42 @@ public sealed class StepReportTests
     }
 
     [Fact]
-    public async Task A_step_that_the_work_fails_by_hand_ends_as_failed()
+    public async Task A_step_that_is_not_said_to_be_done_ends_as_failed()
     {
         var (told, scope) = Listen();
         using (scope)
         {
             await using var waiting = await StepReport.BeginAsync(StepNames.PipelineWait);
-            waiting.Fail();
         }
 
         told.Should().Equal("pipeline-wait:begin", "pipeline-wait:end:failed");
+    }
+
+    [Fact]
+    public async Task A_step_that_the_work_says_it_did_ends_as_done()
+    {
+        var (told, scope) = Listen();
+        using (scope)
+        {
+            await using var waiting = await StepReport.BeginAsync(StepNames.PipelineWait);
+            waiting.Done();
+        }
+
+        told.Should().Equal("pipeline-wait:begin", "pipeline-wait:end:done");
+    }
+
+    [Fact]
+    public async Task A_report_that_is_cancelled_or_unreadable_is_lost_too()
+    {
+        using (StepReport.Use((_, _, _) => throw new OperationCanceledException()))
+        {
+            (await StepReport.RunAsync(StepNames.Agent, () => Task.FromResult(5))).Should().Be(5);
+        }
+
+        using (StepReport.Use((_, _, _) => throw new System.Text.Json.JsonException("not json")))
+        {
+            (await StepReport.RunAsync(StepNames.Agent, () => Task.FromResult(6))).Should().Be(6);
+        }
     }
 
     [Fact]

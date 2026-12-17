@@ -1,5 +1,5 @@
 // One colour per step, the same on every panel, so that a step is recognised by its colour from the table to the bars.
-// What is only waiting is grey; the steps that follow each other in one problem never share a colour.
+// What is only waiting is grey; two steps that touch each other in one bar never share a colour.
 const colors: Readonly<Record<string, string>> = {
   waiting: 'var(--inkMuted)',
   planning: 'var(--secondary)',
@@ -10,7 +10,7 @@ const colors: Readonly<Record<string, string>> = {
   'prepare-agent': 'hsl(280deg 55% 72%)',
   agent: 'var(--accent)',
   proof: 'var(--successColor)',
-  judgement: 'var(--purple)',
+  judgement: 'hsl(335deg 70% 72%)',
   'pipeline-wait': 'var(--infoColor)',
   'release-wait': 'var(--pink)',
   act: 'var(--secondary)',

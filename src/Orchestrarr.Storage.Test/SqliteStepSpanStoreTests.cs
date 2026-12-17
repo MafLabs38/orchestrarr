@@ -27,6 +27,16 @@ public sealed class SqliteStepSpanStoreTests : IDisposable
     }
 
     [Fact]
+    public void A_step_that_began_more_than_thirty_one_days_before_a_new_one_is_forgotten()
+    {
+        var store = new SqliteStepSpanStore(_file.Open());
+        store.Begin(Begun("m-old", "agent", 0));
+        store.Begin(Begun("m-new", "agent", 32 * 24 * 60));
+
+        store.Since(T0.AddDays(-60)).Select(span => span.MissionId).Should().Equal("m-new");
+    }
+
+    [Fact]
     public void A_step_that_begins_again_closes_the_one_that_was_left_open_as_abandoned_and_ending_closes_the_newest()
     {
         var store = new SqliteStepSpanStore(_file.Open());

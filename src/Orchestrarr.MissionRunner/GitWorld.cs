@@ -39,9 +39,9 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
                 await report("Waiting for the pipeline of the pull request before the merge");
                 await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
             }
-            if (!merge.Allowed)
+            if (merge.Allowed)
             {
-                waiting.Fail();
+                waiting.Done();
             }
         }
         if (merge.Conflict)
@@ -71,9 +71,9 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
                 }
                 await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
             }
-            if (state != MissionPipelineState.Passing)
+            if (state == MissionPipelineState.Passing)
             {
-                waiting.Fail();
+                waiting.Done();
             }
         }
         await report($"The pipeline of the integration branch is {state}");

@@ -18,7 +18,7 @@ public static class StepReport
         return new Restore(before);
     }
 
-    /// <summary>The step begins now; disposing it ends it, as <c>done</c> unless <see cref="Step.Fail"/> was called.</summary>
+    /// <summary>The step begins now; disposing it ends it, as <c>failed</c> unless <see cref="Step.Done"/> was called: a step that was cut short by an exception was not done.</summary>
     public static async ValueTask<Step> BeginAsync(string step)
     {
         var send = Sink.Value;
@@ -30,24 +30,12 @@ public static class StepReport
     public static async Task<T> RunAsync<T>(string step, Func<Task<T>> work, Func<T, bool>? failed = null)
     {
         await using var measured = await BeginAsync(step);
-        var returned = false;
-        try
+        var result = await work();
+        if (failed?.Invoke(result) != true)
         {
-            var result = await work();
-            returned = true;
-            if (failed?.Invoke(result) == true)
-            {
-                measured.Fail();
-            }
-            return result;
+            measured.Done();
         }
-        finally
-        {
-            if (!returned)
-            {
-                measured.Fail();
-            }
-        }
+        return result;
     }
 
     private static async Task TellAsync(Func<string, string, string?, Task>? send, string step, string state, string? outcome)
@@ -60,7 +48,7 @@ public static class StepReport
         {
             await send(step, state, outcome);
         }
-        catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception failure) when (failure is HttpRequestException or OperationCanceledException or InvalidOperationException or System.Text.Json.JsonException)
         {
             // The measure of a step is lost; the step goes on
         }
@@ -68,10 +56,10 @@ public static class StepReport
 
     public sealed class Step(Func<string, string, string?, Task>? send, string name) : IAsyncDisposable
     {
-        private string outcome = StepOutcomes.Done;
+        private string outcome = StepOutcomes.Failed;
 
-        /// <summary>The step did not do what it was for (a run that failed, a wait that ran out): it ends as failed.</summary>
-        public void Fail() => outcome = StepOutcomes.Failed;
+        /// <summary>The step did what it was for: it ends as done. Until then it ends as failed, so that an exception or a cut leaves no step counted as done.</summary>
+        public void Done() => outcome = StepOutcomes.Done;
 
         public async ValueTask DisposeAsync() => await TellAsync(send, name, "end", outcome);
     }

@@ -112,6 +112,39 @@ public sealed class MissionRunnerApiTests
         report.GetProperty("series").GetArrayLength().Should().Be(24);
     }
 
+    [Fact]
+    public async Task A_step_left_open_when_the_mission_is_handed_over_is_no_step_in_progress_and_a_later_step_is_not_taken()
+    {
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        _ = await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct);
+        _ = await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct);
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/steps", new { step = "agent", state = "begin" }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        var dossier = new { claim = "It builds and passes", whatChangedAndWhy = "One file", evidenceDigests = new[] { "build:exit=0" }, openPoints = Array.Empty<string>(), complex = false, commit = Head };
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover", dossier, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/steps", new { step = "agent", state = "end" }, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        using var person = await SignedIn(factory);
+        var report = await person.GetFromJsonAsync<JsonElement>("/api/v1/metrics/steps?hours=1", Ct);
+        report.GetProperty("running").EnumerateArray().Select(step => step.GetProperty("step").GetString()).Should().NotContain("agent");
+    }
+
+    [Fact]
+    public async Task The_dashboard_answers_again_from_the_same_read_for_a_few_seconds()
+    {
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        _ = await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct);
+        _ = await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct);
+        using var person = await SignedIn(factory);
+        var first = await person.GetStringAsync("/api/v1/metrics/steps?hours=1", Ct);
+        _ = await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/steps", new { step = "fetch", state = "begin" }, Ct);
+
+        (await person.GetStringAsync("/api/v1/metrics/steps?hours=1", Ct)).Should().Be(first);
+    }
+
     [Theory]
     [InlineData("nonsense", "begin")]
     [InlineData("fetch", "pause")]

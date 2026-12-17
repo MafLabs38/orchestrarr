@@ -78,9 +78,9 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
             var state = await controlPlane.ReleaseStateAsync(mission.MissionId, cancellationToken);
             if (state.State != MissionReleaseState.Waiting || DateTimeOffset.UtcNow >= deadline)
             {
-                if (state.State != MissionReleaseState.Verified)
+                if (state.State == MissionReleaseState.Verified)
                 {
-                    waiting.Fail();
+                    waiting.Done();
                 }
                 return state;
             }
