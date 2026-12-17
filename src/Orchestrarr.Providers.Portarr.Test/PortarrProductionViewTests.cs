@@ -41,6 +41,25 @@ public sealed class PortarrProductionViewTests
     }
 
     [Fact]
+    public async Task The_http_check_that_Portarr_runs_on_the_address_of_the_application_is_read_with_what_it_saw_and_when()
+    {
+        var sheet = """{ "id": "geminarr", "status": { "status": "Healthy" }, "workloads": [], "check": { "target": "https://geminarr.example/", "status": "Healthy", "reason": "HTTP 302 in 28 ms", "lastAt": "2026-12-17T16:56:20.3280556+00:00", "statusCode": 302 } }""";
+        var view = PortarrProductionView.Create(new PortarrOptions { BaseUrl = BaseUrl, ApiKey = "key-1" }, new Handler(HttpStatusCode.OK, sheet));
+
+        var read = await view.ReadAsync("example/geminarr", TestContext.Current.CancellationToken);
+
+        read!.Check.Should().Be(new Orchestrarr.Core.Missions.ProductionCheck("Healthy", "HTTP 302 in 28 ms", new DateTimeOffset(2026, 12, 17, 16, 56, 20, TimeSpan.Zero).AddTicks(3280556)));
+    }
+
+    [Fact]
+    public async Task An_application_with_no_http_check_has_none()
+    {
+        var view = PortarrProductionView.Create(new PortarrOptions { BaseUrl = BaseUrl, ApiKey = "key-1" }, new Handler(HttpStatusCode.OK, Geminarr));
+
+        (await view.ReadAsync("example/geminarr", TestContext.Current.CancellationToken))!.Check.Should().BeNull();
+    }
+
+    [Fact]
     public async Task The_image_of_a_workload_that_its_sheet_does_not_carry_is_read_from_the_list_of_workloads_by_environment_and_name()
     {
         // The real sheet of an application names its workloads and their status, and no image; the list of workloads holds the image

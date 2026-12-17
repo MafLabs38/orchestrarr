@@ -246,6 +246,7 @@ This section answers the maintainer's question: *is there an environment that is
 **FR-VER-2.** The verification leaves **evidence** in the dossier: the step of the deployment and of the health check with their exit codes, and the version before (ADR 0058); an application that needs more evidence runs its own end-to-end tests in its pipeline. **(M for evidence of tests, P for the list)**
 **FR-VER-3.** The maintainer can read the evidence afterwards, without redoing the verification. **(P)**
 **FR-VER-4.** The controller judges whether the evidence supports the claim; it does not accept "it works" without it. **(P)**
+**FR-VER-5.** The verification goes one step further than the version running (D-156, ADR 0101): the health check of the application must have run **again after** the new version was first seen running (else the release is not verified and says why), and the problem is read again at its source, whose answer (`cleared`, `reported`, `unknown`) is evidence that the controller weighs, never a failure by itself. **(M)**
 
 ### 5.9 The frame and safety
 

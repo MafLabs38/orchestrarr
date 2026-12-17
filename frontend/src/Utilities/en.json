@@ -646,5 +646,7 @@
   "MetricsStepAgent": "Agent at work",
   "MetricsStepProof": "Proof",
   "MetricsStepPipelineWait": "Wait for the pipeline",
-  "MetricsStepReleaseWait": "Wait for the release"
+  "MetricsStepReleaseWait": "Wait for the release",
+  "MetricsStepSmokeWait": "Wait for the health check",
+  "MetricsStepSourceWait": "Wait for the problem to clear"
 }

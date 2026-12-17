@@ -8,7 +8,7 @@ namespace Orchestrarr.Host.Missions.Acts;
 /// Where the release stands, read by the control plane itself from the forge and from Portarr, never from the worker's word: the pull request, the pipeline of the release branch on the merge, the release it published and what
 /// runs in production (ADR 0098).
 /// </summary>
-internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IProductionView production)
+internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IProductionView production, TimeProvider time)
 {
     public async Task<IResult> ReadAsync(string id, string runner, CancellationToken ct)
     {
@@ -34,7 +34,8 @@ internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, 
         var nothingPublished = merged && (published is null || published.PublishedAt < pullRequest!.MergedAt);
         var shipsNothing = nothingPublished && await ShipsNothingAsync(repository, support.Effective(target), ct);
         var running = published is not null || shipsNothing ? await production.ReadAsync(repository, ct) : null;
-        return Results.Ok(ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running, shipsNothing));
+        var observed = ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running, shipsNothing);
+        return Results.Ok(observed with { ReadAt = time.GetUtcNow() });
     }
 
     // The files of the change that the problem carried, as the forge says them: the pull request that counts after a repair, else the one the problem started from

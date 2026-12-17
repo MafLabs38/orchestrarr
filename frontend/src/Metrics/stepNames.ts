@@ -17,6 +17,8 @@ const stepKeys = {
   proof: 'MetricsStepProof',
   'pipeline-wait': 'MetricsStepPipelineWait',
   'release-wait': 'MetricsStepReleaseWait',
+  'smoke-wait': 'MetricsStepSmokeWait',
+  'source-wait': 'MetricsStepSourceWait',
 } as const;
 
 // A step has a plain name; a step this screen does not know yet (a newer host) is shown as the host names it, never hidden

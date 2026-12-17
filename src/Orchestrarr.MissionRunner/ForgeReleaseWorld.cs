@@ -27,28 +27,106 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
 
         await report($"Released: the pull request into the release branch is merged as {Short(merge)}. Waiting for the new version to run in production");
         var state = await WaitForProductionAsync(mission, report, cancellationToken);
+        state = await ConfirmSmokeAsync(mission, state, report, cancellationToken);
         await report(state.State == MissionReleaseState.Waiting ? $"Time is up: {state.Detail}" : state.Detail);
 
         // The same two steps as any release (what a grant of the release world reads): the release was merged, and it was verified. The digest is of what was said, as for any step
         var verified = state.State == MissionReleaseState.Verified;
         List<string> evidence = [MissionEvidence.StepExit(MissionEvidence.DeployStep, 0, timedOut: false, Digest($"merged as {merge}")), MissionEvidence.StepExit(MissionEvidence.VerifyStep, verified ? 0 : 1, timedOut: false, Digest(state.Detail))];
+        // The problem is read again at its source once production runs the change: it says whether the element that was corrected is gone (ADR 0101). The controller judges what it says; nothing is decided here.
+        MissionSourceResponse? source = verified ? await WaitForSourceAsync(mission, report, cancellationToken) : null;
+        if (source is not null)
+        {
+            evidence.Add($"source:{source.State}");
+        }
+        var sourceSaid = SourceSentence(source);
+        string[] open = source is { State: MissionSourceState.Reported } ? [source.Detail] : [];
         if (verified && state.Version is null)
         {
             // No release was due (the change is made of pipeline files only): what is verified is that production is up, and the words say so
-            return new MissionHandOver($"The change of {mission.Repository} ({Short(mission.Commit)}) is merged into the release branch as {Short(merge)}; it ships nothing and production is healthy: {state.Detail}",
-                $"Merged {mission.Commit}, the commit that the controller accepted for {mission.Repository}, into the release branch as {merge}. No release was due. The control plane read production on Portarr: {state.Detail} Nothing was rolled back.",
-                evidence, [], Complex: false, ComplexReason: null, Commit: mission.Commit);
+            return new MissionHandOver($"The change of {mission.Repository} ({Short(mission.Commit)}) is merged into the release branch as {Short(merge)}; it ships nothing and production is healthy: {state.Detail}{sourceSaid}",
+                $"Merged {mission.Commit}, the commit that the controller accepted for {mission.Repository}, into the release branch as {merge}. No release was due. The control plane read production on Portarr: {state.Detail} Nothing was rolled back.{sourceSaid}",
+                evidence, open, Complex: false, ComplexReason: null, Commit: mission.Commit);
         }
         if (verified)
         {
-            return new MissionHandOver($"The change of {mission.Repository} is released ({Short(mission.Commit)} merged into the release branch as {Short(merge)}) and verified in production: {state.Detail}",
-                $"Released {mission.Commit}, the commit that the controller accepted for {mission.Repository}, by the pull request that the control plane merged into the release branch as {merge}. The control plane then read the release that the pipeline published and what Portarr shows in production: {state.Detail} Nothing was rolled back.",
-                evidence, [], Complex: false, ComplexReason: null, Commit: mission.Commit);
+            return new MissionHandOver($"The change of {mission.Repository} is released ({Short(mission.Commit)} merged into the release branch as {Short(merge)}) and verified in production: {state.Detail}{sourceSaid}",
+                $"Released {mission.Commit}, the commit that the controller accepted for {mission.Repository}, by the pull request that the control plane merged into the release branch as {merge}. The control plane then read the release that the pipeline published and what Portarr shows in production: {state.Detail} Nothing was rolled back.{sourceSaid}",
+                evidence, open, Complex: false, ComplexReason: null, Commit: mission.Commit);
         }
         var claim = state.State == MissionReleaseState.Failed
             ? $"The release of {mission.Repository} merged as {Short(merge)} did not come to pass: {state.Detail}"
             : $"The release of {mission.Repository} merged as {Short(merge)} was not verified in production within {options.ReleaseWaitMinutes} minutes: {state.Detail}";
         return new MissionHandOver(claim, $"{claim} Nothing was rolled back: a release that does not verify is a failed push, and the loop goes on with the same problem (ADR 0040).", evidence, [claim], Complex: false, ComplexReason: null, Commit: mission.Commit);
+    }
+
+    // What the dossier says of the re-reading of the source: nothing when it is cleared (the evidence says it), what was read when the problem is still reported or cannot be read
+    private string SourceSentence(MissionSourceResponse? source) => source?.State switch
+    {
+        MissionSourceState.Reported => $" {source.Detail} It was read again for {options.SourceWaitMinutes} minutes.",
+        MissionSourceState.Unknown => $" {source.Detail}",
+        _ => string.Empty,
+    };
+
+    // The smoke test (ADR 0101): "healthy" said before the new version was seen is not a verdict on it. When Portarr runs an HTTP check on the address of the application, it must have run again since the control plane saw the new version running
+    private async Task<MissionReleaseResponse> ConfirmSmokeAsync(ClaimedMission mission, MissionReleaseResponse state, Func<string, Task> report, CancellationToken cancellationToken)
+    {
+        if (state.State != MissionReleaseState.Verified || state.CheckedAt is null)
+        {
+            return state;
+        }
+        var seenAt = state.ReadAt ?? DateTimeOffset.UtcNow;
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(options.SmokeWaitMinutes);
+        await using var smoke = await StepReport.BeginAsync(StepNames.SmokeWait);
+        var said = false;
+        while (state.State == MissionReleaseState.Verified && state.CheckedAt is { } checkedAt && checkedAt <= seenAt)
+        {
+            if (DateTimeOffset.UtcNow >= deadline)
+            {
+                return state with { State = MissionReleaseState.Waiting, Detail = $"{state.Detail} Portarr's HTTP check on the address of the application has not run again on the new version within {options.SmokeWaitMinutes} minutes." };
+            }
+            if (!said)
+            {
+                await report("Production runs the new version: waiting for Portarr's HTTP check on its address to run again on it");
+                said = true;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
+            state = await controlPlane.ReleaseStateAsync(mission.MissionId, cancellationToken);
+        }
+        if (state.State == MissionReleaseState.Verified)
+        {
+            smoke.Done();
+        }
+        return state;
+    }
+
+    // The source of the problem, read again until it no longer reports it or the time is up; a source that cannot be read says nothing, and that is said as such
+    private async Task<MissionSourceResponse> WaitForSourceAsync(ClaimedMission mission, Func<string, Task> report, CancellationToken cancellationToken)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(options.SourceWaitMinutes);
+        await using var waiting = await StepReport.BeginAsync(StepNames.SourceWait);
+        var said = false;
+        while (true)
+        {
+            var source = await controlPlane.SourceAsync(mission.MissionId, cancellationToken);
+            if (source.State == MissionSourceState.Cleared)
+            {
+                waiting.Done();
+                await report(source.Detail);
+                return source;
+            }
+            if (DateTimeOffset.UtcNow >= deadline)
+            {
+                await report($"Time is up: {source.Detail}");
+                return source;
+            }
+            if (!said)
+            {
+                await report("Production runs the change: waiting for the source of the problem to stop reporting it");
+                said = true;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(options.SourceAskSeconds), cancellationToken);
+        }
     }
 
     // The release is asked for until the control plane says it is merged, refuses it, or the pipeline of the release pull request is the only thing in the way for too long

@@ -62,6 +62,14 @@ public sealed partial class MissionRunnerOptions
     /// <summary>How long a release by the forge is waited for after its merge: the pipeline of the release branch, the rollout of the new version and the verification (ADR 0098). Generous: an image is built and a cluster rolls out.</summary>
     public int ReleaseWaitMinutes { get; set; } = 90;
 
+    /// <summary>After a release by the forge is seen healthy in production, how long to wait for Portarr's HTTP check on the address of the application to run again on the new version (the smoke test, ADR 0101).</summary>
+    public int SmokeWaitMinutes { get; set; } = 15;
+
+    /// <summary>How long to wait, after the release is verified, for the source of the problem to stop reporting it (ADR 0101), and how often it is asked. Generous: a source reads on its own beat.</summary>
+    public int SourceWaitMinutes { get; set; } = 20;
+
+    public int SourceAskSeconds { get; set; } = 60;
+
     /// <summary>Whether the release world releases by the forge (ADR 0098).</summary>
     public bool ReleasesByForge => string.Equals(ReleaseBy, "Forge", StringComparison.OrdinalIgnoreCase);
 
@@ -151,9 +159,9 @@ public sealed partial class MissionRunnerOptions
         {
             throw new InvalidOperationException("MissionRunner:ReleaseBy is Lab or Forge.");
         }
-        if (ReleaseWaitMinutes < 1)
+        if (ReleaseWaitMinutes < 1 || SmokeWaitMinutes < 1 || SourceWaitMinutes < 1 || SourceAskSeconds < 0)
         {
-            throw new InvalidOperationException("MissionRunner:ReleaseWaitMinutes must be at least 1.");
+            throw new InvalidOperationException("MissionRunner:ReleaseWaitMinutes, SmokeWaitMinutes and SourceWaitMinutes must be at least 1, and SourceAskSeconds at least 0.");
         }
         if (Worlds.Contains("Release", StringComparer.OrdinalIgnoreCase) && !ReleasesByForge && DeployMachineList().Count == 0)
         {

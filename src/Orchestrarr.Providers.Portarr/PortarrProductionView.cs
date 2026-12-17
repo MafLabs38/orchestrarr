@@ -122,6 +122,17 @@ public sealed class PortarrProductionView : IProductionView
         {
             images.AddRange(workloads.EnumerateArray().Select(workload => TextOf(workload, "image")).OfType<string>());
         }
-        return new ProductionView(appId, status, images);
+        return new ProductionView(appId, status, images, ReadCheck(app));
+    }
+
+    // The HTTP check that Portarr runs on the public address (check.status, check.reason, check.lastAt): none when the application has none
+    private static ProductionCheck? ReadCheck(JsonElement app)
+    {
+        if (!app.TryGetProperty("check", out var check) || check.ValueKind != JsonValueKind.Object || TextOf(check, "status") is not { } word)
+        {
+            return null;
+        }
+        DateTimeOffset? at = TextOf(check, "lastAt") is { } text && DateTimeOffset.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed) ? parsed : null;
+        return new ProductionCheck(word, TextOf(check, "reason"), at);
     }
 }

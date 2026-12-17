@@ -9,18 +9,26 @@ public sealed class ForgeReleaseWorldTests
     private static readonly string Accepted = new('b', 40);
     private static readonly string ReleaseMerge = new('c', 40);
 
-    private static MissionRunnerOptions Options() => new() { Repositories = ["example/*"], ReleaseBy = "Forge", PipelineAskSeconds = 0, PipelineWaitMinutes = 1, ReleaseWaitMinutes = 1 };
+    private static MissionRunnerOptions Options() => new() { Repositories = ["example/*"], ReleaseBy = "Forge", PipelineAskSeconds = 0, PipelineWaitMinutes = 1, ReleaseWaitMinutes = 1, SmokeWaitMinutes = 1, SourceWaitMinutes = 1, SourceAskSeconds = 0 };
 
     private static ClaimedMission Mission(string repository = "example/shop") => new("m1", "p1", "shop", "Release", "Release it", repository, 7, new string('a', 40), DateTimeOffset.UtcNow.AddHours(1), [], Accepted);
 
     private static MissionActResponse Released() => new(true, null, [], Retry: false, ReleaseMerge);
+
+    // A control plane whose source says that the problem is gone, unless a test says otherwise
+    private static IMissionControlPlane Plane()
+    {
+        var plane = Substitute.For<IMissionControlPlane>();
+        plane.SourceAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionSourceResponse(MissionSourceState.Cleared, "The source no longer reports the problem."));
+        return plane;
+    }
 
     private static MissionReleaseResponse State(string state, string detail = "where it stands", string? version = null) => new(state, detail, version);
 
     [Fact]
     public async Task A_release_that_reaches_production_healthy_is_handed_over_with_the_two_steps_that_a_grant_reads()
     {
-        var plane = Substitute.For<IMissionControlPlane>();
+        var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
         plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Waiting, "published, production still runs the old one"), State(MissionReleaseState.Verified, "runs 1.2.3 and Portarr says Healthy", "1.2.3"));
         var lines = new List<string>();
@@ -39,7 +47,7 @@ public sealed class ForgeReleaseWorldTests
     [Fact]
     public async Task The_wait_for_production_is_told_as_a_step_that_ends_done_when_it_is_verified_and_failed_when_it_is_not()
     {
-        var plane = Substitute.For<IMissionControlPlane>();
+        var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
         plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "runs 1.2.3", "1.2.3"), State(MissionReleaseState.Failed, "the pipeline failed"));
         var told = new List<string>();
@@ -48,13 +56,13 @@ public sealed class ForgeReleaseWorldTests
         _ = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
         _ = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
-        told.Should().Equal("release-wait:begin", "release-wait:end:done", "release-wait:begin", "release-wait:end:failed");
+        told.Should().Equal("release-wait:begin", "release-wait:end:done", "source-wait:begin", "source-wait:end:done", "release-wait:begin", "release-wait:end:failed");
     }
 
     [Fact]
     public async Task A_change_that_ships_nothing_is_handed_over_without_saying_that_a_release_was_made()
     {
-        var plane = Substitute.For<IMissionControlPlane>();
+        var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
         plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "no release was due; production runs 1.2.3 and Portarr says Healthy"));
 
@@ -68,7 +76,7 @@ public sealed class ForgeReleaseWorldTests
     [Fact]
     public async Task A_release_that_does_not_come_to_pass_says_so_and_is_never_taken_for_a_verified_one()
     {
-        var plane = Substitute.For<IMissionControlPlane>();
+        var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
         plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Failed, "the pipeline of the release branch failed"));
 
@@ -83,7 +91,7 @@ public sealed class ForgeReleaseWorldTests
     [Fact]
     public async Task A_release_that_is_still_waiting_when_the_time_is_up_is_not_verified_and_nothing_is_rolled_back()
     {
-        var plane = Substitute.For<IMissionControlPlane>();
+        var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
         plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Waiting, "production still runs the old one"));
         var options = Options();
@@ -103,7 +111,7 @@ public sealed class ForgeReleaseWorldTests
     [Fact]
     public async Task The_release_is_asked_again_while_only_the_pipeline_of_its_pull_request_stands_in_the_way()
     {
-        var plane = Substitute.For<IMissionControlPlane>();
+        var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionActResponse(false, "a check of the code failed", ["CiResultNotKnown"], Retry: true, null), Released());
         plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "ok", "1.0.0"));
 
@@ -116,7 +124,7 @@ public sealed class ForgeReleaseWorldTests
     [Fact]
     public async Task A_refusal_of_the_gateway_is_handed_over_as_it_is_and_no_state_is_waited_for()
     {
-        var plane = Substitute.For<IMissionControlPlane>();
+        var plane = Plane();
         plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionActResponse(false, "the integration branch is not at the commit that the controller accepted", [], Retry: false, null));
 
         var dossier = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
@@ -129,7 +137,7 @@ public sealed class ForgeReleaseWorldTests
     [Fact]
     public async Task A_repository_that_the_runner_does_not_accept_is_refused_before_anything_is_asked()
     {
-        var plane = Substitute.For<IMissionControlPlane>();
+        var plane = Plane();
 
         var dossier = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission("other/shop"), _ => Task.CompletedTask, Ct);
 
@@ -161,5 +169,101 @@ public sealed class ForgeReleaseWorldTests
         var withUnknown = () => unknown.Validate();
         withNoMachine.Should().Throw<InvalidOperationException>().WithMessage("*DeployMachine*");
         withUnknown.Should().Throw<InvalidOperationException>().WithMessage("*Lab or Forge*");
+    }
+
+    private static readonly DateTimeOffset Noon = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
+
+    private static MissionReleaseResponse Verified(DateTimeOffset readAt, DateTimeOffset checkedAt) => State(MissionReleaseState.Verified, "runs 1.2.3 and Portarr says Healthy", "1.2.3") with { ReadAt = readAt, CheckedAt = checkedAt };
+
+    [Fact]
+    public async Task A_healthy_production_is_not_verified_until_the_http_check_of_Portarr_has_run_again_on_the_new_version()
+    {
+        var plane = Plane();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        // The first sight of the new version carries a check that ran before it; the next read has a check that ran after
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(Verified(Noon, Noon.AddMinutes(-1)), Verified(Noon.AddMinutes(1), Noon.AddMinutes(1)));
+        var told = new List<string>();
+        using var scope = StepReport.Use((step, state, outcome) => { told.Add(state == "end" ? $"{step}:end:{outcome}" : $"{step}:{state}"); return Task.CompletedTask; });
+        var lines = new List<string>();
+
+        var dossier = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), line => { lines.Add(line); return Task.CompletedTask; }, Ct);
+
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeTrue();
+        await plane.Received(2).ReleaseStateAsync("m1", Arg.Any<CancellationToken>());
+        lines.Should().Contain(line => line.Contains("HTTP check", StringComparison.Ordinal));
+        told.Should().ContainInOrder("release-wait:end:done", "smoke-wait:begin", "smoke-wait:end:done");
+    }
+
+    [Fact]
+    public async Task A_check_of_Portarr_that_never_runs_again_leaves_the_release_not_verified_when_the_time_is_up()
+    {
+        var plane = Plane();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(Verified(Noon, Noon.AddMinutes(-1)));
+        var options = Options();
+        options.SmokeWaitMinutes = 0;
+
+        var dossier = await new ForgeReleaseWorld(plane, options).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeFalse();
+        dossier.Claim.Should().Contain("has not run again");
+    }
+
+    [Fact]
+    public async Task A_production_with_no_http_check_is_verified_as_before_and_waits_for_nothing()
+    {
+        var plane = Plane();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "runs 1.2.3", "1.2.3"));
+
+        var dossier = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeTrue();
+        await plane.Received(1).ReleaseStateAsync("m1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task The_source_is_read_again_until_it_no_longer_reports_the_problem_and_the_dossier_says_so()
+    {
+        var plane = Plane();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "runs 1.2.3", "1.2.3"));
+        plane.SourceAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionSourceResponse(MissionSourceState.Reported, "still"), new MissionSourceResponse(MissionSourceState.Unknown, "cannot read"), new MissionSourceResponse(MissionSourceState.Cleared, "gone"));
+
+        var dossier = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.EvidenceDigests.Should().Contain("source:cleared");
+        dossier.OpenPoints.Should().BeEmpty();
+        await plane.Received(3).SourceAsync("m1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_problem_that_the_source_still_reports_when_the_time_is_up_is_said_in_the_dossier_and_left_to_the_controller()
+    {
+        var plane = Plane();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "runs 1.2.3", "1.2.3"));
+        plane.SourceAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionSourceResponse(MissionSourceState.Reported, "The source still reports the problem: 3 alerts."));
+        var options = Options();
+        options.SourceWaitMinutes = 0;
+
+        var dossier = await new ForgeReleaseWorld(plane, options).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeTrue("the release itself is verified: what the source says is for the controller to judge");
+        dossier.EvidenceDigests.Should().Contain("source:reported");
+        dossier.OpenPoints.Should().ContainSingle().Which.Should().Contain("3 alerts");
+        dossier.Claim.Should().Contain("still reports");
+    }
+
+    [Fact]
+    public async Task A_release_that_is_not_verified_does_not_read_the_source()
+    {
+        var plane = Plane();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Failed, "the pipeline failed"));
+
+        _ = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        await plane.DidNotReceive().SourceAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 }

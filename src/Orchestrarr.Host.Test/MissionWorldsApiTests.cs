@@ -545,6 +545,17 @@ public sealed class MissionWorldsApiTests
         // Production runs it and Portarr says healthy: verified
         factory.Production.View = new ProductionView("shop", "Healthy", ["registry.example/shop:1.2.3"]);
         (await StateAsync()).Should().Be(("verified", "1.2.3"));
+        // The HTTP check of Portarr on the address of the application is in what the control plane says, with its time and the time of the reading (the smoke test, ADR 0101)
+        var checkedAt = DateTimeOffset.UtcNow.AddSeconds(-30);
+        factory.Production.View = new ProductionView("shop", "Healthy", ["registry.example/shop:1.2.3"], new ProductionCheck("Healthy", "HTTP 302 in 28 ms", checkedAt));
+        var smoke = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+        smoke.GetProperty("detail").GetString().Should().Contain("HTTP 302 in 28 ms");
+        smoke.GetProperty("checkedAt").GetDateTimeOffset().Should().BeCloseTo(checkedAt, TimeSpan.FromSeconds(1));
+        smoke.GetProperty("readAt").GetDateTimeOffset().Should().BeAfter(checkedAt);
+        // The source of the problem is read again by the control plane itself: with no fleet to read, it says nothing of the problem rather than call it gone
+        var source = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/source", Ct);
+        source.GetProperty("state").GetString().Should().BeOneOf("unknown", "cleared", "reported");
+        (await runner.GetAsync("/api/v1/runner/missions/unknown/source", Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
         // The pipeline of the release branch failed: the release does not come to pass
         forge.MergeChecks = ChecksState.Failing;
         forge.Published = null;
