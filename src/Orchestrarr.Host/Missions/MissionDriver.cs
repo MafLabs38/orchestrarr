@@ -25,6 +25,8 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
     private readonly HashSet<string> _controllerFailed = new(StringComparer.Ordinal);
     // The grants that wait for a pipeline that is not over, and since when: the same decision is applied again at the next asking, the controller is not asked again for it (it already judged that dossier)
     private readonly Dictionary<string, (ControllerDecision Decision, DateTimeOffset Since)> _waitingGrants = new(StringComparer.Ordinal);
+    // The commit whose pipeline a grant is judged on, as the facts read it when the controller was asked: what a red pipeline is run again on, and read on when the mission goes back (ADR 0103)
+    private readonly Dictionary<string, (string Repository, string Head)> _pipelines = new(StringComparer.Ordinal);
     private static readonly TimeSpan NudgedRetry = TimeSpan.FromSeconds(10);
 
     /// <summary>
@@ -77,6 +79,10 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         foreach (var gone in _waitingGrants.Keys.Where(id => !stillWaiting.Contains(id)).ToList())
         {
             _waitingGrants.Remove(gone);
+        }
+        foreach (var gone in _pipelines.Keys.Where(id => !stillWaiting.Contains(id)).ToList())
+        {
+            _pipelines.Remove(gone);
         }
         foreach (var mission in waiting)
         {
@@ -236,6 +242,18 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             progress.Remark(mission.Id, remarks);
         }
         progress.Add(mission.Id, $"the controller decided: {decision.Kind} ({string.Join(" | ", decision.Reasons)})");
+        if (observed is { Repository: { } repository, HeadCommit: { } head })
+        {
+            _pipelines[mission.Id] = (repository, head);
+        }
+        // A grant that a red pipeline would send back is first given one re-run of the failed jobs, as a developer does with a test that fails only sometimes: the proof made in this world stands while it runs (ADR 0103)
+        if (decision.Kind == ControllerDecisionKind.Grant && observed.CiGreenOnExactCommit == false && _pipelines.TryGetValue(mission.Id, out var pipeline)
+            && services.GetService<PipelineReruns>() is { } reruns && await reruns.TryAsync(mission, pipeline.Repository, pipeline.Head, cancellationToken))
+        {
+            _waitingGrants[mission.Id] = (decision, time.GetUtcNow());
+            live.Publish(LiveTopics.Missions, mission.Id);
+            return;
+        }
         await ApplyAsync(mission, decision, null, cancellationToken);
     }
 
@@ -262,6 +280,12 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             result = await conductor.PipelineGaveNoResultAsync(mission.Id, allowed, cancellationToken);
         }
         _waitingGrants.Remove(mission.Id);
+        // Sent back because the pipeline is red: the worker is told what failed, instead of proving the same change again (ADR 0103)
+        if (result.Moved && result.Failures.Contains(PreconditionFailure.CiNotGreenOnExactCommit) && result.Mission is { IsOver: false } back && back.World == mission.World
+            && _pipelines.TryGetValue(mission.Id, out var red) && services.GetService<PipelineReruns>() is { } told)
+        {
+            await told.RemarkAsync(back, red.Repository, red.Head, cancellationToken);
+        }
         var failed = result.Failures.Count > 0 ? $", its own checks failed: {string.Join(", ", result.Failures)}" : string.Empty;
         progress.Add(mission.Id, result.Ok || result.Moved ? $"the conductor applied it: {result.Mission?.World} {result.Mission?.State}{failed}" : $"the conductor refused: {result.Refusal}");
         // A repair accepted where the work stops has no Git world to open its pull request

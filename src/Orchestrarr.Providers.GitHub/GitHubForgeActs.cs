@@ -15,11 +15,15 @@ public sealed partial class GitHubForgeActs : IForgeActs
 {
     private readonly HttpClient _http;
 
+    // The logs of a job are served from another address that the forge redirects to: they are read with a client that carries no token
+    private readonly HttpClient _logs;
+
     private readonly TimeSpan _retryDelay;
 
-    private GitHubForgeActs(HttpClient http, TimeSpan retryDelay)
+    private GitHubForgeActs(HttpClient http, HttpClient logs, TimeSpan retryDelay)
     {
         _http = http;
+        _logs = logs;
         _retryDelay = retryDelay;
     }
 
@@ -36,12 +40,15 @@ public sealed partial class GitHubForgeActs : IForgeActs
         {
             throw new InvalidOperationException("GitHub:Token is not set.");
         }
-        var http = new HttpClient(handler ?? new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = options.ApiUrl, Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds) };
+        var inner = handler ?? new HttpClientHandler { AllowAutoRedirect = false };
+        var http = new HttpClient(inner, disposeHandler: false) { BaseAddress = options.ApiUrl, Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds) };
+        var logs = new HttpClient(inner, disposeHandler: false) { Timeout = TimeSpan.FromSeconds(options.TimeoutSeconds) };
+        logs.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("orchestrarr", "1"));
         http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", options.Token);
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("orchestrarr", "1"));
         http.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
-        return new GitHubForgeActs(http, retryDelay ?? TimeSpan.FromSeconds(2));
+        return new GitHubForgeActs(http, logs, retryDelay ?? TimeSpan.FromSeconds(2));
     }
 
     public Task<MergeResult> MergePullRequestAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
@@ -251,6 +258,162 @@ public sealed partial class GitHubForgeActs : IForgeActs
             : new List<string?>();
         var isChild = parents.Count == 2 && string.Equals(parents[0], parent, StringComparison.OrdinalIgnoreCase);
         return isChild ? new BranchUpdate(true, head, null) : new BranchUpdate(false, null, "the branch moved, but not by the update that was asked for: someone else pushed to it");
+    }
+
+    // A run that failed: what "re-run failed jobs" applies to (a cancelled run is someone's choice, not a failure)
+    private static bool FailedConclusion(JsonElement element) =>
+        element.TryGetProperty("conclusion", out var conclusion) && conclusion.GetString() is "failure" or "timed_out";
+
+    private const int ExcerptLines = 12;
+
+    private const int ExcerptChars = 700;
+
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z\s?", RegexOptions.None, 250)]
+    private static partial Regex LogTimestamp();
+
+    [GeneratedRegex(@"(?i)\b(error|failed|failure|fail|exception)\b", RegexOptions.None, 250)]
+    private static partial Regex FailureLine();
+
+    public async Task<PipelineRerun> RerunFailedJobsAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken)
+    {
+        if (!RepositoryName().IsMatch(repositoryFullName) || !Sha().IsMatch(headSha))
+        {
+            return new PipelineRerun(false, null, "the repository or the commit is not well formed");
+        }
+        try
+        {
+            var runs = await FailedRunsAsync(repositoryFullName, headSha, cancellationToken);
+            if (runs.Count == 0)
+            {
+                return new PipelineRerun(false, null, "no pipeline of this commit failed");
+            }
+            var before = await FailureOfAsync(repositoryFullName, runs, cancellationToken);
+            foreach (var run in runs)
+            {
+                using var asked = await SendAsync(HttpMethod.Post, $"repos/{repositoryFullName}/actions/runs/{run}/rerun-failed-jobs", null, cancellationToken);
+                if (!asked.Ok)
+                {
+                    return new PipelineRerun(false, before, Failed("the forge did not run the failed jobs again", asked).Error);
+                }
+            }
+            // The forge takes a moment to set the run going again: until then its checks still read as failed, and the grant that waits would be sent back on them
+            for (var read = 0; read < UpdateReads; read++)
+            {
+                if (await AllStartedAsync(repositoryFullName, runs, cancellationToken))
+                {
+                    return new PipelineRerun(true, before, null);
+                }
+                await Task.Delay(_retryDelay, cancellationToken);
+            }
+            return new PipelineRerun(false, before, "the forge accepted the re-run but the jobs did not start in time");
+        }
+        catch (Exception failure) when (failure is HttpRequestException or JsonException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return new PipelineRerun(false, null, "the forge did not answer");
+        }
+    }
+
+    public async Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken)
+    {
+        if (!RepositoryName().IsMatch(repositoryFullName) || !Sha().IsMatch(headSha))
+        {
+            return null;
+        }
+        try
+        {
+            var runs = await FailedRunsAsync(repositoryFullName, headSha, cancellationToken);
+            return runs.Count == 0 ? null : await FailureOfAsync(repositoryFullName, runs, cancellationToken);
+        }
+        catch (Exception failure) when (failure is HttpRequestException or JsonException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return null;
+        }
+    }
+
+    private async Task<List<long>> FailedRunsAsync(string repository, string sha, CancellationToken cancellationToken)
+    {
+        using var listed = await SendAsync(HttpMethod.Get, $"repos/{repository}/actions/runs?head_sha={sha}&per_page=50", null, cancellationToken);
+        return listed.Ok && listed.Body?.RootElement.TryGetProperty("workflow_runs", out var runs) == true && runs.ValueKind == JsonValueKind.Array
+            ? [.. runs.EnumerateArray().Where(run => run.TryGetProperty("status", out var status) && status.GetString() == "completed" && FailedConclusion(run) && run.TryGetProperty("id", out _))
+                .Select(run => run.GetProperty("id").GetInt64())]
+            : [];
+    }
+
+    private async Task<bool> AllStartedAsync(string repository, List<long> runs, CancellationToken cancellationToken)
+    {
+        foreach (var run in runs)
+        {
+            using var read = await SendAsync(HttpMethod.Get, $"repos/{repository}/actions/runs/{run}", null, cancellationToken);
+            if (!read.Ok || read.Body?.RootElement.TryGetProperty("status", out var status) != true || status.GetString() == "completed")
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // The jobs that failed in those runs, and the lines of the log of the first of them that say why (a developer reads the first failure first)
+    private async Task<PipelineFailure?> FailureOfAsync(string repository, List<long> runs, CancellationToken cancellationToken)
+    {
+        var jobs = new List<(long Id, string Name)>();
+        foreach (var run in runs)
+        {
+            using var listed = await SendAsync(HttpMethod.Get, $"repos/{repository}/actions/runs/{run}/jobs?filter=latest&per_page=100", null, cancellationToken);
+            if (listed.Ok && listed.Body?.RootElement.TryGetProperty("jobs", out var list) == true && list.ValueKind == JsonValueKind.Array)
+            {
+                jobs.AddRange(list.EnumerateArray().Where(job => FailedConclusion(job) && job.TryGetProperty("id", out _))
+                    .Select(job => (job.GetProperty("id").GetInt64(), job.TryGetProperty("name", out var name) ? name.GetString() ?? "a job" : "a job")));
+            }
+        }
+        if (jobs.Count == 0)
+        {
+            return null;
+        }
+        return new PipelineFailure([.. jobs.Select(job => job.Name)], await ExcerptAsync(repository, jobs[0].Id, cancellationToken));
+    }
+
+    private async Task<string> ExcerptAsync(string repository, long job, CancellationToken cancellationToken)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"repos/{repository}/actions/jobs/{job}/logs", UriKind.Relative));
+        using var redirect = await _http.SendAsync(request, cancellationToken);
+        // The forge answers with the address of the log, signed for a short time: it is read without the token, and only over https
+        if (redirect.Headers.Location is not { Scheme: "https" } location)
+        {
+            return "the log of the job could not be read";
+        }
+        using var log = await _logs.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (!log.IsSuccessStatusCode)
+        {
+            return "the log of the job could not be read";
+        }
+        await using var stream = await log.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader = new StreamReader(stream);
+        // A log can be long: it is read line by line and only the lines that speak of a failure are kept
+        var kept = new List<string>();
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            if (FailureLine().IsMatch(line))
+            {
+                kept.Add(line);
+                if (kept.Count > ExcerptLines * 4)
+                {
+                    kept.RemoveRange(0, kept.Count - ExcerptLines * 2);
+                }
+            }
+        }
+        return Excerpt(string.Join('\n', kept));
+    }
+
+    /// <summary>The last lines of a log that speak of a failure, without their time stamps, bounded: what a developer reads first.</summary>
+    internal static string Excerpt(string log)
+    {
+        var lines = log.Split('\n').Select(line => LogTimestamp().Replace(line.TrimEnd('\r'), string.Empty)).Where(line => FailureLine().IsMatch(line)).Distinct().TakeLast(ExcerptLines).ToList();
+        var text = string.Join('\n', lines);
+        if (text.Length == 0)
+        {
+            return "the log of the job says no more than that it failed";
+        }
+        return text.Length > ExcerptChars ? text[^ExcerptChars..] : text;
     }
 
     private const int OpenAttempts = 3;

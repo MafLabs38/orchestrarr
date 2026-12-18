@@ -50,6 +50,7 @@ public static class MissionAuditEvents
     public const string ProblemParked = "problem.parked";
     public const string BotRebaseRequested = "problem.bot-rebase-requested";
     public const string BranchUpdated = "problem.branch-updated";
+    public const string PipelineRerun = "problem.pipeline-rerun";
     public const string ProblemFollowedBot = "problem.followed-bot";
     public const string LeadRefused = "lead.refused";
     public const string LeadPlanned = "lead.planned";

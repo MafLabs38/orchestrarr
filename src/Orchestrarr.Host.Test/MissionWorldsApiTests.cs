@@ -123,6 +123,28 @@ public sealed class MissionWorldsApiTests
             return Task.FromResult(BranchUpdate ?? new BranchUpdate(false, null, "not in this test"));
         }
 
+        /// <summary>Whether the forge runs the failed jobs again when asked (false: it refuses, as a token without the permission on the pipelines).</summary>
+        public bool RerunStarts { get; set; } = true;
+
+        /// <summary>The commits whose failed jobs the gateway asked to run again.</summary>
+        public List<string> RerunAsked { get; } = [];
+
+        public PipelineFailure? Failure { get; set; } = new(["test-backend (sqlite)"], "Failed should_answer_each_read_tool [1 s]\nResource temporarily unavailable");
+
+        public Task<PipelineRerun> RerunFailedJobsAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken)
+        {
+            RerunAsked.Add(headSha);
+            if (!RerunStarts)
+            {
+                return Task.FromResult(new PipelineRerun(false, Failure, "403: Resource not accessible by personal access token"));
+            }
+            // As the forge: the jobs that run again make the checks of the head pending
+            HeadChecks = ChecksState.Pending;
+            return Task.FromResult(new PipelineRerun(true, Failure, null));
+        }
+
+        public Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) => Task.FromResult(Failure);
+
         public Task<bool> RequestBotRebaseAsync(string repositoryFullName, int number, string command, CancellationToken cancellationToken)
         {
             RebaseAsked.Add(number);
@@ -1741,6 +1763,66 @@ public sealed class MissionWorldsApiTests
         store.Get(staging)!.State.Should().Be(MissionState.Accepted);
         (await ClaimAsync(runner, "Git")).ValueKind.Should().Be(JsonValueKind.Object);
         progress.Lines(staging).Count(line => line.Contains("reads the dossier", StringComparison.Ordinal)).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task A_grant_on_a_red_pipeline_runs_its_failed_jobs_again_once_and_goes_on_when_they_pass_without_proving_again()
+    {
+        // ADR 0103: a test that fails only sometimes is run again, as a developer does, before the work is sent back
+        var forge = new FakeForge { HeadChecks = ChecksState.Failing };
+        using var factory = new WorldsFactory(forge) { Clock = new(DateTimeOffset.UtcNow) };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var store = factory.Services.GetRequiredService<IMissionStore>();
+
+        await driver.PassAsync(Ct);
+
+        forge.RerunAsked.Should().Equal(Head);
+        store.Get(staging)!.State.Should().Be(MissionState.HandingOver, "the proof made in staging stands while the jobs run again");
+        store.Get(staging)!.SendBacks.Should().Be(0);
+        Trail(factory).Should().Contain(line => line.StartsWith(MissionAuditEvents.PipelineRerun, StringComparison.Ordinal) && line.Contains("test-backend (sqlite)", StringComparison.Ordinal), "the act of the gateway is written to the trail");
+
+        forge.HeadChecks = ChecksState.Passing;
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+
+        store.Get(staging)!.State.Should().Be(MissionState.Accepted);
+        forge.RerunAsked.Should().ContainSingle();
+        factory.Services.GetRequiredService<MissionProgress>().Lines(staging).Count(line => line.Contains("reads the dossier", StringComparison.Ordinal)).Should().Be(1, "the controller is not asked again");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_pipeline_still_red_sends_the_mission_back_with_what_failed_and_is_not_run_again_for_the_same_commit(bool rerunStarts)
+    {
+        var forge = new FakeForge { HeadChecks = ChecksState.Failing, RerunStarts = rerunStarts };
+        using var factory = new WorldsFactory(forge) { Clock = new(DateTimeOffset.UtcNow) };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var progress = factory.Services.GetRequiredService<MissionProgress>();
+        var store = factory.Services.GetRequiredService<IMissionStore>();
+
+        await driver.PassAsync(Ct);
+        forge.HeadChecks = ChecksState.Failing;
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+
+        store.Get(staging)!.SendBacks.Should().Be(1);
+        progress.RemarksOf(staging).Should().Contain("test-backend (sqlite)").And.Contain("Resource temporarily unavailable").And.Contain("never skip");
+        // The worker's next try hands over on the same commit (it found nothing to change), and the pipeline is still red there
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{staging}/handover", new { claim = "done", whatChangedAndWhy = "as asked", evidenceDigests = new[] { $"artifact:tree={Tree}" }, openPoints = Array.Empty<string>(), complex = false, commit = Head }, Ct)).EnsureSuccessStatusCode();
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+
+        forge.RerunAsked.Should().Equal([Head], "the failed jobs of one commit are run again once");
+        store.Get(staging)!.SendBacks.Should().Be(2);
     }
 
     [Fact]
