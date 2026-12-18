@@ -115,6 +115,9 @@ public sealed class MissionsOptions
     /// <summary>How long a grant waits for the pipeline of the change to give its result before a person decides (ADR 0098 point 12). A pipeline with an end-to-end stage takes a quarter of an hour or more; one that gives no result at all (no check, a workflow that never starts) must not hold its lane for ever.</summary>
     public int PipelineWaitMinutes { get; set; } = 90;
 
+    /// <summary>How long a release waits for Portarr to be read before the controller judges it on what is not known (ADR 0104): an application that is released may be Portarr itself, which restarts.</summary>
+    public int ProductionReadWaitMinutes { get; set; } = 15;
+
     /// <summary>How many times the bot is asked to rebase one pull request in one wait.</summary>
     public int BotRebaseRequests { get; set; } = 2;
 
@@ -146,6 +149,7 @@ public sealed class MissionsOptions
         // The bounds of the bots' parking and of a machine's requalification are refused at start too, not read as something else at each use
         Positive(BotRebaseWaitMinutes, nameof(BotRebaseWaitMinutes));
         Positive(PipelineWaitMinutes, nameof(PipelineWaitMinutes));
+        Positive(ProductionReadWaitMinutes, nameof(ProductionReadWaitMinutes));
         Positive(BotRebaseRequests, nameof(BotRebaseRequests));
         Positive(BotRebaseRequestsInAll, nameof(BotRebaseRequestsInAll));
         Positive(MachineRequalifyMinutes, nameof(MachineRequalifyMinutes));
