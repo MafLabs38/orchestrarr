@@ -386,13 +386,17 @@ public sealed class GitHubForgeActsTests
         forge.Requests.Should().StartWith("PUT /repos/example/shop/pulls/7/update-branch");
     }
 
-    [Fact]
-    public async Task A_new_head_that_is_not_a_child_of_the_authorised_one_is_not_taken_for_the_update()
+    [Theory]
+    // a commit on another head; a plain commit pushed on top of the authorised head (not the forge's merge); the merge with the authorised head second
+    [InlineData("""{ "parents": [ { "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } ] }""")]
+    [InlineData("""{ "parents": [ { "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } ] }""")]
+    [InlineData("""{ "parents": [ { "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }, { "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } ] }""")]
+    public async Task A_new_head_that_is_not_the_merge_commit_on_top_of_the_authorised_one_is_not_taken_for_the_update(string parents)
     {
         var forge = new Queued();
         forge.Then("PUT /repos/example/shop/pulls/7/update-branch", HttpStatusCode.Accepted, "{}");
         forge.Then("GET /repos/example/shop/pulls/7", HttpStatusCode.OK, $$"""{ "head": { "sha": "{{Updated}}" } }""");
-        forge.Then($"GET /repos/example/shop/git/commits/{Updated}", HttpStatusCode.OK, $$"""{ "parents": [ { "sha": "{{Merge}}" } ] }""");
+        forge.Then($"GET /repos/example/shop/git/commits/{Updated}", HttpStatusCode.OK, parents);
 
         var update = await Fast(forge).UpdateBranchAsync("example/shop", 7, Head, TestContext.Current.CancellationToken);
 

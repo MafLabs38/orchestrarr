@@ -211,7 +211,7 @@ public sealed partial class GitHubForgeActs : IForgeActs
     private const int UpdateReads = 8;
 
     // "Update branch" as a developer does it: the base is merged into the branch, on the head that was authorised (the forge refuses with 422 when it has moved, or when the merge conflicts). The forge does it a moment later (202), so the head is read
-    // again until it moves; the commit it made must be a direct child of the head that was authorised, so that nothing else is taken for our own work
+    // again until it moves; the commit it made must be the merge commit on top of the head that was authorised (two parents, that head first), so that nothing else is taken for our own work. A stop or a shutdown is not a refusal of the forge
     public async Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
     {
         if (!RepositoryName().IsMatch(repositoryFullName) || number < 1 || !Sha().IsMatch(expectedHeadSha))
@@ -237,7 +237,7 @@ public sealed partial class GitHubForgeActs : IForgeActs
             }
             return new BranchUpdate(false, null, "the forge accepted the update but the branch did not move in time");
         }
-        catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or JsonException)
+        catch (Exception failure) when (failure is HttpRequestException or JsonException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return new BranchUpdate(false, null, "the forge did not answer");
         }
@@ -246,8 +246,10 @@ public sealed partial class GitHubForgeActs : IForgeActs
     private async Task<BranchUpdate> ChildOfAsync(string repository, string head, string parent, CancellationToken cancellationToken)
     {
         using var commit = await SendAsync(HttpMethod.Get, $"repos/{repository}/git/commits/{head}", null, cancellationToken);
-        var isChild = commit.Ok && commit.Body?.RootElement.TryGetProperty("parents", out var parents) == true
-            && parents.EnumerateArray().Any(candidate => candidate.TryGetProperty("sha", out var sha) && string.Equals(sha.GetString(), parent, StringComparison.OrdinalIgnoreCase));
+        var parents = commit.Ok && commit.Body?.RootElement.TryGetProperty("parents", out var list) == true && list.ValueKind == JsonValueKind.Array
+            ? [.. list.EnumerateArray().Select(candidate => candidate.TryGetProperty("sha", out var sha) ? sha.GetString() : null)]
+            : new List<string?>();
+        var isChild = parents.Count == 2 && string.Equals(parents[0], parent, StringComparison.OrdinalIgnoreCase);
         return isChild ? new BranchUpdate(true, head, null) : new BranchUpdate(false, null, "the branch moved, but not by the update that was asked for: someone else pushed to it");
     }
 

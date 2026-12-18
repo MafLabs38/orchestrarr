@@ -66,8 +66,8 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
                         await bots.FollowedAsync(entry.ProblemId, verdict.Head, cancellationToken);
                         break;
                     case Freshness.NeedsRebase:
-                        // Only behind its base: it is brought up to it now and starts on that head (ADR 0102)
-                        if (await bots.TryUpdateBranchAsync(entry, verdict, cancellationToken) is { } updated)
+                        // Behind its base and about to start (its lot is free, nothing waits before it): it is brought up to it now and starts on that head (ADR 0102)
+                        if (!line.Waits(repository, waiting => CannotStart(waiting.Entry.ProblemId)) && !Busy(repository) && await bots.TryUpdateBranchAsync(entry, verdict, cancellationToken) is { } updated)
                         {
                             entry = entry with { HeadSha = updated };
                             one = one with { Entry = entry };
@@ -75,7 +75,7 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
                         }
                         _ = line.Enqueue(new QueuedProblem(one.RowId, verdict.Head is { } newer ? entry with { HeadSha = newer } : entry, time.GetUtcNow()));
                         // A bot that cannot be asked puts it aside at once: the answer says so, as the flow does
-                        return await bots.ParkAsync(entry, verdict.Reason ?? "it is behind its base branch", verdict.Author, null, cancellationToken)
+                        return await bots.ParkAsync(entry, verdict.Reason ?? "it is behind its base branch", verdict.Author, null, cancellationToken, verdict.OthersPushed)
                             ? new ValidatedProblem(one.RowId, entry.ProblemId, null, null, null, Queued: true)
                             : new ValidatedProblem(one.RowId, entry.ProblemId, null, null, "putAside");
                     default:

@@ -15,7 +15,6 @@ public sealed class ProblemParking
 {
     private readonly ConcurrentDictionary<string, ParkedProblem> _parked = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, int> _requeues = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, int> _updates = new(StringComparer.Ordinal);
 
     public ParkedProblem? Get(string problemId) => _parked.TryGetValue(problemId, out var parked) ? parked : null;
 
@@ -40,11 +39,6 @@ public sealed class ProblemParking
 
     public int AddRequeue(string problemId) => _requeues.AddOrUpdate(problemId, 1, (_, count) => count + 1);
 
-    /// <summary>How many times the gateway brought the branch of this problem's pull request up to its base itself (ADR 0102).</summary>
-    public int Updates(string problemId) => _updates.GetValueOrDefault(problemId);
-
-    public int AddUpdate(string problemId) => _updates.AddOrUpdate(problemId, 1, (_, count) => count + 1);
-
     /// <summary>The problem is no longer parked (it starts, it left the line, or the bot did its work). False when it was not.</summary>
     public bool Release(string problemId) => _parked.TryRemove(problemId, out _);
 
@@ -53,6 +47,5 @@ public sealed class ProblemParking
     {
         _ = _parked.TryRemove(problemId, out _);
         _ = _requeues.TryRemove(problemId, out _);
-        _ = _updates.TryRemove(problemId, out _);
     }
 }

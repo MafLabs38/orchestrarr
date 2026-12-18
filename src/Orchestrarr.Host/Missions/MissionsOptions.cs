@@ -115,9 +115,6 @@ public sealed class MissionsOptions
     /// <summary>How long a grant waits for the pipeline of the change to give its result before a person decides (ADR 0098 point 12). A pipeline with an end-to-end stage takes a quarter of an hour or more; one that gives no result at all (no check, a workflow that never starts) must not hold its lane for ever.</summary>
     public int PipelineWaitMinutes { get; set; } = 90;
 
-    /// <summary>How many times, in the life of one problem, the gateway brings the branch of a bot's pull request up to its base itself before it asks the bot (ADR 0102); each merge before it in its lot puts it behind again. 0 turns it off.</summary>
-    public int BotBranchUpdates { get; set; } = 3;
-
     /// <summary>How many times the bot is asked to rebase one pull request in one wait.</summary>
     public int BotRebaseRequests { get; set; } = 2;
 

@@ -22,7 +22,8 @@ public enum Freshness
 }
 
 /// <summary>The verdict, with the head to follow (Followed, and NeedsRebase when the bot made a new head that is not yet on the base as it is now) and the reason in words (NeedsRebase, Left).</summary>
-public sealed record FreshnessVerdict(Freshness Kind, string? Head, string? Reason, string? Author = null, bool Conflicts = false);
+/// <c>OthersPushed</c>: the forge recorded another account than the bot as the one that pushed the head (the gateway updated the branch, ADR 0102): the bot no longer rebases a branch that someone else pushed to, so it is not asked.
+public sealed record FreshnessVerdict(Freshness Kind, string? Head, string? Reason, string? Author = null, bool OthersPushed = false);
 
 /// <summary>
 /// The decision of ADR 0055 on a pull request that waits for its turn. **Pure**: it reads what the forge said and the plan entry, and never writes. The author, the account of every commit and **the account that pushed the head** (as the forge recorded the push) are the guard of the one case where
@@ -66,7 +67,8 @@ public static class PullRequestFreshness
         var behind = facts.BehindBy is > 0 || facts.Merge == MergeState.Behind;
         if ((behind || facts.Merge == MergeState.Conflicting) && bot)
         {
-            return new FreshnessVerdict(Freshness.NeedsRebase, moved ? facts.HeadSha : null, facts.Merge == MergeState.Conflicting ? "it conflicts with its base branch" : "it is behind its base branch", facts.Author, facts.Merge == MergeState.Conflicting);
+            return new FreshnessVerdict(Freshness.NeedsRebase, moved ? facts.HeadSha : null, facts.Merge == MergeState.Conflicting ? "it conflicts with its base branch" : "it is behind its base branch", facts.Author,
+                facts.HeadPushedBy is { Length: > 0 } pusher && !string.Equals(pusher, facts.Author, StringComparison.OrdinalIgnoreCase));
         }
         return moved ? new FreshnessVerdict(Freshness.Followed, facts.HeadSha, null) : new FreshnessVerdict(Freshness.Ready, null, null);
     }
