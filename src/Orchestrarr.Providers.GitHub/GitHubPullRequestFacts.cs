@@ -509,7 +509,9 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         return judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing;
     }
 
-    // The check suites of a commit that the repository's own workflows made (`.github/workflows/`, on the repository itself); null when they cannot be read (then nothing is left out)
+    // The check suites of a commit that the repository's own workflows made for the branch itself (`.github/workflows/`, on the repository itself); null when they cannot be read (then nothing is left out).
+    // A run of another pull request whose head is that commit (the release pull request opened from the integration branch) is that pull request's pipeline, not the branch's: a slow job of it (a mutation test of an
+    // hour) would keep the merge waiting for a pipeline that says nothing about it
     private async Task<HashSet<long>?> OwnSuitesAsync(string repository, string sha, CancellationToken cancellationToken)
     {
         using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&per_page=100", cancellationToken);
@@ -521,6 +523,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         foreach (var run in list.EnumerateArray())
         {
             if (run.TryGetProperty("path", out var path) && path.GetString() is { } file && file.StartsWith(".github/workflows/", StringComparison.Ordinal)
+                && !(run.TryGetProperty("event", out var trigger) && trigger.GetString() is "pull_request" or "pull_request_target")
                 && run.TryGetProperty("head_repository", out var head) && head.ValueKind == JsonValueKind.Object && head.TryGetProperty("full_name", out var name) && string.Equals(name.GetString(), repository, StringComparison.OrdinalIgnoreCase)
                 && run.TryGetProperty("check_suite_id", out var suite) && suite.TryGetInt64(out var id))
             {
