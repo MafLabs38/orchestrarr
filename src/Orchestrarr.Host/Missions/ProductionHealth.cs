@@ -9,6 +9,12 @@ namespace Orchestrarr.Host.Missions;
 /// </summary>
 internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog applications, IProductionView production) : ISandboxHealth
 {
+    /// <summary>How the reading starts when Portarr could not be read: what runs in production is not known, which is not a failure of the release (ADR 0104).</summary>
+    public const string Unreadable = "Portarr could not be read for";
+
+    /// <summary>Whether a reading of the health says that Portarr could not be read.</summary>
+    public static bool IsUnreadable(string? health) => health?.StartsWith(Unreadable, StringComparison.Ordinal) == true;
+
     public async Task<string?> ReadAsync(string repository, CancellationToken cancellationToken)
     {
         if (applications.Find($"repository:{repository}")?.ReleaseBranch is null)
@@ -17,7 +23,7 @@ internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog 
         }
         if (await production.ReadAsync(repository, cancellationToken) is not { } view)
         {
-            return $"Portarr could not be read for {repository}, so what runs in production is not known";
+            return $"{Unreadable} {repository}, so what runs in production is not known";
         }
         var running = view.Images.Count == 0 ? "no image it can see" : string.Join(", ", view.Images);
         return $"Portarr shows {view.AppId} as {view.Status} in production, running {running}, read by the control plane";

@@ -529,6 +529,10 @@ public sealed class MissionWorldsApiTests
 
     private static readonly ApplicationCatalog ReleasedByBranch = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false, "release": "production" } } ] }""");
 
+    // The release mission hands over what it saw
+    private static async Task HandOverReleaseAsync(HttpClient runner, string release) =>
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{release}/handover", new { claim = "released", whatChangedAndWhy = "released", evidenceDigests = new[] { "release:verified" }, openPoints = Array.Empty<string>(), complex = false, commit = MergeCommit }, Ct)).EnsureSuccessStatusCode();
+
     // The staging proof and the merge are done as in any problem; what comes back is the release mission of the problem, started
     private static async Task<string> WalkToTheReleaseAsync(WorldsFactory factory, HttpClient runner)
     {
@@ -645,6 +649,65 @@ public sealed class MissionWorldsApiTests
 
             answer.GetProperty("state").GetString().Should().Be(expected, $"{string.Join(",", paths)} complete={complete} {health}");
         }
+    }
+
+    [Fact]
+    public async Task A_release_is_not_judged_while_Portarr_cannot_be_read_and_is_judged_once_it_can_or_once_the_time_allowed_has_run_out()
+    {
+        // ADR 0104: the application released may be Portarr itself, which restarts; what runs in production is then not known, which is not a release that failed
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch, Clock = new(DateTimeOffset.UtcNow) };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        await HandOverReleaseAsync(runner, release);
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var progress = factory.Services.GetRequiredService<MissionProgress>();
+        int Asked() => progress.Lines(release).Count(line => line.Contains("reads the dossier", StringComparison.Ordinal));
+
+        factory.Production.View = null;
+        await driver.PassAsync(Ct);
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+
+        Asked().Should().Be(0, "the controller is not asked on what is not known");
+        progress.Lines(release).Should().ContainSingle(line => line.Contains("Portarr cannot be read now", StringComparison.Ordinal));
+        factory.Services.GetRequiredService<IMissionStore>().Get(release)!.State.Should().Be(MissionState.HandingOver);
+
+        factory.Production.View = new ProductionView("shop", "Healthy", ["registry.example/shop:1.2.3"]);
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+        Asked().Should().Be(1, "Portarr answers again: the release is judged");
+
+        // Portarr that stays unreadable is judged on what is not known once the time allowed has run out, never held for ever
+        var other = new FakeForge { DefaultHead = MergeCommit };
+        using var otherFactory = new WorldsFactory(other) { Catalog = ReleasedByBranch, Clock = new(DateTimeOffset.UtcNow) };
+        _ = await StartProblemAsync(otherFactory);
+        using var otherRunner = Runner(otherFactory);
+        var otherRelease = await WalkToTheReleaseAsync(otherFactory, otherRunner);
+        await HandOverReleaseAsync(otherRunner, otherRelease);
+        var otherDriver = otherFactory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        otherFactory.Production.View = null;
+        await otherDriver.PassAsync(Ct);
+        otherFactory.Clock.Advance(TimeSpan.FromMinutes(otherFactory.Services.GetRequiredService<MissionsOptions>().ProductionReadWaitMinutes + 1));
+        await otherDriver.PassAsync(Ct);
+        otherFactory.Services.GetRequiredService<MissionProgress>().Lines(otherRelease).Should().Contain(line => line.Contains("reads the dossier", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_release_that_Portarr_reads_as_not_healthy_is_judged_at_once()
+    {
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch, Clock = new(DateTimeOffset.UtcNow) };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        await HandOverReleaseAsync(runner, release);
+        factory.Production.View = new ProductionView("shop", "Critical", ["registry.example/shop:1.2.2"]);
+
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+
+        factory.Services.GetRequiredService<MissionProgress>().Lines(release).Should().Contain(line => line.Contains("reads the dossier", StringComparison.Ordinal), "only a Portarr that cannot be read is waited for (ADR 0104 point 3)");
     }
 
     [Fact]

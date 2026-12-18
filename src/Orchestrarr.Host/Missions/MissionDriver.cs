@@ -25,6 +25,8 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
     private readonly HashSet<string> _controllerFailed = new(StringComparer.Ordinal);
     // The grants that wait for a pipeline that is not over, and since when: the same decision is applied again at the next asking, the controller is not asked again for it (it already judged that dossier)
     private readonly Dictionary<string, (ControllerDecision Decision, DateTimeOffset Since)> _waitingGrants = new(StringComparer.Ordinal);
+    // The releases whose production Portarr could not be read, and since when: the controller is not asked on what is not known while the time allowed runs (ADR 0104)
+    private readonly Dictionary<string, DateTimeOffset> _productionUnread = new(StringComparer.Ordinal);
     private static readonly TimeSpan NudgedRetry = TimeSpan.FromSeconds(10);
 
     /// <summary>
@@ -74,9 +76,10 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         // What is kept of a mission goes when it no longer waits
         _controllerFailed.IntersectWith(waiting.Select(mission => mission.Id));
         var stillWaiting = waiting.Select(mission => mission.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var gone in _waitingGrants.Keys.Where(id => !stillWaiting.Contains(id)).ToList())
+        foreach (var gone in _waitingGrants.Keys.Concat(_productionUnread.Keys).Where(id => !stillWaiting.Contains(id)).ToList())
         {
             _waitingGrants.Remove(gone);
+            _productionUnread.Remove(gone);
         }
         foreach (var mission in waiting)
         {
@@ -220,8 +223,29 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             await ApplyAsync(mission, waiting.Decision, waiting.Since, cancellationToken, await FactsOfAsync(mission, dossier, cancellationToken));
             return;
         }
-        progress.Add(mission.Id, "the controller reads the dossier and the facts");
         var observed = await FactsOfAsync(mission, dossier, cancellationToken);
+        // Portarr could not be read: what runs in production is not known, which is not a release that failed (the application released may be Portarr itself, restarting). A developer looks again in a minute: the controller is
+        // asked again at the next asking, and judges on what is not known only once the time allowed has run out (ADR 0104)
+        var unreadable = mission.World == World.Release && ProductionHealth.IsUnreadable(observed.Health);
+        if (unreadable)
+        {
+            var since = _productionUnread.TryGetValue(mission.Id, out var first) ? first : time.GetUtcNow();
+            if (time.GetUtcNow() - since < TimeSpan.FromMinutes(options.ProductionReadWaitMinutes))
+            {
+                if (_productionUnread.TryAdd(mission.Id, since))
+                {
+                    progress.Add(mission.Id, "Portarr cannot be read now, so what runs in production is not known: it is read again in a moment before the controller judges the release");
+                }
+                live.Publish(LiveTopics.Missions, mission.Id);
+                return;
+            }
+        }
+        // The time allowed is kept while Portarr stays unreadable: a controller that gives no decision then does not start another wait
+        if (!unreadable)
+        {
+            _productionUnread.Remove(mission.Id);
+        }
+        progress.Add(mission.Id, "the controller reads the dossier and the facts");
         var view = new FactsView(observed.ChangedPaths ?? [], $"checks of the head commit: {observed.CiGreenOnExactCommit?.ToString() ?? "not known"}", mission.World == World.Staging ? "not applicable in the staging world" : observed.Health ?? "not read", [], observed.ChangeReading, observed.PullRequestReading);
         var outcome = await controller.DecideAsync(new ControllerInput(mission, WithStagingJustification(missions, dossiers, mission, dossier), view, problems.Get(mission.ProblemId)?.Entry.Brief, problems.Get(mission.ProblemId)?.Entry.Plan?.Reasons), cancellationToken);
         if (outcome.Decision is not { } decision)
