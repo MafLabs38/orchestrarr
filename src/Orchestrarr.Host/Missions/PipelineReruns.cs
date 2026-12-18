@@ -25,19 +25,30 @@ internal sealed class PipelineReruns(IServiceProvider services, IMissionAudit au
         }
         _ = await audit.RecordAsync(MissionAuditEvents.PipelineRerun, mission.ProblemId, $"the pipeline of {Short(head)} is red: asks the forge to run its failed jobs again, once", CancellationToken.None);
         var rerun = await acts.RerunFailedJobsAsync(repository, head, cancellationToken);
-        _rerun[$"{repository}@{head}"] = rerun.Started;
+        // Only a re-run that started counts as the one of this commit: one the forge refused (a token without the permission) is tried again at the next grant
+        if (rerun.Started)
+        {
+            _rerun[$"{repository}@{head}"] = true;
+        }
+        else
+        {
+            _ = _rerun.TryRemove($"{repository}@{head}", out _);
+        }
         var said = rerun.Started ? "the failed jobs run again: the grant waits for their result" : $"the failed jobs were not run again: {rerun.Error}";
         _ = await audit.RecordAsync(MissionAuditEvents.PipelineRerun, mission.ProblemId, said, CancellationToken.None);
         progress.Add(mission.Id, $"the pipeline of the change is red on {Short(head)}: {said}");
         return rerun.Started;
     }
 
-    /// <summary>The mission goes back because the pipeline is red: its worker is told what failed, as a developer reads it, so that the next try mends it.</summary>
-    public async Task RemarkAsync(Mission mission, string repository, string head, CancellationToken cancellationToken)
+    /// <summary>
+    /// What the worker is told if the mission goes back because the pipeline is red: what failed, as a developer reads it, so that the next try mends it. Set **before** the conductor sends the mission back, because a runner
+    /// may take the next try as soon as it is sent back; a mission that crosses never reads it. Returns the jobs that failed, or null when nothing failed or it could not be read.
+    /// </summary>
+    public async Task<string?> RemarkAsync(Mission mission, string repository, string head, CancellationToken cancellationToken)
     {
         if (services.GetService<IForgeActs>() is not { } acts || await acts.ReadPipelineFailureAsync(repository, head, cancellationToken) is not { } failure)
         {
-            return;
+            return null;
         }
         var rerunToo = _rerun.GetValueOrDefault($"{repository}@{head}") ? ", and again after its failed jobs were run a second time" : string.Empty;
         // The instruction first, so that a bound never cuts it; what the pipeline printed is the change's own output, fenced as data and never the controller's words
@@ -47,7 +58,7 @@ internal sealed class PipelineReruns(IServiceProvider services, IMissionAudit au
         var room = RemarkChars - instruction.Length - "<<<PIPELINE  PIPELINE>>>".Length;
         var remark = $"{instruction}<<<PIPELINE {(quoted.Length > room ? quoted[..room] : quoted)} PIPELINE>>>";
         progress.Remark(mission.Id, remark);
-        progress.Add(mission.Id, $"sent back with what the pipeline says: {string.Join(", ", failure.Jobs)}");
+        return string.Join(", ", failure.Jobs);
     }
 
     private static string Short(string sha) => sha.Length > 8 ? sha[..8] : sha;

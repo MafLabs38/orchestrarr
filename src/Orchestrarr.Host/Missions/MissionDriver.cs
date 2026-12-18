@@ -254,13 +254,20 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             live.Publish(LiveTopics.Missions, mission.Id);
             return;
         }
-        await ApplyAsync(mission, decision, null, cancellationToken);
+        await ApplyAsync(mission, decision, null, cancellationToken, pipelineRed: observed.CiGreenOnExactCommit == false);
     }
 
     // The decision is applied by the conductor, which makes its own checks first. A grant that only waits for the pipeline of the change is kept, with the moment it began to wait, and applied again without asking the
     // controller (the conductor reads the power and the facts again each time); after the time allowed a person decides
-    private async Task ApplyAsync(Mission mission, ControllerDecision decision, DateTimeOffset? waitingSince, CancellationToken cancellationToken)
+    private async Task ApplyAsync(Mission mission, ControllerDecision decision, DateTimeOffset? waitingSince, CancellationToken cancellationToken, bool pipelineRed = false)
     {
+        // A grant that a red pipeline may send back: the worker's remark is set before, because a runner takes the next try as soon as the mission is sent back (ADR 0103). A grant that waited reads it again, the pipeline may have
+        // ended red meanwhile
+        string? redJobs = null;
+        if (decision.Kind == ControllerDecisionKind.Grant && (pipelineRed || waitingSince is not null) && _pipelines.TryGetValue(mission.Id, out var red) && services.GetService<PipelineReruns>() is { } told)
+        {
+            redJobs = await told.RemarkAsync(mission, red.Repository, red.Head, cancellationToken);
+        }
         var result = waitingSince is null
             ? await conductor.DecideAsync(mission.Id, decision, cancellationToken)
             : await conductor.ContinueGrantAsync(mission.Id, decision, cancellationToken);
@@ -280,11 +287,10 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             result = await conductor.PipelineGaveNoResultAsync(mission.Id, allowed, cancellationToken);
         }
         _waitingGrants.Remove(mission.Id);
-        // Sent back because the pipeline is red: the worker is told what failed, instead of proving the same change again (ADR 0103)
-        if (result.Moved && result.Failures.Contains(PreconditionFailure.CiNotGreenOnExactCommit) && result.Mission is { IsOver: false } back && back.World == mission.World
-            && _pipelines.TryGetValue(mission.Id, out var red) && services.GetService<PipelineReruns>() is { } told)
+        // Sent back because the pipeline is red: the worker was told what failed, instead of proving the same change again (ADR 0103)
+        if (redJobs is not null && result.Moved && result.Failures.Contains(PreconditionFailure.CiNotGreenOnExactCommit) && result.Mission is { IsOver: false })
         {
-            await told.RemarkAsync(back, red.Repository, red.Head, cancellationToken);
+            progress.Add(mission.Id, $"sent back with what the pipeline says: {redJobs}");
         }
         var failed = result.Failures.Count > 0 ? $", its own checks failed: {string.Join(", ", result.Failures)}" : string.Empty;
         progress.Add(mission.Id, result.Ok || result.Moved ? $"the conductor applied it: {result.Mission?.World} {result.Mission?.State}{failed}" : $"the conductor refused: {result.Refusal}");

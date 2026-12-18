@@ -143,7 +143,14 @@ public sealed class MissionWorldsApiTests
             return Task.FromResult(new PipelineRerun(true, null));
         }
 
-        public Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) => Task.FromResult(Failure);
+        /// <summary>Called when the failure of the pipeline is read: what a test checks at that moment.</summary>
+        public Action? OnFailureRead { get; set; }
+
+        public Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken)
+        {
+            OnFailureRead?.Invoke();
+            return Task.FromResult(Failure);
+        }
 
         public Task<bool> RequestBotRebaseAsync(string repositoryFullName, int number, string command, CancellationToken cancellationToken)
         {
@@ -1863,12 +1870,17 @@ public sealed class MissionWorldsApiTests
         var progress = factory.Services.GetRequiredService<MissionProgress>();
         var store = factory.Services.GetRequiredService<IMissionStore>();
 
+        // A runner takes the next try as soon as the mission is sent back: what failed must be read while it still waits, never after
+        var statesWhenRead = new List<MissionState>();
+        forge.OnFailureRead = () => statesWhenRead.Add(store.Get(staging)!.State);
         await driver.PassAsync(Ct);
         forge.HeadChecks = ChecksState.Failing;
         factory.Clock.Advance(TimeSpan.FromMinutes(1));
         await driver.PassAsync(Ct);
 
         store.Get(staging)!.SendBacks.Should().Be(1);
+        statesWhenRead.Should().NotBeEmpty().And.OnlyContain(state => state == MissionState.HandingOver, "the remark is set before the mission goes back");
+        progress.Lines(staging).Should().Contain(line => line.Contains("sent back with what the pipeline says", StringComparison.Ordinal));
         var remark = progress.RemarksOf(staging)!;
         remark.Should().StartWith("The pipeline of the pull request is red", "the instruction comes first, so that no bound cuts it").And.Contain("never skip");
         remark.Should().Contain("<<<PIPELINE failed jobs: test-backend (sqlite)").And.Contain("Resource temporarily unavailable").And.EndWith("PIPELINE>>>", "what the pipeline printed is fenced as data");
@@ -1878,7 +1890,7 @@ public sealed class MissionWorldsApiTests
         factory.Clock.Advance(TimeSpan.FromMinutes(1));
         await driver.PassAsync(Ct);
 
-        forge.RerunAsked.Should().Equal([Head], "the failed jobs of one commit are run again once");
+        forge.RerunAsked.Should().HaveCount(rerunStarts ? 1 : 2, "the failed jobs of one commit are run again once; a re-run the forge refused is asked again at the next grant");
         store.Get(staging)!.SendBacks.Should().Be(2);
     }
 
