@@ -1179,6 +1179,7 @@ public sealed class MissionWorldsApiTests
 
         forge.RerunAsked.Should().Equal(Head);
         store.Get(staging)!.State.Should().Be(MissionState.HandingOver);
+        // The jobs run again (pending), then end red
         forge.HeadChecks = ChecksState.Failing;
         factory.Clock.Advance(TimeSpan.FromMinutes(1));
         await driver.PassAsync(Ct);
