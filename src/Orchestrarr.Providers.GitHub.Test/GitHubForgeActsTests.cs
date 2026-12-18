@@ -491,20 +491,27 @@ public sealed class GitHubForgeActsTests
         var rerun = await Fast(forge).RerunFailedJobsAsync("example/shop", Head, TestContext.Current.CancellationToken);
 
         rerun.Started.Should().BeTrue(rerun.Error);
-        rerun.Before!.Jobs.Should().Equal("test-backend (sqlite)");
         forge.Requests.Select(request => request.Request).Should().ContainSingle(request => request.StartsWith("POST", StringComparison.Ordinal), "only the run that failed is run again, not a cancelled one")
             .Which.Should().EndWith("/actions/runs/11/rerun-failed-jobs");
         forge.Requests.Count(request => request.Request == "GET api.github.com/repos/example/shop/actions/runs/11").Should().Be(3, "the run is read until it is no longer completed");
     }
 
     [Fact]
-    public async Task A_re_run_that_the_forge_refuses_says_why_and_still_says_what_failed()
+    public async Task A_re_run_that_the_forge_refuses_says_why()
     {
         var rerun = await Fast(new RedPipeline { Rerun = HttpStatusCode.Forbidden }).RerunFailedJobsAsync("example/shop", Head, TestContext.Current.CancellationToken);
 
         rerun.Started.Should().BeFalse();
         rerun.Error.Should().Contain("403").And.Contain("not accessible");
-        rerun.Before!.Jobs.Should().Equal("test-backend (sqlite)");
+    }
+
+    [Fact]
+    public async Task A_re_run_that_the_forge_accepts_but_never_starts_is_not_taken_for_started()
+    {
+        var rerun = await Fast(new RedPipeline { CompletedReadings = int.MaxValue }).RerunFailedJobsAsync("example/shop", Head, TestContext.Current.CancellationToken);
+
+        rerun.Started.Should().BeFalse("the grant would wait on a pipeline that still reads red");
+        rerun.Error.Should().Contain("did not start in time");
     }
 
     [Fact]

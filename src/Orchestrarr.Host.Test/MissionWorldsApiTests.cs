@@ -136,11 +136,11 @@ public sealed class MissionWorldsApiTests
             RerunAsked.Add(headSha);
             if (!RerunStarts)
             {
-                return Task.FromResult(new PipelineRerun(false, Failure, "403: Resource not accessible by personal access token"));
+                return Task.FromResult(new PipelineRerun(false, "403: Resource not accessible by personal access token"));
             }
             // As the forge: the jobs that run again make the checks of the head pending
             HeadChecks = ChecksState.Pending;
-            return Task.FromResult(new PipelineRerun(true, Failure, null));
+            return Task.FromResult(new PipelineRerun(true, null));
         }
 
         public Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) => Task.FromResult(Failure);
@@ -1134,6 +1134,40 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task The_failed_jobs_are_run_again_and_read_only_on_a_repository_that_the_settings_name()
+    {
+        var inner = Substitute.For<IForgeActs>();
+        var guarded = new GuardedForgeActs(inner, ["example/*"]);
+
+        var refused = await guarded.RerunFailedJobsAsync("other/shop", Head, Ct);
+        var read = await guarded.ReadPipelineFailureAsync("other/shop", Head, Ct);
+
+        refused.Started.Should().BeFalse();
+        refused.Error.Should().Contain("SandboxMergeRepositories");
+        read.Should().BeNull();
+        await inner.DidNotReceive().RerunFailedJobsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+        await inner.DidNotReceive().ReadPipelineFailureAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_red_pipeline_is_not_run_again_while_the_global_stop_is_engaged()
+    {
+        var forge = new FakeForge { HeadChecks = ChecksState.Failing };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var mission = factory.Services.GetRequiredService<IMissionStore>().Get(staging)!;
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(true, new AuditEntry(DateTimeOffset.UtcNow, AuditEvents.KillSwitchEngaged, "alice", null, null), Ct);
+
+        var asked = await factory.Services.GetRequiredService<PipelineReruns>().TryAsync(mission, "example/shop", Head, Ct);
+
+        asked.Should().BeFalse();
+        forge.RerunAsked.Should().BeEmpty("an act with no mandate is never made while the stop is engaged");
+    }
+
+    [Fact]
     public async Task A_branch_is_updated_only_on_a_repository_that_the_settings_name()
     {
         var inner = Substitute.For<IForgeActs>();
@@ -1783,7 +1817,7 @@ public sealed class MissionWorldsApiTests
         forge.RerunAsked.Should().Equal(Head);
         store.Get(staging)!.State.Should().Be(MissionState.HandingOver, "the proof made in staging stands while the jobs run again");
         store.Get(staging)!.SendBacks.Should().Be(0);
-        Trail(factory).Should().Contain(line => line.StartsWith(MissionAuditEvents.PipelineRerun, StringComparison.Ordinal) && line.Contains("test-backend (sqlite)", StringComparison.Ordinal), "the act of the gateway is written to the trail");
+        Trail(factory).Should().Contain(line => line.StartsWith(MissionAuditEvents.PipelineRerun, StringComparison.Ordinal) && line.Contains("run again", StringComparison.Ordinal), "the act of the gateway is written to the trail");
 
         forge.HeadChecks = ChecksState.Passing;
         factory.Clock.Advance(TimeSpan.FromMinutes(1));
@@ -1815,7 +1849,10 @@ public sealed class MissionWorldsApiTests
         await driver.PassAsync(Ct);
 
         store.Get(staging)!.SendBacks.Should().Be(1);
-        progress.RemarksOf(staging).Should().Contain("test-backend (sqlite)").And.Contain("Resource temporarily unavailable").And.Contain("never skip");
+        var remark = progress.RemarksOf(staging)!;
+        remark.Should().StartWith("The pipeline of the pull request is red", "the instruction comes first, so that no bound cuts it").And.Contain("never skip");
+        remark.Should().Contain("<<<PIPELINE failed jobs: test-backend (sqlite)").And.Contain("Resource temporarily unavailable").And.EndWith("PIPELINE>>>", "what the pipeline printed is fenced as data");
+        remark.Contains("second time", StringComparison.Ordinal).Should().Be(rerunStarts, "the remark says the jobs were run again only when they were");
         // The worker's next try hands over on the same commit (it found nothing to change), and the pipeline is still red there
         (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{staging}/handover", new { claim = "done", whatChangedAndWhy = "as asked", evidenceDigests = new[] { $"artifact:tree={Tree}" }, openPoints = Array.Empty<string>(), complex = false, commit = Head }, Ct)).EnsureSuccessStatusCode();
         factory.Clock.Advance(TimeSpan.FromMinutes(1));

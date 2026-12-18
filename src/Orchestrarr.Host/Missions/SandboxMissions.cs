@@ -211,7 +211,7 @@ internal sealed class GuardedForgeActs(IForgeActs inner, IReadOnlyList<string> a
 
     public Task<PipelineRerun> RerunFailedJobsAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) =>
         Allowed(repositoryFullName) ? inner.RerunFailedJobsAsync(repositoryFullName, headSha, cancellationToken)
-            : Task.FromResult(new PipelineRerun(false, null, "the gateway may not act on this repository (Missions:SandboxMergeRepositories)"));
+            : Task.FromResult(new PipelineRerun(false, "the gateway may not act on this repository (Missions:SandboxMergeRepositories)"));
 
     public Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) =>
         Allowed(repositoryFullName) ? inner.ReadPipelineFailureAsync(repositoryFullName, headSha, cancellationToken) : Task.FromResult<PipelineFailure?>(null);

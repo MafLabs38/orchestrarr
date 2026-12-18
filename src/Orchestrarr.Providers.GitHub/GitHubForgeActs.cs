@@ -278,38 +278,40 @@ public sealed partial class GitHubForgeActs : IForgeActs
     {
         if (!RepositoryName().IsMatch(repositoryFullName) || !Sha().IsMatch(headSha))
         {
-            return new PipelineRerun(false, null, "the repository or the commit is not well formed");
+            return new PipelineRerun(false, "the repository or the commit is not well formed");
         }
         try
         {
             var runs = await FailedRunsAsync(repositoryFullName, headSha, cancellationToken);
             if (runs.Count == 0)
             {
-                return new PipelineRerun(false, null, "no pipeline of this commit failed");
+                return new PipelineRerun(false, "no pipeline of this commit failed");
             }
-            var before = await FailureOfAsync(repositoryFullName, runs, cancellationToken);
             foreach (var run in runs)
             {
                 using var asked = await SendAsync(HttpMethod.Post, $"repos/{repositoryFullName}/actions/runs/{run}/rerun-failed-jobs", null, cancellationToken);
                 if (!asked.Ok)
                 {
-                    return new PipelineRerun(false, before, Failed("the forge did not run the failed jobs again", asked).Error);
+                    return new PipelineRerun(false, Failed("the forge did not run the failed jobs again", asked).Error);
                 }
             }
             // The forge takes a moment to set the run going again: until then its checks still read as failed, and the grant that waits would be sent back on them
-            for (var read = 0; read < UpdateReads; read++)
+            for (var read = 1; read <= UpdateReads; read++)
             {
                 if (await AllStartedAsync(repositoryFullName, runs, cancellationToken))
                 {
-                    return new PipelineRerun(true, before, null);
+                    return new PipelineRerun(true, null);
                 }
-                await Task.Delay(_retryDelay, cancellationToken);
+                if (read < UpdateReads)
+                {
+                    await Task.Delay(_retryDelay, cancellationToken);
+                }
             }
-            return new PipelineRerun(false, before, "the forge accepted the re-run but the jobs did not start in time");
+            return new PipelineRerun(false, "the forge accepted the re-run but the jobs did not start in time");
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return new PipelineRerun(false, null, "the forge did not answer");
+            return new PipelineRerun(false, "the forge did not answer");
         }
     }
 
@@ -377,32 +379,45 @@ public sealed partial class GitHubForgeActs : IForgeActs
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"repos/{repository}/actions/jobs/{job}/logs", UriKind.Relative));
         using var redirect = await _http.SendAsync(request, cancellationToken);
         // The forge answers with the address of the log, signed for a short time: it is read without the token, and only over https
-        if (redirect.Headers.Location is not { Scheme: "https" } location)
+        if (redirect.Headers.Location is not { IsAbsoluteUri: true } location || location.Scheme != Uri.UriSchemeHttps)
         {
             return "the log of the job could not be read";
         }
-        using var log = await _logs.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
-        if (!log.IsSuccessStatusCode)
+        // The log is the change's own output: its read is bounded in time and in bytes (so a line is too), and a line is kept only up to the size of the excerpt
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(_logs.Timeout);
+        try
         {
-            return "the log of the job could not be read";
-        }
-        await using var stream = await log.Content.ReadAsStreamAsync(cancellationToken);
-        using var reader = new StreamReader(stream);
-        // A log can be long: it is read line by line and only the lines that speak of a failure are kept
-        var kept = new List<string>();
-        while (await reader.ReadLineAsync(cancellationToken) is { } line)
-        {
-            if (FailureLine().IsMatch(line))
+            using var log = await _logs.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, limit.Token);
+            if (!log.IsSuccessStatusCode)
             {
-                kept.Add(line);
-                if (kept.Count > ExcerptLines * 4)
+                return "the log of the job could not be read";
+            }
+            await using var stream = await log.Content.ReadAsStreamAsync(limit.Token);
+            using var reader = new StreamReader(new BoundedStream(stream, LogBytes));
+            var kept = new Queue<string>();
+            while (await reader.ReadLineAsync(limit.Token) is { } line)
+            {
+                if (FailureLine().IsMatch(line))
                 {
-                    kept.RemoveRange(0, kept.Count - ExcerptLines * 2);
+                    kept.Enqueue(line.Length > ExcerptChars ? line[..ExcerptChars] : line);
+                    if (kept.Count > ExcerptLines)
+                    {
+                        kept.Dequeue();
+                    }
                 }
             }
+            return Excerpt(string.Join('\n', kept));
         }
-        return Excerpt(string.Join('\n', kept));
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return "the log of the job could not be read in time";
+        }
     }
+
+    // At most this many bytes of a log are read
+    private const int LogBytes = 8 * 1024 * 1024;
+
 
     /// <summary>The last lines of a log that speak of a failure, without their time stamps, bounded: what a developer reads first.</summary>
     internal static string Excerpt(string log)
@@ -462,4 +477,53 @@ public sealed partial class GitHubForgeActs : IForgeActs
     internal static bool ChecksNotOverYet(string? message) =>
         message is not null && message.Contains("Required status check", StringComparison.OrdinalIgnoreCase)
         && (message.Contains("is queued", StringComparison.OrdinalIgnoreCase) || message.Contains("is in progress", StringComparison.OrdinalIgnoreCase) || message.Contains("is expected", StringComparison.OrdinalIgnoreCase) || message.Contains("is pending", StringComparison.OrdinalIgnoreCase));
+}
+
+/// <summary>A stream that ends after a number of bytes: what is read of a log that the change wrote.</summary>
+file sealed class BoundedStream(Stream inner, long limit) : Stream
+{
+    private long _left = limit;
+
+    public override bool CanRead => true;
+
+    public override bool CanSeek => false;
+
+    public override bool CanWrite => false;
+
+    public override long Length => throw new NotSupportedException();
+
+    public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    public override void Flush()
+    {
+        // Read only
+    }
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        if (_left <= 0)
+        {
+            return 0;
+        }
+        var read = inner.Read(buffer, offset, (int)Math.Min(count, _left));
+        _left -= read;
+        return read;
+    }
+
+    public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+        if (_left <= 0)
+        {
+            return 0;
+        }
+        var read = await inner.ReadAsync(buffer[..(int)Math.Min(buffer.Length, _left)], cancellationToken);
+        _left -= read;
+        return read;
+    }
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+
+    public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }

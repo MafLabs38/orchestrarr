@@ -90,7 +90,7 @@ public interface IForgeActs
 
     /// <summary>
     /// Runs again the jobs that failed in the pipelines of the commit <paramref name="headSha"/>, as a developer presses "re-run failed jobs" (ADR 0103): nothing is written to a branch and nothing is merged; the jobs that passed are
-    /// kept. It returns once the forge has started them again, with what failed before, or why it could not.
+    /// kept. It returns once the forge has started them again, or says why it could not.
     /// </summary>
     Task<PipelineRerun> RerunFailedJobsAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken);
 
@@ -98,8 +98,8 @@ public interface IForgeActs
     Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken);
 }
 
-/// <summary>What the forge did when the failed jobs of a commit were run again: whether they started, and what had failed.</summary>
-public sealed record PipelineRerun(bool Started, PipelineFailure? Before, string? Error);
+/// <summary>What the forge did when the failed jobs of a commit were run again: whether they started, or why not.</summary>
+public sealed record PipelineRerun(bool Started, string? Error);
 
 /// <summary>The jobs that failed on a commit and the lines of their logs that say why (bounded).</summary>
 public sealed record PipelineFailure(IReadOnlyList<string> Jobs, string Excerpt);
@@ -133,7 +133,7 @@ public sealed class NoForgeActs : IForgeActs
     public Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
         Task.FromResult(new BranchUpdate(false, null, NoForge));
 
-    public Task<PipelineRerun> RerunFailedJobsAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) => Task.FromResult(new PipelineRerun(false, null, NoForge));
+    public Task<PipelineRerun> RerunFailedJobsAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) => Task.FromResult(new PipelineRerun(false, NoForge));
 
     public Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) => Task.FromResult<PipelineFailure?>(null);
 }
