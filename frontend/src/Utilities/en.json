@@ -567,6 +567,7 @@
   "StepActRefused": "act not allowed now",
   "StepParked": "parked: waits for its bot",
   "StepBotAsked": "its bot was asked to rebase",
+  "StepBranchUpdated": "brought up to its base by Orchestrarr",
   "StepFollowedBot": "follows the new head of its bot",
   "StepHeld": "held",
   "StepReleased": "released",
