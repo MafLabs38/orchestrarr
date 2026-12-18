@@ -246,27 +246,26 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         {
             _pipelines[mission.Id] = (repository, head);
         }
-        // A grant that a red pipeline would send back is first given one re-run of the failed jobs, as a developer does with a test that fails only sometimes: the proof made in this world stands while it runs (ADR 0103)
-        if (decision.Kind == ControllerDecisionKind.Grant && observed.CiGreenOnExactCommit == false && _pipelines.TryGetValue(mission.Id, out var pipeline)
-            && services.GetService<PipelineReruns>() is { } reruns && await reruns.TryAsync(mission, pipeline.Repository, pipeline.Head, cancellationToken))
-        {
-            _waitingGrants[mission.Id] = (decision, time.GetUtcNow());
-            live.Publish(LiveTopics.Missions, mission.Id);
-            return;
-        }
         await ApplyAsync(mission, decision, null, cancellationToken, pipelineRed: observed.CiGreenOnExactCommit == false);
     }
 
     // The decision is applied by the conductor, which makes its own checks first. A grant that only waits for the pipeline of the change is kept, with the moment it began to wait, and applied again without asking the
     // controller (the conductor reads the power and the facts again each time); after the time allowed a person decides
-    private async Task ApplyAsync(Mission mission, ControllerDecision decision, DateTimeOffset? waitingSince, CancellationToken cancellationToken, bool pipelineRed = false)
+    private async Task ApplyAsync(Mission mission, ControllerDecision decision, DateTimeOffset? waitingSince, CancellationToken cancellationToken, bool? pipelineRed = null)
     {
-        // A grant that a red pipeline may send back: the worker's remark is set before, because a runner takes the next try as soon as the mission is sent back (ADR 0103). A grant that waited reads it again, the pipeline may have
-        // ended red meanwhile
+        // A red pipeline under a grant is what a developer meets: the failed jobs are run again once for that commit, and the grant waits for them (the proof made in this world stands); when it is red again, the worker is told
+        // what failed **before** the conductor sends the mission back, because a runner takes the next try at once (ADR 0103). A grant that waited reads the pipeline again: it may have ended red meanwhile
         string? redJobs = null;
-        if (decision.Kind == ControllerDecisionKind.Grant && (pipelineRed || waitingSince is not null) && _pipelines.TryGetValue(mission.Id, out var red) && services.GetService<PipelineReruns>() is { } told)
+        if (decision.Kind == ControllerDecisionKind.Grant && _pipelines.TryGetValue(mission.Id, out var pipeline) && services.GetService<PipelineReruns>() is { } reruns
+            && (pipelineRed ?? await PipelineRedAsync(mission, cancellationToken)))
         {
-            redJobs = await told.RemarkAsync(mission, red.Repository, red.Head, cancellationToken);
+            if (await reruns.TryAsync(mission, pipeline.Repository, pipeline.Head, cancellationToken))
+            {
+                _waitingGrants[mission.Id] = (decision, waitingSince ?? time.GetUtcNow());
+                live.Publish(LiveTopics.Missions, mission.Id);
+                return;
+            }
+            redJobs = await reruns.RemarkAsync(mission, pipeline.Repository, pipeline.Head, cancellationToken);
         }
         var result = waitingSince is null
             ? await conductor.DecideAsync(mission.Id, decision, cancellationToken)
@@ -306,6 +305,11 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         }
         live.Publish(LiveTopics.Missions, mission.Id);
     }
+
+    // Whether the pipeline of the change is red now, as the facts read it (the forge's answer is cached: a grant that waits reads it at each asking)
+    private async Task<bool> PipelineRedAsync(Mission mission, CancellationToken cancellationToken) =>
+        dossiers.Get(mission.Id) is { } dossier
+        && (await facts.FactsAsync(new FactsQuery(mission.ProblemId, mission.Id, mission.World, mission.Frame, dossier, dossier.Commit), cancellationToken)).CiGreenOnExactCommit == false;
 
     private async Task EndRefusedAsync(Mission mission, string refusal, CancellationToken cancellationToken)
     {

@@ -12,7 +12,7 @@ internal sealed class PipelineReruns(IServiceProvider services, IMissionAudit au
 {
     private const int RemarkChars = 1000;
 
-    // The commits whose failed jobs the gateway asked to run again, and whether the forge did (memory: a restart of the control plane may ask once more, which costs one pipeline)
+    // The commits whose failed jobs the forge ran again (a key is added while the forge is asked, and removed if it refused; memory: a restart of the control plane may ask once more, which costs one pipeline)
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _rerun = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Runs the failed jobs of the commit again, once for that commit. True when they started: the grant then waits for the pipeline as for one that is not over.</summary>
