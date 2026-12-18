@@ -137,7 +137,7 @@ public sealed class MachineApiTests
         var board = await person.GetFromJsonAsync<JsonElement>("/api/v1/flow/board", Ct);
 
         all.GetProperty("machines").EnumerateArray().Select(machine => machine.GetProperty("id").GetString()).Should().BeEquivalentTo("leipzig", "bilbao", "elsewhere");
-        board.GetRawText().Should().NotContain("retired");
+        board.GetRawText().Should().Contain("leipzig", "the declared machines stay on the board").And.NotContain("retired");
         factory.Services.GetRequiredService<MachinePool>().Get("retired").Should().NotBeNull();
     }
 
