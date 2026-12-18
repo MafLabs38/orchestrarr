@@ -393,7 +393,7 @@ internal static partial class MissionRunnerEndpoints
 
     // A running mission of a world that works on a lab machine whose work stopped with nothing handed over: no machine holds it any more (the control plane started again and put its machines to qualify, or the lease
     // expired because its runner gave no sign of life), so no runner works on it. It is offered again, a few times, rather than holding the line of its repository until its mandate expires. Never while the global stop
-    // is engaged: a work that the stop cut is in the same state, and the sweep ends it
+    // is engaged: a work that the stop cut is in the same state, and the sweep ends it at its next pass (a stop released before that pass lets it be taken up)
     private static bool IsInterrupted(Mission candidate, MachinePool? pool, IStopSignal? stop, IApplicationCatalog catalog, IProblemStore problems, IDossierStore dossiers, MissionProgress progress) =>
         candidate.State == MissionState.Running && pool is not null && stop is not { Engaged: true } && !IsReworkDue(candidate, dossiers, progress) && progress.CanResume(candidate.Id)
         && !pool.All().Any(held => held.State == MachineState.InProcess && string.Equals(held.MissionId, candidate.Id, StringComparison.Ordinal))
