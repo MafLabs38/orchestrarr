@@ -209,6 +209,13 @@ internal sealed class GuardedForgeActs(IForgeActs inner, IReadOnlyList<string> a
         Allowed(repositoryFullName) ? inner.UpdateBranchAsync(repositoryFullName, number, expectedHeadSha, cancellationToken)
             : Task.FromResult(new BranchUpdate(false, null, "the gateway may not write on this repository (Missions:SandboxMergeRepositories)"));
 
+    public Task<PipelineRerun> RerunFailedJobsAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) =>
+        Allowed(repositoryFullName) ? inner.RerunFailedJobsAsync(repositoryFullName, headSha, cancellationToken)
+            : Task.FromResult(new PipelineRerun(false, "the gateway may not act on this repository (Missions:SandboxMergeRepositories)"));
+
+    public Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) =>
+        Allowed(repositoryFullName) ? inner.ReadPipelineFailureAsync(repositoryFullName, headSha, cancellationToken) : Task.FromResult<PipelineFailure?>(null);
+
     private bool Allowed(string repository) => allowed.Any(pattern => Orchestrarr.Core.Tasks.RepositoryPattern.Matches(pattern, repository));
 }
 
@@ -323,6 +330,7 @@ internal static class SandboxMissionsExtensions
             .AddSingleton(provider => new PreparedApprovals(provider.GetRequiredService<TimeProvider>(), () => Guid.NewGuid().ToString("N"), TimeSpan.FromHours(Math.Max(1, missions.SandboxApprovalHours))))
             .AddSingleton<RepairRegistry>()
             .AddSingleton<BotPullRequests>()
+            .AddSingleton<PipelineReruns>()
             .AddSingleton<ProblemStarter>()
             .AddSingleton<IApprovalSource>(provider => provider.GetRequiredService<PreparedApprovals>())
             .AddSingleton<IGrantSource>(new SandboxGrants(missions.SandboxMaxWorld, missions.SandboxWorldLimits))

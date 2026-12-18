@@ -87,7 +87,22 @@ public interface IForgeActs
     /// the commit it makes must be the merge commit on top of that head (two parents, that head first). Nothing is merged and no other branch is written; a conflict is not resolved (the forge refuses it, and the bot is asked as before). The result says why when it did not happen.
     /// </summary>
     Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Runs again the jobs that failed in the pipelines of the commit <paramref name="headSha"/>, as a developer presses "re-run failed jobs" (ADR 0103): nothing is written to a branch and nothing is merged; the jobs that passed are
+    /// kept. It returns once the forge has started them again, or says why it could not.
+    /// </summary>
+    Task<PipelineRerun> RerunFailedJobsAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken);
+
+    /// <summary>What failed in the pipelines of the commit <paramref name="headSha"/>: the names of the jobs and the lines of their logs that say why, as a developer reads them before mending. Null when nothing failed or it could not be read.</summary>
+    Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken);
 }
+
+/// <summary>What the forge did when the failed jobs of a commit were run again: whether they started, or why not.</summary>
+public sealed record PipelineRerun(bool Started, string? Error);
+
+/// <summary>The jobs that failed on a commit and the lines of their logs that say why (bounded).</summary>
+public sealed record PipelineFailure(IReadOnlyList<string> Jobs, string Excerpt);
 
 /// <summary>What the forge did when the branch of a pull request was brought up to its base: the head it is at now, or why not.</summary>
 public sealed record BranchUpdate(bool Updated, string? HeadSha, string? Error);
@@ -117,6 +132,10 @@ public sealed class NoForgeActs : IForgeActs
 
     public Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
         Task.FromResult(new BranchUpdate(false, null, NoForge));
+
+    public Task<PipelineRerun> RerunFailedJobsAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) => Task.FromResult(new PipelineRerun(false, NoForge));
+
+    public Task<PipelineFailure?> ReadPipelineFailureAsync(string repositoryFullName, string headSha, CancellationToken cancellationToken) => Task.FromResult<PipelineFailure?>(null);
 }
 
 /// <summary>The default branch of a repository and its head now: what a change that has no pull request is made against (ADR 0048).</summary>

@@ -448,6 +448,114 @@ public sealed class GitHubForgeActsTests
         forge.Requests.Should().BeEmpty();
     }
 
+    /// <summary>A forge with a pipeline of the commit that failed: one run, one job that failed and one that passed, and its log behind a redirect to another address.</summary>
+    private sealed class RedPipeline : HttpMessageHandler
+    {
+        public List<(string Request, bool Token)> Requests { get; } = [];
+
+        public HttpStatusCode Rerun { get; init; } = HttpStatusCode.Created;
+
+        public Uri LogAddress { get; init; } = new("https://logs.example/job-31");
+
+        // The run reads as completed this many times after the re-run is asked, before it is in progress
+        public int CompletedReadings { get; set; } = 1;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var key = $"{request.Method} {request.RequestUri!.Host}{request.RequestUri.PathAndQuery}";
+            Requests.Add((key, request.Headers.Authorization is not null));
+            var (status, body) = key switch
+            {
+                _ when key.Contains("/actions/runs?head_sha=", StringComparison.Ordinal) =>
+                    (HttpStatusCode.OK, """{ "workflow_runs": [ { "id": 11, "status": "completed", "conclusion": "failure" }, { "id": 12, "status": "completed", "conclusion": "success" }, { "id": 13, "status": "completed", "conclusion": "cancelled" } ] }"""),
+                _ when key.EndsWith("/actions/runs/11/jobs?filter=latest&per_page=100", StringComparison.Ordinal) =>
+                    (HttpStatusCode.OK, """{ "jobs": [ { "id": 31, "name": "test-backend (sqlite)", "conclusion": "failure" }, { "id": 32, "name": "lint", "conclusion": "success" } ] }"""),
+                _ when key.EndsWith("/actions/jobs/31/logs", StringComparison.Ordinal) => (HttpStatusCode.Found, string.Empty),
+                "GET logs.example/job-31" => (HttpStatusCode.OK, "2026-12-18T09:00:00.0000000Z Restore complete\n2026-12-18T09:01:00.1234567Z   Failed McpTools.should_answer [1 s]\n2026-12-18T09:01:00.2Z Error: Resource temporarily unavailable\n2026-12-18T09:02:00Z Done"),
+                "POST api.github.com/repos/example/shop/actions/runs/11/rerun-failed-jobs" => (Rerun, Rerun == HttpStatusCode.Created ? "{}" : """{ "message": "Resource not accessible by personal access token" }"""),
+                "GET api.github.com/repos/example/shop/actions/runs/11" => (HttpStatusCode.OK, CompletedReadings-- > 0 ? """{ "status": "completed" }""" : """{ "status": "queued" }"""),
+                _ => (HttpStatusCode.NotFound, "{}"),
+            };
+            var response = new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            if (status == HttpStatusCode.Found)
+            {
+                response.Headers.Location = LogAddress;
+            }
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
+    public async Task The_failed_jobs_of_a_commit_are_run_again_and_the_answer_waits_until_the_forge_has_started_them()
+    {
+        var forge = new RedPipeline { CompletedReadings = 2 };
+
+        var rerun = await Fast(forge).RerunFailedJobsAsync("example/shop", Head, TestContext.Current.CancellationToken);
+
+        rerun.Started.Should().BeTrue(rerun.Error);
+        forge.Requests.Select(request => request.Request).Should().ContainSingle(request => request.StartsWith("POST", StringComparison.Ordinal), "only the run that failed is run again, not a cancelled one")
+            .Which.Should().EndWith("/actions/runs/11/rerun-failed-jobs");
+        forge.Requests.Count(request => request.Request == "GET api.github.com/repos/example/shop/actions/runs/11").Should().Be(3, "the run is read until it is no longer completed");
+    }
+
+    [Fact]
+    public async Task A_re_run_that_the_forge_refuses_says_why()
+    {
+        var rerun = await Fast(new RedPipeline { Rerun = HttpStatusCode.Forbidden }).RerunFailedJobsAsync("example/shop", Head, TestContext.Current.CancellationToken);
+
+        rerun.Started.Should().BeFalse();
+        rerun.Error.Should().Contain("403").And.Contain("not accessible");
+    }
+
+    [Fact]
+    public async Task A_re_run_that_the_forge_accepts_but_never_starts_is_not_taken_for_started()
+    {
+        var rerun = await Fast(new RedPipeline { CompletedReadings = int.MaxValue }).RerunFailedJobsAsync("example/shop", Head, TestContext.Current.CancellationToken);
+
+        rerun.Started.Should().BeFalse("the grant would wait on a pipeline that still reads red");
+        rerun.Error.Should().Contain("did not start in time");
+    }
+
+    [Fact]
+    public async Task What_failed_is_read_from_the_log_of_the_job_which_is_fetched_without_the_token()
+    {
+        var forge = new RedPipeline();
+
+        var failure = await Fast(forge).ReadPipelineFailureAsync("example/shop", Head, TestContext.Current.CancellationToken);
+
+        failure!.Jobs.Should().Equal("test-backend (sqlite)");
+        failure.Excerpt.Should().Be("  Failed McpTools.should_answer [1 s]\nError: Resource temporarily unavailable", "only the lines that speak of a failure, without their time stamps");
+        forge.Requests.Should().Contain(("GET logs.example/job-31", false), "the address the forge redirects to never receives the token");
+        forge.Requests.Where(request => request.Request.StartsWith("GET api.github.com", StringComparison.Ordinal)).Should().OnlyContain(request => request.Token);
+    }
+
+    [Theory]
+    [InlineData("http://logs.example/job-31")]
+    [InlineData("/job-31")]
+    public async Task A_log_that_the_forge_sends_elsewhere_than_an_https_address_is_not_read(string address)
+    {
+        var forge = new RedPipeline { LogAddress = new Uri(address, UriKind.RelativeOrAbsolute) };
+
+        var failure = await Fast(forge).ReadPipelineFailureAsync("example/shop", Head, TestContext.Current.CancellationToken);
+
+        failure!.Jobs.Should().Equal("test-backend (sqlite)");
+        failure.Excerpt.Should().Contain("could not be read");
+        forge.Requests.Should().NotContain(request => request.Request.Contains("job-31", StringComparison.Ordinal) && !request.Request.Contains("/logs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_commit_with_no_failed_pipeline_has_nothing_to_run_again_and_a_log_excerpt_is_bounded()
+    {
+        var forge = new Queued();
+        forge.Then("GET /repos/example/shop/actions/runs", HttpStatusCode.OK, """{ "workflow_runs": [ { "id": 12, "status": "completed", "conclusion": "success" } ] }""");
+
+        (await Fast(forge).RerunFailedJobsAsync("example/shop", Head, TestContext.Current.CancellationToken)).Error.Should().Contain("no pipeline of this commit failed");
+        (await Fast(forge).ReadPipelineFailureAsync("example/shop", Head, TestContext.Current.CancellationToken)).Should().BeNull();
+        (await Fast(forge).RerunFailedJobsAsync("example/shop", "main", TestContext.Current.CancellationToken)).Started.Should().BeFalse();
+        GitHubForgeActs.Excerpt(string.Join('\n', Enumerable.Range(0, 100).Select(line => $"error number {line} {new string('x', 100)}"))).Length.Should().BeLessThanOrEqualTo(700);
+        GitHubForgeActs.Excerpt("all good").Should().Contain("no more than that it failed");
+    }
+
     private sealed class Queued : HttpMessageHandler
     {
         private readonly Dictionary<string, Queue<(HttpStatusCode Status, string Body)>> _answers = [];
