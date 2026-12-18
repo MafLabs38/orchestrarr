@@ -246,7 +246,10 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             _productionUnread.Remove(mission.Id);
         }
         progress.Add(mission.Id, "the controller reads the dossier and the facts");
-        var view = new FactsView(observed.ChangedPaths ?? [], $"checks of the head commit: {observed.CiGreenOnExactCommit?.ToString() ?? "not known"}", mission.World == World.Staging ? "not applicable in the staging world" : observed.Health ?? "not read", [], observed.ChangeReading, observed.PullRequestReading);
+        var asked = PipelineReruns.AskedOf(dossier);
+        // A fixed sentence of the control plane: the worker's reason stays in its dossier, which the controller reads as data
+        var askedSaid = asked is not null && observed.CiGreenOnExactCommit == false ? "; the worker says in its dossier that the failure does not come from the change and asks that its failed jobs be run again" : string.Empty;
+        var view = new FactsView(observed.ChangedPaths ?? [], $"checks of the head commit: {observed.CiGreenOnExactCommit?.ToString() ?? "not known"}{askedSaid}", mission.World == World.Staging ? "not applicable in the staging world" : observed.Health ?? "not read", [], observed.ChangeReading, observed.PullRequestReading);
         var outcome = await controller.DecideAsync(new ControllerInput(mission, WithStagingJustification(missions, dossiers, mission, dossier), view, problems.Get(mission.ProblemId)?.Entry.Brief, problems.Get(mission.ProblemId)?.Entry.Plan?.Reasons), cancellationToken);
         if (outcome.Decision is not { } decision)
         {
@@ -261,19 +264,20 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             progress.Remark(mission.Id, remarks);
         }
         progress.Add(mission.Id, $"the controller decided: {decision.Kind} ({string.Join(" | ", decision.Reasons)})");
-        await ApplyAsync(mission, decision, null, cancellationToken, observed);
+        await ApplyAsync(mission, decision, null, cancellationToken, observed, asked);
     }
 
     // The decision is applied by the conductor, which makes its own checks first. A grant that only waits for the pipeline of the change is kept, with the moment it began to wait, and applied again without asking the
     // controller (the conductor reads the power and the facts again each time); after the time allowed a person decides
-    private async Task ApplyAsync(Mission mission, ControllerDecision decision, DateTimeOffset? waitingSince, CancellationToken cancellationToken, ObservedFacts? observed = null)
+    // asked: the worker's request that the pipeline be run again, when its dossier makes one (read once, when the controller decides: a grant that waits does not make it again)
+    private async Task ApplyAsync(Mission mission, ControllerDecision decision, DateTimeOffset? waitingSince, CancellationToken cancellationToken, ObservedFacts? observed = null, string? asked = null)
     {
         // A red pipeline under a grant is what a developer meets: the failed jobs are run again once for that commit, and the grant waits for them (the proof made in this world stands); when it is red again, the worker is told
         // what failed **before** the conductor sends the mission back, because a runner takes the next try at once (ADR 0103). The commit is the one the facts read now
         string? redJobs = null;
         if (decision.Kind == ControllerDecisionKind.Grant && observed is { CiGreenOnExactCommit: false, Repository: { } repository, HeadCommit: { } head } && services.GetService<PipelineReruns>() is { } reruns)
         {
-            if (await reruns.TryAsync(mission, repository, head, cancellationToken))
+            if (await reruns.TryAsync(mission, repository, head, cancellationToken, asked))
             {
                 _waitingGrants[mission.Id] = (decision, waitingSince ?? time.GetUtcNow());
                 live.Publish(LiveTopics.Missions, mission.Id);
