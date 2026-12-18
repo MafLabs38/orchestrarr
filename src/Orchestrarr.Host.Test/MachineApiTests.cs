@@ -164,6 +164,43 @@ public sealed class MachineApiTests
     }
 
     [Fact]
+    public async Task A_mission_whose_machine_was_taken_back_by_a_start_of_the_control_plane_is_offered_again_a_few_times_and_not_while_a_machine_holds_it()
+    {
+        using var factory = new TwoStagingFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        var pool = factory.Services.GetRequiredService<MachinePool>();
+        var missions = factory.Services.GetRequiredService<IMissionStore>();
+        await Qualify(runner, "leipzig", passed: true);
+        await Qualify(runner, "nantes", passed: true);
+        (await ClaimAsync(runner, "leipzig")).GetProperty("resumed").GetBoolean().Should().BeFalse();
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
+        missions.Get(missionId)!.State.Should().Be(MissionState.Running);
+
+        // While a machine holds it, its runner works on it: another lane is not given it
+        (await ClaimAsync(runner, "nantes")).ValueKind.Should().Be(JsonValueKind.Null, "a running mission whose machine is held is its runner's");
+
+        for (var resume = 1; resume <= MissionProgress.ResumesAllowed; resume++)
+        {
+            // The control plane starts again: the machine that was in process is put to qualify, and the heartbeat of the work says it is no longer the mission's
+            _ = pool.Register("leipzig", MachineRole.Staging);
+            (await (await runner.PostAsJsonAsync("/api/v1/runner/machines/leipzig/heartbeat", new { missionId }, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("ok").GetBoolean().Should().BeFalse();
+            await Qualify(runner, "leipzig", passed: true);
+
+            var again = await ClaimAsync(runner, "leipzig");
+            again.GetProperty("missionId").GetString().Should().Be(missionId, "the work stopped with nothing handed over: the mission does not wait for its mandate to expire");
+            again.GetProperty("rework").GetBoolean().Should().BeTrue("the runner does not start a mission that is already running");
+            again.GetProperty("resumed").GetBoolean().Should().BeTrue();
+            pool.Get("leipzig")!.MissionId.Should().Be(missionId);
+        }
+
+        _ = pool.Register("leipzig", MachineRole.Staging);
+        await Qualify(runner, "leipzig", passed: true);
+        (await ClaimAsync(runner, "leipzig")).ValueKind.Should().Be(JsonValueKind.Null, "a work that stops each time is left to the sweep");
+        missions.Get(missionId)!.State.Should().Be(MissionState.Running);
+    }
+
+    [Fact]
     public async Task A_heartbeat_made_after_the_control_plane_ended_the_mission_says_it_is_no_longer_the_holders_and_gives_the_machine_back()
     {
         using var factory = new MachineFactory();

@@ -90,6 +90,28 @@ public sealed class MissionProgress(TimeProvider time)
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _remarks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _reworked = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _resumed = new(StringComparer.Ordinal);
+
+    /// <summary>How many times a mission whose work stopped with nothing handed over is offered again: a work that stops each time is left to the sweep, which ends it when its mandate expires.</summary>
+    public const int ResumesAllowed = 2;
+
+    /// <summary>Whether a mission whose work stopped with nothing handed over may be offered again (it does not count it).</summary>
+    public bool CanResume(string missionId)
+    {
+        lock (_resumed)
+        {
+            return _resumed.GetValueOrDefault(missionId) < ResumesAllowed;
+        }
+    }
+
+    /// <summary>A mission whose work stopped with nothing handed over was offered again.</summary>
+    public void Resumed(string missionId)
+    {
+        lock (_resumed)
+        {
+            _resumed[missionId] = _resumed.GetValueOrDefault(missionId) + 1;
+        }
+    }
 
     /// <summary>What the controller asked to be done again when it sent a mission back (kept with the lines: the dossier is the record, this is only what the next pass of the runner is told).</summary>
     public void Remark(string missionId, string remarks) => _remarks[missionId] = remarks.Length > 1000 ? remarks[..1000] : remarks;
@@ -306,7 +328,9 @@ internal static partial class MissionRunnerEndpoints
     private static IResult Claim(string? world, string? machine, string name, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IDossierStore dossiers, MissionProgress progress, RepairRegistry? repairs, TimeProvider time)
     {
         // A mission is offered when its mandate has just been issued, or when the controller sent it back after a dossier (once for each send-back): the same mandate goes on with the remarks
-        var mission = missions.Open().Where(candidate => ((candidate.State == MissionState.Mandated && !progress.RecentlyOffered(candidate.Id, machine)) || (IsSentBack(candidate, dossiers) && !progress.WasOffered(candidate.Id, candidate.SendBacks))) && MandateOf(candidate, mandates) is { } offered && offered.RunnerId == name && offered.ExpiresAt > time.GetUtcNow() && (world is null || string.Equals(candidate.World.ToString(), world, StringComparison.OrdinalIgnoreCase)))
+        var pool = context.RequestServices.GetService<MachinePool>();
+        var catalog = context.RequestServices.GetRequiredService<IApplicationCatalog>();
+        var mission = missions.Open().Where(candidate => ((candidate.State == MissionState.Mandated && !progress.RecentlyOffered(candidate.Id, machine)) || IsReworkDue(candidate, dossiers, progress) || IsInterrupted(candidate, pool, catalog, problems, dossiers, progress)) && MandateOf(candidate, mandates) is { } offered && offered.RunnerId == name && offered.ExpiresAt > time.GetUtcNow() && (world is null || string.Equals(candidate.World.ToString(), world, StringComparison.OrdinalIgnoreCase)))
             .Where(candidate => IsItsTurn(candidate, problems))
             .FirstNext(problems);
         if (mission is null || MandateOf(mission, mandates) is not { } mandate || problems.Get(mission.ProblemId)?.Entry is not { Repositories.Count: 1 } entry)
@@ -314,11 +338,11 @@ internal static partial class MissionRunnerEndpoints
             return Results.Ok(new MissionClaimResponse(null));
         }
         // A mission of a world that works on a lab machine is claimed with a lease on its machine (ADR 0047): one holder, and only an Idle machine. No machine free, the mission waits
-        var description = context.RequestServices.GetRequiredService<IApplicationCatalog>().Find($"repository:{entry.Repositories[0]}");
+        var description = catalog.Find($"repository:{entry.Repositories[0]}");
         // A release by the forge (a release branch is declared, ADR 0098) is worked through the forge: it holds no machine, and waits for none
         var leaseTaken = false;
         var takesMachine = TakesMachine(mission.World, description);
-        if (takesMachine && context.RequestServices.GetService<MachinePool>() is { } pool)
+        if (takesMachine && pool is not null)
         {
             var (leased, taken) = MachineEndpoints.TryLeaseFor(pool, context.RequestServices.GetRequiredService<MissionsOptions>(), machine, name, mission);
             if (!leased)
@@ -328,14 +352,20 @@ internal static partial class MissionRunnerEndpoints
             leaseTaken = taken;
         }
         var rework = mission.State == MissionState.Running;
-        if (rework && !progress.TakeRework(mission.Id, mission.SendBacks))
+        // A running mission is offered for the pass its send-back asks for, or, when that pass was already handed out, because its work stopped with nothing handed over
+        var resumed = rework && !IsReworkDue(mission, dossiers, progress);
+        if (rework && !resumed && !progress.TakeRework(mission.Id, mission.SendBacks))
         {
             // Nothing is offered after all: a lease that was just taken is given back (one that the mission already held is not touched: its runner is working on it)
             if (leaseTaken && machine is not null)
             {
-                context.RequestServices.GetRequiredService<MachinePool>().Release(machine, mission.Id, "the claim offered nothing");
+                pool?.Release(machine, mission.Id, "the claim offered nothing");
             }
             return Results.Ok(new MissionClaimResponse(null));
+        }
+        if (resumed)
+        {
+            progress.Resumed(mission.Id);
         }
         if (!rework)
         {
@@ -347,7 +377,7 @@ internal static partial class MissionRunnerEndpoints
             // The description of the repository says whether the application is proved as its whole stack in staging (ADR 0066): what is not declared is proved by its tests alone, as before
             WholeStack: description?.WholeStackInStaging == true,
             // What the repository declares to be run around its deployment (CASE-18, CASE-12): only the release world reads it, and only the description of the maintainer can hold it
-            Declared: mission.World == World.Release ? description?.Declared : null)));
+            Declared: mission.World == World.Release ? description?.Declared : null, Resumed: resumed)));
     }
 
     /// <summary>Whether a mission of this world works on a lab machine: the staging world does, the release world does unless the repository is released through its release branch (ADR 0098), which the forge does without a machine.</summary>
@@ -355,6 +385,16 @@ internal static partial class MissionRunnerEndpoints
         world == World.Staging || (world == World.Release && description?.ReleaseBranch is null);
 
     private static bool IsSentBack(Mission candidate, IDossierStore dossiers) => candidate.State == MissionState.Running && candidate.SendBacks > 0 && dossiers.Get(candidate.Id) is not null;
+
+    // The pass that a send-back asks for has not been handed out yet
+    private static bool IsReworkDue(Mission candidate, IDossierStore dossiers, MissionProgress progress) => IsSentBack(candidate, dossiers) && !progress.WasOffered(candidate.Id, candidate.SendBacks);
+
+    // A running mission of a world that works on a lab machine whose work stopped with nothing handed over: no machine holds it any more (the control plane started again and put its machines to qualify, or the lease
+    // expired because its runner gave no sign of life), so no runner works on it. It is offered again, a few times, rather than holding the line of its repository until its mandate expires
+    private static bool IsInterrupted(Mission candidate, MachinePool? pool, IApplicationCatalog catalog, IProblemStore problems, IDossierStore dossiers, MissionProgress progress) =>
+        candidate.State == MissionState.Running && pool is not null && !IsReworkDue(candidate, dossiers, progress) && progress.CanResume(candidate.Id)
+        && !pool.All().Any(held => held.State == MachineState.InProcess && string.Equals(held.MissionId, candidate.Id, StringComparison.Ordinal))
+        && problems.Get(candidate.ProblemId)?.Entry is { Repositories.Count: 1 } entry && TakesMachine(candidate.World, catalog.Find($"repository:{entry.Repositories[0]}"));
 
     // One problem at a time on one repository (FR-MIS-6): a mission is offered only when its problem is the oldest of those in progress on its repository, so that what was proved in staging is what is merged and deployed. The priority does not enter here: it changes while a problem runs, and the turn of a repository must not change under a change that is half way to production (ADR 0050)
     internal static bool IsItsTurn(Mission candidate, IProblemStore problems)
