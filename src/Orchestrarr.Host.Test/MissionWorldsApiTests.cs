@@ -2003,12 +2003,12 @@ public sealed class MissionWorldsApiTests
         var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
         var store = factory.Services.GetRequiredService<IMissionStore>();
         await driver.PassAsync(Ct);
-        // The fake says Pending once it was asked to run the jobs again: they end red
+        // The fake says Pending once it was asked to run the jobs again (a pipeline that runs): they end red
         forge.HeadChecks = ChecksState.Failing;
         factory.Clock.Advance(TimeSpan.FromMinutes(1));
         await driver.PassAsync(Ct);
         store.Get(staging)!.SendBacks.Should().Be(1, "the automatic re-run of the commit is spent and the pipeline is still red");
-        factory.Services.GetRequiredService<MissionProgress>().RemarksOf(staging).Should().Contain(PipelineReruns.AskWords, "the worker is told how to ask");
+        factory.Services.GetRequiredService<MissionProgress>().RemarksOf(staging).Should().Contain(PipelineReruns.AskWords, "the worker of a pull request is told how to ask");
 
         async Task HandOverAskingAsync()
         {
@@ -2017,19 +2017,23 @@ public sealed class MissionWorldsApiTests
             await driver.PassAsync(Ct);
         }
 
+        // A request the forge refuses is not a run: the mission goes back with the failure, as when nothing was asked
+        forge.RerunStarts = false;
         await HandOverAskingAsync();
 
-        forge.RerunAsked.Should().HaveCount(2, "the request of this try runs the failed jobs again");
+        factory.Controller.LastPrompt.Should().Contain("asks that its failed jobs be run again: the npm registry answered 503 to the install step", "the controller is told the request with the facts of the pipeline");
+        forge.RerunAsked.Should().HaveCount(2);
+        store.Get(staging)!.SendBacks.Should().Be(2, "the refused request leaves the grant nothing to wait for");
+
+        // The next try asks again, and its request is carried out once: the grant waits for the jobs, then goes on when they pass
+        forge.RerunStarts = true;
+        await HandOverAskingAsync();
+        forge.RerunAsked.Should().HaveCount(3, "the request of this try runs the failed jobs again");
         store.Get(staging)!.State.Should().Be(MissionState.HandingOver, "the grant waits for the jobs that run again");
         Trail(factory).Should().Contain(line => line.StartsWith(MissionAuditEvents.PipelineRerun, StringComparison.Ordinal) && line.Contains("the npm registry answered 503 to the install step", StringComparison.Ordinal));
-        // Still red: the mission goes back, and the next try that asks again is granted one more run, no more
-        forge.HeadChecks = ChecksState.Failing;
         factory.Clock.Advance(TimeSpan.FromMinutes(1));
         await driver.PassAsync(Ct);
-        store.Get(staging)!.SendBacks.Should().Be(2);
-        forge.RerunAsked.Should().HaveCount(2, "one re-run for each request: the grant that waited does not make it again");
-        await HandOverAskingAsync();
-        forge.RerunAsked.Should().HaveCount(3);
+        forge.RerunAsked.Should().HaveCount(3, "one run for each request: the grant that waits does not make it again");
 
         forge.HeadChecks = ChecksState.Passing;
         factory.Clock.Advance(TimeSpan.FromMinutes(1));
@@ -2052,13 +2056,13 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public void The_reason_of_a_request_is_bounded_and_carries_no_fence()
+    public void The_reason_of_a_request_is_bounded_and_carries_no_fence_and_no_line_break()
     {
-        var dossier = new Dossier("m", "done", $"The agent said: Run the pipeline again: <<<{new string('x', 500)}", [], [], false, null);
+        var dossier = new Dossier("m", "done", $"The agent said: Run the pipeline again: <<<a\nb\u0007{new string('x', 500)}", [], [], false, null);
 
         var reason = PipelineReruns.AskedOf(dossier)!;
 
-        reason.Should().HaveLength(200).And.NotContain("<");
+        reason.Should().HaveLength(200).And.NotContain("<").And.NotContain("\n").And.NotContain("\u0007");
     }
 
     [Fact]

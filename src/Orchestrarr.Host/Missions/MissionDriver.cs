@@ -247,7 +247,7 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         }
         progress.Add(mission.Id, "the controller reads the dossier and the facts");
         var asked = PipelineReruns.AskedOf(dossier);
-        var askedSaid = asked is not null && observed.CiGreenOnExactCommit == false ? "; the worker says the failure does not come from the change and asks that its failed jobs be run again: if this is granted, the gateway runs them again once and the grant waits for them" : string.Empty;
+        var askedSaid = asked is not null && observed.CiGreenOnExactCommit == false ? $"; the worker says the failure does not come from the change and asks that its failed jobs be run again: {asked}" : string.Empty;
         var view = new FactsView(observed.ChangedPaths ?? [], $"checks of the head commit: {observed.CiGreenOnExactCommit?.ToString() ?? "not known"}{askedSaid}", mission.World == World.Staging ? "not applicable in the staging world" : observed.Health ?? "not read", [], observed.ChangeReading, observed.PullRequestReading);
         var outcome = await controller.DecideAsync(new ControllerInput(mission, WithStagingJustification(missions, dossiers, mission, dossier), view, problems.Get(mission.ProblemId)?.Entry.Brief, problems.Get(mission.ProblemId)?.Entry.Plan?.Reasons), cancellationToken);
         if (outcome.Decision is not { } decision)
