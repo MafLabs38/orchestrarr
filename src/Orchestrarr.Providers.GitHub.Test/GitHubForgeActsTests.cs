@@ -420,6 +420,21 @@ public sealed class GitHubForgeActsTests
         (await Fast(still).UpdateBranchAsync("example/shop", 7, Head, TestContext.Current.CancellationToken)).Error.Should().Contain("did not move");
     }
 
+    [Fact]
+    public async Task A_stop_during_the_update_is_not_taken_for_a_refusal_of_the_forge()
+    {
+        using var stop = new CancellationTokenSource();
+        var forge = new Queued();
+        forge.Then("PUT /repos/example/shop/pulls/7/update-branch", HttpStatusCode.Accepted, "{}");
+        forge.Then("GET /repos/example/shop/pulls/7", HttpStatusCode.OK, $$"""{ "head": { "sha": "{{Head}}" } }""");
+        var acts = GitHubForgeActs.Create(new GitHubOptions { Token = "ghp_secret" }, forge, TimeSpan.FromSeconds(30));
+        stop.CancelAfter(TimeSpan.FromMilliseconds(200));
+
+        var update = () => acts.UpdateBranchAsync("example/shop", 7, Head, stop.Token);
+
+        await update.Should().ThrowAsync<OperationCanceledException>("the caller stops; nothing is recorded as the forge's answer");
+    }
+
     [Theory]
     [InlineData("not a repository", 7, "0000000000000000000000000000000000000000")]
     [InlineData("example/shop", 0, "0000000000000000000000000000000000000000")]

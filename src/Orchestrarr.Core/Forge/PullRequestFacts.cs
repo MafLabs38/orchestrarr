@@ -84,7 +84,7 @@ public interface IForgeActs
 
     /// <summary>
     /// Brings the base branch into the branch of a pull request that is behind it, as a developer does with "update branch" (ADR 0102): **only if the branch is at <paramref name="expectedHeadSha"/>** (the commit that was ticked or followed), and
-    /// the commit it makes must be a direct child of that head. Nothing is merged and no other branch is written; a conflict is not resolved (the forge refuses it, and the bot is asked as before). The result says why when it did not happen.
+    /// the commit it makes must be the merge commit on top of that head (two parents, that head first). Nothing is merged and no other branch is written; a conflict is not resolved (the forge refuses it, and the bot is asked as before). The result says why when it did not happen.
     /// </summary>
     Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken);
 }

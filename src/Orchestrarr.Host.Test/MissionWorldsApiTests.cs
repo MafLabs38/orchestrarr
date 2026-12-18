@@ -1079,6 +1079,39 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_pull_request_that_waits_for_its_bot_ahead_in_the_lot_does_not_take_the_turn_of_one_that_is_only_behind()
+    {
+        // The same "turn" as the line's: a parked problem is not ahead of anyone (ADR 0055), so the next pull request is updated and starts
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
+        using var factory = new WorldsFactory(forge);
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        _ = await starter.StartOrQueueAsync(Prepared("p-conflict", 7, "example/shop"), Ct);
+        factory.Services.GetRequiredService<ProblemParking>().IsParked("p-conflict").Should().BeTrue();
+        forge.PullMerge = MergeState.Behind;
+        forge.BranchUpdate = new BranchUpdate(true, Updated, null);
+
+        var answer = await starter.StartOrQueueAsync(Prepared("p-behind", 8, "example/shop"), Ct);
+
+        forge.UpdateAsked.Should().Contain((8, Head));
+        answer.MissionId.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task A_pull_request_whose_branch_another_account_pushed_to_waits_for_its_turn_without_asking_its_bot()
+    {
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Behind, Pusher = "orchestrarr-gateway" };
+        using var factory = new WorldsFactory(forge);
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        _ = await starter.StartOrQueueAsync(NoPullRequest("p-busy", "example/shop"), Ct);
+
+        var answer = await starter.StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        answer.Queued.Should().BeTrue("it is not its turn: it is not put aside before the update was even tried");
+        forge.UpdateAsked.Should().BeEmpty();
+        forge.RebaseAsked.Should().BeEmpty("its bot no longer rebases a branch that someone else pushed to");
+    }
+
+    [Fact]
     public async Task A_branch_is_updated_only_on_a_repository_that_the_settings_name()
     {
         var inner = Substitute.For<IForgeActs>();
