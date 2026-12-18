@@ -54,13 +54,22 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
             case Freshness.NeedsRebase:
                 // A new head is the bot answering: the wait starts again from it (a bot that keeps up with a base that keeps moving is not put aside for it), and the requests it answered no longer count against it:
                 // BotRebaseRequestsInAll bounds the requests left unanswered, never the place of a pull request in its lot (each merge before it puts it behind again; the maintainer, 2026-12-01: what is validated goes)
+                // What a developer does with a pull request that is behind its base when its turn comes: brings the base into it, and goes on (ADR 0102); the bot is asked only when that cannot be done. Not before its
+                // turn: an operation ahead of it in the lot would put it behind again
+                var update = IsItsTurn(entry) ? await TryUpdateBranchAsync(entry, verdict, cancellationToken) : null;
+                if (update is { Updated: true, HeadSha: { } updated })
+                {
+                    _ = line.Replace(id, entry with { HeadSha = updated });
+                    _ = parking.Release(id);
+                    return true;
+                }
                 var before = parking.Get(id);
                 if (verdict.Head is { } newer)
                 {
                     _ = line.Replace(id, entry with { HeadSha = newer });
                     before = before is null ? null : before with { Since = time.GetUtcNow(), Requests = 0, LastRequested = null, LotWasBusy = false, AllRequests = 0 };
                 }
-                _ = await ParkAsync(entry, verdict.Reason ?? "it is behind its base branch", verdict.Author, before, cancellationToken);
+                _ = await ParkAsync(entry, verdict, before, update is not null, cancellationToken);
                 return false;
             case Freshness.Followed:
                 _ = line.Replace(id, entry with { HeadSha = verdict.Head });
@@ -84,13 +93,51 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
         await SettleBeforeStartAsync(entry, ProblemState.Closed, $"done by another operation: {verdict.Reason}", cancellationToken);
     }
 
+    /// <summary>
+    /// Whether it is the problem's turn on its lot, as <see cref="ProblemQueue.TakeReady"/> decides it: nothing that could start waits before it (a problem that a person held, or that waits for its bot, is not ahead of anyone). The one
+    /// definition, at validation (the problem is not in the line yet) and in the line; whether the lot is busy is the caller's (the line is read only when the lot is free).
+    /// </summary>
+    internal bool IsItsTurn(PlanEntry entry) =>
+        ProblemQueue.InOrder(line.Waiting().Where(waiting => waiting.Entry.Repositories.Count == 1 && waiting.Entry.Repositories[0] == entry.Repositories[0] && waiting.Held is null
+            && (waiting.Entry.ProblemId == entry.ProblemId || !parking.IsParked(waiting.Entry.ProblemId)))).FirstOrDefault() is not { } first || first.Entry.ProblemId == entry.ProblemId;
+
+    /// <summary>
+    /// A bot's pull request that is behind its base, when it is about to start, is brought up to it by the gateway itself (GitHub's "update branch"), from the head that is ticked or followed (ADR 0102). The head it is at afterwards, or null
+    /// when nothing was done (a conflict, which the forge refuses, or any other refusal): then the bot is asked, as before. Bounded by the turns of the problem: it is asked only when the problem starts, and a problem comes back to its turn
+    /// only through <see cref="RequeueAfterRefusalAsync"/>, which is bounded.
+    /// </summary>
+    internal async Task<BranchUpdate?> TryUpdateBranchAsync(PlanEntry entry, FreshnessVerdict verdict, CancellationToken cancellationToken)
+    {
+        var expected = verdict.Head ?? entry.HeadSha;
+        if (entry.PullRequest is not { } number || entry.Repositories.Count != 1 || string.IsNullOrEmpty(expected) || services.GetService<IForgeActs>() is not { } acts)
+        {
+            return null;
+        }
+        // The act is written before it is made: a shutdown in the middle must not leave a commit on the branch that the trail does not name
+        _ = await audit.RecordAsync(MissionAuditEvents.BranchUpdated, entry.ProblemId, $"asks the forge to bring the branch of the pull request up to its base, from {Short(expected)}", CancellationToken.None);
+        var update = await acts.UpdateBranchAsync(entry.Repositories[0], number, expected, cancellationToken);
+        _ = await audit.RecordAsync(MissionAuditEvents.BranchUpdated, entry.ProblemId,
+            update.Updated ? $"brought the branch of the pull request up to its base itself: {Short(expected)} → {Short(update.HeadSha)}" : $"could not bring the branch of the pull request up to its base ({update.Error ?? "no reason given"})", CancellationToken.None);
+        return update;
+    }
+
     // The pull request is behind its base or in conflict: the bot is asked to rebase it with its own command (Missions:BotRebaseCommands), at most BotRebaseRequests times in one wait and BotRebaseRequestsInAll in the life of the
     // problem, and after BotRebaseWaitMinutes without a new head the problem is put aside with the reason. A bot that has no command is not waited for. True when it is parked, false when it was put aside
-    internal async Task<bool> ParkAsync(PlanEntry entry, string reason, string? author, ParkedProblem? before, CancellationToken cancellationToken)
+    // A bot does not rebase a branch that someone else pushed to (the gateway's update, ADR 0102): it is not asked. Once its own turn came and the forge refused the update too, waiting would be waiting for nothing: it is put aside.
+    // Before its turn it only waits for it (updateTried: the gateway asked the forge in this pass)
+    internal async Task<bool> ParkAsync(PlanEntry entry, FreshnessVerdict verdict, ParkedProblem? before, bool updateTried, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
         var id = entry.ProblemId;
-        if (author is null || !options.BotRebaseCommands.TryGetValue(author, out var command) || string.IsNullOrWhiteSpace(command))
+        var reason = verdict.Reason ?? "it is behind its base branch";
+        var author = verdict.Author;
+        if (verdict.OthersPushed && updateTried)
+        {
+            await PutAsideBeforeStartAsync(entry, $"its bot no longer rebases the pull request, since another account pushed to its branch, and the forge did not update it ({reason})", cancellationToken);
+            return false;
+        }
+        var command = author is not null && options.BotRebaseCommands.TryGetValue(author, out var written) && !string.IsNullOrWhiteSpace(written) ? written : null;
+        if (!verdict.OthersPushed && command is null)
         {
             await PutAsideBeforeStartAsync(entry, $"its bot ({author ?? "unknown"}) has no command to ask it to rebase the pull request ({reason})", cancellationToken);
             return false;
@@ -110,7 +157,7 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
         var all = before?.AllRequests ?? 0;
         var lastRequested = before?.LastRequested;
         var due = lastRequested is null || now - lastRequested >= TimeSpan.FromMinutes(Math.Max(1, options.BotRebaseWaitMinutes) / (double)Math.Max(1, options.BotRebaseRequests));
-        if (requests < options.BotRebaseRequests && all < options.BotRebaseRequestsInAll && due && entry.PullRequest is { } number && services.GetService<IForgeActs>() is { } acts)
+        if (!verdict.OthersPushed && command is not null && requests < options.BotRebaseRequests && all < options.BotRebaseRequestsInAll && due && entry.PullRequest is { } number && services.GetService<IForgeActs>() is { } acts)
         {
             var asked = await acts.RequestBotRebaseAsync(entry.Repositories[0], number, command, cancellationToken);
             _ = await audit.RecordAsync(MissionAuditEvents.BotRebaseRequested, id, asked ? $"asked the bot to rebase the pull request ({reason})" : $"the forge did not take the request to rebase the pull request ({reason})", CancellationToken.None);

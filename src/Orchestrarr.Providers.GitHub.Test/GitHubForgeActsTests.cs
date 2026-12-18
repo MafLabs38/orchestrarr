@@ -366,6 +366,88 @@ public sealed class GitHubForgeActsTests
         script.Requests.Select(request => request.Method.Method).Should().Equal("GET", "POST");
     }
 
+    private static readonly string Updated = new('d', 40);
+
+    private static GitHubForgeActs Fast(HttpMessageHandler handler) => GitHubForgeActs.Create(new GitHubOptions { Token = "ghp_secret" }, handler, TimeSpan.Zero);
+
+    [Fact]
+    public async Task A_branch_is_updated_from_the_head_that_was_authorised_and_its_new_head_is_the_merge_commit_made_on_top_of_it()
+    {
+        var forge = new Queued();
+        forge.Then("PUT /repos/example/shop/pulls/7/update-branch", HttpStatusCode.Accepted, """{ "message": "Updating pull request branch." }""");
+        // the forge does it a moment later: the head is still the old one at the first reading
+        forge.Then("GET /repos/example/shop/pulls/7", HttpStatusCode.OK, $$"""{ "head": { "sha": "{{Head}}" } }""");
+        forge.Then("GET /repos/example/shop/pulls/7", HttpStatusCode.OK, $$"""{ "head": { "sha": "{{Updated}}" } }""");
+        forge.Then($"GET /repos/example/shop/git/commits/{Updated}", HttpStatusCode.OK, $$"""{ "parents": [ { "sha": "{{Head}}" }, { "sha": "{{Merge}}" } ] }""");
+
+        var update = await Fast(forge).UpdateBranchAsync("example/shop", 7, Head, TestContext.Current.CancellationToken);
+
+        update.Should().Be(new BranchUpdate(true, Updated, null));
+        forge.Requests.Should().StartWith("PUT /repos/example/shop/pulls/7/update-branch");
+    }
+
+    [Theory]
+    // a commit on another head; a plain commit pushed on top of the authorised head (not the forge's merge); the merge with the authorised head second
+    [InlineData("""{ "parents": [ { "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } ] }""")]
+    [InlineData("""{ "parents": [ { "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } ] }""")]
+    [InlineData("""{ "parents": [ { "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }, { "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } ] }""")]
+    public async Task A_new_head_that_is_not_the_merge_commit_on_top_of_the_authorised_one_is_not_taken_for_the_update(string parents)
+    {
+        var forge = new Queued();
+        forge.Then("PUT /repos/example/shop/pulls/7/update-branch", HttpStatusCode.Accepted, "{}");
+        forge.Then("GET /repos/example/shop/pulls/7", HttpStatusCode.OK, $$"""{ "head": { "sha": "{{Updated}}" } }""");
+        forge.Then($"GET /repos/example/shop/git/commits/{Updated}", HttpStatusCode.OK, parents);
+
+        var update = await Fast(forge).UpdateBranchAsync("example/shop", 7, Head, TestContext.Current.CancellationToken);
+
+        update.Updated.Should().BeFalse();
+        update.Error.Should().Contain("someone else pushed");
+    }
+
+    [Fact]
+    public async Task A_branch_that_the_forge_refuses_to_update_or_that_never_moves_says_why()
+    {
+        var conflict = new Queued();
+        conflict.Then("PUT /repos/example/shop/pulls/7/update-branch", HttpStatusCode.UnprocessableEntity, """{ "message": "merge conflict between base and head" }""");
+        var refused = await Fast(conflict).UpdateBranchAsync("example/shop", 7, Head, TestContext.Current.CancellationToken);
+        refused.Updated.Should().BeFalse();
+        refused.Error.Should().Contain("422").And.Contain("merge conflict");
+        conflict.Requests.Should().ContainSingle("nothing is read after a refusal");
+
+        var still = new Queued();
+        still.Then("PUT /repos/example/shop/pulls/7/update-branch", HttpStatusCode.Accepted, "{}");
+        still.Then("GET /repos/example/shop/pulls/7", HttpStatusCode.OK, $$"""{ "head": { "sha": "{{Head}}" } }""");
+        (await Fast(still).UpdateBranchAsync("example/shop", 7, Head, TestContext.Current.CancellationToken)).Error.Should().Contain("did not move");
+    }
+
+    [Fact]
+    public async Task A_stop_during_the_update_is_not_taken_for_a_refusal_of_the_forge()
+    {
+        using var stop = new CancellationTokenSource();
+        var forge = new Queued();
+        forge.Then("PUT /repos/example/shop/pulls/7/update-branch", HttpStatusCode.Accepted, "{}");
+        forge.Then("GET /repos/example/shop/pulls/7", HttpStatusCode.OK, $$"""{ "head": { "sha": "{{Head}}" } }""");
+        var acts = GitHubForgeActs.Create(new GitHubOptions { Token = "ghp_secret" }, forge, TimeSpan.FromSeconds(30));
+        stop.CancelAfter(TimeSpan.FromMilliseconds(200));
+
+        var update = () => acts.UpdateBranchAsync("example/shop", 7, Head, stop.Token);
+
+        await update.Should().ThrowAsync<OperationCanceledException>("the caller stops; nothing is recorded as the forge's answer");
+    }
+
+    [Theory]
+    [InlineData("not a repository", 7, "0000000000000000000000000000000000000000")]
+    [InlineData("example/shop", 0, "0000000000000000000000000000000000000000")]
+    [InlineData("example/shop", 7, "main")]
+    public async Task An_update_that_is_not_well_formed_sends_nothing(string repository, int number, string head)
+    {
+        var forge = new Queued();
+
+        (await Fast(forge).UpdateBranchAsync(repository, number, head, TestContext.Current.CancellationToken)).Updated.Should().BeFalse();
+
+        forge.Requests.Should().BeEmpty();
+    }
+
     private sealed class Queued : HttpMessageHandler
     {
         private readonly Dictionary<string, Queue<(HttpStatusCode Status, string Body)>> _answers = [];

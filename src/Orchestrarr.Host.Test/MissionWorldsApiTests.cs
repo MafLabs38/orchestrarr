@@ -104,6 +104,25 @@ public sealed class MissionWorldsApiTests
         /// <summary>The pull requests that the starter asked a bot to rebase.</summary>
         public List<int> RebaseAsked { get; } = [];
 
+        /// <summary>What the forge answers when the gateway updates a branch itself (null: it cannot, as before).</summary>
+        public BranchUpdate? BranchUpdate { get; set; }
+
+        public List<(int Number, string Expected)> UpdateAsked { get; } = [];
+
+        public Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
+        {
+            UpdateAsked.Add((number, expectedHeadSha));
+            if (BranchUpdate is { Updated: true, HeadSha: { } updated })
+            {
+                // As the forge: the head is the merge commit that the gateway's own account pushed, and the branch is no longer behind
+                BotHead = updated;
+                Pusher = "orchestrarr-gateway";
+                PullMerge = MergeState.Clean;
+                PullBehindBy = 0;
+            }
+            return Task.FromResult(BranchUpdate ?? new BranchUpdate(false, null, "not in this test"));
+        }
+
         public Task<bool> RequestBotRebaseAsync(string repositoryFullName, int number, string command, CancellationToken cancellationToken)
         {
             RebaseAsked.Add(number);
@@ -974,6 +993,137 @@ public sealed class MissionWorldsApiTests
         line.Contains("p-bot").Should().BeTrue();
         next.MissionId.Should().NotBeNull("a parked operation does not hold its lot");
         factory.Services.GetRequiredService<IProblemStore>().Get("p-bot").Should().BeNull("a parked operation is planned, not started");
+    }
+
+    private static readonly string Updated = new('d', 40);
+
+    private static IEnumerable<string> Trail(WorldsFactory factory) =>
+        factory.Services.GetRequiredService<Orchestrarr.Core.Approvals.IAuditLog>().Page(200).Select(row => $"{row.Entry.Event} {row.Entry.Detail}");
+
+    [Fact]
+    public async Task A_bots_pull_request_that_is_only_behind_its_base_is_brought_up_to_it_by_the_gateway_and_starts_at_once_on_the_new_head()
+    {
+        // What a developer does (ADR 0102): "update branch", then go on; the bot is not asked and nothing waits thirty minutes
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Behind, BranchUpdate = new BranchUpdate(true, Updated, null) };
+        using var factory = new WorldsFactory(forge);
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var answer = await starter.StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        forge.UpdateAsked.Should().Equal([(7, Head)], "the branch is updated only from the head that was ticked");
+        forge.RebaseAsked.Should().BeEmpty();
+        answer.MissionId.Should().NotBeNull("it starts at once");
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-bot")!.Entry.HeadSha.Should().Be(Updated, "the work is proved on the head the gateway made, not on the one that was behind");
+        factory.Services.GetRequiredService<ProblemParking>().IsParked("p-bot").Should().BeFalse();
+        Trail(factory).Should().Contain(line => line.StartsWith(MissionAuditEvents.BranchUpdated, StringComparison.Ordinal) && line.Contains("dddddddd", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_bots_pull_request_that_the_bot_made_again_behind_its_base_is_updated_from_the_bots_new_head()
+    {
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Behind, BotHead = new string('e', 40), BranchUpdate = new BranchUpdate(true, Updated, null) };
+        using var factory = new WorldsFactory(forge);
+
+        _ = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        forge.UpdateAsked.Should().Equal((7, new string('e', 40)));
+    }
+
+    [Fact]
+    public async Task When_the_forge_does_not_update_the_branch_a_conflict_for_instance_its_bot_is_asked_as_before_and_the_trail_says_why()
+    {
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
+        using var factory = new WorldsFactory(forge);
+
+        var answer = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        answer.Queued.Should().BeTrue();
+        forge.RebaseAsked.Should().Equal(7);
+        Trail(factory).Should().Contain(line => line.StartsWith(MissionAuditEvents.BranchUpdated, StringComparison.Ordinal) && line.Contains("422", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_bots_pull_request_is_updated_only_when_its_turn_comes_so_an_operation_ahead_of_it_does_not_waste_the_update()
+    {
+        // An alert ranks before an update in the route (ADR 0055): it goes first, and its merge would put the pull request behind again
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Behind, BranchUpdate = new BranchUpdate(true, Updated, null) };
+        using var factory = new WorldsFactory(forge);
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        var problems = factory.Services.GetRequiredService<IProblemStore>();
+        _ = await starter.StartOrQueueAsync(NoPullRequest("p-busy", "example/shop"), Ct);
+
+        _ = await starter.StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        forge.UpdateAsked.Should().BeEmpty("the lot is busy: it is not its turn");
+        problems.Save(problems.Get("p-busy")! with { State = ProblemState.Closed });
+        factory.Services.GetRequiredService<ProblemParking>().Set("p-bot", factory.Services.GetRequiredService<ProblemParking>().Get("p-bot")! with { LastChecked = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(5) });
+
+        await starter.StartReadyAsync(Ct);
+
+        forge.UpdateAsked.Should().ContainSingle("its turn came: it is brought up to its base once, and starts");
+        problems.Get("p-bot")!.Entry.HeadSha.Should().Be(Updated);
+    }
+
+    [Fact]
+    public async Task A_bots_pull_request_whose_branch_another_account_pushed_to_is_put_aside_at_once_since_its_bot_will_not_rebase_it()
+    {
+        // The gateway updated it before and it is behind again (it was refused by the runner, a merge moved the base): Dependabot leaves a branch that someone else pushed to
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, Pusher = "orchestrarr-gateway", BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
+        using var factory = new WorldsFactory(forge);
+
+        var answer = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        answer.Refusal.Should().Be("putAside");
+        forge.RebaseAsked.Should().BeEmpty("waiting for a bot that will not answer is waiting for nothing");
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-bot")!.Note.Should().Contain("another account pushed");
+    }
+
+    [Fact]
+    public async Task A_pull_request_that_waits_for_its_bot_ahead_in_the_lot_does_not_take_the_turn_of_one_that_is_only_behind()
+    {
+        // The same "turn" as the line's: a parked problem is not ahead of anyone (ADR 0055), so the next pull request is updated and starts
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
+        using var factory = new WorldsFactory(forge);
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        _ = await starter.StartOrQueueAsync(Prepared("p-conflict", 7, "example/shop"), Ct);
+        factory.Services.GetRequiredService<ProblemParking>().IsParked("p-conflict").Should().BeTrue();
+        forge.PullMerge = MergeState.Behind;
+        forge.BranchUpdate = new BranchUpdate(true, Updated, null);
+
+        var answer = await starter.StartOrQueueAsync(Prepared("p-behind", 8, "example/shop"), Ct);
+
+        forge.UpdateAsked.Should().Contain((8, Head));
+        answer.MissionId.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task A_pull_request_whose_branch_another_account_pushed_to_waits_for_its_turn_without_asking_its_bot()
+    {
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Behind, Pusher = "orchestrarr-gateway" };
+        using var factory = new WorldsFactory(forge);
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        _ = await starter.StartOrQueueAsync(NoPullRequest("p-busy", "example/shop"), Ct);
+
+        var answer = await starter.StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        answer.Queued.Should().BeTrue("it is not its turn: it is not put aside before the update was even tried");
+        forge.UpdateAsked.Should().BeEmpty();
+        forge.RebaseAsked.Should().BeEmpty("its bot no longer rebases a branch that someone else pushed to");
+    }
+
+    [Fact]
+    public async Task A_branch_is_updated_only_on_a_repository_that_the_settings_name()
+    {
+        var inner = Substitute.For<IForgeActs>();
+        _ = inner.UpdateBranchAsync(Arg.Any<string>(), Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(new BranchUpdate(true, Updated, null));
+        var guarded = new GuardedForgeActs(inner, ["example/*"]);
+
+        var refused = await guarded.UpdateBranchAsync("other/shop", 7, Head, Ct);
+        (await guarded.UpdateBranchAsync("example/shop", 7, Head, Ct)).Updated.Should().BeTrue();
+
+        refused.Updated.Should().BeFalse("nothing is written on a repository outside the test bed");
+        refused.Error.Should().Contain("SandboxMergeRepositories");
+        await inner.DidNotReceive().UpdateBranchAsync("other/shop", Arg.Any<int>(), Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

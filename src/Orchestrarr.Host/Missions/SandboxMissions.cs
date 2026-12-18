@@ -205,6 +205,10 @@ internal sealed class GuardedForgeActs(IForgeActs inner, IReadOnlyList<string> a
     public Task<bool> RequestBotRebaseAsync(string repositoryFullName, int number, string command, CancellationToken cancellationToken) =>
         Allowed(repositoryFullName) ? inner.RequestBotRebaseAsync(repositoryFullName, number, command, cancellationToken) : Task.FromResult(false);
 
+    public Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
+        Allowed(repositoryFullName) ? inner.UpdateBranchAsync(repositoryFullName, number, expectedHeadSha, cancellationToken)
+            : Task.FromResult(new BranchUpdate(false, null, "the gateway may not write on this repository (Missions:SandboxMergeRepositories)"));
+
     private bool Allowed(string repository) => allowed.Any(pattern => Orchestrarr.Core.Tasks.RepositoryPattern.Matches(pattern, repository));
 }
 
