@@ -104,6 +104,25 @@ public sealed class MissionWorldsApiTests
         /// <summary>The pull requests that the starter asked a bot to rebase.</summary>
         public List<int> RebaseAsked { get; } = [];
 
+        /// <summary>What the forge answers when the gateway updates a branch itself (null: it cannot, as before).</summary>
+        public BranchUpdate? BranchUpdate { get; set; }
+
+        public List<(int Number, string Expected)> UpdateAsked { get; } = [];
+
+        public Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
+        {
+            UpdateAsked.Add((number, expectedHeadSha));
+            if (BranchUpdate is { Updated: true, HeadSha: { } updated })
+            {
+                // As the forge: the head is the merge commit that the gateway's own account pushed, and the branch is no longer behind
+                BotHead = updated;
+                Pusher = "orchestrarr-gateway";
+                PullMerge = MergeState.Clean;
+                PullBehindBy = 0;
+            }
+            return Task.FromResult(BranchUpdate ?? new BranchUpdate(false, null, "not in this test"));
+        }
+
         public Task<bool> RequestBotRebaseAsync(string repositoryFullName, int number, string command, CancellationToken cancellationToken)
         {
             RebaseAsked.Add(number);
@@ -974,6 +993,82 @@ public sealed class MissionWorldsApiTests
         line.Contains("p-bot").Should().BeTrue();
         next.MissionId.Should().NotBeNull("a parked operation does not hold its lot");
         factory.Services.GetRequiredService<IProblemStore>().Get("p-bot").Should().BeNull("a parked operation is planned, not started");
+    }
+
+    private static readonly string Updated = new('d', 40);
+
+    private static IEnumerable<string> Trail(WorldsFactory factory) =>
+        factory.Services.GetRequiredService<Orchestrarr.Core.Approvals.IAuditLog>().Page(200).Select(row => $"{row.Entry.Event} {row.Entry.Detail}");
+
+    [Fact]
+    public async Task A_bots_pull_request_that_is_only_behind_its_base_is_brought_up_to_it_by_the_gateway_and_starts_at_once_on_the_new_head()
+    {
+        // What a developer does (ADR 0102): "update branch", then go on; the bot is not asked and nothing waits thirty minutes
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Behind, BranchUpdate = new BranchUpdate(true, Updated, null) };
+        using var factory = new WorldsFactory(forge);
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var answer = await starter.StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        forge.UpdateAsked.Should().Equal([(7, Head)], "the branch is updated only from the head that was ticked");
+        forge.RebaseAsked.Should().BeEmpty();
+        answer.MissionId.Should().NotBeNull("it starts at once");
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-bot")!.Entry.HeadSha.Should().Be(Updated, "the work is proved on the head the gateway made, not on the one that was behind");
+        factory.Services.GetRequiredService<ProblemParking>().IsParked("p-bot").Should().BeFalse();
+        Trail(factory).Should().Contain(line => line.StartsWith(MissionAuditEvents.BranchUpdated, StringComparison.Ordinal) && line.Contains("dddddddd", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_bots_pull_request_that_conflicts_with_its_base_is_not_updated_by_the_gateway_and_its_bot_is_asked()
+    {
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, BranchUpdate = new BranchUpdate(true, Updated, null) };
+        using var factory = new WorldsFactory(forge);
+
+        _ = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        forge.UpdateAsked.Should().BeEmpty("a conflict is the bot's to resolve, or the agent's: the gateway never resolves one");
+        forge.RebaseAsked.Should().Equal(7);
+    }
+
+    [Fact]
+    public async Task When_the_forge_does_not_update_the_branch_its_bot_is_asked_as_before_and_the_trail_says_why()
+    {
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Behind, BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
+        using var factory = new WorldsFactory(forge);
+
+        var answer = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        answer.Queued.Should().BeTrue();
+        forge.RebaseAsked.Should().Equal(7);
+        Trail(factory).Should().Contain(line => line.StartsWith(MissionAuditEvents.BranchUpdated, StringComparison.Ordinal) && line.Contains("422", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(3, false)]
+    public async Task A_parked_pull_request_that_is_only_behind_when_its_turn_comes_is_brought_up_to_its_base_a_bounded_number_of_times(int updatesBefore, bool updated)
+    {
+        // Each merge of its lot puts it behind again: the gateway updates it when its turn comes, up to Missions:BotBranchUpdates (3) in the life of the problem, then its bot is asked
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting };
+        using var factory = new WorldsFactory(forge);
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        var parking = factory.Services.GetRequiredService<ProblemParking>();
+        _ = await starter.StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+        parking.Set("p-bot", parking.Get("p-bot")! with { LastChecked = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(5), LastRequested = DateTimeOffset.UtcNow - TimeSpan.FromMinutes(20) });
+        for (var i = 0; i < updatesBefore; i++)
+        {
+            _ = parking.AddUpdate("p-bot");
+        }
+        forge.RebaseAsked.Clear();
+        // the conflict is gone, but the base moved again meanwhile: it is only behind now
+        forge.PullMerge = MergeState.Behind;
+        forge.BranchUpdate = new BranchUpdate(true, Updated, null);
+
+        await starter.StartReadyAsync(Ct);
+
+        (forge.UpdateAsked.Count > 0).Should().Be(updated);
+        (factory.Services.GetRequiredService<IProblemStore>().Get("p-bot")?.Entry.HeadSha == Updated).Should().Be(updated, "it starts on the head the gateway made, or still waits for its bot");
+        forge.RebaseAsked.Should().HaveCount(updated ? 0 : 1);
     }
 
     [Fact]

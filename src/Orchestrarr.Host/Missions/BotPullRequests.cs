@@ -54,6 +54,13 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
             case Freshness.NeedsRebase:
                 // A new head is the bot answering: the wait starts again from it (a bot that keeps up with a base that keeps moving is not put aside for it), and the requests it answered no longer count against it:
                 // BotRebaseRequestsInAll bounds the requests left unanswered, never the place of a pull request in its lot (each merge before it puts it behind again; the maintainer, 2026-12-01: what is validated goes)
+                // What a developer does with a pull request that is only behind its base: brings the base into it at once, and goes on (ADR 0102); the bot is asked only when that cannot be done
+                if (await TryUpdateBranchAsync(entry, verdict, cancellationToken) is { } updated)
+                {
+                    _ = line.Replace(id, entry with { HeadSha = updated });
+                    _ = parking.Release(id);
+                    return true;
+                }
                 var before = parking.Get(id);
                 if (verdict.Head is { } newer)
                 {
@@ -82,6 +89,25 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
     {
         _ = await audit.RecordAsync(MissionAuditEvents.ProblemClosed, entry.ProblemId, $"nothing left to do: {verdict.Reason}", CancellationToken.None);
         await SettleBeforeStartAsync(entry, ProblemState.Closed, $"done by another operation: {verdict.Reason}", cancellationToken);
+    }
+
+    /// <summary>
+    /// A bot's pull request that is only behind its base (no conflict) is brought up to it by the gateway itself, on the head that is ticked or followed, at most <see cref="MissionsOptions.BotBranchUpdates"/> times in the life of the problem (each merge
+    /// before it in its lot puts it behind again). The head it is at afterwards, or null when nothing was done (a conflict, a forge that refuses, the count used up): then the bot is asked, as before (ADR 0102).
+    /// </summary>
+    internal async Task<string?> TryUpdateBranchAsync(PlanEntry entry, FreshnessVerdict verdict, CancellationToken cancellationToken)
+    {
+        var expected = verdict.Head ?? entry.HeadSha;
+        if (verdict.Conflicts || options.BotBranchUpdates < 1 || parking.Updates(entry.ProblemId) >= options.BotBranchUpdates || entry.PullRequest is not { } number || entry.Repositories.Count != 1
+            || string.IsNullOrEmpty(expected) || services.GetService<IForgeActs>() is not { } acts)
+        {
+            return null;
+        }
+        _ = parking.AddUpdate(entry.ProblemId);
+        var update = await acts.UpdateBranchAsync(entry.Repositories[0], number, expected, cancellationToken);
+        _ = await audit.RecordAsync(MissionAuditEvents.BranchUpdated, entry.ProblemId,
+            update.Updated ? $"brought the branch of the pull request up to its base itself: {Short(expected)} → {Short(update.HeadSha)}" : $"could not bring the branch of the pull request up to its base ({update.Error ?? "no reason given"}): its bot is asked", CancellationToken.None);
+        return update.Updated ? update.HeadSha : null;
     }
 
     // The pull request is behind its base or in conflict: the bot is asked to rebase it with its own command (Missions:BotRebaseCommands), at most BotRebaseRequests times in one wait and BotRebaseRequestsInAll in the life of the

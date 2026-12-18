@@ -81,7 +81,16 @@ public interface IForgeActs
     /// Asks the bot that made a pull request to rebase it (a comment with the bot's own command, ADR 0055): nothing is merged, no branch is written, and the bot is the one that changes its branch. False when the forge did not take the comment.
     /// </summary>
     Task<bool> RequestBotRebaseAsync(string repositoryFullName, int number, string command, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Brings the base branch into the branch of a pull request that is behind it, as a developer does with "update branch" (ADR 0102): **only if the branch is at <paramref name="expectedHeadSha"/>** (the commit that was ticked or followed), and
+    /// the commit it makes must be a direct child of that head. Nothing is merged and no other branch is written; a conflict is not resolved (the forge refuses it, and the bot is asked as before). The result says why when it did not happen.
+    /// </summary>
+    Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken);
 }
+
+/// <summary>What the forge did when the branch of a pull request was brought up to its base: the head it is at now, or why not.</summary>
+public sealed record BranchUpdate(bool Updated, string? HeadSha, string? Error);
 
 /// <summary>What the forge answered to the opening of a pull request: its number and the head of its branch, or why not.</summary>
 public sealed record OpenedPullRequest(bool Opened, int Number, string? HeadSha, string? Error);
@@ -105,6 +114,9 @@ public sealed class NoForgeActs : IForgeActs
         Task.FromResult(new OpenedPullRequest(false, 0, null, NoForge));
 
     public Task<bool> RequestBotRebaseAsync(string repositoryFullName, int number, string command, CancellationToken cancellationToken) => Task.FromResult(false);
+
+    public Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken) =>
+        Task.FromResult(new BranchUpdate(false, null, NoForge));
 }
 
 /// <summary>The default branch of a repository and its head now: what a change that has no pull request is made against (ADR 0048).</summary>

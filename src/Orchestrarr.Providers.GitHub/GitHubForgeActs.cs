@@ -208,6 +208,49 @@ public sealed partial class GitHubForgeActs : IForgeActs
         }
     }
 
+    private const int UpdateReads = 8;
+
+    // "Update branch" as a developer does it: the base is merged into the branch, on the head that was authorised (the forge refuses with 422 when it has moved, or when the merge conflicts). The forge does it a moment later (202), so the head is read
+    // again until it moves; the commit it made must be a direct child of the head that was authorised, so that nothing else is taken for our own work
+    public async Task<BranchUpdate> UpdateBranchAsync(string repositoryFullName, int number, string expectedHeadSha, CancellationToken cancellationToken)
+    {
+        if (!RepositoryName().IsMatch(repositoryFullName) || number < 1 || !Sha().IsMatch(expectedHeadSha))
+        {
+            return new BranchUpdate(false, null, "the repository, the pull request or the commit is not well formed");
+        }
+        try
+        {
+            using var asked = await SendAsync(HttpMethod.Put, $"repos/{repositoryFullName}/pulls/{number}/update-branch", new { expected_head_sha = expectedHeadSha }, cancellationToken);
+            if (!asked.Ok)
+            {
+                return new BranchUpdate(false, null, Failed("the forge did not update the branch", asked).Error);
+            }
+            for (var read = 0; read < UpdateReads; read++)
+            {
+                using var pull = await SendAsync(HttpMethod.Get, $"repos/{repositoryFullName}/pulls/{number}", null, cancellationToken);
+                var head = pull.Body?.RootElement.TryGetProperty("head", out var h) == true && h.TryGetProperty("sha", out var sha) ? sha.GetString() : null;
+                if (head is not null && !string.Equals(head, expectedHeadSha, StringComparison.OrdinalIgnoreCase))
+                {
+                    return await ChildOfAsync(repositoryFullName, head, expectedHeadSha, cancellationToken);
+                }
+                await Task.Delay(_retryDelay, cancellationToken);
+            }
+            return new BranchUpdate(false, null, "the forge accepted the update but the branch did not move in time");
+        }
+        catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return new BranchUpdate(false, null, "the forge did not answer");
+        }
+    }
+
+    private async Task<BranchUpdate> ChildOfAsync(string repository, string head, string parent, CancellationToken cancellationToken)
+    {
+        using var commit = await SendAsync(HttpMethod.Get, $"repos/{repository}/git/commits/{head}", null, cancellationToken);
+        var isChild = commit.Ok && commit.Body?.RootElement.TryGetProperty("parents", out var parents) == true
+            && parents.EnumerateArray().Any(candidate => candidate.TryGetProperty("sha", out var sha) && string.Equals(sha.GetString(), parent, StringComparison.OrdinalIgnoreCase));
+        return isChild ? new BranchUpdate(true, head, null) : new BranchUpdate(false, null, "the branch moved, but not by the update that was asked for: someone else pushed to it");
+    }
+
     private const int OpenAttempts = 3;
 
     private sealed record Answer(bool Ok, int Status, JsonDocument? Body) : IDisposable
