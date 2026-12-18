@@ -76,12 +76,9 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         // What is kept of a mission goes when it no longer waits
         _controllerFailed.IntersectWith(waiting.Select(mission => mission.Id));
         var stillWaiting = waiting.Select(mission => mission.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var gone in _waitingGrants.Keys.Where(id => !stillWaiting.Contains(id)).ToList())
+        foreach (var gone in _waitingGrants.Keys.Concat(_productionUnread.Keys).Where(id => !stillWaiting.Contains(id)).ToList())
         {
             _waitingGrants.Remove(gone);
-        }
-        foreach (var gone in _productionUnread.Keys.Where(id => !stillWaiting.Contains(id)).ToList())
-        {
             _productionUnread.Remove(gone);
         }
         foreach (var mission in waiting)
@@ -229,7 +226,8 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         var observed = await FactsOfAsync(mission, dossier, cancellationToken);
         // Portarr could not be read: what runs in production is not known, which is not a release that failed (the application released may be Portarr itself, restarting). A developer looks again in a minute: the controller is
         // asked again at the next asking, and judges on what is not known only once the time allowed has run out (ADR 0104)
-        if (mission.World == World.Release && ProductionHealth.IsUnreadable(observed.Health))
+        var unreadable = mission.World == World.Release && ProductionHealth.IsUnreadable(observed.Health);
+        if (unreadable)
         {
             var since = _productionUnread.TryGetValue(mission.Id, out var first) ? first : time.GetUtcNow();
             if (time.GetUtcNow() - since < TimeSpan.FromMinutes(options.ProductionReadWaitMinutes))
@@ -242,7 +240,11 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
                 return;
             }
         }
-        _productionUnread.Remove(mission.Id);
+        // The time allowed is kept while Portarr stays unreadable: a controller that gives no decision then does not start another wait
+        if (!unreadable)
+        {
+            _productionUnread.Remove(mission.Id);
+        }
         progress.Add(mission.Id, "the controller reads the dossier and the facts");
         var view = new FactsView(observed.ChangedPaths ?? [], $"checks of the head commit: {observed.CiGreenOnExactCommit?.ToString() ?? "not known"}", mission.World == World.Staging ? "not applicable in the staging world" : observed.Health ?? "not read", [], observed.ChangeReading, observed.PullRequestReading);
         var outcome = await controller.DecideAsync(new ControllerInput(mission, WithStagingJustification(missions, dossiers, mission, dossier), view, problems.Get(mission.ProblemId)?.Entry.Brief, problems.Get(mission.ProblemId)?.Entry.Plan?.Reasons), cancellationToken);

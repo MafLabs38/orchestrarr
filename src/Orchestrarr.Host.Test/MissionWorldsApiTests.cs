@@ -529,10 +529,11 @@ public sealed class MissionWorldsApiTests
 
     private static readonly ApplicationCatalog ReleasedByBranch = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false, "release": "production" } } ] }""");
 
-    // The staging proof and the merge are done as in any problem; what comes back is the release mission of the problem, started
+    // The release mission hands over what it saw
     private static async Task HandOverReleaseAsync(HttpClient runner, string release) =>
         (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{release}/handover", new { claim = "released", whatChangedAndWhy = "released", evidenceDigests = new[] { "release:verified" }, openPoints = Array.Empty<string>(), complex = false, commit = MergeCommit }, Ct)).EnsureSuccessStatusCode();
 
+    // The staging proof and the merge are done as in any problem; what comes back is the release mission of the problem, started
     private static async Task<string> WalkToTheReleaseAsync(WorldsFactory factory, HttpClient runner)
     {
         var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
@@ -691,6 +692,22 @@ public sealed class MissionWorldsApiTests
         otherFactory.Clock.Advance(TimeSpan.FromMinutes(otherFactory.Services.GetRequiredService<MissionsOptions>().ProductionReadWaitMinutes + 1));
         await otherDriver.PassAsync(Ct);
         otherFactory.Services.GetRequiredService<MissionProgress>().Lines(otherRelease).Should().Contain(line => line.Contains("reads the dossier", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_release_that_Portarr_reads_as_not_healthy_is_judged_at_once()
+    {
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch, Clock = new(DateTimeOffset.UtcNow) };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        await HandOverReleaseAsync(runner, release);
+        factory.Production.View = new ProductionView("shop", "Critical", ["registry.example/shop:1.2.2"]);
+
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+
+        factory.Services.GetRequiredService<MissionProgress>().Lines(release).Should().Contain(line => line.Contains("reads the dossier", StringComparison.Ordinal), "only a Portarr that cannot be read is waited for (ADR 0104 point 3)");
     }
 
     [Fact]
