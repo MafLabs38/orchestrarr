@@ -126,6 +126,22 @@ public sealed class MachineApiTests
     }
 
     [Fact]
+    public async Task A_machine_taken_out_of_the_configuration_is_no_longer_shown_though_the_store_keeps_it()
+    {
+        using var factory = new MachineFactory();
+        using var person = await SignedIn(factory);
+        // A machine the store knows from an earlier configuration: no runner serves it any more, it would stay Qualifying for ever
+        _ = factory.Services.GetRequiredService<MachinePool>().Register("retired", MachineRole.Release);
+
+        var all = await person.GetFromJsonAsync<JsonElement>("/api/v1/machines", Ct);
+        var board = await person.GetFromJsonAsync<JsonElement>("/api/v1/flow/board", Ct);
+
+        all.GetProperty("machines").EnumerateArray().Select(machine => machine.GetProperty("id").GetString()).Should().BeEquivalentTo("leipzig", "bilbao", "elsewhere");
+        board.GetRawText().Should().NotContain("retired");
+        factory.Services.GetRequiredService<MachinePool>().Get("retired").Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task A_claim_takes_the_machine_and_the_view_says_who_holds_it_and_giving_it_back_makes_it_finished()
     {
         using var factory = new MachineFactory();

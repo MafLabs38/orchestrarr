@@ -32,6 +32,12 @@ internal static class MachineEndpoints
     private const int DefaultWindowHours = 24;
     private const int MaxWindowHours = 24 * 30;
 
+    /// <summary>The machines of the pool that the configuration still declares: one taken out of <c>Missions:Machines</c> stays in the store with its history, but no runner serves it any more, so the screens do not show it waiting for ever.</summary>
+    internal static IReadOnlyList<Machine> Declared(IServiceProvider services) =>
+        services.GetService<MachinePool>() is { } pool && services.GetService<MissionsOptions>() is { } options
+            ? [.. pool.All().Where(machine => options.Machines.Any(setting => string.Equals(setting.Id, machine.Id, StringComparison.Ordinal)))]
+            : [];
+
     public static void MapMachineEndpoints(this RouteGroupBuilder api)
     {
         api.MapGet("/machines", (int? hours, IServiceProvider services, TimeProvider time) =>
@@ -43,7 +49,7 @@ internal static class MachineEndpoints
             var options = services.GetRequiredService<MissionsOptions>();
             var window = Math.Clamp(hours ?? DefaultWindowHours, 1, MaxWindowHours);
             var now = time.GetUtcNow();
-            var machines = pool.All().Select(machine => ViewOf(machine, options, pool.Transitions(machine.Id, now.AddHours(-window)), now, window)).ToList();
+            var machines = Declared(services).Select(machine => ViewOf(machine, options, pool.Transitions(machine.Id, now.AddHours(-window)), now, window)).ToList();
             return Results.Ok(new MachinesResponse(machines, window));
         }).RequireAuthorization(Permissions.FleetRead);
 
