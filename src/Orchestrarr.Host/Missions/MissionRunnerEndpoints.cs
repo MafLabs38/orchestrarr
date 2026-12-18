@@ -92,7 +92,8 @@ public sealed class MissionProgress(TimeProvider time)
     private readonly Dictionary<string, int> _reworked = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _resumed = new(StringComparer.Ordinal);
 
-    /// <summary>How many times a mission whose work stopped with nothing handed over is offered again: a work that stops each time is left to the sweep, which ends it when its mandate expires.</summary>
+    /// <summary>How many times a mission whose work stopped with nothing handed over is offered again, for one lifetime of the control plane (the count is not kept across a start): a work that stops each time is
+    /// left to the sweep, which ends it when its mandate expires, and that expiry bounds it in every case.</summary>
     public const int ResumesAllowed = 2;
 
     /// <summary>Whether a mission whose work stopped with nothing handed over may be offered again (it does not count it).</summary>
@@ -330,7 +331,8 @@ internal static partial class MissionRunnerEndpoints
         // A mission is offered when its mandate has just been issued, or when the controller sent it back after a dossier (once for each send-back): the same mandate goes on with the remarks
         var pool = context.RequestServices.GetService<MachinePool>();
         var catalog = context.RequestServices.GetRequiredService<IApplicationCatalog>();
-        var mission = missions.Open().Where(candidate => ((candidate.State == MissionState.Mandated && !progress.RecentlyOffered(candidate.Id, machine)) || IsReworkDue(candidate, dossiers, progress) || IsInterrupted(candidate, pool, catalog, problems, dossiers, progress)) && MandateOf(candidate, mandates) is { } offered && offered.RunnerId == name && offered.ExpiresAt > time.GetUtcNow() && (world is null || string.Equals(candidate.World.ToString(), world, StringComparison.OrdinalIgnoreCase)))
+        var stop = context.RequestServices.GetService<IStopSignal>();
+        var mission = missions.Open().Where(candidate => ((candidate.State == MissionState.Mandated && !progress.RecentlyOffered(candidate.Id, machine)) || IsReworkDue(candidate, dossiers, progress) || IsInterrupted(candidate, pool, stop, catalog, problems, dossiers, progress)) && MandateOf(candidate, mandates) is { } offered && offered.RunnerId == name && offered.ExpiresAt > time.GetUtcNow() && (world is null || string.Equals(candidate.World.ToString(), world, StringComparison.OrdinalIgnoreCase)))
             .Where(candidate => IsItsTurn(candidate, problems))
             .FirstNext(problems);
         if (mission is null || MandateOf(mission, mandates) is not { } mandate || problems.Get(mission.ProblemId)?.Entry is not { Repositories.Count: 1 } entry)
@@ -390,9 +392,10 @@ internal static partial class MissionRunnerEndpoints
     private static bool IsReworkDue(Mission candidate, IDossierStore dossiers, MissionProgress progress) => IsSentBack(candidate, dossiers) && !progress.WasOffered(candidate.Id, candidate.SendBacks);
 
     // A running mission of a world that works on a lab machine whose work stopped with nothing handed over: no machine holds it any more (the control plane started again and put its machines to qualify, or the lease
-    // expired because its runner gave no sign of life), so no runner works on it. It is offered again, a few times, rather than holding the line of its repository until its mandate expires
-    private static bool IsInterrupted(Mission candidate, MachinePool? pool, IApplicationCatalog catalog, IProblemStore problems, IDossierStore dossiers, MissionProgress progress) =>
-        candidate.State == MissionState.Running && pool is not null && !IsReworkDue(candidate, dossiers, progress) && progress.CanResume(candidate.Id)
+    // expired because its runner gave no sign of life), so no runner works on it. It is offered again, a few times, rather than holding the line of its repository until its mandate expires. Never while the global stop
+    // is engaged: a work that the stop cut is in the same state, and the sweep ends it
+    private static bool IsInterrupted(Mission candidate, MachinePool? pool, IStopSignal? stop, IApplicationCatalog catalog, IProblemStore problems, IDossierStore dossiers, MissionProgress progress) =>
+        candidate.State == MissionState.Running && pool is not null && stop is not { Engaged: true } && !IsReworkDue(candidate, dossiers, progress) && progress.CanResume(candidate.Id)
         && !pool.All().Any(held => held.State == MachineState.InProcess && string.Equals(held.MissionId, candidate.Id, StringComparison.Ordinal))
         && problems.Get(candidate.ProblemId)?.Entry is { Repositories.Count: 1 } entry && TakesMachine(candidate.World, catalog.Find($"repository:{entry.Repositories[0]}"));
 

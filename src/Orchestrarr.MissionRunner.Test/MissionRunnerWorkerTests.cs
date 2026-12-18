@@ -163,7 +163,7 @@ public sealed class MissionRunnerWorkerTests
         (await Worker(plane, shell, options).TakeOneAsync(Ct)).Should().BeTrue();
 
         await plane.DidNotReceiveWithAnyArgs().HandOverAsync(default!, default!, Ct);
-        await plane.Received().ProgressAsync("m1", Arg.Is<string>(line => line.Contains("global stop", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
+        await plane.Received().ProgressAsync("m1", Arg.Is<string>(line => line.Contains("global stop could not be read", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
     }
 
     [Fact]

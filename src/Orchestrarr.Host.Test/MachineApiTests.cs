@@ -5,6 +5,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Orchestrarr.Core.Approvals;
+using Orchestrarr.Core.Launch;
 using Orchestrarr.Core.Machines;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Host.Missions;
@@ -198,6 +200,36 @@ public sealed class MachineApiTests
         await Qualify(runner, "leipzig", passed: true);
         (await ClaimAsync(runner, "leipzig")).ValueKind.Should().Be(JsonValueKind.Null, "a work that stops each time is left to the sweep");
         missions.Get(missionId)!.State.Should().Be(MissionState.Running);
+    }
+
+    [Fact]
+    public async Task A_pass_taken_up_again_after_a_send_back_keeps_its_remarks_and_nothing_is_taken_up_while_the_global_stop_is_engaged()
+    {
+        using var factory = new MachineFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        var pool = factory.Services.GetRequiredService<MachinePool>();
+        var missions = factory.Services.GetRequiredService<IMissionStore>();
+        var progress = factory.Services.GetRequiredService<MissionProgress>();
+        await Qualify(runner, "leipzig", passed: true);
+        (await ClaimAsync(runner, "leipzig")).GetProperty("missionId").GetString().Should().Be(missionId);
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
+        // The controller sent the first try back with remarks, and the pass it asks for was handed out
+        missions.Save(missions.Get(missionId)! with { SendBacks = 1 });
+        factory.Services.GetRequiredService<IDossierStore>().Save(new Dossier(missionId, "claim", "why", [], [], false, null, Head));
+        progress.Remark(missionId, "the lint fails");
+        progress.TakeRework(missionId, 1).Should().BeTrue();
+
+        _ = pool.Register("leipzig", MachineRole.Staging);
+        await Qualify(runner, "leipzig", passed: true);
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(true, new AuditEntry(DateTimeOffset.UtcNow, AuditEvents.KillSwitchEngaged, "alice", null, null), Ct);
+        (await ClaimAsync(runner, "leipzig")).ValueKind.Should().Be(JsonValueKind.Null, "a work that the stop cut looks the same, and is not taken up while the stop is engaged");
+
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(false, new AuditEntry(DateTimeOffset.UtcNow, AuditEvents.KillSwitchReleased, "alice", null, null), Ct);
+        var again = await ClaimAsync(runner, "leipzig");
+        again.GetProperty("missionId").GetString().Should().Be(missionId);
+        again.GetProperty("resumed").GetBoolean().Should().BeTrue();
+        again.GetProperty("remarks").GetString().Should().Be("the lint fails", "the pass that stopped was the one the send-back asked for");
     }
 
     [Fact]
