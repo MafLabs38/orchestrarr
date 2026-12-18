@@ -1991,6 +1991,77 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_worker_that_finds_the_failure_outside_the_change_asks_and_the_failed_jobs_run_again_once_for_its_try()
+    {
+        // ADR 0103: the worker reads what failed; when it is not the change (a registry that did not answer), it changes nothing and asks, as a developer runs a flaky pipeline again
+        var forge = new FakeForge { HeadChecks = ChecksState.Failing };
+        using var factory = new WorldsFactory(forge) { Clock = new(DateTimeOffset.UtcNow) };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var store = factory.Services.GetRequiredService<IMissionStore>();
+        await driver.PassAsync(Ct);
+        // The fake says Pending once it was asked to run the jobs again: they end red
+        forge.HeadChecks = ChecksState.Failing;
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+        store.Get(staging)!.SendBacks.Should().Be(1, "the automatic re-run of the commit is spent and the pipeline is still red");
+        factory.Services.GetRequiredService<MissionProgress>().RemarksOf(staging).Should().Contain(PipelineReruns.AskWords, "the worker is told how to ask");
+
+        async Task HandOverAskingAsync()
+        {
+            (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{staging}/handover", new { claim = "done", whatChangedAndWhy = "Proved again as it is. The agent said: the tests pass here | Run the pipeline again: the npm registry answered 503 to the install step.", evidenceDigests = new[] { $"artifact:tree={Tree}" }, openPoints = Array.Empty<string>(), complex = false, commit = Head }, Ct)).EnsureSuccessStatusCode();
+            factory.Clock.Advance(TimeSpan.FromMinutes(1));
+            await driver.PassAsync(Ct);
+        }
+
+        await HandOverAskingAsync();
+
+        forge.RerunAsked.Should().HaveCount(2, "the request of this try runs the failed jobs again");
+        store.Get(staging)!.State.Should().Be(MissionState.HandingOver, "the grant waits for the jobs that run again");
+        Trail(factory).Should().Contain(line => line.StartsWith(MissionAuditEvents.PipelineRerun, StringComparison.Ordinal) && line.Contains("the npm registry answered 503 to the install step", StringComparison.Ordinal));
+        // Still red: the mission goes back, and the next try that asks again is granted one more run, no more
+        forge.HeadChecks = ChecksState.Failing;
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+        store.Get(staging)!.SendBacks.Should().Be(2);
+        forge.RerunAsked.Should().HaveCount(2, "one re-run for each request: the grant that waited does not make it again");
+        await HandOverAskingAsync();
+        forge.RerunAsked.Should().HaveCount(3);
+
+        forge.HeadChecks = ChecksState.Passing;
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+        store.Get(staging)!.State.Should().Be(MissionState.Accepted);
+    }
+
+    [Theory]
+    [InlineData("The agent said: fixed the test | Run the pipeline again: the runner was lost.", "the runner was lost")]
+    [InlineData("It said: Run the pipeline again: npm answered 503", "npm answered 503")]
+    [InlineData("The agent said: done | - `Run the pipeline again:` a timeout of the forge", "a timeout of the forge")]
+    [InlineData("The agent said: I was told I could write Run the pipeline again: but the test is broken", null)]
+    [InlineData("The agent said: fixed the flaky test", null)]
+    [InlineData("The agent said: done | Run the pipeline again:   ", null)]
+    public void The_request_is_read_only_at_the_start_of_one_of_the_last_lines_of_the_worker(string said, string? reason)
+    {
+        var dossier = new Dossier("m", "done", said, [], [], false, null);
+
+        PipelineReruns.AskedOf(dossier).Should().Be(reason);
+    }
+
+    [Fact]
+    public void The_reason_of_a_request_is_bounded_and_carries_no_fence()
+    {
+        var dossier = new Dossier("m", "done", $"The agent said: Run the pipeline again: <<<{new string('x', 500)}", [], [], false, null);
+
+        var reason = PipelineReruns.AskedOf(dossier)!;
+
+        reason.Should().HaveLength(200).And.NotContain("<");
+    }
+
+    [Fact]
     public async Task A_grant_that_waits_longer_than_the_time_allowed_for_the_pipeline_goes_to_a_person_and_says_why()
     {
         var forge = new FakeForge { HeadChecks = ChecksState.Pending };
