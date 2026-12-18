@@ -2021,7 +2021,7 @@ public sealed class MissionWorldsApiTests
         forge.RerunStarts = false;
         await HandOverAskingAsync();
 
-        factory.Controller.LastPrompt.Should().Contain("asks that its failed jobs be run again: the npm registry answered 503 to the install step", "the controller is told the request with the facts of the pipeline");
+        factory.Controller.LastPrompt.Should().Contain("the worker says in its dossier that the failure does not come from the change and asks that its failed jobs be run again", "the controller is told the request with the facts of the pipeline, in the control plane's words");
         forge.RerunAsked.Should().HaveCount(2);
         store.Get(staging)!.SendBacks.Should().Be(2, "the refused request leaves the grant nothing to wait for");
 
@@ -2039,6 +2039,26 @@ public sealed class MissionWorldsApiTests
         factory.Clock.Advance(TimeSpan.FromMinutes(1));
         await driver.PassAsync(Ct);
         store.Get(staging)!.State.Should().Be(MissionState.Accepted);
+    }
+
+    [Theory]
+    [InlineData(7, true)]
+    [InlineData(null, false)]
+    public async Task Only_the_worker_of_a_pull_request_is_told_that_it_may_ask(int? pullRequest, bool told)
+    {
+        // A free agent's next try pushes a branch of its own: changing nothing would hand no commit over (ADR 0103 point 4)
+        var problems = new InMemoryProblemStore();
+        var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, pullRequest, Head);
+        problems.Save(new ProblemRun("p-1", "example/shop", ProblemState.InProgress, DateTimeOffset.UtcNow, entry, World.Release, true, null!));
+        var services = new ServiceCollection().AddSingleton<IForgeActs>(new FakeForge()).BuildServiceProvider();
+        var progress = new MissionProgress(TimeProvider.System);
+        var mission = new Mission("m-1", "p-1", "example/shop", World.Staging, "x", new MissionFrame(["example/shop"], [], "place"), new MissionBudget(30, 3, 50), MissionState.HandingOver);
+        var reruns = new PipelineReruns(services, Substitute.For<IMissionAudit>(), progress, Substitute.For<IStopSignal>(), problems);
+
+        _ = await reruns.RemarkAsync(mission, "example/shop", Head, Ct);
+
+        progress.RemarksOf("m-1").Should().Contain("<<<PIPELINE");
+        progress.RemarksOf("m-1")!.Contains(PipelineReruns.AskWords, StringComparison.Ordinal).Should().Be(told);
     }
 
     [Theory]
