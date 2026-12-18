@@ -50,38 +50,13 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
             // A pull request that its bot made before an earlier operation of the lot was merged is behind its base: the bot is asked to rebase it and the lot goes on with the next operation (ADR 0055)
             if (problems.Get(entry.ProblemId) is not { State: ProblemState.InProgress })
             {
-                var verdict = await bots.JudgeAsync(entry, cancellationToken);
-                switch (verdict.Kind)
+                var (fresh, answer) = await FreshenAtValidationAsync(one, entry, repository, cancellationToken);
+                if (answer is not null)
                 {
-                    case Freshness.Left:
-                        _ = await audit.RecordAsync(MissionAuditEvents.QueuedProblemRefused, entry.ProblemId, $"not started: {verdict.Reason}", CancellationToken.None);
-                        return new ValidatedProblem(one.RowId, entry.ProblemId, null, null, "thePullRequestMoved");
-                    case Freshness.Superseded:
-                        // The same outcome as in the line: its bot closed it because another change brought it, so the operation is done by another one
-                        await bots.DoneByAnotherAsync(entry, verdict, cancellationToken);
-                        return new ValidatedProblem(one.RowId, entry.ProblemId, null, null, "doneByAnotherOperation");
-                    case Freshness.Followed:
-                        entry = entry with { HeadSha = verdict.Head };
-                        one = one with { Entry = entry };
-                        await bots.FollowedAsync(entry.ProblemId, verdict.Head, cancellationToken);
-                        break;
-                    case Freshness.NeedsRebase:
-                        // Behind its base and about to start (its lot is free, nothing waits before it): it is brought up to it now and starts on that head (ADR 0102)
-                        var update = !Busy(repository) && bots.IsItsTurn(entry) ? await bots.TryUpdateBranchAsync(entry, verdict, cancellationToken) : null;
-                        if (update is { Updated: true, HeadSha: { } updated })
-                        {
-                            entry = entry with { HeadSha = updated };
-                            one = one with { Entry = entry };
-                            break;
-                        }
-                        _ = line.Enqueue(new QueuedProblem(one.RowId, verdict.Head is { } newer ? entry with { HeadSha = newer } : entry, time.GetUtcNow()));
-                        // A bot that cannot be asked puts it aside at once: the answer says so, as the flow does
-                        return await bots.ParkAsync(entry, verdict, null, update is not null, cancellationToken)
-                            ? new ValidatedProblem(one.RowId, entry.ProblemId, null, null, null, Queued: true)
-                            : new ValidatedProblem(one.RowId, entry.ProblemId, null, null, "putAside");
-                    default:
-                        break;
+                    return answer;
                 }
+                one = fresh;
+                entry = fresh.Entry!;
             }
             // A problem already in progress is the conductor's to refuse ("already being worked on"), not a reason to queue it again
             if (problems.Get(entry.ProblemId) is { State: ProblemState.InProgress } || (!line.Waits(repository, waiting => CannotStart(waiting.Entry.ProblemId)) && !Busy(repository)))
@@ -96,6 +71,39 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
         finally
         {
             _ = gate.Release();
+        }
+    }
+
+    // What the forge says of the ticked pull request at its validation (ADR 0055, ADR 0102): the problem as it starts (on the head it follows or that the gateway made), or the answer when it does not start now
+    private async Task<(PreparedProblem One, ValidatedProblem? Answer)> FreshenAtValidationAsync(PreparedProblem one, PlanEntry entry, string repository, CancellationToken cancellationToken)
+    {
+        var verdict = await bots.JudgeAsync(entry, cancellationToken);
+        switch (verdict.Kind)
+        {
+            case Freshness.Left:
+                _ = await audit.RecordAsync(MissionAuditEvents.QueuedProblemRefused, entry.ProblemId, $"not started: {verdict.Reason}", CancellationToken.None);
+                return (one, new ValidatedProblem(one.RowId, entry.ProblemId, null, null, "thePullRequestMoved"));
+            case Freshness.Superseded:
+                // The same outcome as in the line: its bot closed it because another change brought it, so the operation is done by another one
+                await bots.DoneByAnotherAsync(entry, verdict, cancellationToken);
+                return (one, new ValidatedProblem(one.RowId, entry.ProblemId, null, null, "doneByAnotherOperation"));
+            case Freshness.Followed:
+                entry = entry with { HeadSha = verdict.Head };
+                await bots.FollowedAsync(entry.ProblemId, verdict.Head, cancellationToken);
+                return (one with { Entry = entry }, null);
+            case Freshness.NeedsRebase:
+                // Behind its base and about to start (its lot is free, nothing waits before it): it is brought up to it now and starts on that head (ADR 0102)
+                var update = !Busy(repository) && bots.IsItsTurn(entry) ? await bots.TryUpdateBranchAsync(entry, verdict, cancellationToken) : null;
+                if (update is { Updated: true, HeadSha: { } updated })
+                {
+                    return (one with { Entry = entry with { HeadSha = updated } }, null);
+                }
+                _ = line.Enqueue(new QueuedProblem(one.RowId, verdict.Head is { } newer ? entry with { HeadSha = newer } : entry, time.GetUtcNow()));
+                // A bot that cannot be asked puts it aside at once: the answer says so, as the flow does
+                var parked = await bots.ParkAsync(entry, verdict, null, update is not null, cancellationToken);
+                return (one, parked ? new ValidatedProblem(one.RowId, entry.ProblemId, null, null, null, Queued: true) : new ValidatedProblem(one.RowId, entry.ProblemId, null, null, "putAside"));
+            default:
+                return (one, null);
         }
     }
 
