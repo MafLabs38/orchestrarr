@@ -318,6 +318,32 @@ public sealed class GitHubPullRequestFactsTests
     }
 
     [Fact]
+    public async Task The_commit_of_a_merge_is_judged_on_the_pipeline_of_its_branch_not_on_a_pull_request_that_starts_from_it()
+    {
+        // Seen on a real release: the release pull request from the integration branch has the merge commit as its head, and its hour-long mutation job kept the merge "not over"
+        const string MergeSha = "3333333333333333333333333333333333333333";
+        Serve("""{ "check_runs": [ { "status": "completed", "conclusion": "success" } ] }""");
+        _routes["/repos/example/app/pulls/3"] = $$"""{ "draft": false, "merged": true, "merge_commit_sha": "{{MergeSha}}", "head": { "sha": "{{Head}}" }, "base": { "sha": "{{Base}}" } }""";
+        _routes[$"/repos/example/app/git/commits/{MergeSha}"] = """{ "tree": { "sha": "4444444444444444444444444444444444444444" } }""";
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """
+            { "check_runs": [ { "name": "build", "status": "completed", "conclusion": "success", "check_suite": { "id": 1 } },
+                              { "name": "mutation", "status": "in_progress", "conclusion": null, "check_suite": { "id": 2 } } ] }
+            """;
+        _routes["/repos/example/app/actions/runs"] = """
+            { "workflow_runs": [ { "event": "push", "path": ".github/workflows/ci.yml", "check_suite_id": 1, "head_repository": { "full_name": "example/app" } },
+                                 { "event": "pull_request", "path": ".github/workflows/mutation.yml", "check_suite_id": 2, "head_repository": { "full_name": "example/app" } } ] }
+            """;
+
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Passing, "the pipeline of the branch is over and green");
+
+        _routes["/repos/example/app/actions/runs"] = """
+            { "workflow_runs": [ { "event": "push", "path": ".github/workflows/ci.yml", "check_suite_id": 1, "head_repository": { "full_name": "example/app" } },
+                                 { "event": "push", "path": ".github/workflows/mutation.yml", "check_suite_id": 2, "head_repository": { "full_name": "example/app" } } ] }
+            """;
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending, "a job of the branch's own pipeline that runs is waited for");
+    }
+
+    [Fact]
     public async Task The_red_pipelines_of_the_default_branch_are_the_last_run_of_each_workflow_that_did_not_pass_and_never_the_forges_own_jobs()
     {
         _routes["/repos/example/app"] = """{ "default_branch": "develop" }""";
