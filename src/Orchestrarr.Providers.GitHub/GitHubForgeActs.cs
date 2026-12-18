@@ -268,6 +268,11 @@ public sealed partial class GitHubForgeActs : IForgeActs
 
     private const int ExcerptChars = 700;
 
+    // At most this many bytes of a log are read, and this many characters of a line are looked at
+    private const int LogBytes = 8 * 1024 * 1024;
+
+    private const int LineChars = 4 * ExcerptChars;
+
     [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T[0-9:.]+Z\s?", RegexOptions.None, 250)]
     private static partial Regex LogTimestamp();
 
@@ -396,8 +401,9 @@ public sealed partial class GitHubForgeActs : IForgeActs
             await using var stream = await log.Content.ReadAsStreamAsync(limit.Token);
             using var reader = new StreamReader(new BoundedStream(stream, LogBytes));
             var kept = new Queue<string>();
-            while (await reader.ReadLineAsync(limit.Token) is { } line)
+            while (await reader.ReadLineAsync(limit.Token) is { } whole)
             {
+                var line = whole.Length > LineChars ? whole[..LineChars] : whole;
                 if (FailureLine().IsMatch(line))
                 {
                     kept.Enqueue(line.Length > ExcerptChars ? line[..ExcerptChars] : line);
@@ -409,15 +415,11 @@ public sealed partial class GitHubForgeActs : IForgeActs
             }
             return Excerpt(string.Join('\n', kept));
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception failure) when (failure is RegexMatchTimeoutException || (failure is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return "the log of the job could not be read in time";
         }
     }
-
-    // At most this many bytes of a log are read
-    private const int LogBytes = 8 * 1024 * 1024;
-
 
     /// <summary>The last lines of a log that speak of a failure, without their time stamps, bounded: what a developer reads first.</summary>
     internal static string Excerpt(string log)

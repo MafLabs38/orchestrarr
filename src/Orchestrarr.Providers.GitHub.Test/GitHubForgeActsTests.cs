@@ -455,6 +455,8 @@ public sealed class GitHubForgeActsTests
 
         public HttpStatusCode Rerun { get; init; } = HttpStatusCode.Created;
 
+        public Uri LogAddress { get; init; } = new("https://logs.example/job-31");
+
         // The run reads as completed this many times after the re-run is asked, before it is in progress
         public int CompletedReadings { get; set; } = 1;
 
@@ -477,7 +479,7 @@ public sealed class GitHubForgeActsTests
             var response = new HttpResponseMessage(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
             if (status == HttpStatusCode.Found)
             {
-                response.Headers.Location = new Uri("https://logs.example/job-31");
+                response.Headers.Location = LogAddress;
             }
             return Task.FromResult(response);
         }
@@ -525,6 +527,20 @@ public sealed class GitHubForgeActsTests
         failure.Excerpt.Should().Be("  Failed McpTools.should_answer [1 s]\nError: Resource temporarily unavailable", "only the lines that speak of a failure, without their time stamps");
         forge.Requests.Should().Contain(("GET logs.example/job-31", false), "the address the forge redirects to never receives the token");
         forge.Requests.Where(request => request.Request.StartsWith("GET api.github.com", StringComparison.Ordinal)).Should().OnlyContain(request => request.Token);
+    }
+
+    [Theory]
+    [InlineData("http://logs.example/job-31")]
+    [InlineData("/job-31")]
+    public async Task A_log_that_the_forge_sends_elsewhere_than_an_https_address_is_not_read(string address)
+    {
+        var forge = new RedPipeline { LogAddress = new Uri(address, UriKind.RelativeOrAbsolute) };
+
+        var failure = await Fast(forge).ReadPipelineFailureAsync("example/shop", Head, TestContext.Current.CancellationToken);
+
+        failure!.Jobs.Should().Equal("test-backend (sqlite)");
+        failure.Excerpt.Should().Contain("could not be read");
+        forge.Requests.Should().NotContain(request => request.Request.Contains("job-31", StringComparison.Ordinal) && !request.Request.Contains("/logs", StringComparison.Ordinal));
     }
 
     [Fact]
