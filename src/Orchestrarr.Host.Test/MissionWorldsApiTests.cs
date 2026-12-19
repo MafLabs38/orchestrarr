@@ -3011,9 +3011,9 @@ public sealed class MissionWorldsApiTests
 
         credential.GetProperty("allowed").GetBoolean().Should().BeTrue(credential.ToString());
         credential.GetProperty("token").GetString().Should().Be($"{FakeForge.PushToken}-1");
-        forge.CredentialsMade.Should().Equal([("example/shop", false)], "an operation that is not about its pipeline gets a credential that cannot change a workflow");
+        forge.CredentialsMade.Should().Equal([("example/shop", false)], "the settings of this control plane forbid .github/**: the frame wins over the permission every operation has");
         var trail = factory.Services.GetRequiredService<Orchestrarr.Core.Approvals.IAuditLog>().Page(100).Select(row => $"{row.Entry.Event} {row.Entry.Detail}").ToList();
-        trail.Should().Contain(line => line.Contains("PushBranch", StringComparison.Ordinal) && line.Contains("not about its pipeline", StringComparison.Ordinal), "the credential and why it may or may not change a workflow are written down");
+        trail.Should().Contain(line => line.Contains("PushBranch", StringComparison.Ordinal) && line.Contains("the frame of the mission forbids the pipeline files", StringComparison.Ordinal), "the credential and why it may or may not change a workflow are written down");
         trail.Should().NotContain(line => line.Contains(FakeForge.PushToken, StringComparison.Ordinal));
 
         // A renewal revokes the credential it replaces once the runner placed the new one, never before, and the end of the agent revokes the last one, on the forge itself

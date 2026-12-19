@@ -606,9 +606,10 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         }
     }
 
-    // The frame of a mission: the repositories of the plan entry, and the forbidden paths of the settings, the floor that every mission carries and the pipelines of an operation that is not about them, written once
+    // The frame of a mission: the repositories of the plan entry, and the forbidden paths of the settings and the floor that every mission carries, written once. The pipelines are open to every operation: a change touches
+    // its pipeline when it needs to, like a developer's, under the guard of the policy and the controller's reading (the maintainer, 2026-12-19, ADR 0057)
     private MissionFrame FrameFor(ProblemRun run, string place) =>
-        new(run.Entry.Repositories, [.. options.ForbiddenPaths.Union(ForbiddenPathsDefaults.Floor, StringComparer.Ordinal).Union(PipelineChanges.ForbiddenFor(run.Entry), StringComparer.Ordinal)], place);
+        new(run.Entry.Repositories, [.. options.ForbiddenPaths.Union(ForbiddenPathsDefaults.Floor, StringComparer.Ordinal)], place);
 
     // **Not cancellable**: it runs where the state has already moved (the mission before is accepted or ended and its mandate revoked), so a cancellation here would leave a problem with no mission to follow; the token is
     // read before the first write, never after.

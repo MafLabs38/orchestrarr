@@ -2,30 +2,30 @@ using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Core.Test.Missions;
 
-/// <summary>The control plane justifies the permission to change a pipeline (ADR 0057): the operation must be about its pipeline **and** its approved frame must leave the pipeline files open.</summary>
+/// <summary>The permission to change a pipeline (ADR 0057, revised 2026-12-19): every operation has it, unless the frame of its mission forbids the pipeline files.</summary>
 public sealed class PushGrantsTests
 {
     private static PlanEntry Entry(string kind, string? nature = null, int? pullRequest = null) =>
         new("p", "app", "x", "x", ["o/r"], World.Git, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UnixEpoch, pullRequest,
             Brief: new ProblemBrief(kind, "o/r", "d", true, Nature: nature));
 
-    private static MissionFrame Frame(PlanEntry entry) => new(["o/r"], [.. ForbiddenPathsDefaults.Floor, .. PipelineChanges.ForbiddenFor(entry)], "here");
+    private static readonly MissionFrame Floored = new(["o/r"], [.. ForbiddenPathsDefaults.Floor], "here");
 
     [Theory]
-    [InlineData("FailingCi", null, true)]
-    [InlineData("NoPipeline", null, true)]
-    [InlineData("DependencyUpdate", "PipelineToolUpdate", true)]
-    [InlineData("ImageUpdate", "BaseImageUpdate", true)]
-    [InlineData("DependencyAlert", "SecurityAlert", false)]
-    [InlineData("DependencyUpdate", "LibraryUpdate", false)]
-    public void The_credential_may_change_a_workflow_only_for_an_operation_about_its_pipeline(string kind, string? nature, bool pipelines)
+    [InlineData("FailingCi", null)]
+    [InlineData("NoPipeline", null)]
+    [InlineData("DependencyUpdate", "PipelineToolUpdate")]
+    [InlineData("ImageUpdate", "BaseImageUpdate")]
+    [InlineData("DependencyAlert", "SecurityAlert")]
+    [InlineData("DependencyUpdate", "LibraryUpdate")]
+    public void The_credential_may_change_a_workflow_whatever_the_operation_since_a_change_touches_its_pipeline_when_it_needs_to(string kind, string? nature)
     {
         var entry = Entry(kind, nature);
 
-        var grant = PushGrants.For(entry, Frame(entry));
+        var grant = PushGrants.For(entry, Floored);
 
-        grant.Pipelines.Should().Be(pipelines);
-        grant.Justification.Should().Contain(pipelines ? "about its pipeline" : "not about its pipeline");
+        grant.Pipelines.Should().BeTrue("a library that needs a newer runtime raises it in the pipeline too, as a developer would");
+        grant.Justification.Should().Contain("when it needs to");
     }
 
     [Fact]
@@ -55,7 +55,7 @@ public sealed class PushGrantsTests
 
     [Fact]
     public void The_floor_of_every_frame_does_not_by_itself_take_the_workflows_away() =>
-        PushGrants.For(Entry("FailingCi"), Frame(Entry("FailingCi"))).Pipelines.Should().BeTrue("the floor names other files of the forge's folder, not its workflows");
+        PushGrants.For(Entry("FailingCi"), Floored).Pipelines.Should().BeTrue("the floor names other files of the forge's folder, not its workflows");
 
     [Fact]
     public void Only_the_staging_lists_the_push_of_a_branch()

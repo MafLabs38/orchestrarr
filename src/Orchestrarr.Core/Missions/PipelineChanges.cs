@@ -20,13 +20,6 @@ public static partial class PipelineChanges
         ".circleci/**", "**/Jenkinsfile*", "azure-pipelines*.yml", "**/.travis.yml", "**/bitbucket-pipelines.yml",
     ];
 
-    /// <summary>Whether this operation is about the pipeline itself: a red pipeline, a pull request that raises a tool of the pipeline, or the base image whose runtime the pipeline follows (ADR 0054's nature). The kind and the nature are what the control plane read of the row, never an agent's word.</summary>
-    public static bool MayChange(PlanEntry entry)
-    {
-        ArgumentNullException.ThrowIfNull(entry);
-        return entry.Brief is { Kind: nameof(ProblemKind.FailingCi) or nameof(ProblemKind.NoPipeline) } or { Nature: nameof(ProblemNature.PipelineToolUpdate) or nameof(ProblemNature.BaseImageUpdate) };
-    }
-
     /// <summary>Whether this operation creates the pipeline of a repository that has none (CASE-17): its change is new files only, a workflow and the configuration of a linter, and nothing else.</summary>
     public static bool CreatesPipeline(PlanEntry entry)
     {
@@ -44,9 +37,6 @@ public static partial class PipelineChanges
         ".eslintrc", ".eslintrc.json", ".eslintrc.yml",
         ".flake8", "ruff.toml", ".ruff.toml", ".golangci.yml", ".golangci.yaml", ".rubocop.yml",
     ];
-
-    /// <summary>The paths that the frame of this operation's missions forbids beyond the floor: the pipelines, unless the operation is about them.</summary>
-    public static IReadOnlyList<string> ForbiddenFor(PlanEntry entry) => MayChange(entry) ? [] : Paths;
 
     /// <summary>Whether a change ships nothing: it is read in full and every file of it is a pipeline file, so a repository that releases by its commit types publishes no release for it. Judged from the files of the merged change, never from the nature of the problem or the title of the pull request.</summary>
     public static bool ShipsNothing(IReadOnlyList<string> changedPaths, bool pathsComplete) => pathsComplete && changedPaths.Count > 0 && changedPaths.All(IsPipeline);

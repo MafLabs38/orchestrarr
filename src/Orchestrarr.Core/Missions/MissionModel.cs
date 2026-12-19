@@ -2,8 +2,8 @@ namespace Orchestrarr.Core.Missions;
 
 /// <summary>
 /// The paths that no mission may touch whatever the settings say: the files that decide who must review (<c>CODEOWNERS</c>), the submodule list that CI checks out, where the dependency bot fetches from (its registries are what
-/// <c>.npmrc</c> is to a package manager), the encrypted files and the environment files. **The pipelines are not in the floor** (the maintainer, 2026-11-26, ADR 0055): an operation whose object is the pipeline may change it, under the
-/// guard of <see cref="PipelineChanges"/>; every other operation has them in the frame of its missions (<see cref="PipelineChanges.ForbiddenFor"/>). One list, for the conductor's options and for the authority's floor.
+/// <c>.npmrc</c> is to a package manager), the encrypted files and the environment files. **The pipelines are not in the floor** (the maintainer, 2026-11-26, ADR 0055): every operation may change them when its change needs it (the maintainer,
+/// 2026-12-19), under the guard of <see cref="PipelineChanges"/>. One list, for the conductor's options and for the authority's floor.
 /// </summary>
 public static class ForbiddenPathsDefaults
 {
