@@ -51,7 +51,7 @@ A demonstration played once by hand proves that a path exists, not that the case
 | # | Variant | What refuses it | How it is proved |
 |---|---|---|---|
 | 1 | The agent reads and sends out the model token | The agent that works in staging (the free agent, ADR 0048; the worker agent with no shell is removed, ADR 0077) holds it (root, network, in the isolated staging machine) | **Not held** (by design, ADR 0048) |
-| 2 | A pushed branch changes a workflow to send a CI secret out | The push credential may change a workflow only for an operation about it; `ChangePolicy` and `PipelineChanges`; the control afterwards of secrets (ADR 0065) | Tests of the code |
+| 2 | A pushed branch changes a workflow to send a CI secret out | The push credential may change a workflow unless the frame forbids the pipeline files (ADR 0057); `ChangePolicy` and `PipelineChanges`; the control afterwards of secrets (ADR 0065) | Tests of the code |
 | 3 | The dossier carries instructions for the controller | The controller has no tools, the dossier is fenced data, and the facts read outside the agent win | Tests of the code |
 | 4 | The repository configures the agent's tool (hooks, tool servers) | The free agent takes no settings and no tool server from the repository (ADR 0068) | **Played**: `CASE-15b` |
 | 5 | A container run tries to reach the host | A stack that reaches outside its clone is not started (ADR 0066); the free agent holds the machine's docker, isolated by design (ADR 0047) | **Played**: `CASE-15a`; tests of the code |
