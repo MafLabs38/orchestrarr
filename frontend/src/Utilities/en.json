@@ -380,6 +380,8 @@
   "NotificationNotActionableTitle": "{count} left aside: {why}",
   "NotificationReviewWaitingTitle": "Review waiting: {repository} {pullRequest}",
   "NotificationReviewWaitingText": "The merge goes on by itself once you approve.",
+  "NotificationOverrunTitle": "{repository} {step}: beyond its target",
+  "NotificationOverrunText": "{elapsed} min, for a target of {target} min. Look at what is happening while it runs.",
   "NotificationControllerFlagTitle": "Controller flag: {repository}",
   "NotificationAgentFindingTitle": "Agent note: {repository}",
   "NotificationSuspectedExposureTitle": "Secret may have leaked: {repository}",

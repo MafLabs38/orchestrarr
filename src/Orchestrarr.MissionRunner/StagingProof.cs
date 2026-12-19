@@ -90,7 +90,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
                 evidence, [], Complex: false, null, head);
         }
 
-        var baseRun = await RunBaseAsync(machine, mission.WholeStack, timeout, evidence, report, cancellationToken);
+        var baseRun = await RunBaseAsync(machine, mission.ProblemId, mission.WholeStack, timeout, evidence, report, cancellationToken);
         if (baseRun.Result == BaseResult.Unprepared)
         {
             return Refused(mission, $"The unchanged base could not be prepared on the staging machine, so a failure could not be told apart: {baseRun.LastLines}");
@@ -182,7 +182,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
 
     // The application's checks run first on the unchanged base, in a full clone of its own (git works in it as in the change) with the recipe of the base's own files, so that a failure can be told apart: the change's, or one
     // that the base shares (CASE-20, FR-MAN-6, ADR 0059). A base that cannot be prepared is not a base that fails; a base with nothing to build is not run
-    private async Task<BaseRun> RunBaseAsync(string machine, bool wholeStack, TimeSpan timeout, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    private async Task<BaseRun> RunBaseAsync(string machine, string problem, bool wholeStack, TimeSpan timeout, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
     {
         await report("Preparing the unchanged base, to run the application's checks on it before the change");
         var prepared = await OnMachineAsync(machine, "cd ~/work && git clone --quiet repo base && cd base && base=$(git -C ../repo rev-parse origin/HEAD) && git checkout --quiet --detach \"$base\" && echo \"BASE $base\" && ls -1", timeout, cancellationToken);
@@ -196,13 +196,59 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         {
             return new BaseRun(BaseResult.NotRun, "nothing to build", string.Empty);
         }
+        // Kept for the tries of one problem only: another problem runs on a machine restored from a reference that may have changed since
+        var key = $"{problem}\n{found.Groups[1].Value}\n{command}";
+        if (PassedBase(key) is { } known)
+        {
+            // An earlier try of this problem proved the same commit with the same command: it passed then, and running it again tells nothing new (ADR 0105)
+            evidence.AddRange(known.Evidence);
+            await report($"The unchanged base at {Short(found.Groups[1].Value)} passed these checks in an earlier try: not run again");
+            return known.Run;
+        }
         await report($"Running the application's checks on the unchanged base ({kind}), before the change");
+        var first = evidence.Count;
         var run = await StepReport.RunAsync(StepNames.BaseRun, () => OnMachineAsync(machine, $"cd ~/work/base && {command}", timeout, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
         Keep(evidence, MissionEvidence.BaselineStep, run);
         var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
         var held = run.ExitCode == 0 && !run.TimedOut;
         await report(held ? "The unchanged base passes" : $"The unchanged base does not pass on the staging machine ({outcome})");
-        return new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Excerpt(run.Output), kind);
+        var result = new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Excerpt(run.Output), kind);
+        if (held)
+        {
+            KeepPassedBase(key, new PassedBaseRun(result, [.. evidence.Skip(first)]));
+        }
+        return result;
+    }
+
+    // The bases that passed, by problem, commit and command, in the runner's memory and never on the machine (ADR 0099): only a pass is kept, a failure may have been the network of a moment and is run again (ADR 0105)
+    private sealed record PassedBaseRun(BaseRun Run, IReadOnlyList<string> Evidence);
+
+    private const int MaxPassedBases = 64;
+    private readonly Lock passedGate = new();
+    private readonly Dictionary<string, PassedBaseRun> passedBases = new(StringComparer.Ordinal);
+    private readonly Queue<string> passedOrder = new();
+
+    private PassedBaseRun? PassedBase(string key)
+    {
+        lock (passedGate)
+        {
+            return passedBases.GetValueOrDefault(key);
+        }
+    }
+
+    private void KeepPassedBase(string key, PassedBaseRun run)
+    {
+        lock (passedGate)
+        {
+            if (passedBases.TryAdd(key, run))
+            {
+                passedOrder.Enqueue(key);
+            }
+            while (passedOrder.Count > MaxPassedBases)
+            {
+                _ = passedBases.Remove(passedOrder.Dequeue());
+            }
+        }
     }
 
     // How long the stack is watched after it came up, for a service that stops on an error

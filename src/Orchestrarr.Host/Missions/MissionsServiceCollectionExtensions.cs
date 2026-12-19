@@ -70,7 +70,7 @@ internal static class MissionsServiceCollectionExtensions
                 provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>(), provider.GetService<RepairRegistry>()))
             .AddSingleton(provider => new ProblemConductor(
                 provider.GetRequiredService<MissionStores>(), provider.GetRequiredService<PowerSources>(), provider.GetRequiredService<ConductorServices>(), options.Conductor(), provider.GetRequiredService<ProblemLocks>()));
-        services.AddSingleton<MissionProgress>().AddSingleton<StepMetricsSource>().AddSingleton<RunnerStepReports>();
+        services.AddSingleton(options.TimeTargets).AddSingleton<MissionProgress>().AddSingleton<StepMetricsSource>().AddSingleton<RunnerStepReports>();
         services.TryAddSingleton<IDependencyFindings>(_ => new NoDependencyFindings());
         services.TryAddSingleton<IPipelineFailures>(_ => new NoPipelineFailures());
         services.TryAddSingleton<IExposedSecrets>(_ => new NoExposedSecrets());

@@ -1,4 +1,5 @@
 import { historyOf } from 'Flow/HistoryPage';
+import { stepName } from 'Metrics/stepNames';
 import { usePlanStatus } from 'Missions/useMissions';
 import useSystemStatus from 'System/useSystemStatus';
 import type { SystemStatus } from 'typings/api';
@@ -99,6 +100,24 @@ function work(status: Status): Notification[] {
       }).trim(),
       text: translate('NotificationReviewWaitingText'),
       link: onForge ?? problemPage(review.problemId),
+    });
+  }
+  // Work that runs beyond its target is looked at while it runs, not hours later (ADR 0105): one notice per problem and step, while it lasts
+  for (const overrun of status.overruns) {
+    notifications.push({
+      id: `overrun:${overrun.problemId}:${overrun.step}:${overrun.startedAt}`,
+      category: 'work',
+      important: true,
+      title: translate('NotificationOverrunTitle', {
+        repository: overrun.repository === null ? '' : short(overrun.repository),
+        step: stepName(overrun.step),
+      }).trim(),
+      text: translate('NotificationOverrunText', {
+        elapsed: Math.round(overrun.elapsedSeconds / 60),
+        target: Math.round(overrun.targetSeconds / 60),
+      }),
+      link: problemPage(overrun.problemId),
+      at: overrun.startedAt,
     });
   }
   // A problem that nothing can act on is not a row of the decisions: it is said here, by reason, with the problems it concerns

@@ -45,6 +45,17 @@ export interface SystemStatus {
   agentFindings: AgentNotice[];
   // What the controller flags for the maintainer (ADR 0089)
   controllerFlags: AgentNotice[];
+  // The work that runs beyond its target now (ADR 0105): a step, or the whole problem ('cycle')
+  overruns: Overrun[];
+}
+
+export interface Overrun {
+  problemId: string;
+  repository: string | null;
+  step: string;
+  startedAt: string;
+  elapsedSeconds: number;
+  targetSeconds: number;
 }
 
 export interface RunnerStatus {

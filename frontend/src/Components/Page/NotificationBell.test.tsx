@@ -197,6 +197,35 @@ describe('NotificationBell', () => {
     expect(screen.getByText(/goes on by itself once you approve/)).toBeInTheDocument();
   });
 
+  it('tells a step that runs beyond its target while it runs, with its time and its target (ADR 0105)', async () => {
+    stubApi({
+      '/api/v1/system/status': {
+        ...statusWith(),
+        overruns: [
+          {
+            problemId: 'p-1',
+            repository: 'example/shop',
+            step: 'agent',
+            startedAt: '2026-12-19T14:00:00Z',
+            elapsedSeconds: 63 * 60,
+            targetSeconds: 25 * 60,
+          },
+        ],
+      },
+    });
+    renderWithProviders(<NotificationBell />);
+
+    const bell = await screen.findByRole('button', { name: 'Notifications (1)' });
+    expect(bell).toHaveTextContent('!');
+    await userEvent.click(bell);
+
+    expect(screen.getByRole('link', { name: /shop Agent at work: beyond its target/ })).toHaveAttribute(
+      'href',
+      '/history?problem=p-1',
+    );
+    expect(screen.getByText(/63 min, for a target of 25 min/)).toBeInTheDocument();
+  });
+
   it('tells the problems that nothing can act on, by reason, instead of rows that cannot be ticked', async () => {
     stubApi({
       '/api/v1/system/status': {

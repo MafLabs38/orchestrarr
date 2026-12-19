@@ -44,6 +44,9 @@ public sealed class MissionRunnerApiTests
         /// <summary>The runner that the staging mandates name (default: the one whose token the tests hold).</summary>
         public string StagingRunner { get; init; } = "runner-staging";
 
+        /// <summary>A clock that a test moves, when it needs time to pass.</summary>
+        public Microsoft.Extensions.Time.Testing.FakeTimeProvider? Clock { get; init; }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
@@ -55,7 +58,14 @@ public sealed class MissionRunnerApiTests
                     services.AddSingleton<IPullRequestFacts>(new FakeFacts(ForgeReadable ? new PullRequestFacts(Head, "base", false, ChecksState.Passing, ["package.json"], PathsComplete: true, BaseRef: "main", DefaultBranch: "main") : null));
                 });
             }
-            builder.ConfigureTestServices(services => services.AddSingleton<IRepositoryFrames>(new FixedFrames()));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<IRepositoryFrames>(new FixedFrames());
+                if (Clock is not null)
+                {
+                    services.AddSingleton<TimeProvider>(Clock);
+                }
+            });
             builder.UseEnvironment("Development");
             builder.UseSetting("Missions:Sandbox", "true");
             builder.UseSetting("Missions:StagingRunner", StagingRunner);
@@ -81,11 +91,11 @@ public sealed class MissionRunnerApiTests
 
     private static readonly object Hello = new { hello = new { name = "runner-staging", version = "1", kinds = new[] { "validatePullRequest" }, repositories = new[] { "example/*" }, delegations = Array.Empty<object>(), secondFactorRequired = false } };
 
-    private static async Task<string> StartProblemAsync(AccountsApiFactory factory)
+    private static async Task<string> StartProblemAsync(AccountsApiFactory factory, LeadPlan? plan = null)
     {
         var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
         var conductor = factory.Services.GetRequiredService<ProblemConductor>();
-        var entry = new PlanEntry("p-test", "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        var entry = new PlanEntry("p-test", "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head, Plan: plan);
         approvals.Prepare(entry, entry.Validation.By);
         var started = await conductor.StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
         started.Ok.Should().BeTrue(started.Refusal);
@@ -111,6 +121,42 @@ public sealed class MissionRunnerApiTests
         report.GetProperty("running").EnumerateArray().Select(step => (step.GetProperty("step").GetString(), step.GetProperty("problemId").GetString())).Should().Contain(("agent", "p-test"));
         report.GetProperty("series").GetArrayLength().Should().Be(24);
     }
+
+    // ADR 0105: work that runs beyond its target is told in the status that the bell reads, while it runs
+    [Fact]
+    public async Task A_step_that_runs_beyond_its_target_is_told_in_the_status_and_one_within_it_is_not()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var factory = new SandboxFactory { Clock = clock };
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        _ = await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct);
+        _ = await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct);
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/steps", new { step = "agent", state = "begin" }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        using var person = await SignedIn(factory);
+
+        Overruns(await person.GetFromJsonAsync<JsonElement>("/api/v1/system/status", Ct)).Should().BeEmpty();
+        // Within the budget of the mission (30 minutes), beyond the target of the agent's step (25)
+        clock.Advance(TimeSpan.FromMinutes(26));
+
+        Overruns(await person.GetFromJsonAsync<JsonElement>("/api/v1/system/status", Ct)).Should().Contain(("agent", "p-test", 25 * 60d));
+    }
+
+    [Fact]
+    public async Task A_problem_is_held_to_the_target_that_its_lead_gave_it()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var factory = new SandboxFactory { Clock = clock };
+        _ = await StartProblemAsync(factory, new LeadPlan([new PlannedStep(World.Staging, "Prove it")], Complex: false, ComplexReason: null, ["a patch"], TargetMinutes: 5));
+        using var person = await SignedIn(factory);
+
+        clock.Advance(TimeSpan.FromMinutes(6));
+
+        Overruns(await person.GetFromJsonAsync<JsonElement>("/api/v1/system/status", Ct)).Should().Contain(("cycle", "p-test", 5 * 60d), "the lead's 5 minutes, not the default 45");
+    }
+
+    private static List<(string?, string?, double)> Overruns(JsonElement status) =>
+        [.. status.GetProperty("overruns").EnumerateArray().Select(overrun => (overrun.GetProperty("step").GetString(), overrun.GetProperty("problemId").GetString(), overrun.GetProperty("targetSeconds").GetDouble()))];
 
     [Fact]
     public async Task A_step_left_open_when_the_mission_is_handed_over_is_no_step_in_progress_and_a_later_step_is_not_taken()

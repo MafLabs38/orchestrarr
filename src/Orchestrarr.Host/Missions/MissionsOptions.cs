@@ -8,6 +8,9 @@ public sealed class MissionsOptions
 {
     public const string SectionName = "Missions";
 
+    /// <summary>How long the work should take (ADR 0105): the target of a problem that the lead gave none, and the target of each step. Passed, it is told in the bell; it stops nothing.</summary>
+    public Orchestrarr.Core.Metrics.TimeTargetOptions TimeTargets { get; set; } = new();
+
     /// <summary>The runner of the staging world, of the Git world and of the release world. A mandate is for one runner and one world.</summary>
     public string StagingRunner { get; set; } = "runner-staging";
 
