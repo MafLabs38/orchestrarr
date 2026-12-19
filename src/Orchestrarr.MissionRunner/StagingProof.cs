@@ -196,13 +196,58 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         {
             return new BaseRun(BaseResult.NotRun, "nothing to build", string.Empty);
         }
+        var key = $"{found.Groups[1].Value}\n{command}";
+        if (PassedBase(key) is { } known)
+        {
+            // The same commit was proved with the same command by an earlier try: it passed then, and running it again tells nothing new (ADR 0105)
+            evidence.AddRange(known.Evidence);
+            await report($"The unchanged base at {Short(found.Groups[1].Value)} passed these checks in an earlier try: not run again");
+            return known.Run;
+        }
         await report($"Running the application's checks on the unchanged base ({kind}), before the change");
+        var first = evidence.Count;
         var run = await StepReport.RunAsync(StepNames.BaseRun, () => OnMachineAsync(machine, $"cd ~/work/base && {command}", timeout, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
         Keep(evidence, MissionEvidence.BaselineStep, run);
         var outcome = run.TimedOut ? "timed out" : $"exit {run.ExitCode}";
         var held = run.ExitCode == 0 && !run.TimedOut;
         await report(held ? "The unchanged base passes" : $"The unchanged base does not pass on the staging machine ({outcome})");
-        return new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Excerpt(run.Output), kind);
+        var result = new BaseRun(held ? BaseResult.Passed : BaseResult.Failed, outcome, Excerpt(run.Output), kind);
+        if (held)
+        {
+            KeepPassedBase(key, new PassedBaseRun(result, [.. evidence.Skip(first)]));
+        }
+        return result;
+    }
+
+    // The bases that passed, by commit and command, in the runner's memory and never on the machine (ADR 0099): only a pass is kept, a failure may have been the network of a moment and is run again (ADR 0105)
+    private sealed record PassedBaseRun(BaseRun Run, IReadOnlyList<string> Evidence);
+
+    private const int MaxPassedBases = 64;
+    private readonly Lock passedGate = new();
+    private readonly Dictionary<string, PassedBaseRun> passedBases = new(StringComparer.Ordinal);
+    private readonly Queue<string> passedOrder = new();
+
+    private PassedBaseRun? PassedBase(string key)
+    {
+        lock (passedGate)
+        {
+            return passedBases.GetValueOrDefault(key);
+        }
+    }
+
+    private void KeepPassedBase(string key, PassedBaseRun run)
+    {
+        lock (passedGate)
+        {
+            if (passedBases.TryAdd(key, run))
+            {
+                passedOrder.Enqueue(key);
+            }
+            while (passedOrder.Count > MaxPassedBases)
+            {
+                _ = passedBases.Remove(passedOrder.Dequeue());
+            }
+        }
     }
 
     // How long the stack is watched after it came up, for a service that stops on an error

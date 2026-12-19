@@ -62,6 +62,27 @@ public sealed class LeadAgentTests
             .And.Contain("a check or a smoke test is never weakened to pass");
     }
 
+    // ADR 0105: the lead says how long the plan should take; a target out of bounds is no target, and never a reason to refuse the plan
+    [Theory]
+    [InlineData("45", 45)]
+    [InlineData("37.6", 38)]
+    [InlineData("2", null)]
+    [InlineData("100000", null)]
+    [InlineData("null", null)]
+    public void The_lead_gives_the_plan_a_target_in_minutes_within_bounds(string written, int? expected)
+    {
+        var outcome = ControllerAgent.ParsePlan(Good.Replace("\"complex_reason\":null,", $"\"complex_reason\":null,\"target_minutes\":{written},", StringComparison.Ordinal));
+
+        outcome.Failure.Should().BeNull();
+        outcome.Plan!.TargetMinutes.Should().Be(expected);
+    }
+
+    [Fact]
+    public void The_lead_is_asked_for_an_aggressive_target()
+    {
+        Agent().BuildPlan(Input(Brief()), boundary: "B9").SystemPrompt.Should().Contain("\"target_minutes\"").And.Contain("be aggressive");
+    }
+
     [Fact]
     public void A_well_formed_answer_is_a_plan_in_the_worlds_that_it_names()
     {

@@ -34,7 +34,7 @@ public sealed record PlannedStep(World World, string? Instruction);
 /// What the lead agent proposes for a problem (ADR 0046): the worlds the work goes through, in order, the instruction for each, the complexity mark and the reasons. A **proposal**: the conductor checks it
 /// (<see cref="LeadPlanChecks"/>) before anything starts, and it can only make the work stop earlier than the powers allow, never go further.
 /// </summary>
-public sealed record LeadPlan(IReadOnlyList<PlannedStep> Steps, bool Complex, string? ComplexReason, IReadOnlyList<string> Reasons)
+public sealed record LeadPlan(IReadOnlyList<PlannedStep> Steps, bool Complex, string? ComplexReason, IReadOnlyList<string> Reasons, int? TargetMinutes = null)
 {
     public World First => Steps[0].World;
 

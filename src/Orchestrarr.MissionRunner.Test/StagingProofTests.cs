@@ -683,6 +683,23 @@ public sealed class StagingProofTests
         dossier.Claim.Should().Contain("as its unchanged base does");
     }
 
+    // ADR 0105: each try of a problem proved the same unchanged base again, 7 to 14 minutes each time; a base that passed is a fact of its commit, a base that failed may have been the network of a moment
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 2)]
+    public async Task A_base_that_passed_is_not_run_again_for_the_same_commit_and_one_that_failed_is(int baseExit, int baseRuns)
+    {
+        var shell = Machine("package.json\n", baseExit: baseExit);
+        var proof = new StagingProof(shell, Options());
+
+        _ = await proof.RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+        var again = await proof.RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        shell.Calls.Count(call => call.Contains("cd ~/work/base &&", StringComparison.Ordinal)).Should().Be(baseRuns);
+        again.EvidenceDigests.Should().Contain($"baseline:commit={BaseSha}");
+        MissionEvidence.BaselineHeld(again.EvidenceDigests).Should().Be(baseExit == 0, "what the base did is told the same way whether it ran in this try or an earlier one");
+    }
+
     [Fact]
     public async Task A_change_that_passes_where_its_base_failed_is_said_so_and_a_base_that_timed_out_failed()
     {
