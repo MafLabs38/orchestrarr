@@ -163,7 +163,52 @@ public sealed class MissionRunnerWorkerTests
         (await Worker(plane, shell, options).TakeOneAsync(Ct)).Should().BeTrue();
 
         await plane.DidNotReceiveWithAnyArgs().HandOverAsync(default!, default!, Ct);
-        await plane.Received().ProgressAsync("m1", Arg.Is<string>(line => line.Contains("global stop", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
+        await plane.Received().ProgressAsync("m1", Arg.Is<string>(line => line.Contains("global stop could not be read", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_machine_taken_back_stops_the_work_and_its_line_says_so_not_that_the_stop_is_engaged()
+    {
+        var plane = Substitute.For<IMissionControlPlane>();
+        plane.ClaimAsync("Staging", Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(Mission("Staging"));
+        plane.StartedAsync("m1", Arg.Any<CancellationToken>()).Returns(true);
+        plane.StopEngagedAsync(Arg.Any<CancellationToken>()).Returns(false);
+        var shell = Substitute.For<IShell>();
+        shell.RunAsync(Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(async call =>
+        {
+            if (call.ArgAt<string>(0) != "ssh")
+            {
+                return new ShellResult(0, string.Empty, TimedOut: false);
+            }
+            await Task.Delay(Timeout.Infinite, call.ArgAt<CancellationToken>(3));
+            return new ShellResult(0, string.Empty, TimedOut: false);
+        });
+        var options = new MissionRunnerOptions { StagingMachine = "staging-1", LabTool = "/lab/lab.sh", StopPollSeconds = 1, Repositories = ["example/*"] };
+        var worker = Worker(plane, shell, options);
+        // The control plane started again while the work went on: the machine is no longer the mission's
+        plane.MachineHeartbeatAsync(Arg.Any<string>(), "m1", Arg.Any<CancellationToken>()).Returns(false);
+
+        (await worker.TakeOneAsync(Ct)).Should().BeTrue();
+
+        await plane.DidNotReceiveWithAnyArgs().HandOverAsync(default!, default!, Ct);
+        await plane.Received().ProgressAsync("m1", Arg.Is<string>(line => line.Contains("no longer held by this mission", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
+        await plane.DidNotReceive().ProgressAsync("m1", Arg.Is<string>(line => line.Contains("global stop", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_mission_taken_up_again_is_not_started_twice_and_is_not_said_to_be_sent_back()
+    {
+        var plane = Substitute.For<IMissionControlPlane>();
+        plane.ClaimAsync("Staging", Arg.Any<string?>(), Arg.Any<CancellationToken>()).Returns(Mission("Staging") with { Rework = true, Resumed = true });
+        plane.StopEngagedAsync(Arg.Any<CancellationToken>()).Returns(false);
+        var shell = Substitute.For<IShell>();
+        shell.RunAsync(Arg.Any<string>(), Arg.Any<IReadOnlyList<string>>(), Arg.Any<TimeSpan>(), Arg.Any<CancellationToken>()).Returns(new ShellResult(0, string.Empty, TimedOut: false));
+
+        (await Worker(plane, shell, new MissionRunnerOptions { StagingMachine = "staging-1", LabTool = "/lab/lab.sh", Repositories = ["example/*"] }).TakeOneAsync(Ct)).Should().BeTrue();
+
+        await plane.DidNotReceiveWithAnyArgs().StartedAsync(default!, Ct);
+        await plane.Received().ProgressAsync("m1", Arg.Is<string>(line => line.StartsWith("Taken up again", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
+        await plane.DidNotReceive().ProgressAsync("m1", Arg.Is<string>(line => line.StartsWith("Sent back", StringComparison.Ordinal)), Arg.Any<CancellationToken>());
     }
 
     [Fact]

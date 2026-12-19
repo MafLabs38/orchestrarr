@@ -104,7 +104,8 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
             }
             // The global stop reaches the work that is going on: it is read while the work runs, and the work is cancelled (the machine is still restored)
             using var stopped = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            var watcher = WatchStopAsync(stopped, machine, mission.MissionId);
+            var why = new StopReason();
+            var watcher = WatchStopAsync(stopped, machine, mission.MissionId, why);
             using var scope = TraceScope.Begin($"{mission.World}-{mission.MissionId}");
             using var measured = StepReport.Use((step, state, outcome) => controlPlane.StepAsync(mission.MissionId, step, state, outcome, cancellationToken));
             try
@@ -123,7 +124,7 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
             // Only the stop ends the work like this: a call that timed out is not a stop
             catch (OperationCanceledException) when (stopped.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
             {
-                await controlPlane.ProgressAsync(mission.MissionId, "The global stop is engaged: the work was stopped and nothing is handed over.", cancellationToken);
+                await controlPlane.ProgressAsync(mission.MissionId, why.Line, cancellationToken);
             }
             finally
             {
@@ -161,7 +162,13 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
         return await controlPlane.HandOverAsync(missionId, dossier, cancellationToken);
     }
 
-    private async Task WatchStopAsync(CancellationTokenSource work, string? machine, string missionId)
+    // Why the watcher stopped the work, so that the line of the mission says it: a stop that is engaged is not a machine that was taken back
+    private sealed class StopReason
+    {
+        public string Line { get; set; } = "The global stop is engaged: the work was stopped and nothing is handed over.";
+    }
+
+    private async Task WatchStopAsync(CancellationTokenSource work, string? machine, string missionId, StopReason why)
     {
         try
         {
@@ -172,13 +179,19 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
                 if (!await HeartbeatAsync(machine, missionId, work.Token))
                 {
                     LogFailure($"the lease of {machine} is gone: the work of mission {missionId} stops");
+                    why.Line = $"The machine {machine} is no longer held by this mission (the control plane started again, or the lease expired): the work was stopped and nothing is handed over; the mission is offered again.";
                     await work.CancelAsync();
+                    break;
                 }
                 var engaged = await ReadStopAsync(work.Token);
                 unread = engaged is null ? unread + 1 : 0;
                 // A stop that has not been readable for a while is a stop that cannot be confirmed: the work does not go on blind
                 if (engaged is true || unread >= Math.Max(1, options.StopReadFailuresAllowed))
                 {
+                    if (engaged is not true)
+                    {
+                        why.Line = "The global stop could not be read for a while: the work was stopped and nothing is handed over.";
+                    }
                     await work.CancelAsync();
                 }
             }
@@ -216,7 +229,7 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
         {
             return await controlPlane.StartedAsync(mission.MissionId, cancellationToken);
         }
-        await controlPlane.ProgressAsync(mission.MissionId, $"Sent back by the controller: {mission.Remarks ?? "no remarks"}", cancellationToken);
+        await controlPlane.ProgressAsync(mission.MissionId, mission.Resumed ? "Taken up again: the previous pass stopped before it handed anything over." : $"Sent back by the controller: {mission.Remarks ?? "no remarks"}", cancellationToken);
         return true;
     }
 
