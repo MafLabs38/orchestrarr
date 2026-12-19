@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Approvals;
 using Microsoft.AspNetCore.Mvc;
 using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Forge;
@@ -379,7 +380,9 @@ internal static partial class MissionRunnerEndpoints
             // The description of the repository says whether the application is proved as its whole stack in staging (ADR 0066): what is not declared is proved by its tests alone, as before
             WholeStack: description?.WholeStackInStaging == true,
             // What the repository declares to be run around its deployment (CASE-18, CASE-12): only the release world reads it, and only the description of the maintainer can hold it
-            Declared: mission.World == World.Release ? description?.Declared : null, Resumed: resumed)));
+            Declared: mission.World == World.Release ? description?.Declared : null, Resumed: resumed,
+            // What the earlier tries of the problem came to (ADR 0106): the worker of the staging world is told, so that a new try does not make again what was sent back
+            EarlierTries: mission.World == World.Staging ? EarlierTriesReader.Of(context.RequestServices.GetService<IAuditLog>(), missions, mission.ProblemId) : null)));
     }
 
     /// <summary>Whether a mission of this world works on a lab machine: the staging world does, the release world does unless the repository is released through its release branch (ADR 0098), which the forge does without a machine.</summary>
@@ -414,7 +417,9 @@ internal static partial class MissionRunnerEndpoints
 
     // What a runner may put in a dossier is bounded here as it is in the prompt of the controller: a runner that is not trusted cannot fill the store
     private const int MaxListed = 20;
-    private const int MaxTextLength = 2000;
+    // The controller reads a field of the dossier up to 4000 characters: the agent's account of why it changed what it changed must reach it whole (ADR 0106)
+    private const int MaxTextLength = 4000;
+    private const int MaxItemLength = 2000;
 
     // What the policy refuses of a branch: the creation of a pipeline carries new files only, where a pipeline lives (ADR 0071); any other operation reads its change as before
     internal static string? PolicyRefusalOf(PlanEntry entry, IEnumerable<string> forbidden, BranchChange change, IReadOnlyDictionary<string, string?> before, IReadOnlyDictionary<string, string?> after, IReadOnlyList<string>? registries = null) =>
@@ -428,7 +433,13 @@ internal static partial class MissionRunnerEndpoints
     internal static async Task<SecretRedaction> RedactionOfAsync(PlanEntry entry, string repository, BranchChange change, IExposedSecrets secrets, CancellationToken cancellationToken) =>
         entry.Brief?.Kind == nameof(Core.Decisions.ProblemKind.ExposedSecret) ? SecretRedaction.Of(change, await secrets.ReadAsync(repository, cancellationToken)) : SecretRedaction.None;
 
-    private static string Cut(string text) => text.Length > MaxTextLength ? text[..MaxTextLength] : text;
+    // What a runner writes in a dossier is scrubbed of what is shaped like a credential (ADR 0106: the agent quotes the output of its commands as evidence), then bounded
+    private static string Cut(string text)
+    {
+        // Bounded before it is scrubbed, so that a runner cannot make the scrub read without end
+        var clean = Orchestrarr.Core.Traces.FileTraceLog.Scrub(text.Length > 2 * MaxTextLength ? text[..(2 * MaxTextLength)] : text);
+        return clean.Length > MaxTextLength ? clean[..MaxTextLength] : clean;
+    }
 
     [System.Text.RegularExpressions.GeneratedRegex("^[0-9a-f]{40}$", System.Text.RegularExpressions.RegexOptions.None, 250)]
     private static partial System.Text.RegularExpressions.Regex CommitShape();
@@ -437,7 +448,7 @@ internal static partial class MissionRunnerEndpoints
     private const int MaxFindings = 5;
 
     private static List<string> Bounded(IReadOnlyList<string>? values) =>
-        [.. (values ?? []).Take(MaxListed).Select(value => value.Length > MaxTextLength ? value[..MaxTextLength] : value)];
+        [.. (values ?? []).Take(MaxListed).Select(Orchestrarr.Core.Traces.FileTraceLog.Scrub).Select(value => value.Length > MaxItemLength ? value[..MaxItemLength] : value)];
 
     private static Mandate? MandateOf(Mission mission, IMandateLedger mandates) => mission.MandateId is { } id ? mandates.Get(id) : null;
 

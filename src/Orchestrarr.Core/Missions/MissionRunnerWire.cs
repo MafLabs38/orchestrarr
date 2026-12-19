@@ -6,7 +6,7 @@ namespace Orchestrarr.Core.Missions;
 /// </summary>
 public sealed record ClaimedMission(string MissionId, string ProblemId, string ApplicationId, string World, string Objective, string Repository, int? PullRequest, string? HeadSha, DateTimeOffset MandateExpiresAt,
     IReadOnlyList<string> Acts, string? Commit = null, bool Rework = false, string? Remarks = null, int? Replaces = null, string? Instruction = null, string? Machine = null, bool WholeStack = false, Applications.DeclaredCommands? Declared = null,
-    bool Resumed = false);
+    bool Resumed = false, IReadOnlyList<string>? EarlierTries = null);
 
 public sealed record MissionClaimResponse(ClaimedMission? Mission);
 

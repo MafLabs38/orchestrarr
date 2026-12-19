@@ -388,6 +388,21 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_send_back_is_kept_in_the_trail_with_its_remarks_so_that_the_next_tries_read_them()
+    {
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor)).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+
+        var result = await conductor.DecideAsync(id, new ControllerDecision(ControllerDecisionKind.SendBack, ["the need is not shown"], "show the failure on the old runtime"), Ct);
+
+        result.Ok.Should().BeTrue();
+        _audit.Events.Should().ContainSingle(line => line.StartsWith(MissionAuditEvents.ControllerDecided, StringComparison.Ordinal))
+            .Which.Should().Contain("the need is not shown").And.Contain("remarks: show the failure on the old runtime");
+    }
+
+    [Fact]
     public async Task The_global_stop_refuses_a_first_mandate_and_a_next_one_and_ends_the_work_instead_of_issuing_it()
     {
         var conductor = Conductor();

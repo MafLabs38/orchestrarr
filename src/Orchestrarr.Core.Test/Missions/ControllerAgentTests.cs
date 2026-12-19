@@ -56,6 +56,28 @@ public sealed class ControllerAgentTests
     }
 
     [Fact]
+    public void The_earlier_tries_of_the_problem_are_given_to_the_controller_as_data()
+    {
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
+
+        var prompt = agent.Build(Input() with { EarlierTries = ["2026-12-19 17:36 (Staging) the controller decided: SendBack: show the failure"] }, "MARK").UserPrompt;
+
+        prompt.IndexOf("SendBack: show the failure", StringComparison.Ordinal).Should().BeGreaterThan(prompt.IndexOf("<<<DATA MARK", StringComparison.Ordinal)).And.BeLessThan(prompt.IndexOf("<<<END MARK", StringComparison.Ordinal));
+        agent.Build(Input(), "MARK").UserPrompt.Should().NotContain("earlier tries", "a first try has none");
+    }
+
+    [Fact]
+    public void A_long_history_of_earlier_tries_keeps_its_newest_lines_for_the_controller()
+    {
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
+        var lines = Enumerable.Range(1, 12).Select(index => $"try {index:D2} {new string('x', 1100)}").ToList();
+
+        var prompt = agent.Build(Input() with { EarlierTries = lines }, "MARK").UserPrompt;
+
+        prompt.Should().Contain("try 12").And.NotContain("try 01", "the oldest lines give way, never the newest");
+    }
+
+    [Fact]
     public void Nothing_the_worker_writes_makes_the_request_grow_without_bound()
     {
         var long_ = new string('x', 100_000);
