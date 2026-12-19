@@ -175,7 +175,7 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         // What the earlier tries of this problem came to, from the trail of the control plane (ADR 0106): a remark that the new try answers, or one that it repeats, is part of the judgement
         if (input.EarlierTries is { Count: > 0 } earlier)
         {
-            text.AppendLine(CultureInvariant($"earlier tries of this problem, from the audit trail (what was decided then; the reasons and remarks were written by a controller that read a worker's dossier): {string.Join(" | ", earlier.Take(EarlierTries.MaxLines).Select(Flat))}"));
+            text.AppendLine(CultureInvariant($"earlier tries of this problem, from the audit trail (what was decided then; the reasons and remarks were written by a controller that read a worker's dossier): {string.Join(" | ", Newest(earlier).Select(Flat))}"));
         }
         text.AppendLine(CultureInvariant($"claim: {Flat(input.Dossier.Claim)}"));
         text.AppendLine(CultureInvariant($"what changed and why: {Flat(input.Dossier.WhatChangedAndWhy)}"));
@@ -400,6 +400,23 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
 
     // A text on one line: no line break of the worker can start a line of its own in the prompt
     private static string Flat(string value) => FlatTo(value, MaxFieldCharacters);
+
+    // The newest earlier tries that fit in one field, oldest first: a long history drops its oldest lines, never the newest
+    private static List<string> Newest(IReadOnlyList<string> lines)
+    {
+        var kept = new List<string>();
+        var length = 0;
+        foreach (var line in lines.Reverse())
+        {
+            length += line.Length + 3;
+            if (length > MaxFieldCharacters && kept.Count > 0)
+            {
+                break;
+            }
+            kept.Insert(0, line);
+        }
+        return kept;
+    }
 
     private static string FlatTo(string value, int limit)
     {

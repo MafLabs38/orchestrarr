@@ -266,7 +266,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             await report($"The agent pushed {count} file(s); the repository has nothing that the runner builds, so its pipeline on the forge is the proof");
             return new MissionHandOver(
                 $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)}; the repository has nothing that the runner builds (no package.json, requirements.txt, Dockerfile or compose file), so what it changes is proved by its pipeline on the forge, which the Git world requires green on the exact head.",
-                $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The agent said: {told}. What the change is, the control plane reads on the forge.",
+                $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. What the change is, the control plane reads on the forge. The agent said: {told}",
                 evidence, leftOpen, Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
         }
         var build = await StepReport.RunAsync(StepNames.Proof, () => OnMachineAsync(machine, $"cd ~/work/repo && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
@@ -285,7 +285,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         await report($"The pushed commit passes the steps of the repository ({count} file(s))");
         return new MissionHandOver(
             $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)} and the steps of the repository ({kind}) pass on it, on a staging machine that was restored to its reference and qualified before the job and then worked on by the agent.",
-            $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The agent said: {told}. The steps were run by the runner on that commit: {Last(build.Output)}{BeforeSaid(evidence)}. What the change is, the control plane reads on the forge.",
+            $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The steps were run by the runner on that commit: {Last(build.Output)}{BeforeSaid(evidence)}. What the change is, the control plane reads on the forge. The agent said: {told}",
             evidence, leftOpen, Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
     }
 
@@ -431,7 +431,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
         text.Append(CultureInfo.InvariantCulture, $"Keep notes as you go in /out/notes.md (what you ran, what you found, what is left to do): a try that is cut at its time limit ({minutes} minutes here) or sent back is taken up by the next one from its tree and these notes, so nothing you learnt is lost. Commit and push a first change as soon as you have one that is plausible, then improve it. ");
         text.Append("End-to-end suites (a browser, a composed stack, a suite that takes many minutes) are optional here: the pipeline of the forge runs them on the pull request, and the change is judged on that. Run the unit tests, the linters, the type check and the build; run an end-to-end suite only when the problem is a failure of that suite, and then only the failing test, never the whole suite, and do not spend your time building an environment for it. Say in your last answer what you could not run. ");
-        text.Append("Before you change anything, show the need: run what fails (the steps, the build, the tool the task names) or read what requires the change (the release notes, the engines of the new version), and keep the command and the line it printed (never a secret, an environment dump or a credential). A controller judges your branch from your last answer alone, and sends it back when a change is not shown to be needed. ");
+        text.Append("Before you change anything, show the need: run what fails (the steps, the build, the tool the task names) or read what requires the change (the release notes, the engines of the new version), and keep the command and the line it printed (never a secret, an environment dump or a credential). A controller judges your branch from the change read on the forge and from your last answer, and sends it back when a change is not shown to be needed. ");
         text.Append("Finish with your account, in plain sentences: for each change, what you changed, why it was needed, and the evidence (the command and the line it printed, or the line of the release notes or of the repository that requires it); then what you ran on the final branch and its result; then what a person should look at.");
         return text.ToString();
     }
@@ -613,13 +613,15 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     private static bool SaysNothing(string said) =>
         said.Trim().TrimEnd('.', '!').Trim().ToLowerInvariant() is "" or "none" or "nothing" or "n/a" or "no finding" or "no findings" or "nothing left" or "nothing is left";
 
-    // The agent's account, kept whole up to a bound that the controller reads in full: the end of it when it is longer
-    private const int MaxToldCharacters = 2800;
+    // The agent's account, kept whole up to a bound that the controller reads in full: when it is longer, its start (the evidence of each change) and its end (what was run on the final branch) are kept, and the cut is said
+    internal const int MaxToldCharacters = 2800;
+    private const int ToldTail = 900;
+    private const string ToldCut = " … [cut] … ";
 
-    private static string Told(string output)
+    internal static string Told(string output)
     {
         var text = string.Join(" | ", output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        return text.Length > MaxToldCharacters ? $"[start cut] …{text[^MaxToldCharacters..]}" : text;
+        return text.Length > MaxToldCharacters ? string.Concat(text.AsSpan(0, MaxToldCharacters - ToldTail - ToldCut.Length), ToldCut, text.AsSpan(text.Length - ToldTail)) : text;
     }
 
     private static string Last(string output)

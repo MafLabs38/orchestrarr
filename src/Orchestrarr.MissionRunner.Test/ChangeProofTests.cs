@@ -386,6 +386,17 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public void A_long_account_keeps_its_start_and_its_end_and_says_that_it_was_cut()
+    {
+        var account = "evidence of the first change " + new string('m', 5000) + " final run: exit 0";
+
+        var told = ChangeProof.Told(account);
+
+        told.Should().HaveLength(ChangeProof.MaxToldCharacters).And.StartWith("evidence of the first change").And.EndWith("final run: exit 0").And.Contain("[cut]");
+        ChangeProof.Told("short").Should().Be("short");
+    }
+
+    [Fact]
     public async Task The_whole_account_of_the_agent_reaches_the_dossier_and_the_agent_is_asked_for_the_evidence_of_each_change()
     {
         var account = string.Join('\n', Enumerable.Range(1, 9).Select(line => $"line {line} of the account"));

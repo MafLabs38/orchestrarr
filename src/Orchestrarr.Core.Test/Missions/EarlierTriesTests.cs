@@ -53,6 +53,19 @@ public sealed class EarlierTriesTests
     }
 
     [Fact]
+    public void A_problem_that_was_solved_and_comes_back_starts_again()
+    {
+        var entries = new[]
+        {
+            Entry(MissionAuditEvents.ControllerDecided, "m-1", "SendBack (remarks: an old remark): long ago"),
+            Entry(MissionAuditEvents.ProblemClosed, "p-1", "done", 1),
+            Entry(MissionAuditEvents.ControllerDecided, "m-2", "SendBack (remarks: a new remark): now", 2),
+        };
+
+        EarlierTries.Of(entries, new Dictionary<string, string>()).Should().ContainSingle().Which.Should().Contain("a new remark");
+    }
+
+    [Fact]
     public void A_problem_never_worked_on_has_no_earlier_try() =>
         EarlierTries.Of([Entry(MissionAuditEvents.ProblemStarted, "p-1", "application shop")], new Dictionary<string, string>()).Should().BeEmpty();
 }

@@ -34,7 +34,10 @@ public static class EarlierTries
     {
         ArgumentNullException.ThrowIfNull(entries);
         ArgumentNullException.ThrowIfNull(worldOf);
-        var lines = entries
+        // A problem that was solved and comes back months later starts again: only what follows its last close is told
+        var all = entries.ToList();
+        var start = all.FindLastIndex(entry => entry.Event == MissionAuditEvents.ProblemClosed) + 1;
+        var lines = all.Skip(start)
             .Where(entry => Told.Contains(entry.Event) && !string.IsNullOrWhiteSpace(entry.Detail))
             .Select(entry => Line(entry, worldOf.GetValueOrDefault(entry.Subject)))
             .ToList();

@@ -338,6 +338,22 @@ public sealed class MissionRunnerApiTests
     }
 
     [Fact]
+    public async Task A_dossier_keeps_the_whole_account_of_the_agent_and_never_a_value_shaped_like_a_credential()
+    {
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
+        var account = $"the env showed ghp_bbbbbbbbbbbbbbbbbbbbbbbb " + new string('w', 5000);
+        var dossier = new { claim = "c", whatChangedAndWhy = account, evidenceDigests = new[] { $"agent:said=ghp_bbbbbbbbbbbbbbbbbbbbbbbb" }, openPoints = Array.Empty<string>(), complex = false, commit = Head };
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover", dossier, Ct)).EnsureSuccessStatusCode();
+
+        var kept = factory.Services.GetRequiredService<IDossierStore>().Get(missionId)!;
+        kept.WhatChangedAndWhy.Should().HaveLength(4000, "a text field is kept up to the bound that the controller reads").And.NotContain("ghp_bbbbbbbbbbbbbbbbbbbbbbbb").And.Contain("***");
+        kept.EvidenceDigests.Should().ContainSingle().Which.Should().NotContain("ghp_bbbbbbbbbbbbbbbbbbbbbbbb");
+    }
+
+    [Fact]
     public async Task What_an_agent_found_beside_its_task_is_kept_to_five_lines_that_are_not_blank_and_told_to_the_bell_as_it_comes()
     {
         using var factory = new SandboxFactory();

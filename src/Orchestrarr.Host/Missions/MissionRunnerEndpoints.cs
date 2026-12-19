@@ -436,7 +436,8 @@ internal static partial class MissionRunnerEndpoints
     // What a runner writes in a dossier is scrubbed of what is shaped like a credential (ADR 0106: the agent quotes the output of its commands as evidence), then bounded
     private static string Cut(string text)
     {
-        var clean = Orchestrarr.Core.Traces.FileTraceLog.Scrub(text);
+        // Bounded before it is scrubbed, so that a runner cannot make the scrub read without end
+        var clean = Orchestrarr.Core.Traces.FileTraceLog.Scrub(text.Length > 2 * MaxTextLength ? text[..(2 * MaxTextLength)] : text);
         return clean.Length > MaxTextLength ? clean[..MaxTextLength] : clean;
     }
 
