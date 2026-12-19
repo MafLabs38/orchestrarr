@@ -412,7 +412,7 @@ public sealed class StagingProofTests
         var recipe = StagingProof.Recipe(new HashSet<string> { "package.json", "package-lock.json", "docker-compose.yml" }, wholeStack: true, stackWaitSeconds: 240);
 
         recipe.Kind.Should().Be("node+compose");
-        recipe.Command.Should().StartWith("docker run").And.Contain("npm run test --if-present").And.Contain("true; }\" && (", "the tests run first, and the stack only when they pass");
+        recipe.Command.Should().StartWith("{ node=").And.Contain("npm run test --if-present").And.Contain("true; }\"; } && (", "the tests run first, and the stack only when they pass");
         recipe.Command.Should().Contain("-f docker-compose.yml up -d --build --wait --wait-timeout 240").And.Contain("staging-$(basename", "the base and the change each run under a project of their own");
         recipe.Command.Should().Contain("config --format json | jq").And.Contain("exit 1; fi;", "a stack that asks for what the staging does not give is not started");
         recipe.Command.Should().Contain("down -v --remove-orphans").And.EndWith("exit $rc)", "the stack is brought down whatever happened, and the step says how it went");
@@ -594,6 +594,40 @@ public sealed class StagingProofTests
         finally
         {
             Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // The version of node, read for real from the files of a repository: the proof must run on the node that the change asks for, or an update that needs a newer one could never pass
+    [Theory]
+    [InlineData(null, null, "{\"name\":\"a\"}", "22")]
+    [InlineData(null, null, "{\"engines\": {\"node\": \">=26.13\"}, \"devDependencies\": {\"@types/node\": \"^24\"}}", "26")]
+    [InlineData(null, null, "{\n  \"engines\": {\n    \"node\": \"^20 || ^22\"\n  }\n}", "20")]
+    [InlineData("v24.1.0\n", null, "{\"engines\": {\"node\": \">=26\"}}", "24")]
+    [InlineData(null, "25", "{}", "25")]
+    [InlineData("lts/*\n", null, "{\"engines\": {\"node\": \">=26\"}}", "26")]
+    public void The_proof_runs_on_the_version_of_node_that_the_repository_asks_for(string? nvmrc, string? nodeVersion, string package, string expected)
+    {
+        var repository = Directory.CreateTempSubdirectory("node-major").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(repository, "package.json"), package);
+            if (nvmrc is not null)
+            {
+                File.WriteAllText(Path.Combine(repository, ".nvmrc"), nvmrc);
+            }
+            if (nodeVersion is not null)
+            {
+                File.WriteAllText(Path.Combine(repository, ".node-version"), nodeVersion);
+            }
+            var stubs = "docker() { for a in \"$@\"; do case \"$a\" in node:*) echo \"image=$a\";; esac; done; }; ";
+
+            var output = Run("bash", [], $"cd '{repository}'; {stubs}{StagingProof.Recipe(new HashSet<string> { "package.json" }).Command}\n");
+
+            output.Should().Contain($"image=node:{expected}-alpine");
+        }
+        finally
+        {
+            Directory.Delete(repository, recursive: true);
         }
     }
 
