@@ -601,7 +601,11 @@ public sealed class StagingProofTests
     [Theory]
     [InlineData(null, null, "{\"name\":\"a\"}", "22")]
     [InlineData(null, null, "{\"engines\": {\"node\": \">=26.13\"}, \"devDependencies\": {\"@types/node\": \"^24\"}}", "26")]
-    [InlineData(null, null, "{\n  \"engines\": {\n    \"node\": \"^20 || ^22\"\n  }\n}", "20")]
+    [InlineData(null, null, "{\n  \"engines\": {\n    \"node\": \"^20 || ^22\"\n  }\n}", "22")]
+    [InlineData(null, null, "{\"engines\": {\"node\": \">=18\"}}", "22")]
+    [InlineData(null, null, "{\"volta\": {\"node\": \"24.1.0\"}}", "24")]
+    [InlineData("20\n", null, "{\"engines\": {\"node\": \">=18\"}}", "20")]
+    [InlineData("lts/*\n", null, "{}", "22")]
     [InlineData("v24.1.0\n", null, "{\"engines\": {\"node\": \">=26\"}}", "24")]
     [InlineData(null, "25", "{}", "25")]
     [InlineData("lts/*\n", null, "{\"engines\": {\"node\": \">=26\"}}", "26")]
@@ -629,6 +633,15 @@ public sealed class StagingProofTests
         {
             Directory.Delete(repository, recursive: true);
         }
+    }
+
+    // Node 25 and later no longer ship corepack: a repository with yarn or pnpm installs it first, or nothing could be installed on a recent node
+    [Theory]
+    [InlineData("yarn.lock")]
+    [InlineData("pnpm-lock.yaml")]
+    public void Corepack_is_installed_when_the_image_has_none(string lockFile)
+    {
+        StagingProof.Recipe(new HashSet<string> { "package.json", lockFile }).Command.Should().Contain("{ command -v corepack >/dev/null || npm install -g --no-audit --no-fund corepack; } && corepack enable && ");
     }
 
     // The tail that says nothing was tested, run for real: a `docker` that runs the script given to the container, and an `npm` that says what the package declares

@@ -278,10 +278,12 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     }
 
     /// <summary>
-    /// The major version of node that the repository asks for, into <c>$node</c>: its <c>.nvmrc</c> or <c>.node-version</c>, else the <c>node</c> of its package file (its engines, or its volta pin), the first number found;
-    /// 22 when it names none. The lowest version that it accepts is one that it supports. A shell line, run in the clone.
+    /// The major version of node that the repository asks for, into <c>$node</c>: the pin of its <c>.nvmrc</c> or <c>.node-version</c> as it is; else the first number of the <c>node</c> of its package file (its engines, or
+    /// its volta pin), never below 22, the version that every repository was proved on before (a floor such as <c>&gt;=18</c> would otherwise prove it on a node that its tools no longer run on); 22 when it names none.
+    /// Only digits reach the name of the image. A shell line, run in the clone.
     /// </summary>
-    internal const string NodeMajor = "node=$({ cat .nvmrc .node-version 2>/dev/null; sed -n 's/.*\"node\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p' package.json 2>/dev/null; } | grep -o '[0-9][0-9]*' | head -n 1); node=${node:-22};";
+    private const string NodeMajor = "node=$(cat .nvmrc .node-version 2>/dev/null | grep -o '[0-9][0-9]*' | head -n 1); "
+        + "[ -n \"$node\" ] || { node=$(sed -n 's/.*\"node\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p' package.json 2>/dev/null | grep -o '[0-9][0-9]*' | head -n 1); [ \"${node:-0}\" -ge 22 ] || node=22; };";
 
     // Node 25 and later no longer ship corepack: it is installed first when the image has none
     private const string Corepack = "{ command -v corepack >/dev/null || npm install -g --no-audit --no-fund corepack; } && corepack enable && ";
