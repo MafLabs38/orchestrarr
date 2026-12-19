@@ -1,5 +1,6 @@
 using System.Globalization;
 using Orchestrarr.Core.Launch;
+using Orchestrarr.Core.Traces;
 
 namespace Orchestrarr.Core.Missions;
 
@@ -14,7 +15,7 @@ public static class EarlierTries
     public const int MaxLines = 12;
 
     /// <summary>Each line is cut: a decision that lists many reasons stays readable.</summary>
-    public const int MaxLineCharacters = 600;
+    public const int MaxLineCharacters = 1200;
 
     /// <summary>How many entries of the trail are read for a problem: the traveler reads as many.</summary>
     public const int MaxEntriesRead = 500;
@@ -50,7 +51,8 @@ public static class EarlierTries
             MissionAuditEvents.ProblemFailed => "the problem failed",
             _ => "the problem went to the maintainer",
         };
-        var detail = entry.Detail!.ReplaceLineEndings(" ").Trim();
+        // A second layer: what reaches a prompt carries no value shaped like a credential, even one that was written in the trail before it was scrubbed there
+        var detail = FileTraceLog.Scrub(entry.Detail!).ReplaceLineEndings(" ").Trim();
         var where = world is null ? string.Empty : $" ({world})";
         var line = string.Create(CultureInfo.InvariantCulture, $"{entry.At:yyyy-MM-dd HH:mm}{where} {who}: {detail}");
         return line.Length > MaxLineCharacters ? string.Concat(line.AsSpan(0, MaxLineCharacters - 1), "…") : line;

@@ -292,7 +292,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
                     : await ReleaseJudgedFailedAsync(mission, run, cancellationToken);
             }
             // A send-back is audited with its remarks: the next tries of the problem read them from the trail (ADR 0106)
-            var decided = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}: {string.Join(" | ", decision.Reasons)}{RemarksOf(decision)}"), cancellationToken);
+            var decided = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Orchestrarr.Core.Traces.FileTraceLog.Scrub(Text($"{decision.Kind}{RemarksOf(decision)}: {string.Join(" | ", decision.Reasons)}")), cancellationToken);
             if (!decided && decision.Kind == ControllerDecisionKind.Grant)
             {
                 return ConductResult.Fail("the audit trail cannot be written: no power is granted");
@@ -731,7 +731,8 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             return string.Empty;
         }
-        return $" — remarks: {(remarks.Length > MaxAuditedRemarks ? remarks[..MaxAuditedRemarks] : remarks)}";
+        // The remarks come first: they are what the next try acts on, and a line that is cut keeps them
+        return $" (remarks: {(remarks.Length > MaxAuditedRemarks ? remarks[..MaxAuditedRemarks] : remarks)})";
     }
 
     // Each world is told its own part of the problem, and only that: a controller or a worker that reads "merge it and verify the release" in the Git world

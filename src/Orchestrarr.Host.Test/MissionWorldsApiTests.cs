@@ -1789,7 +1789,7 @@ public sealed class MissionWorldsApiTests
         factory.Services.GetRequiredService<IMissionStore>().Get(staging)!.SendBacks.Should().Be(1);
         // What the try came to is in the trail, and both the worker and the controller of the next try read it there (ADR 0106)
         again.GetProperty("earlierTries").EnumerateArray().Select(line => line.GetString()).Should().ContainSingle()
-            .Which.Should().Contain("(Staging) the controller decided: SendBack: the pipeline is not shown").And.Contain("remarks: show the pipeline of the merge commit");
+            .Which.Should().Contain("(Staging) the controller decided: SendBack (remarks: show the pipeline of the merge commit): the pipeline is not shown");
         await driver.PassAsync(Ct);
         factory.Controller.LastPrompt.Should().Contain("earlier tries of this problem").And.Contain("remarks: show the pipeline of the merge commit");
     }

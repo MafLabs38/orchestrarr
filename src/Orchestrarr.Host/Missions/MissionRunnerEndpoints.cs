@@ -433,7 +433,12 @@ internal static partial class MissionRunnerEndpoints
     internal static async Task<SecretRedaction> RedactionOfAsync(PlanEntry entry, string repository, BranchChange change, IExposedSecrets secrets, CancellationToken cancellationToken) =>
         entry.Brief?.Kind == nameof(Core.Decisions.ProblemKind.ExposedSecret) ? SecretRedaction.Of(change, await secrets.ReadAsync(repository, cancellationToken)) : SecretRedaction.None;
 
-    private static string Cut(string text) => text.Length > MaxTextLength ? text[..MaxTextLength] : text;
+    // What a runner writes in a dossier is scrubbed of what is shaped like a credential (ADR 0106: the agent quotes the output of its commands as evidence), then bounded
+    private static string Cut(string text)
+    {
+        var clean = Orchestrarr.Core.Traces.FileTraceLog.Scrub(text);
+        return clean.Length > MaxTextLength ? clean[..MaxTextLength] : clean;
+    }
 
     [System.Text.RegularExpressions.GeneratedRegex("^[0-9a-f]{40}$", System.Text.RegularExpressions.RegexOptions.None, 250)]
     private static partial System.Text.RegularExpressions.Regex CommitShape();
@@ -442,7 +447,7 @@ internal static partial class MissionRunnerEndpoints
     private const int MaxFindings = 5;
 
     private static List<string> Bounded(IReadOnlyList<string>? values) =>
-        [.. (values ?? []).Take(MaxListed).Select(value => value.Length > MaxItemLength ? value[..MaxItemLength] : value)];
+        [.. (values ?? []).Take(MaxListed).Select(Orchestrarr.Core.Traces.FileTraceLog.Scrub).Select(value => value.Length > MaxItemLength ? value[..MaxItemLength] : value)];
 
     private static Mandate? MandateOf(Mission mission, IMandateLedger mandates) => mission.MandateId is { } id ? mandates.Get(id) : null;
 
