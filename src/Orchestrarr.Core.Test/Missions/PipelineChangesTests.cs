@@ -3,7 +3,7 @@ using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Core.Test.Missions;
 
-/// <summary>Only an operation about the pipeline may touch it, and nothing ever weakens it (ADR 0055): read by the frame of the missions, by the policy of the free agent's changes and by the policy of the repairs.</summary>
+/// <summary>Nothing ever weakens a pipeline (ADR 0055): read by the policy of the free agent's changes and by the policy of the repairs.</summary>
 public sealed class PipelineChangesTests
 {
     private static PlanEntry Entry(string kind, string? nature = null) =>

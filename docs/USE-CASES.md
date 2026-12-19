@@ -16,7 +16,7 @@ A case describes an **outcome and its limits, never the steps**. The path (what 
 
 1. **The agent is a developer with a mission.** It is given a problem, not a script. It decides how, and it is as capable as the model that runs it (Claude Sonnet).
 2. **The maintainer validates a plan, then does not touch anything.** In most cases the whole thing happens without them. They are told what was done, and for a complex case they are asked to try the application.
-3. **What is fixed is the frame, not the path.** The frame is: the repository and the mission; the pipelines (CI/CD, SonarQube, scans) that the change must pass and that the agent **modifies only for an operation about them, and never weakens** (ADR 0055); no secret, no data, nothing outside the mission. Inside the frame the agent is free, including writing or changing tests when the quality gate needs it (coverage, for example).
+3. **What is fixed is the frame, not the path.** The frame is: the repository and the mission; the pipelines (CI/CD, SonarQube, scans) that the change must pass and that the agent **modifies when the change needs it, and never weakens** (ADR 0055, ADR 0057); no secret, no data, nothing outside the mission. Inside the frame the agent is free, including writing or changing tests when the quality gate needs it (coverage, for example).
 4. **Quality is the pipelines' verdict.** A change is good when it respects the pipelines, and, where there is one, when it is verified on staging.
 5. **Small and large are one mechanism.** Merging a bot's bump and refactoring a service for a removed method are the same kind of mission with a different weight.
 6. **A complex case is marked complex.** The maintainer is warned (by email) so that they test the application. A complex case is not treated as more dangerous, only as more worth looking at afterwards.
@@ -81,7 +81,7 @@ Each sheet says what is known. **Open** marks what is not.
 
 - **Trigger**: the bump breaks the build (a method is removed), or a deprecation is reported. Open: how a deprecation with no pull request becomes a finding at all.
 - **Expected outcome**: the agent reads the failure and the library's notes, finds the replacement, refactors, runs the project's tests and the pipelines, and iterates until they pass. It opens a pull request that a reviewer can follow.
-- **Frame**: it may add or change tests when the quality gate needs it; every change is in the pull request. It does not touch the pipelines unless the operation is about them, and never weakens them (ADR 0055).
+- **Frame**: it may add or change tests when the quality gate needs it; every change is in the pull request. It changes the pipelines when the change needs it, and never weakens them (ADR 0055, ADR 0057).
 - **Done when**: the pipelines pass and, where there is a staging, the application is verified there.
 - **Complexity**: C. The maintainer is warned by email and tries the application afterwards.
 - **Fault in the laboratory**: a project that uses a method removed in the next major version of its library, with a test that proves the behaviour.

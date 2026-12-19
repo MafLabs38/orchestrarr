@@ -1,6 +1,7 @@
 # 0057 — The control plane justifies the powers on a pipeline, and checks what is done with them
 
 - **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Revised**: 2026-12-19 by the maintainer: point 1 no longer limits the permission on the workflows to an operation about the pipeline (D-160; see the paragraph after the decision)
 - **Date**: 2026-11-27
 - **Amended by**: [ADR 0084](0084-the-policy-refuses-the-pure-cases-and-says-the-rest-to-the-controller.md): the YAML comparison refuses only the pure cases (a step made unable to fail, a wider token, a trigger with the base's credentials); what a change takes out is a fact for the controller
 - **Spec**: D-111 ([SPEC.md](../SPEC.md)), FR-WLD-7 ([FUNCTIONAL.md](../FUNCTIONAL.md)). Amends [ADR 0048](0048-a-problem-with-no-pull-request-is-solved-by-a-free-agent-in-staging.md) (the free agent's push token), [ADR 0035](0035-the-frame-is-enforced-by-the-environment.md) (an agent identity without the `workflows` permission) and [ADR 0055](0055-the-flow-is-a-fab-lots-routes-machines-and-rules-that-keep-it-moving.md) (the pipelines in the frame, the fix forward, following a bot's head).

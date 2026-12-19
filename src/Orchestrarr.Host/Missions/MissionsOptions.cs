@@ -78,8 +78,8 @@ public sealed class MissionsOptions
 
     /// <summary>
     /// With <see cref="Sandbox"/>: the GitHub App with which the control plane makes the push credential of a free agent (ADR 0057): its client id and a file that holds its private key (PEM). The App is installed on the repositories
-    /// of the test bed with <c>Contents: write</c> and <c>Workflows: write</c>; each credential is for one repository of <see cref="SandboxMergeRepositories"/>, an hour at most, and carries <c>workflows</c> only when the operation and its
-    /// approved frame justify it. Without both, a free agent cannot push and its problem is refused by the runner.
+    /// of the test bed with <c>Contents: write</c> and <c>Workflows: write</c>; each credential is for one repository of <see cref="SandboxMergeRepositories"/>, an hour at most, and carries <c>workflows</c> unless
+    /// the frame of the mission forbids the pipeline files (whatever the operation). Without both, a free agent cannot push and its problem is refused by the runner.
     /// </summary>
     public string? SandboxAgentAppClientId { get; set; }
 
@@ -136,7 +136,7 @@ public sealed class MissionsOptions
     /// <summary>How often the forge is read again for a problem that waits for its bot to rebase its pull request.</summary>
     public int BotRebaseRecheckSeconds { get; set; } = 30;
 
-    /// <summary>The paths no mission may touch, whatever its repository, beyond the floor (the review owners, the dependency bot's configuration, the encrypted and environment files). Unset: the floor alone. The pipelines are forbidden by the frame of each operation that is not about them (ADR 0055).</summary>
+    /// <summary>The paths no mission may touch, whatever its repository, beyond the floor (the review owners, the dependency bot's configuration, the encrypted and environment files). Unset: the floor alone. The pipelines are open to every operation unless this list forbids them (ADR 0057).</summary>
     public string[]? ForbiddenPaths { get; set; }
 
     /// <summary>The settings of the conductor. A bound that is not a positive number is refused at start, not corrected: a loop with no bound is the mistake to catch.</summary>

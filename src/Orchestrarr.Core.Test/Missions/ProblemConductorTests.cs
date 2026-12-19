@@ -2038,12 +2038,13 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
-    public async Task The_pipelines_are_in_the_frame_of_a_mission_unless_its_problem_is_about_them()
+    public async Task The_pipelines_are_out_of_the_frame_of_every_mission_whatever_its_problem()
     {
         var library = await StartStaged(Conductor(), Entry());
         var red = await StartStaged(Build(_authority, null, "red", locks: null), Entry() with { ProblemId = "problem-red", Brief = new ProblemBrief("FailingCi", "example/shop", "the pipeline fails", true) });
 
-        library.Mandate!.Frame.ForbiddenPaths.Should().Contain(".github/**", "a library bump does not touch what judges it");
+        library.Mandate!.Frame.ForbiddenPaths.Should().NotContain(".github/**", "a library that needs a newer runtime raises it in the pipeline too (ADR 0057, 2026-12-19)");
+        PushGrants.For(Entry(), library.Mandate.Frame).Pipelines.Should().BeTrue("the credential follows the frame");
         red.Mandate!.Frame.ForbiddenPaths.Should().NotContain(".github/**", "a red pipeline is repaired in its pipeline");
         red.Mandate.Frame.ForbiddenPaths.Should().Contain("**/.env*", "the floor stays whatever the problem");
     }
