@@ -41,7 +41,8 @@ public sealed class TimeTargetsTests
     [Fact]
     public void A_target_set_in_the_settings_replaces_the_default_and_a_step_with_none_is_never_an_overrun()
     {
-        var options = new TimeTargetOptions { StepMinutes = new() { [StepNames.Agent] = 90 } };
+        // The configuration keeps a key as the operator wrote it
+        var options = new TimeTargetOptions { StepMinutes = new() { ["Agent"] = 90 } };
 
         TimeTargets.Of([Running("p1", StepNames.Agent, 63), Running("p1", StepNames.Waiting, 600), Running("p1", StepNames.Work, 600)], _ => null, options, Now).Should().BeEmpty();
     }

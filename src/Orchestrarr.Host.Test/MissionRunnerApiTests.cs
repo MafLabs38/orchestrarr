@@ -91,11 +91,11 @@ public sealed class MissionRunnerApiTests
 
     private static readonly object Hello = new { hello = new { name = "runner-staging", version = "1", kinds = new[] { "validatePullRequest" }, repositories = new[] { "example/*" }, delegations = Array.Empty<object>(), secondFactorRequired = false } };
 
-    private static async Task<string> StartProblemAsync(AccountsApiFactory factory)
+    private static async Task<string> StartProblemAsync(AccountsApiFactory factory, LeadPlan? plan = null)
     {
         var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
         var conductor = factory.Services.GetRequiredService<ProblemConductor>();
-        var entry = new PlanEntry("p-test", "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        var entry = new PlanEntry("p-test", "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head, Plan: plan);
         approvals.Prepare(entry, entry.Validation.By);
         var started = await conductor.StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
         started.Ok.Should().BeTrue(started.Refusal);
@@ -140,6 +140,19 @@ public sealed class MissionRunnerApiTests
         clock.Advance(TimeSpan.FromMinutes(26));
 
         Overruns(await person.GetFromJsonAsync<JsonElement>("/api/v1/system/status", Ct)).Should().Contain(("agent", "p-test", 25 * 60d));
+    }
+
+    [Fact]
+    public async Task A_problem_is_held_to_the_target_that_its_lead_gave_it()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var factory = new SandboxFactory { Clock = clock };
+        _ = await StartProblemAsync(factory, new LeadPlan([new PlannedStep(World.Staging, "Prove it")], Complex: false, ComplexReason: null, ["a patch"], TargetMinutes: 5));
+        using var person = await SignedIn(factory);
+
+        clock.Advance(TimeSpan.FromMinutes(6));
+
+        Overruns(await person.GetFromJsonAsync<JsonElement>("/api/v1/system/status", Ct)).Should().Contain(("cycle", "p-test", 5 * 60d), "the lead's 5 minutes, not the default 45");
     }
 
     private static List<(string?, string?, double)> Overruns(JsonElement status) =>

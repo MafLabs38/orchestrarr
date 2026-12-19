@@ -701,6 +701,18 @@ public sealed class StagingProofTests
     }
 
     [Fact]
+    public async Task A_base_that_passed_for_one_problem_is_run_again_for_another()
+    {
+        var shell = Machine("package.json\n");
+        var proof = new StagingProof(shell, Options());
+
+        _ = await proof.RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+        _ = await proof.RunAsync(Mission() with { ProblemId = "p2" }, _ => Task.CompletedTask, Ct);
+
+        shell.Calls.Count(call => call.Contains("cd ~/work/base &&", StringComparison.Ordinal)).Should().Be(2, "another problem runs on a machine restored from a reference that may have changed");
+    }
+
+    [Fact]
     public async Task A_change_that_passes_where_its_base_failed_is_said_so_and_a_base_that_timed_out_failed()
     {
         var dossier = await new StagingProof(Machine("package.json\n", baseExit: 1), Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);

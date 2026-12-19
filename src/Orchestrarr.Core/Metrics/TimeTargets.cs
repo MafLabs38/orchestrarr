@@ -13,7 +13,7 @@ public sealed class TimeTargetOptions
     public int ProblemMinutes { get; set; } = 45;
 
     /// <summary>The target of each step, in minutes, by its name (<see cref="StepNames"/>). A step that is named here replaces its default; a step with no target is never an overrun.</summary>
-    public Dictionary<string, int> StepMinutes { get; set; } = [];
+    public Dictionary<string, int> StepMinutes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The targets of the steps when the settings name none: what each step takes when nothing is wrong, with a little room.</summary>
     public static readonly IReadOnlyDictionary<string, int> DefaultStepMinutes = new Dictionary<string, int>(StringComparer.Ordinal)
@@ -36,9 +36,11 @@ public sealed class TimeTargetOptions
     /// <summary>The target of a step, in minutes, or null when it has none.</summary>
     public int? StepTarget(string step)
     {
-        if (StepMinutes.TryGetValue(step, out var set))
+        // The configuration keeps a key as the operator wrote it (`Agent`, `agent`): a step is found whatever its case
+        var set = StepMinutes.FirstOrDefault(entry => string.Equals(entry.Key, step, StringComparison.OrdinalIgnoreCase));
+        if (set.Key is not null)
         {
-            return set;
+            return set.Value;
         }
         return DefaultStepMinutes.TryGetValue(step, out var known) ? known : null;
     }
@@ -61,9 +63,9 @@ public static class TimeTargets
         {
             var minutes = span.Step == StepNames.Cycle ? problemTarget(span.ProblemId) ?? options.ProblemMinutes : options.StepTarget(span.Step);
             var elapsed = span.DurationAt(now).TotalSeconds;
-            if (minutes is { } target && target > 0 && elapsed > target * 60)
+            if (minutes is { } target && target > 0 && elapsed > target * 60d)
             {
-                overruns.Add(new Overrun(span.ProblemId, span.Repository, span.Step, span.StartedAt, elapsed, target * 60));
+                overruns.Add(new Overrun(span.ProblemId, span.Repository, span.Step, span.StartedAt, elapsed, target * 60d));
             }
         }
         return [.. overruns.OrderByDescending(overrun => overrun.ElapsedSeconds / overrun.TargetSeconds)];
