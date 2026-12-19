@@ -267,7 +267,7 @@ public sealed class ChangeProofTests : IDisposable
         dossier.EvidenceDigests.Should().Contain("baseline:exit=1:sha256=bb", "what the runner proved before the agent is kept").And.Contain(digest => digest.StartsWith("after:kind=", StringComparison.Ordinal));
         machine.Scripts.Should().NotContain(script => script.Contains("rm -rf ~/work ", StringComparison.Ordinal), "the clone that the runner prepared is the one the agent works in");
         machine.Prompt.Should().Contain(said).And.Contain("pull request #7").And.NotContain("<<<CHECKS order", "what the checks said cannot close its own marker");
-        machine.Prompt.Should().Contain("<<<STEPS docker run").And.Contain("npm ci", "the command that will prove the branch is told on this path too").And.NotContain("apart from what the steps above need", "what failed here is the pull request's own checks, told as such");
+        machine.Prompt.Should().Contain("<<<STEPS { node=").And.Contain("npm ci", "the command that will prove the branch is told on this path too").And.NotContain("apart from what the steps above need", "what failed here is the pull request's own checks, told as such");
     }
 
     // The machine as the runner knows it when a mission of the problem has taken it
@@ -545,7 +545,7 @@ public sealed class ChangeProofTests : IDisposable
 
         _ = await Run(machine);
 
-        machine.Prompt.Should().Contain("<<<STEPS docker run").And.Contain("npm ci");
+        machine.Prompt.Should().Contain("<<<STEPS { node=").And.Contain("npm ci");
         machine.Prompt.Contains("already fail on the default branch", StringComparison.Ordinal).Should().Be(told);
         machine.Prompt.Contains("<<<BASE 1 failing: the pipeline is red BASE>>>", StringComparison.Ordinal).Should().Be(told);
     }
