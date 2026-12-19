@@ -1787,6 +1787,11 @@ public sealed class MissionWorldsApiTests
         (await ClaimAsync(runner, "Staging")).ValueKind.Should().Be(JsonValueKind.Null, "it is offered once for each send-back");
         (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{staging}/handover", dossier, Ct)).EnsureSuccessStatusCode();
         factory.Services.GetRequiredService<IMissionStore>().Get(staging)!.SendBacks.Should().Be(1);
+        // What the try came to is in the trail, and both the worker and the controller of the next try read it there (ADR 0106)
+        again.GetProperty("earlierTries").EnumerateArray().Select(line => line.GetString()).Should().ContainSingle()
+            .Which.Should().Contain("(Staging) the controller decided: SendBack: the pipeline is not shown").And.Contain("remarks: show the pipeline of the merge commit");
+        await driver.PassAsync(Ct);
+        factory.Controller.LastPrompt.Should().Contain("earlier tries of this problem").And.Contain("remarks: show the pipeline of the merge commit");
     }
 
     [Fact]

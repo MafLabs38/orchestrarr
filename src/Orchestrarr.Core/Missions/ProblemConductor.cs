@@ -291,7 +291,8 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
                     ? await EscalateAsync(run, mission, "the release has no word of its runner that the deployment and its verification passed: a person decides")
                     : await ReleaseJudgedFailedAsync(mission, run, cancellationToken);
             }
-            var decided = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}: {string.Join(" | ", decision.Reasons)}"), cancellationToken);
+            // A send-back is audited with its remarks: the next tries of the problem read them from the trail (ADR 0106)
+            var decided = await RequiredAsync(MissionAuditEvents.ControllerDecided, missionId, Text($"{decision.Kind}: {string.Join(" | ", decision.Reasons)}{RemarksOf(decision)}"), cancellationToken);
             if (!decided && decision.Kind == ControllerDecisionKind.Grant)
             {
                 return ConductResult.Fail("the audit trail cannot be written: no power is granted");
@@ -721,6 +722,17 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
     private readonly record struct AuditLine(string Event, string Subject, string? Detail);
 
     private static string Text(FormattableString text) => text.ToString(CultureInfo.InvariantCulture);
+
+    private const int MaxAuditedRemarks = 1000;
+
+    private static string RemarksOf(ControllerDecision decision)
+    {
+        if (decision is not { Kind: ControllerDecisionKind.SendBack, Remarks: { Length: > 0 } remarks })
+        {
+            return string.Empty;
+        }
+        return $" — remarks: {(remarks.Length > MaxAuditedRemarks ? remarks[..MaxAuditedRemarks] : remarks)}";
+    }
 
     // Each world is told its own part of the problem, and only that: a controller or a worker that reads "merge it and verify the release" in the Git world
     // asks it for what the release world produces. A pull request is named by its number and repository (trusted values); another problem is quoted whole.

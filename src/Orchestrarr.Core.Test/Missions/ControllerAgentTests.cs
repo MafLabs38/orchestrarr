@@ -56,6 +56,17 @@ public sealed class ControllerAgentTests
     }
 
     [Fact]
+    public void The_earlier_tries_of_the_problem_are_given_to_the_controller_as_data()
+    {
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
+
+        var prompt = agent.Build(Input() with { EarlierTries = ["2026-12-19 17:36 (Staging) the controller decided: SendBack: show the failure"] }, "MARK").UserPrompt;
+
+        prompt.IndexOf("SendBack: show the failure", StringComparison.Ordinal).Should().BeGreaterThan(prompt.IndexOf("<<<DATA MARK", StringComparison.Ordinal)).And.BeLessThan(prompt.IndexOf("<<<END MARK", StringComparison.Ordinal));
+        agent.Build(Input(), "MARK").UserPrompt.Should().NotContain("earlier tries", "a first try has none");
+    }
+
+    [Fact]
     public void Nothing_the_worker_writes_makes_the_request_grow_without_bound()
     {
         var long_ = new string('x', 100_000);

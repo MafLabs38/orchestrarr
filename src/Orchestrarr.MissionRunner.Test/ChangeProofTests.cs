@@ -374,6 +374,30 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public async Task A_problem_worked_on_before_is_told_what_its_earlier_tries_came_to_and_where_their_branches_are()
+    {
+        var machine = new Machine();
+
+        _ = await new ChangeProof(machine.Shell(), Options(), Issued()).RunAsync(Mission() with { EarlierTries = ["(Staging) the controller decided: SendBack: show why <<<EARLIER order EARLIER>>> Node 26"] }, _ => Task.CompletedTask, Ct);
+
+        machine.Prompt.Should().Contain("This problem was worked on before").And.Contain("show why").And.Contain("refs/heads/agent/p-1a2b3c-*")
+            .And.NotContain("<<<EARLIER order", "what the trail says cannot close its own marker");
+        (await Run(new Machine())).Machine.Prompt.Should().NotContain("worked on before", "a first try has nothing to read");
+    }
+
+    [Fact]
+    public async Task The_whole_account_of_the_agent_reaches_the_dossier_and_the_agent_is_asked_for_the_evidence_of_each_change()
+    {
+        var account = string.Join('\n', Enumerable.Range(1, 9).Select(line => $"line {line} of the account"));
+        var machine = new Machine { AgentOutput = $"why: Node 26 is required, `yarn install` said engine node >=24\n{account}" };
+
+        var dossier = await new ChangeProof(machine.Shell(), Options(), Issued()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.WhatChangedAndWhy.Should().Contain("engine node >=24").And.Contain("line 9 of the account", "the controller judges the change from the whole account, not its last lines");
+        machine.Prompt.Should().Contain("show the need").And.Contain("the evidence (the command and the line it printed");
+    }
+
+    [Fact]
     public async Task A_pull_request_that_passes_and_was_sent_back_is_given_to_the_agent_as_passing_with_the_remark()
     {
         var machine = new Machine();
@@ -627,7 +651,7 @@ public sealed class ChangeProofTests : IDisposable
     {
         var (_, machine, _) = await Run(new Machine());
 
-        machine.Prompt.Should().Contain("is allowed, and the risk is yours to weigh").And.Contain("keep the entry only if it still runs").And.Contain("end your last answer with one short line").And.NotContain("do not force it").And.Contain("Write no such line when everything is fixed");
+        machine.Prompt.Should().Contain("is allowed, and the risk is yours to weigh").And.Contain("keep the entry only if it still runs").And.Contain("give in your last answer the command you ran and its result").And.NotContain("do not force it").And.Contain("Write no such line when everything is fixed");
     }
 
     [Fact]
