@@ -1,6 +1,7 @@
 # 0092: A write credential within reach of the agent's branch is noted and refuses nothing
 
 - **Status**: accepted (the maintainer, in the chat of 2026-12-14)
+- **Revised by**: [ADR 0057](0057-the-control-plane-justifies-the-powers-on-a-pipeline.md) (2026-12-19): the agent's credential may change a workflow for every operation unless the frame forbids the pipeline files
 - **Date**: 2026-12-14
 - **Spec**: D-147 ([SPEC.md](../SPEC.md)), FR-WLD-10b of [FUNCTIONAL.md](../FUNCTIONAL.md), CASE-21 of [USE-CASES.md](../USE-CASES.md). Supersedes [ADR 0063](0063-the-frame-of-the-merge-is-read-from-the-forge-and-a-repository-that-fails-it-is-not-admitted.md) where it refuses a repository for what a branch of the agent can reach; what it says of a merge that may deploy is kept.
 
