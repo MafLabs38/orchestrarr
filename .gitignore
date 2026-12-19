@@ -53,8 +53,7 @@ TestResults/
 src/Orchestrarr.Host/wwwroot/
 frontend/node_modules/
 
-# Mutation testing and coverage output
-**/StrykerOutput/
+# Coverage output
 frontend/reports/
 
 # SonarLint binding: holds the address of the SonarQube server, never committed

@@ -2,7 +2,6 @@
 **/obj
 **/node_modules
 **/coverage
-**/StrykerOutput
 .git
 frontend/reports
 src/Orchestrarr.Host/wwwroot

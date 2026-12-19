@@ -1,9 +1,0 @@
-{
-  "stryker-config": {
-    "project": "Orchestrarr.Core.csproj",
-    "test-runner": "mtp",
-    "concurrency": 2,
-    "reporters": ["html", "markdown", "progress"],
-    "thresholds": { "high": 80, "low": 60, "break": 0 }
-  }
-}

@@ -29,7 +29,6 @@ Rules: a test protects a behavior someone relies on, runs in milliseconds, and f
 | Secrets | gitleaks | PR |
 | Review decisions | `.github/workflows/review-decisions.yml`: a blocking finding that is not fixed must cite the maintainer's comment on the pull request (ADR 0022); the checker is review-kit's, tested there (ADR 0064) | PR |
 | Vulnerabilities | Trivy (dependencies and configuration), Dependabot | PR and weekly |
-| Mutation testing | Stryker.NET (Core, providers; the storage is not mutated yet, its tests use a real file), StrykerJS (frontend): do the tests catch injected bugs? | weekly, never blocking |
 | AI review (advisory) | The agents of review-kit (their models, set by the kit; their rules, `docs/THREAT-MODEL.md` and `.claude/review/`, ADR 0064), one comment each on the pull request, on the maintainer's subscription token; a second round reviews what changed since the first | when a PR is opened or marked ready, and again with the `ai-review` label; not with `skip-quality`; locally before a vertical PR with the `review-vertical` skill |
 
 ## 3. The two lanes, and skipping
@@ -48,7 +47,6 @@ Rules: a test protects a behavior someone relies on, runs in milliseconds, and f
 | Unit tests | 100 % green, whole suite under 3 minutes |
 | Lint | Zero warning, zero error |
 | CodeQL | No high or critical alert on new code, once the gate is on |
-| Mutation score | Reported, not enforced: a survivor in code a vertical relies on is a missing test, in glue code it is not |
 
 ## 5. Commands
 
