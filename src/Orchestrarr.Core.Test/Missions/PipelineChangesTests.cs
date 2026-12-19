@@ -3,7 +3,7 @@ using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Core.Test.Missions;
 
-/// <summary>Only an operation about the pipeline may touch it, and nothing ever weakens it (ADR 0055): read by the frame of the missions, by the policy of the free agent's changes and by the policy of the repairs.</summary>
+/// <summary>Nothing ever weakens a pipeline (ADR 0055): read by the policy of the free agent's changes and by the policy of the repairs.</summary>
 public sealed class PipelineChangesTests
 {
     private static PlanEntry Entry(string kind, string? nature = null) =>
@@ -19,24 +19,6 @@ public sealed class PipelineChangesTests
     [InlineData(false, true)]
     public void A_change_ships_nothing_only_when_it_is_read_in_full_and_every_file_of_it_is_a_pipeline_file(bool expected, bool complete, params string[] paths) =>
         PipelineChanges.ShipsNothing(paths, complete).Should().Be(expected);
-
-    [Theory]
-    [InlineData("FailingCi", null, true)]
-    [InlineData("NoPipeline", "MissingPipeline", true)]
-    [InlineData("DependencyUpdate", "PipelineToolUpdate", true)]
-    [InlineData("ImageUpdate", "BaseImageUpdate", true)]
-    [InlineData("DependencyUpdate", "LibraryUpdate", false)]
-    [InlineData("DependencyAlert", "SecurityAlert", false)]
-    [InlineData("ImageUpdate", "ImageBehind", false)]
-    public void Only_an_operation_about_the_pipeline_has_the_pipelines_out_of_its_frame(string kind, string? nature, bool may)
-    {
-        PipelineChanges.MayChange(Entry(kind, nature)).Should().Be(may);
-        PipelineChanges.ForbiddenFor(Entry(kind, nature)).Should().HaveCount(may ? 0 : PipelineChanges.Paths.Count);
-    }
-
-    [Fact]
-    public void An_operation_with_no_brief_may_not_touch_the_pipelines() =>
-        PipelineChanges.MayChange(Entry("FailingCi") with { Brief = null }).Should().BeFalse();
 
     [Theory]
     [InlineData(".github/workflows/ci.yml")]
@@ -100,13 +82,13 @@ public sealed class PipelineChangesTests
     }
 
     [Fact]
-    public void A_change_that_touches_a_pipeline_outside_its_frame_is_refused_even_when_it_does_not_weaken_it()
+    public void A_change_that_touches_a_pipeline_that_the_frame_forbids_is_refused_even_when_it_does_not_weaken_it()
     {
         var change = new BranchChange("c0ffee", 0, 1, [new BranchFile(WorkflowPath, "modified", 2, "@@ -5,1 +5,1 @@\n-        node-version: 20\n+        node-version: 22")], FilesComplete: true);
         var texts = new Dictionary<string, string?> { [WorkflowPath] = Workflow };
 
-        ChangePolicy.Refusal(change, PipelineChanges.ForbiddenFor(Entry("DependencyUpdate", "LibraryUpdate")), texts, texts).Should().Contain("forbidden by the frame");
-        ChangePolicy.Refusal(change, PipelineChanges.ForbiddenFor(Entry("FailingCi")), texts, texts).Should().BeNull();
+        ChangePolicy.Refusal(change, PipelineChanges.Paths, texts, texts).Should().Contain("forbidden by the frame");
+        ChangePolicy.Refusal(change, ForbiddenPathsDefaults.Floor, texts, texts).Should().BeNull("a runtime raised in a workflow is a change like any other");
     }
 
     [Theory]

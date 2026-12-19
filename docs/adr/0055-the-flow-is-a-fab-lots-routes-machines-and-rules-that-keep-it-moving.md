@@ -1,6 +1,7 @@
 # 0055 — The flow is a fab: lots, routes and machines, and the rules that keep it moving
 
 - **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Revised by**: [ADR 0057](0057-the-control-plane-justifies-the-powers-on-a-pipeline.md) (2026-12-19): every operation may change its pipeline when its change needs it; the restriction to an operation about the pipeline (`PipelineChanges.MayChange`, `ForbiddenFor`) is removed
 - **Date**: 2026-11-25
 - **Amended by**: [ADR 0084](0084-the-policy-refuses-the-pure-cases-and-says-the-rest-to-the-controller.md): what a change takes out of a GitHub workflow and the tests it removes are facts for the controller, not refusals; a repository may declare its registries (point 7 and the dependency guard); a pipeline file of another forge stays a person's decision
 - **Amended by**: [ADR 0083](0083-a-conflict-goes-back-to-staging-where-the-agent-resolves-it.md): a pull request that is not a bot's, or a conflict that appears after the problem started, is resolved by the free agent in staging instead of ending the problem

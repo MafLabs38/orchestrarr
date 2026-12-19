@@ -5,7 +5,7 @@ namespace Orchestrarr.Host.Missions.Acts;
 
 /// <summary>
 /// The credential with which a free agent pushes its own branch (ADR 0048, ADR 0057): made by the control plane for this mission only, for its one repository and for an hour at most, after the conductor authorised the act with
-/// the power read now; it may change the pipeline files only when the operation is about them and the approved frame leaves them open. The runner asks again before it expires: the stop, a withdrawn approval or an expired
+/// the power read now; it may change the pipeline files unless the frame of the mission forbids them (ADR 0057). The runner asks again before it expires: the stop, a withdrawn approval or an expired
 /// mandate then refuse, and the agent can no longer push. The token goes to the runner and nowhere else: not to the audit trail, the progress or the logs.
 /// </summary>
 internal sealed class PushCredentialAct(ActSupport support, IPushCredentials? credentials = null, PushCredentialLedger? ledger = null)
