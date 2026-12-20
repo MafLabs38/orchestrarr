@@ -1,4 +1,5 @@
 using NSubstitute;
+using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
 
@@ -8,6 +9,8 @@ namespace Orchestrarr.Core.Test.Missions;
 public sealed class ShippedChangesTests
 {
     private const string Before = """{"name":"shop","dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"3.0.0"}}""";
+
+    private static readonly ProblemBrief Update = new(nameof(ProblemKind.DependencyUpdate), "example/shop", "Bump vitest", true);
 
     private static PullRequestFacts Facts(params string[] paths) => new("head", "base", false, ChecksState.Passing, paths, true);
 
@@ -19,7 +22,7 @@ public sealed class ShippedChangesTests
         return branches;
     }
 
-    private static Task<string?> Why(IBranchSource branches, PullRequestFacts facts) => ShippedChanges.WhyNothingAsync(branches, "example/shop", facts, securityFix: false, TestContext.Current.CancellationToken);
+    private static Task<string?> Why(IBranchSource branches, PullRequestFacts facts) => ShippedChanges.WhyNothingAsync(branches, "example/shop", facts, Update, TestContext.Current.CancellationToken);
 
     [Fact]
     public async Task A_bump_of_a_development_dependency_and_its_lock_file_ships_nothing()
@@ -34,15 +37,29 @@ public sealed class ShippedChangesTests
         await branches.Received(1).FileAtAsync("example/shop", "head", "frontend/package.json", Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task A_security_fix_of_a_development_dependency_must_reach_a_release()
+    [Theory]
+    // An update with a severity, an alert, a red pipeline, a problem whose brief is not known (no kind)
+    [InlineData(nameof(ProblemKind.DependencyUpdate), "High")]
+    [InlineData(nameof(ProblemKind.DependencyAlert), null)]
+    [InlineData(nameof(ProblemKind.FailingCi), null)]
+    [InlineData(null, null)]
+    public async Task Only_a_plain_dependency_update_ships_nothing_through_its_development_dependencies(string? kind, string? severity)
     {
+        var brief = kind is null ? null : Update with { Kind = kind, Severity = severity };
         var branches = Branches(Before, Before.Replace("3.0.0", "4.0.0", StringComparison.Ordinal));
-        var facts = Facts("frontend/package.json", "frontend/yarn.lock");
+        var ct = TestContext.Current.CancellationToken;
 
-        (await ShippedChanges.WhyNothingAsync(branches, "example/shop", facts, securityFix: true, TestContext.Current.CancellationToken)).Should().BeNull();
-        (await ShippedChanges.WhyNothingAsync(branches, "example/shop", Facts(".github/workflows/ci.yml"), securityFix: true, TestContext.Current.CancellationToken)).Should().Be(ShippedChanges.PipelineOnly);
+        (await ShippedChanges.WhyNothingAsync(branches, "example/shop", Facts("frontend/package.json", "frontend/yarn.lock"), brief, ct)).Should().BeNull();
+        // A change of the pipeline alone still ships nothing, whatever the problem
+        (await ShippedChanges.WhyNothingAsync(branches, "example/shop", Facts(".github/workflows/ci.yml"), brief, ct)).Should().Be(ShippedChanges.PipelineOnly);
     }
+
+    [Theory]
+    // The manifest is new, or cannot be parsed at the base: it ships
+    [InlineData(null)]
+    [InlineData("not json")]
+    public async Task A_manifest_that_cannot_be_read_at_its_base_ships(string? before) =>
+        (await Why(Branches(before, Before), Facts("frontend/package.json", "frontend/yarn.lock"))).Should().BeNull();
 
     [Theory]
     [InlineData("package-lock.json")]

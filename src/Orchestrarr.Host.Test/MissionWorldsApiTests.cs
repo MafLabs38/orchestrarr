@@ -651,6 +651,7 @@ public sealed class MissionWorldsApiTests
             (["package.json", "yarn.lock"], true, "Critical", "waiting", DevBump, update),
             (["package.json", "yarn.lock"], true, "Healthy", "failed", RuntimeBump, update),
             (["package.json", "yarn.lock"], true, "Healthy", "failed", DevBump, alert),
+            (["package.json", "yarn.lock"], true, "Healthy", "failed", DevBump, update with { Severity = "High" }),
             (["package.json", "yarn.lock"], true, "Healthy", "failed", DevBump, null),
         };
         // A release older than the merge is not this merge's: it does not hide that nothing was published (and is not taken for the release of a change that ships something)

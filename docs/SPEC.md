@@ -443,8 +443,8 @@ User interface, deferred: the light theme (its accent text color is ready, nothi
 | 2026-12-04 | v0.72: a backup that does not work is a problem of its own, repaired in staging and proved on the deployment by a check that the repository declares (D-128, ADR 0073, CASE-18); the maintainer chose option A on 2026-12-04 |
 | 2026-12-19 | v1.06: the work has a time target and an overrun is told while it runs (D-161, ADR 0105) |
 | 2026-12-19 | v1.07: each try knows the earlier ones and shows why each change is needed (D-162, ADR 0106) |
-| 2026-12-20 | v1.09: a change of the development dependencies only ships nothing (D-164, ADR 0108) |
 | 2026-12-20 | v1.08: four faults of a real release are absorbed by the loop (D-163, ADR 0107) |
+| 2026-12-20 | v1.09: a change of the development dependencies only ships nothing (D-164, ADR 0108) |
 | 2026-12-19 | v1.05: a Node repository is proved on the version of node that it asks for, not on a fixed node 22 (D-151, ADR 0096 §5) |
 | 2026-12-19 | v1.04: every operation may change its pipeline when its change needs it (D-160, ADR 0057 revised) |
 | 2026-12-18 | v1.03: the worker may ask that a red pipeline be run again, once a try (D-158, ADR 0103) |

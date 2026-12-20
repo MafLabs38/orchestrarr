@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Forge;
 
 namespace Orchestrarr.Core.Missions;
@@ -22,8 +23,8 @@ public static class ShippedChanges
 
     private static readonly HashSet<string> LockFiles = new(StringComparer.Ordinal) { "yarn.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml" };
 
-    /// <summary>Why the change ships nothing (<see cref="PipelineOnly"/> or <see cref="DevelopmentOnly"/>), or null when it ships something or cannot be read in full. For a fix of a vulnerability (<c>securityFix</c>: an alert, or a severity on the update), only a pipeline-only change ships nothing.</summary>
-    public static async Task<string?> WhyNothingAsync(IBranchSource branches, string repository, PullRequestFacts facts, bool securityFix, CancellationToken cancellationToken)
+    /// <summary>Why the change ships nothing (<see cref="PipelineOnly"/> or <see cref="DevelopmentOnly"/>), or null when it ships something or cannot be read in full. Only a plain dependency update (<see cref="PlainUpdate"/>) may ship nothing through its development dependencies.</summary>
+    public static async Task<string?> WhyNothingAsync(IBranchSource branches, string repository, PullRequestFacts facts, ProblemBrief? brief, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(branches);
         ArgumentNullException.ThrowIfNull(facts);
@@ -31,7 +32,7 @@ public static class ShippedChanges
         {
             return PipelineOnly;
         }
-        if (securityFix || !facts.PathsComplete || facts.ChangedPaths.Count == 0 || !facts.ChangedPaths.All(IsManifestOrLock))
+        if (!PlainUpdate(brief) || !facts.PathsComplete || facts.ChangedPaths.Count == 0 || !facts.ChangedPaths.All(IsManifestOrLock))
         {
             return null;
         }
@@ -54,8 +55,12 @@ public static class ShippedChanges
         return DevelopmentOnly;
     }
 
+    /// <summary>Whether the problem is a plain dependency update, with no severity: any other kind of problem, or one whose brief is not known, must reach a release (ADR 0108 point 2).</summary>
+    public static bool PlainUpdate(ProblemBrief? brief) =>
+        brief is not null && brief.Kind == nameof(ProblemKind.DependencyUpdate) && string.IsNullOrEmpty(brief.Severity);
+
     /// <summary>Whether an npm manifest changes only its <c>devDependencies</c>: both versions are read, and everything else in them is the same. A manifest that cannot be read or parsed ships.</summary>
-    public static bool DevelopmentOnlyChange(string? before, string? after)
+    private static bool DevelopmentOnlyChange(string? before, string? after)
     {
         if (Parse(before) is not { } was || Parse(after) is not { } now)
         {
