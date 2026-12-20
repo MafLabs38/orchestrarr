@@ -14,7 +14,7 @@ A developer who cannot open the dashboard because it is restarting looks again a
 
 1. **What runs in production not being known is not a release that failed.** When the control plane cannot read Portarr for a release, the controller is not asked: the mission stays handed over and is asked about again at the next asking (every 45 seconds), and the Missions screen says why.
 2. **Bounded.** After `Missions:ProductionReadWaitMinutes` (15) without a reading, the controller judges the release on what is known, as before; the mandate's own time still bounds everything.
-3. Nothing else changes: a reading that says the application is not healthy, or runs another version, is judged at once.
+3. Nothing else changes: a reading that says the application is not healthy, or runs another version, is judged at once. *Amended by [ADR 0107](0107-four-faults-of-a-real-release-are-the-loops-to-absorb.md): a reading that says the application is not healthy is read again for the same time allowed (it may still be starting), then judged.*
 
 ## Consequences
 

@@ -117,7 +117,7 @@ internal static class MachineEndpoints
             {
                 return Results.NotFound();
             }
-            var result = pool.BeginQualification(id, "the machine is being restored and checked");
+            var result = pool.BeginQualification(id, MachinePool.RunnerQualification);
             return Results.Ok(new { ok = result.Ok, refusal = result.Refusal });
         });
 

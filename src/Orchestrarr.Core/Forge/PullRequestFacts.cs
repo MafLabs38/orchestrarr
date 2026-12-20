@@ -82,6 +82,9 @@ public interface IForgeActs
     /// </summary>
     Task<bool> RequestBotRebaseAsync(string repositoryFullName, int number, string command, CancellationToken cancellationToken);
 
+    /// <summary>The account that the gateway acts as on the forge (null when it cannot be read): a bot is asked to make its pull request again only when this account is the one that pushed to its branch (ADR 0107).</summary>
+    Task<string?> AccountAsync(CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+
     /// <summary>
     /// Brings the base branch into the branch of a pull request that is behind it, as a developer does with "update branch" (ADR 0102): **only if the branch is at <paramref name="expectedHeadSha"/>** (the commit that was ticked or followed), and
     /// the commit it makes must be the merge commit on top of that head (two parents, that head first). Nothing is merged and no other branch is written; a conflict is not resolved (the forge refuses it, and the bot is asked as before). The result says why when it did not happen.

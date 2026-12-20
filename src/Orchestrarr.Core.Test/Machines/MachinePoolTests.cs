@@ -144,6 +144,67 @@ public sealed class MachinePoolTests
         down.Reason.Should().Contain("lacks a passing check").And.Contain(missing);
     }
 
+    private static Qualification Kept(DateTimeOffset at) => new(at, [new MachineCheck(MachineRules.Kept, true, "left for the next attempt"), new MachineCheck("reachable", true, "ssh"), new MachineCheck("isolation", true, "closed")]);
+
+    [Fact]
+    public void A_staging_machine_kept_for_the_next_attempt_of_its_problem_is_qualified_right_after_its_mission()
+    {
+        // The runner leaves the machine as the mission ended it, for the next attempt of the same problem: that is not a fault (ADR 0107)
+        var pool = Qualified();
+        pool.TryLease("leipzig", "m1");
+        pool.Release("leipzig", "m1");
+        pool.BeginQualification("leipzig", MachinePool.RunnerQualification);
+
+        pool.Report("leipzig", Kept(_time.GetUtcNow())).Machine!.State.Should().Be(MachineState.Idle);
+    }
+
+    [Theory]
+    [InlineData("ended")]
+    [InlineData("person")]
+    [InlineData("start")]
+    [InlineData("fault")]
+    public void A_staging_machine_that_is_only_kept_needs_a_restore_after_a_mission_the_control_plane_ended_a_person_a_start_or_a_fault(string how)
+    {
+        var pool = Qualified();
+        pool.TryLease("leipzig", "m1");
+        switch (how)
+        {
+            case "ended":
+                pool.Release("leipzig", "m1", "the mission is over");
+                pool.BeginQualification("leipzig", MachinePool.RunnerQualification);
+                break;
+            case "person":
+                pool.Release("leipzig", "m1");
+                pool.BeginQualification("leipzig", "a qualification asked by a person");
+                break;
+            case "start":
+                pool = Pool();
+                pool.Register("leipzig", MachineRole.Staging);
+                break;
+            default:
+                pool.Release("leipzig", "m1");
+                pool.BeginQualification("leipzig", MachinePool.RunnerQualification);
+                pool.Report("leipzig", Failing(_time.GetUtcNow()));
+                _time.Advance(TimeSpan.FromMinutes(10));
+                pool.RequalifyAfterFault(TimeSpan.FromMinutes(5), 3, []);
+                break;
+        }
+
+        pool.Report("leipzig", Kept(_time.GetUtcNow())).Machine!.State.Should().Be(MachineState.Down, how);
+    }
+
+    [Fact]
+    public void A_staging_machine_that_is_only_kept_is_not_qualified_when_a_person_a_start_or_a_fault_asked_the_qualification()
+    {
+        var pool = Qualified();
+        pool.BeginQualification("leipzig", "a qualification asked by a person");
+
+        var down = pool.Report("leipzig", Kept(_time.GetUtcNow())).Machine!;
+
+        down.State.Should().Be(MachineState.Down, "only the qualification that follows a mission may skip the restore");
+        down.Reason.Should().Contain("lacks a passing check").And.Contain(MachineRules.Restored);
+    }
+
     [Fact]
     public void A_release_machine_needs_no_restore_but_the_same_isolation()
     {

@@ -61,7 +61,23 @@ public static class MachineRules
     /// The checks without which no machine is qualified, whatever else passed: a machine is reachable, **isolated**, and a staging machine has been restored. A report that lacks one, or in which one failed, makes the machine Down:
     /// the control plane does not take the word "qualified" of a runner that did not make the checks.
     /// </summary>
-    public static IReadOnlyList<string> RequiredChecks(MachineRole role) => role == MachineRole.Staging ? ["restored", "reachable", "isolation"] : ["reachable", "isolation"];
+    public static IReadOnlyList<string> RequiredChecks(MachineRole role) => role == MachineRole.Staging ? [Restored, "reachable", "isolation"] : ["reachable", "isolation"];
+
+    /// <summary>The check that a staging machine was put back to its reference.</summary>
+    public const string Restored = "restored";
+
+    /// <summary>
+    /// The check that a staging machine was left as its mission ended it, for the next attempt of the same problem (the runner restores it before another problem takes it, and after its own restart). It stands for
+    /// <see cref="Restored"/> only in the qualification that follows a mission, never in one that a person, a start or a fault asked (ADR 0107).
+    /// </summary>
+    public const string Kept = "kept";
+
+    /// <summary>The required checks that the report lacks or that failed. <paramref name="afterMission"/>: the qualification follows a mission (the machine came from Finished), where a passing <see cref="Kept"/> stands for <see cref="Restored"/>.</summary>
+    public static IReadOnlyList<string> Missing(MachineRole role, IReadOnlyList<MachineCheck> checks, bool afterMission)
+    {
+        bool Passed(string name) => checks.Any(check => check.Name == name && check.Passed);
+        return [.. RequiredChecks(role).Where(required => !Passed(required) && !(required == Restored && afterMission && Passed(Kept)))];
+    }
 
     public static bool Allows(MachineState? from, MachineState to) => (from, to) switch
     {

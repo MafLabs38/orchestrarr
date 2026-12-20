@@ -170,6 +170,24 @@ public sealed class GitHubForgeActsTests
         System.Text.Json.JsonDocument.Parse(request.Body).RootElement.GetProperty("body").GetString().Should().Be("@dependabot rebase");
     }
 
+    [Fact]
+    public async Task The_account_of_the_gateway_is_read_from_the_forge_and_kept_once_it_is_read()
+    {
+        var handler = new Recorder(HttpStatusCode.OK, """{ "login": "orchestrarr-gateway" }""");
+        var acts = Acts(handler);
+
+        (await acts.AccountAsync(TestContext.Current.CancellationToken)).Should().Be("orchestrarr-gateway");
+        (await acts.AccountAsync(TestContext.Current.CancellationToken)).Should().Be("orchestrarr-gateway");
+
+        handler.Requests.Should().ContainSingle().Which.Path.Should().Be("/user");
+    }
+
+    [Fact]
+    public async Task A_token_that_cannot_read_its_account_gives_none_so_that_no_bot_is_asked_to_make_its_pull_request_again()
+    {
+        (await Acts(new Recorder(HttpStatusCode.Forbidden, """{ "message": "Resource not accessible by integration" }""")).AccountAsync(TestContext.Current.CancellationToken)).Should().BeNull();
+    }
+
     [Theory]
     [InlineData("not a repository", 7, "@dependabot rebase")]
     [InlineData("example/shop", 0, "@dependabot rebase")]

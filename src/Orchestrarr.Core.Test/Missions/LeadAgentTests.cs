@@ -109,6 +109,19 @@ public sealed class LeadAgentTests
     }
 
     [Fact]
+    public async Task A_lead_that_broke_its_object_and_corrected_itself_in_the_same_answer_is_asked_once_more_for_the_plan_alone()
+    {
+        // Seen on 2026-12-19: the model wrote an unclosed string, said so, and wrote the object again; a developer asks again (ADR 0107)
+        var gateway = new Sequence("{\"steps\":[{\"world\":\"staging\",\"instruction\":\"raise the runtime}]\nWait, that string was not closed. The plan:\n" + Good, Good);
+
+        var outcome = await new ControllerAgent(gateway, "m", TimeSpan.FromMinutes(1)).PlanAsync(Input(), Ct);
+
+        outcome.Plan.Should().NotBeNull();
+        gateway.Asked.Should().HaveCount(2);
+        gateway.Asked[1].UserPrompt.Should().Contain("not one JSON object");
+    }
+
+    [Fact]
     public async Task A_lead_that_answers_with_no_step_is_asked_once_more_and_a_plan_that_comes_back_is_taken()
     {
         var gateway = new Sequence("{\"steps\":[],\"reasons\":[\"nothing\"]}", Good);

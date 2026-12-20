@@ -289,8 +289,27 @@ public sealed class MachineQualifierTests
         (await worker.TakeOneAsync(Ct)).Should().BeTrue();
 
         await ResetCountAsync(shell, 0);
-        await plane.Received(1).MachineQualifiedAsync("staging-1", Arg.Is<IReadOnlyList<MachineCheck>>(checks => checks.All(check => check.Passed) && checks.All(check => check.Name != "restored")), Arg.Any<CancellationToken>());
+        await plane.Received(1).MachineQualifiedAsync("staging-1", Arg.Is<IReadOnlyList<MachineCheck>>(checks => checks.All(check => check.Passed) && checks.All(check => check.Name != "restored") && checks[0].Name == MachineRules.Kept), Arg.Any<CancellationToken>());
         memory.Take("staging-1", "p1").Should().BeTrue("the machine is still held by the problem, for its next try");
+    }
+
+    [Fact]
+    public async Task A_mission_whose_dossier_is_refused_leaves_its_staging_machine_restored_so_that_nothing_it_left_runs_on()
+    {
+        var plane = Substitute.For<IMissionControlPlane>();
+        plane.ClaimAsync("Staging", "staging-1", Arg.Any<CancellationToken>()).Returns(new ClaimedMission("m1", "p1", "app", "Staging", "Prove it", "example/shop", 7, new string('a', 40), DateTimeOffset.UtcNow.AddHours(1), []));
+        plane.MachineStateAsync("staging-1", Arg.Any<CancellationToken>()).Returns(new MachineStateInfo("InProcess", "Staging", "m1"));
+        plane.StartedAsync("m1", Arg.Any<CancellationToken>()).Returns(true);
+        plane.HandOverAsync("m1", Arg.Any<MissionHandOver>(), Arg.Any<CancellationToken>()).Returns(false);
+        var shell = Shell(Isolated);
+        var memory = new StagingMemory();
+        memory.MarkClean("staging-1");
+        var worker = Worker(plane, shell, Options(), memory);
+
+        (await worker.TakeOneAsync(Ct)).Should().BeTrue();
+
+        await ResetCountAsync(shell, 1);
+        await plane.Received(1).MachineQualifiedAsync("staging-1", Arg.Is<IReadOnlyList<MachineCheck>>(checks => checks.Any(check => check.Name == "restored" && check.Passed) && checks.All(check => check.Name != MachineRules.Kept)), Arg.Any<CancellationToken>());
     }
 
     [Fact]

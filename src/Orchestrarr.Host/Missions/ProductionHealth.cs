@@ -15,6 +15,11 @@ internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog 
     /// <summary>Whether a reading of the health says that Portarr could not be read.</summary>
     public static bool IsUnreadable(string? health) => health?.StartsWith(Unreadable, StringComparison.Ordinal) == true;
 
+    private const string Shows = "Portarr shows ";
+
+    /// <summary>Whether a reading says that the application runs and is not healthy (yet): right after a deployment, what was released may still be starting, and when it is Portarr itself, it reads itself while it restarts.</summary>
+    public static bool IsNotHealthy(string? health) => health?.StartsWith(Shows, StringComparison.Ordinal) == true && !health.Contains(" as Healthy in production", StringComparison.OrdinalIgnoreCase);
+
     public async Task<string?> ReadAsync(string repository, CancellationToken cancellationToken)
     {
         if (applications.Find($"repository:{repository}")?.ReleaseBranch is null)
@@ -26,6 +31,6 @@ internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog 
             return $"{Unreadable} {repository}, so what runs in production is not known";
         }
         var running = view.Images.Count == 0 ? "no image it can see" : string.Join(", ", view.Images);
-        return $"Portarr shows {view.AppId} as {view.Status} in production, running {running}, read by the control plane";
+        return $"{Shows}{view.AppId} as {view.Status} in production, running {running}, read by the control plane";
     }
 }

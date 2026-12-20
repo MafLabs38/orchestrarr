@@ -227,7 +227,9 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         var observed = await FactsOfAsync(mission, dossier, cancellationToken);
         // Portarr could not be read: what runs in production is not known, which is not a release that failed (the application released may be Portarr itself, restarting). A developer looks again in a minute: the controller is
         // asked again at the next asking, and judges on what is not known only once the time allowed has run out (ADR 0104)
-        var unreadable = mission.World == World.Release && ProductionHealth.IsUnreadable(observed.Health);
+        // The same holds for an application that Portarr shows not healthy right after its deployment: it may still be starting, and Portarr released reads itself while it restarts. It is read again for the same time allowed,
+        // and the controller judges a release that stays down
+        var unreadable = mission.World == World.Release && (ProductionHealth.IsUnreadable(observed.Health) || ProductionHealth.IsNotHealthy(observed.Health));
         if (unreadable)
         {
             var since = _productionUnread.TryGetValue(mission.Id, out var first) ? first : time.GetUtcNow();
@@ -235,7 +237,9 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             {
                 if (_productionUnread.TryAdd(mission.Id, since))
                 {
-                    progress.Add(mission.Id, "Portarr cannot be read now, so what runs in production is not known: it is read again in a moment before the controller judges the release");
+                    progress.Add(mission.Id, ProductionHealth.IsUnreadable(observed.Health)
+                        ? "Portarr cannot be read now, so what runs in production is not known: it is read again in a moment before the controller judges the release"
+                        : "Portarr shows the application not healthy right after its deployment, which may still be starting: it is read again in a moment before the controller judges the release");
                 }
                 live.Publish(LiveTopics.Missions, mission.Id);
                 return;

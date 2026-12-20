@@ -308,11 +308,15 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
     {
         var reply = await gateway.RunAsync(BuildPlan(input), cancellationToken);
         var outcome = reply.Ok ? ParsePlan(reply.Text) : new LeadOutcome(null, reply.Failure ?? "the lead could not run");
-        // A model that answered with no step is asked once more, reminded that a plan always has one (ADR 0055: a ticked problem is never dropped in silence)
-        if (outcome.Plan is null && reply.Ok && outcome.Failure == NoStep)
+        // A model that answered with no step, or with something that is not the plan structure (an object it broke and corrected in the same answer, seen on 2026-12-19), is asked once more, as a developer would ask again
+        // (ADR 0055: a ticked problem is never dropped in silence; ADR 0107)
+        if (outcome.Plan is null && reply.Ok)
         {
             var request = BuildPlan(input);
-            var again = await gateway.RunAsync(request with { UserPrompt = request.UserPrompt + "\nYour previous answer had no step. A plan always has at least one step: plan the work through the worlds, and mark it complex if you doubt it can be solved." }, cancellationToken);
+            var reminder = outcome.Failure == NoStep
+                ? "Your previous answer had no step. A plan always has at least one step: plan the work through the worlds, and mark it complex if you doubt it can be solved."
+                : "Your previous answer was not one JSON object of the plan structure. Answer again with that one object only, and nothing before or after it.";
+            var again = await gateway.RunAsync(request with { UserPrompt = request.UserPrompt + "\n" + reminder }, cancellationToken);
             outcome = again.Ok ? ParsePlan(again.Text) : new LeadOutcome(null, again.Failure ?? "the lead could not run");
         }
         return outcome;

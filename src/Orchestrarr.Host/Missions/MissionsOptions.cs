@@ -133,6 +133,9 @@ public sealed class MissionsOptions
     /// </summary>
     public Dictionary<string, string> BotRebaseCommands { get; set; } = new(StringComparer.OrdinalIgnoreCase) { ["dependabot[bot]"] = "@dependabot rebase" };
 
+    /// <summary>The command, per bot account, that makes its pull request again from scratch: a bot does not rebase a branch that another account pushed to (the gateway's update), so when the forge refuses to update it too, the bot is asked this, under the bounds of the rebase requests (ADR 0107). A bot with none is put aside.</summary>
+    public Dictionary<string, string> BotRecreateCommands { get; set; } = new(StringComparer.OrdinalIgnoreCase) { ["dependabot[bot]"] = "@dependabot recreate" };
+
     /// <summary>The forge works out the merge state of a pull request when it is asked, after a merge moved the base: an unknown state is read again, up to three times, after this many seconds (for the pull requests of the bots, and for a merge that the forge refused as not mergeable, ADR 0083).</summary>
     public int BotRebaseUnknownWaitSeconds { get; set; } = 3;
 
