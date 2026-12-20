@@ -38,13 +38,21 @@ public sealed class GitHubPullRequestSourceTests
 
 
     [Fact]
-    public void A_check_that_ran_again_on_the_same_commit_is_judged_on_its_latest_run()
+    public async Task A_run_cancelled_by_a_later_run_of_the_same_check_is_replaced_as_read_from_the_forge()
+    {
+        // The ids and the app come through the real reading of the forge, not only through the rule
+        List($"[{Pull(1)}]");
+        Serve(1, checkRuns: """{ "check_runs": [ { "id": 1, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "success" } ] }""");
+
+        (await ListAsync(Source())).Items.Single().Checks.Should().Be(ChecksState.Passing);
+    }
+
+    [Fact]
+    public void A_failure_is_never_hidden_by_a_later_run_of_the_same_name()
     {
         var actions = new GitHubApp("github-actions");
 
-        GitHubPullRequestSource.ChecksOf([new("completed", "cancelled", "ai-review (token)", 1, actions), new("completed", "success", "ai-review (token)", 2, actions)]).Should().Be(ChecksState.Passing, "the cancelled run was replaced by a newer one");
-        GitHubPullRequestSource.ChecksOf([new("completed", "failure", "build", 9, actions), new("completed", "success", "build", 4, actions)]).Should().Be(ChecksState.Failing, "the latest run failed");
-        GitHubPullRequestSource.ChecksOf([new("completed", "failure", "build", 1, new GitHubApp("other-ci")), new("completed", "success", "build", 2, actions)]).Should().Be(ChecksState.Failing, "another app's check of the same name is another check");
+        GitHubPullRequestSource.ChecksOf([new("completed", "failure", "build", 1, actions), new("completed", "success", "build", 2, actions)]).Should().Be(ChecksState.Failing);
     }
 
     [Fact]

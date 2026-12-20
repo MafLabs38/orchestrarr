@@ -532,8 +532,6 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         {
             return (ChecksState.Unknown, false, []);
         }
-        // A check that ran again on the same commit (a run cancelled by a newer one of its workflow, a job run again) is judged on its latest run, as the forge shows it on the pull request
-        runs = Latest(runs);
         // What is judged: the checks that the rules of the branch require, when they name some; else every check but the ones that the operator listed
         var judged = runs.Where(run => required.Count > 0 ? run.Name is not null && required.Contains(run.Name, StringComparer.OrdinalIgnoreCase) : run.Name is null || !_ignored.Contains(run.Name, StringComparer.OrdinalIgnoreCase)).ToList();
         // The forge's own service is read only when it could change the verdict: a run that is not green
@@ -546,6 +544,8 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         {
             judged = [.. judged.Where(run => run.Suite is { } suite && own.Contains(suite))];
         }
+        // A run cancelled by a later run of the same check (a newer run of its workflow on the same commit) was replaced, as the forge shows it on the pull request: only among what is judged, so that a run left out never hides one
+        judged = Replaced(judged);
         if (judged.Count == 0 && required.Count == 0)
         {
             return (ChecksState.Unknown, false, []);
@@ -559,12 +559,10 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         return (judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing, false, judged);
     }
 
-    // The latest run of each check, by its name and the app that runs it (the forge numbers the runs in order); a run with no name or no number is kept as it is
-    private static List<CheckRunRead> Latest(List<CheckRunRead> runs)
-    {
-        var latest = runs.Where(run => run is { Name: not null, Id: not null }).GroupBy(run => (Name: run.Name!.ToUpperInvariant(), run.App)).Select(group => group.MaxBy(run => run.Id)!).ToHashSet();
-        return [.. runs.Where(run => run is not { Name: not null, Id: not null } || latest.Contains(run))];
-    }
+    // Only a cancelled run is ever dropped, and only when a later run (the forge numbers them in order) has the same name and the same app: a failure is never hidden by another run of the same name
+    private static List<CheckRunRead> Replaced(List<CheckRunRead> runs) =>
+        [.. runs.Where(run => !(run is { IsCancelled: true, Name: { } name, Id: { } id }
+            && runs.Any(later => later.Id > id && string.Equals(later.Name, name, StringComparison.Ordinal) && string.Equals(later.App, run.App, StringComparison.Ordinal))))];
 
     // The check suites of a commit that the repository's own workflows made for the branch itself (`.github/workflows/`, on the repository itself); null when they cannot be read (then nothing is left out).
     // A run of another pull request whose head is that commit (the release pull request opened from the integration branch) is that pull request's pipeline, not the branch's: a slow job of it (a mutation test of an

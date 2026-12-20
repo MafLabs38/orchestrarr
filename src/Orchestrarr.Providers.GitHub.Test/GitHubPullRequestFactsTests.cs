@@ -53,12 +53,16 @@ public sealed class GitHubPullRequestFactsTests
     [InlineData("""{ "total_count": 3, "check_runs": [ { "status": "completed", "conclusion": "success" } ] }""", ChecksState.Unknown)]
     // A run cancelled by a newer run of its workflow on the same commit: the newer run is the check
     [InlineData("""{ "check_runs": [ { "id": 1, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Passing)]
-    // The order of the list does not matter, the number does: a later run that failed is red
-    [InlineData("""{ "check_runs": [ { "id": 9, "name": "build", "status": "completed", "conclusion": "failure" }, { "id": 4, "name": "build", "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // Only a cancelled run is replaced: a failure stays red whatever runs after it (another workflow may have a job of the same name)
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // The number decides, not the order of the list: a cancelled run after the green one is not replaced
+    [InlineData("""{ "check_runs": [ { "id": 2, "name": "build", "status": "completed", "conclusion": "cancelled" }, { "id": 1, "name": "build", "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // The name is matched as the forge writes it
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "Build", "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
     // A later run still going is waited for
     [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "status": "in_progress", "conclusion": null } ] }""", ChecksState.Pending)]
     // The same name from another app is another check
-    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "other-ci" }, "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "other-ci" }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
     public async Task The_checks_are_passing_only_when_every_one_is_over_and_none_failed(string runs, ChecksState expected)
     {
         Serve(runs);
@@ -166,6 +170,15 @@ public sealed class GitHubPullRequestFactsTests
     }
 
     [Fact]
+    public async Task A_required_check_cancelled_then_run_again_green_on_the_same_commit_passes()
+    {
+        Require("build");
+        Serve("""{ "check_runs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "status": "completed", "conclusion": "success" } ] }""");
+
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Passing);
+    }
+
+    [Fact]
     public async Task A_pipeline_of_a_merge_cancelled_by_a_newer_push_is_judged_on_the_head_of_its_branch()
     {
         const string MergeSha = "3333333333333333333333333333333333333333";
@@ -216,6 +229,10 @@ public sealed class GitHubPullRequestFactsTests
         _routes["/repos/example/app/git/ref/heads/develop"] = $$"""{ "object": { "sha": "{{MergeSha}}" } }""";
         _routes[$"/repos/example/app/compare/{MergeSha}...{MergeSha}"] = """{ "status": "ahead" }""";
         (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Failing, "a pipeline cancelled on the head of its branch was not replaced by anything");
+
+        // A cancelled run of the merge that ran again green on the merge itself is replaced there: the head is not needed
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "status": "completed", "conclusion": "success" } ] }""";
+        (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Passing, "the cancelled run was replaced on the merge commit");
     }
 
     [Fact]
