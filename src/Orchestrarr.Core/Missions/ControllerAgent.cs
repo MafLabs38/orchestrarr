@@ -308,11 +308,15 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
     {
         var reply = await gateway.RunAsync(BuildPlan(input), cancellationToken);
         var outcome = reply.Ok ? ParsePlan(reply.Text) : new LeadOutcome(null, reply.Failure ?? "the lead could not run");
-        // A model that answered with no step is asked once more, reminded that a plan always has one (ADR 0055: a ticked problem is never dropped in silence)
-        if (outcome.Plan is null && reply.Ok && outcome.Failure == NoStep)
+        // A model that answered with no step, or with something that is not the plan structure (an object it broke and corrected in the same answer, seen on 2026-12-19), is asked once more, as a developer would ask again
+        // (ADR 0055: a ticked problem is never dropped in silence; ADR 0107)
+        if (outcome.Plan is null && reply.Ok)
         {
             var request = BuildPlan(input);
-            var again = await gateway.RunAsync(request with { UserPrompt = request.UserPrompt + "\nYour previous answer had no step. A plan always has at least one step: plan the work through the worlds, and mark it complex if you doubt it can be solved." }, cancellationToken);
+            var reminder = outcome.Failure == NoStep
+                ? "Your previous answer had no step. A plan always has at least one step: plan the work through the worlds, and mark it complex if you doubt it can be solved."
+                : "Your previous answer was not one JSON object of the plan structure. Answer again with that one object only, and nothing before or after it.";
+            var again = await gateway.RunAsync(request with { UserPrompt = request.UserPrompt + "\n" + reminder }, cancellationToken);
             outcome = again.Ok ? ParsePlan(again.Text) : new LeadOutcome(null, again.Failure ?? "the lead could not run");
         }
         return outcome;
@@ -323,20 +327,9 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
     {
         ArgumentNullException.ThrowIfNull(text);
         var body = UnFence(text);
-        // A plan written again after a correction is often fenced: the closing fence of the last block is not part of it
-        if (body.StartsWith('{') && body.EndsWith("```", StringComparison.Ordinal))
-        {
-            body = body[..^3].TrimEnd();
-        }
         if (!body.StartsWith('{') || !body.EndsWith('}'))
         {
             return new LeadOutcome(null, "the answer is not a plan");
-        }
-        // A model that wrote a broken object and then corrected itself in the same answer gave a plan: the one object that opens a line and reads whole to the end is it. Only when the first object is itself broken: a whole plan
-        // followed by anything (a quoted object of what the lead read) is no plan, so that quoted words never become the plan (ADR 0107)
-        if (!ReadsWhole(body) && !FirstObjectIsWhole(body) && CorrectedObject(body) is { } corrected)
-        {
-            body = corrected;
         }
         try
         {
@@ -374,63 +367,6 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
     }
 
     private static string OneLine(string value) => value.ReplaceLineEndings(" ").Trim();
-
-    private static bool ReadsWhole(string text)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(text);
-            return document.RootElement.ValueKind == JsonValueKind.Object;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
-
-    private static bool FirstObjectIsWhole(string text)
-    {
-        var reader = new Utf8JsonReader(System.Text.Encoding.UTF8.GetBytes(text));
-        try
-        {
-            return reader.Read() && reader.TokenType == JsonTokenType.StartObject && reader.TrySkip();
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
-
-    private const int MaxCorrectionCandidates = 20;
-
-    // The object of a corrected answer: exactly one brace that opens a line (after spaces at most) from which the rest reads whole; none, or more than one, is no plan
-    private static string? CorrectedObject(string text)
-    {
-        string? found = null;
-        var tried = 0;
-        for (var start = text.IndexOf('{', 1); start > 0 && tried < MaxCorrectionCandidates; start = text.IndexOf('{', start + 1))
-        {
-            var before = start - 1;
-            while (before >= 0 && text[before] is ' ' or '\t')
-            {
-                before--;
-            }
-            if (before < 0 || text[before] is not ('\n' or '\r'))
-            {
-                continue;
-            }
-            tried++;
-            if (ReadsWhole(text[start..]))
-            {
-                if (found is not null)
-                {
-                    return null;
-                }
-                found = text[start..];
-            }
-        }
-        return found;
-    }
 
     // The flag is read by a person in the bell: one line, cut short, and none when nothing is said
     private static string? FlagOf(string? text)

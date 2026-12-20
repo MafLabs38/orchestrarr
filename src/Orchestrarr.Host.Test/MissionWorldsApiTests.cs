@@ -725,6 +725,29 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_release_that_becomes_healthy_while_it_is_read_again_is_judged_at_once_on_the_healthy_reading()
+    {
+        // The actual fix of 2026-12-19: the application was starting (ADR 0107)
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch, Clock = new(DateTimeOffset.UtcNow) };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        await HandOverReleaseAsync(runner, release);
+        factory.Production.View = new ProductionView("shop", "Critical", ["registry.example/shop:1.2.2"]);
+
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var progress = factory.Services.GetRequiredService<MissionProgress>();
+
+        await driver.PassAsync(Ct);
+        factory.Production.View = new ProductionView("shop", "Healthy", ["registry.example/shop:1.2.3"]);
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        await driver.PassAsync(Ct);
+
+        progress.Lines(release).Should().Contain(line => line.Contains("reads the dossier", StringComparison.Ordinal), "the application started: the release is judged without waiting for the end of the time allowed");
+    }
+
+    [Fact]
     public async Task A_release_pull_request_that_is_already_open_at_the_accepted_commit_is_merged_and_not_opened_again_while_one_at_another_commit_is_not_reused()
     {
         var forge = new FakeForge { DefaultHead = MergeCommit, ReleasePull = new ReleasePullRequest(FakeForge.ReleaseNumber, ReleasePullRequest.Open, MergeCommit, null, null) };
@@ -1174,7 +1197,7 @@ public sealed class MissionWorldsApiTests
     public async Task A_bots_pull_request_whose_branch_another_account_pushed_to_is_parked_and_its_bot_asked_to_make_it_again()
     {
         // The gateway updated it before and it is in conflict now (a merge moved the base): Dependabot no longer rebases a branch that someone else pushed to, but it recreates it when asked (ADR 0107)
-        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, Pusher = "orchestrarr-gateway", BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, Pusher = "orchestrarr-gateway", CommitAuthors = ["dependabot[bot]", "orchestrarr-gateway"], BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
         using var factory = new WorldsFactory(forge);
 
         var answer = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
@@ -1190,6 +1213,19 @@ public sealed class MissionWorldsApiTests
     {
         // A recreate replaces the branch: the fix a person pushed to it would be lost
         var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, Pusher = "a-maintainer", BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
+        using var factory = new WorldsFactory(forge);
+
+        var answer = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        answer.Refusal.Should().Be("putAside");
+        forge.RebaseAsked.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task A_bots_pull_request_that_carries_a_persons_commit_is_put_aside_even_when_the_gateway_pushed_last()
+    {
+        // A person's fix was ticked, then the gateway brought the branch up to its base: a recreate would drop the fix
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, Pusher = "orchestrarr-gateway", CommitAuthors = ["dependabot[bot]", "a-maintainer", "orchestrarr-gateway"], BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
         using var factory = new WorldsFactory(forge);
 
         var answer = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);

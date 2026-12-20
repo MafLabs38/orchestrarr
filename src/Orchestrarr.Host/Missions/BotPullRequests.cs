@@ -125,7 +125,7 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
     // problem, and after BotRebaseWaitMinutes without a new head the problem is put aside with the reason. A bot that has no command is not waited for. True when it is parked, false when it was put aside
     // A bot does not rebase a branch that someone else pushed to (the gateway's update, ADR 0102), but it makes the pull request again from scratch when asked (Missions:BotRecreateCommands, ADR 0107): once its own turn came and the forge
     // refused the update too, it is asked that, under the same bounds; a bot that has no such command is put aside. Before its turn it only waits for it (updateTried: the gateway asked the forge in this pass)
-    // Only the gateway's own push is replaced: a person who pushed a fix to the bot's branch would lose it in a recreate, so that pull request is put aside as before
+    // Only the gateway's own push is replaced: a person who pushed a fix to the bot's branch, or whose commit is on it, would lose it in a recreate, so that pull request is put aside as before
     internal async Task<bool> ParkAsync(PlanEntry entry, FreshnessVerdict verdict, ParkedProblem? before, bool updateTried, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
@@ -186,7 +186,7 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
     }
 
     private async Task<bool> GatewayPushedAsync(FreshnessVerdict verdict, CancellationToken cancellationToken) =>
-        verdict.PushedBy is { Length: > 0 } pusher && services.GetService<IForgeActs>() is { } acts && await acts.AccountAsync(cancellationToken) is { Length: > 0 } account
+        !verdict.OthersCommitted && verdict.PushedBy is { Length: > 0 } pusher && services.GetService<IForgeActs>() is { } acts && await acts.AccountAsync(cancellationToken) is { Length: > 0 } account
             && string.Equals(pusher, account, StringComparison.OrdinalIgnoreCase);
 
     private static string? CommandOf(Dictionary<string, string> commands, string? author) =>
