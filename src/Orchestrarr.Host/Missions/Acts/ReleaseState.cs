@@ -42,7 +42,7 @@ internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, 
     private async Task<string?> WhyNothingShipsAsync(string repository, (int Number, string Head)? change, ProblemBrief? brief, CancellationToken ct) =>
         change is { } effective && await pulls.ReadAsync(repository, effective.Number, ct) is { } facts ? await ShippedChanges.WhyNothingAsync(branches, repository, facts, SecurityFix(brief), ct) : null;
 
-    // A fix of a vulnerability must reach a release: an alert of any kind, or an update that carries a severity
+    // Only a plain dependency update (no severity) may ship nothing through its development dependencies; any other problem, or one whose brief is not known, must reach a release
     private static bool SecurityFix(ProblemBrief? brief) =>
-        brief is not null && (brief.Kind != nameof(ProblemKind.DependencyUpdate) || !string.IsNullOrEmpty(brief.Severity));
+        brief is null || brief.Kind != nameof(ProblemKind.DependencyUpdate) || !string.IsNullOrEmpty(brief.Severity);
 }
