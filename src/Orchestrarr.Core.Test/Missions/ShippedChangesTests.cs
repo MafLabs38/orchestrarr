@@ -19,14 +19,50 @@ public sealed class ShippedChangesTests
         return branches;
     }
 
-    private static Task<string?> Why(IBranchSource branches, PullRequestFacts facts) => ShippedChanges.WhyNothingAsync(branches, "example/shop", facts, TestContext.Current.CancellationToken);
+    private static Task<string?> Why(IBranchSource branches, PullRequestFacts facts) => ShippedChanges.WhyNothingAsync(branches, "example/shop", facts, securityFix: false, TestContext.Current.CancellationToken);
 
     [Fact]
     public async Task A_bump_of_a_development_dependency_and_its_lock_file_ships_nothing()
     {
         var after = Before.Replace("3.0.0", "4.0.0", StringComparison.Ordinal);
 
-        (await Why(Branches(Before, after), Facts("frontend/package.json", "frontend/yarn.lock"))).Should().Be(ShippedChanges.DevelopmentOnly);
+        var branches = Branches(Before, after);
+
+        (await Why(branches, Facts("frontend/package.json", "frontend/yarn.lock"))).Should().Be(ShippedChanges.DevelopmentOnly);
+        // Both versions are read: the same text read twice would prove nothing
+        await branches.Received(1).FileAtAsync("example/shop", "base", "frontend/package.json", Arg.Any<CancellationToken>());
+        await branches.Received(1).FileAtAsync("example/shop", "head", "frontend/package.json", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_security_fix_of_a_development_dependency_must_reach_a_release()
+    {
+        var branches = Branches(Before, Before.Replace("3.0.0", "4.0.0", StringComparison.Ordinal));
+        var facts = Facts("frontend/package.json", "frontend/yarn.lock");
+
+        (await ShippedChanges.WhyNothingAsync(branches, "example/shop", facts, securityFix: true, TestContext.Current.CancellationToken)).Should().BeNull();
+        (await ShippedChanges.WhyNothingAsync(branches, "example/shop", Facts(".github/workflows/ci.yml"), securityFix: true, TestContext.Current.CancellationToken)).Should().Be(ShippedChanges.PipelineOnly);
+    }
+
+    [Theory]
+    [InlineData("package-lock.json")]
+    [InlineData("npm-shrinkwrap.json")]
+    [InlineData("pnpm-lock.yaml")]
+    public async Task Each_npm_lock_file_goes_with_its_manifest(string lockFile)
+    {
+        var after = Before.Replace("3.0.0", "4.0.0", StringComparison.Ordinal);
+
+        (await Why(Branches(Before, after), Facts("frontend/package.json", $"frontend/{lockFile}"))).Should().Be(ShippedChanges.DevelopmentOnly);
+    }
+
+    [Fact]
+    public async Task Two_manifests_ship_when_one_of_them_changes_more_than_its_development_dependencies()
+    {
+        var branches = Branches(Before, Before.Replace("3.0.0", "4.0.0", StringComparison.Ordinal));
+        branches.FileAtAsync("example/shop", "base", "package.json", Arg.Any<CancellationToken>()).Returns(new FileAt(true, Before));
+        branches.FileAtAsync("example/shop", "head", "package.json", Arg.Any<CancellationToken>()).Returns(new FileAt(true, Before.Replace("18.3.1", "19.0.0", StringComparison.Ordinal)));
+
+        (await Why(branches, Facts("frontend/package.json", "package.json", "yarn.lock"))).Should().BeNull();
     }
 
     [Fact]
@@ -41,8 +77,13 @@ public sealed class ShippedChangesTests
     [Theory]
     // A runtime dependency changed with the development ones: it ships
     [InlineData("""{"name":"shop","dependencies":{"react":"19.0.0"},"devDependencies":{"vitest":"4.0.0"}}""")]
-    // A script or any other field changed: it ships
-    [InlineData("""{"name":"shop","dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"3.0.0"},"scripts":{"start":"node x"}}""")]
+    // Another field that decides what runs changed (overrides, optional dependencies, the version): it ships
+    [InlineData("""{"name":"shop","dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"3.0.0"},"overrides":{"lodash":"4.17.21"}}""")]
+    [InlineData("""{"name":"shop","dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"3.0.0"},"optionalDependencies":{"fsevents":"2.3.3"}}""")]
+    [InlineData("""{"name":"shop","version":"2.0.0","dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"3.0.0"}}""")]
+    // A manifest that is not an object, or has a key twice: it ships, never throws
+    [InlineData("[]")]
+    [InlineData("""{"name":"shop","name":"other"}""")]
     // A manifest that cannot be read or parsed: it ships
     [InlineData(null)]
     [InlineData("not json")]
@@ -54,6 +95,10 @@ public sealed class ShippedChangesTests
     [InlineData(true, "frontend/yarn.lock")]
     [InlineData(true, "frontend/package.json", "frontend/src/app.ts")]
     [InlineData(false, "frontend/package.json")]
+    [InlineData(true, ".github/workflows/ci.yml", "frontend/package.json", "frontend/yarn.lock")]
+    [InlineData(true)]
+    // A lock file of another folder than the manifest
+    [InlineData(true, "tools/package.json", "yarn.lock")]
     public async Task Other_changes_ship(bool complete, params string[] paths)
     {
         var after = Before.Replace("3.0.0", "4.0.0", StringComparison.Ordinal);

@@ -170,6 +170,16 @@ public sealed class MissionWorldsApiTests
 
         public bool PullRequestUnreadable { get; init; }
 
+        // The manifest of the change at its base and at its head, when a test gives it: null is a file that cannot be read
+        public string? ManifestAtBase { get; set; }
+        public string? ManifestAtHead { get; set; }
+
+        public Task<FileAt?> FileAtAsync(string repositoryFullName, string sha, string path, CancellationToken cancellationToken)
+        {
+            var text = sha == "base" ? ManifestAtBase : ManifestAtHead;
+            return Task.FromResult(text is null ? null : new FileAt(true, text));
+        }
+
         public Task<BranchChange?> CompareAsync(string repositoryFullName, string baseBranch, string headSha, CancellationToken cancellationToken)
         {
             if (headSha != Head)
@@ -623,19 +633,26 @@ public sealed class MissionWorldsApiTests
     [Fact]
     public async Task A_change_made_only_of_pipeline_files_that_published_no_release_is_done_when_production_is_healthy_but_any_other_is_not()
     {
-        var cases = new (string[] Paths, bool Complete, string Health, string Expected)[]
+        const string Base = """{"dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"3.0.0"}}""";
+        const string DevBump = """{"dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"4.0.0"}}""";
+        const string RuntimeBump = """{"dependencies":{"react":"19.0.0"},"devDependencies":{"vitest":"3.0.0"}}""";
+        var cases = new (string[] Paths, bool Complete, string Health, string Expected, string? After)[]
         {
-            ([".github/workflows/ci.yml"], true, "Healthy", "verified"),
-            ([".github/workflows/ci.yml"], true, "Critical", "waiting"),
-            ([".github/workflows/ci.yml", "src/app.cs"], true, "Healthy", "failed"),
-            (["package.json"], true, "Healthy", "failed"),
-            ([".github/workflows/ci.yml"], false, "Healthy", "failed"),
+            ([".github/workflows/ci.yml"], true, "Healthy", "verified", null),
+            ([".github/workflows/ci.yml"], true, "Critical", "waiting", null),
+            ([".github/workflows/ci.yml", "src/app.cs"], true, "Healthy", "failed", null),
+            (["package.json"], true, "Healthy", "failed", null),
+            ([".github/workflows/ci.yml"], false, "Healthy", "failed", null),
+            // A change of the development dependencies only (ADR 0108): its manifest is read at the base and at the head of the change
+            (["package.json", "yarn.lock"], true, "Healthy", "verified", DevBump),
+            (["package.json", "yarn.lock"], true, "Critical", "waiting", DevBump),
+            (["package.json", "yarn.lock"], true, "Healthy", "failed", RuntimeBump),
         };
         // A release older than the merge is not this merge's: it does not hide that nothing was published (and is not taken for the release of a change that ships something)
         var older = DateTimeOffset.UtcNow.AddDays(-1);
-        foreach (var (paths, complete, health, expected) in cases)
+        foreach (var (paths, complete, health, expected, after) in cases)
         {
-            var forge = new FakeForge { DefaultHead = MergeCommit };
+            var forge = new FakeForge { DefaultHead = MergeCommit, ManifestAtBase = Base, ManifestAtHead = after };
             using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch };
             _ = await StartProblemAsync(factory);
             using var runner = Runner(factory);

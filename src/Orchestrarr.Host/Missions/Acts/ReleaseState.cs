@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
@@ -32,12 +33,16 @@ internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, 
         var published = merged ? await releases.LatestReleaseAsync(repository, ct) : null;
         // A change of the pipeline or of the development dependencies only ships nothing: a release tool publishes no release for it, and what is left to see is that production is up
         var nothingPublished = merged && (published is null || published.PublishedAt < pullRequest!.MergedAt);
-        var nothingShipped = nothingPublished ? await WhyNothingShipsAsync(repository, support.Effective(target), ct) : null;
+        var nothingShipped = nothingPublished ? await WhyNothingShipsAsync(repository, support.Effective(target), target.Entry.Brief, ct) : null;
         var running = published is not null || nothingShipped is not null ? await production.ReadAsync(repository, ct) : null;
         return Results.Ok(ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running, nothingShipped));
     }
 
     // The files of the change that the problem carried, as the forge says them: the pull request that counts after a repair, else the one the problem started from
-    private async Task<string?> WhyNothingShipsAsync(string repository, (int Number, string Head)? change, CancellationToken ct) =>
-        change is { } effective && await pulls.ReadAsync(repository, effective.Number, ct) is { } facts ? await ShippedChanges.WhyNothingAsync(branches, repository, facts, ct) : null;
+    private async Task<string?> WhyNothingShipsAsync(string repository, (int Number, string Head)? change, ProblemBrief? brief, CancellationToken ct) =>
+        change is { } effective && await pulls.ReadAsync(repository, effective.Number, ct) is { } facts ? await ShippedChanges.WhyNothingAsync(branches, repository, facts, SecurityFix(brief), ct) : null;
+
+    // A fix of a vulnerability must reach a release: an alert of any kind, or an update that carries a severity
+    private static bool SecurityFix(ProblemBrief? brief) =>
+        brief is not null && (brief.Kind != nameof(ProblemKind.DependencyUpdate) || !string.IsNullOrEmpty(brief.Severity));
 }

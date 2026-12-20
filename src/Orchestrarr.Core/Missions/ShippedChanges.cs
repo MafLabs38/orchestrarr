@@ -6,9 +6,9 @@ namespace Orchestrarr.Core.Missions;
 
 /// <summary>
 /// Whether a merged change ships nothing, so that a release tool that releases by what a change carries publishes no release for it, and that is not a failure (ADR 0098 point 14, ADR 0108). Two kinds only, both judged from the files of
-/// the merged change as the forge says them, never from the nature of the problem or the title of the pull request: (1) every file is a pipeline file (<see cref="PipelineChanges.ShipsNothing"/>); (2) every file is an npm manifest or lock
-/// file, and every manifest changes only its <c>devDependencies</c>: what a development dependency changes is the tools that build and test the application, not what runs in production. Any other change that publishes nothing is still
-/// a failure: a fix of what runs that reached no release is not in production.
+/// the merged change as the forge says them, never from the title of the pull request: (1) every file is a pipeline file (<see cref="PipelineChanges.ShipsNothing"/>); (2) for an ordinary update only (not a security fix), every file is
+/// an npm manifest or lock file, every lock file sits beside a manifest of the change, and every manifest changes only its <c>devDependencies</c>. A bundler may put a development dependency into what it ships, which a version bump
+/// accepts, but a fix of a vulnerability must reach a release. Any other change that publishes nothing is still a failure.
 /// </summary>
 public static class ShippedChanges
 {
@@ -22,8 +22,8 @@ public static class ShippedChanges
 
     private static readonly HashSet<string> LockFiles = new(StringComparer.Ordinal) { "yarn.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml" };
 
-    /// <summary>Why the change ships nothing (<see cref="PipelineOnly"/> or <see cref="DevelopmentOnly"/>), or null when it ships something or cannot be read in full.</summary>
-    public static async Task<string?> WhyNothingAsync(IBranchSource branches, string repository, PullRequestFacts facts, CancellationToken cancellationToken)
+    /// <summary>Why the change ships nothing (<see cref="PipelineOnly"/> or <see cref="DevelopmentOnly"/>), or null when it ships something or cannot be read in full. For a fix of a vulnerability (<c>securityFix</c>: an alert, or a severity on the update), only a pipeline-only change ships nothing.</summary>
+    public static async Task<string?> WhyNothingAsync(IBranchSource branches, string repository, PullRequestFacts facts, bool securityFix, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(branches);
         ArgumentNullException.ThrowIfNull(facts);
@@ -31,13 +31,14 @@ public static class ShippedChanges
         {
             return PipelineOnly;
         }
-        if (!facts.PathsComplete || facts.ChangedPaths.Count == 0 || !facts.ChangedPaths.All(IsManifestOrLock))
+        if (securityFix || !facts.PathsComplete || facts.ChangedPaths.Count == 0 || !facts.ChangedPaths.All(IsManifestOrLock))
         {
             return null;
         }
         var manifests = facts.ChangedPaths.Where(path => FileName(path) == Manifest).ToList();
-        // A lock file changed with no manifest is a refresh of what runs: it ships
-        if (manifests.Count == 0)
+        // A lock file changed with no manifest beside it is a refresh of what runs: it ships
+        var folders = manifests.Select(FolderOf).ToHashSet(StringComparer.Ordinal);
+        if (manifests.Count == 0 || facts.ChangedPaths.Any(path => !folders.Contains(FolderOf(path))))
         {
             return null;
         }
@@ -69,6 +70,8 @@ public static class ShippedChanges
 
     private static string FileName(string path) => path[(path.LastIndexOf('/') + 1)..];
 
+    private static string FolderOf(string path) => path[..Math.Max(path.LastIndexOf('/'), 0)];
+
     private static JsonObject? Parse(string? text)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -77,9 +80,10 @@ public static class ShippedChanges
         }
         try
         {
-            return JsonNode.Parse(text) as JsonObject;
+            // A key written twice is refused, as npm would read only the last one: what is compared is what npm reads, or nothing
+            return JsonNode.Parse(text, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) as JsonObject;
         }
-        catch (JsonException)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             return null;
         }
