@@ -61,8 +61,8 @@ public sealed record MissionSourceResponse(string State, string Detail);
 /// </summary>
 public static class ReleaseObserver
 {
-    // shipsNothing: every file of the change is a pipeline file (PipelineChanges.ShipsNothing), not something the repository ships; a repository that releases by its commit types publishes nothing for it, and that is not a failure
-    public static MissionReleaseResponse Observe(string repository, ReleasePullRequest? pullRequest, ChecksState pipeline, PublishedRelease? published, ProductionView? production, bool shipsNothing = false)
+    // nothingShipped: why the change ships nothing (ShippedChanges: only its pipeline, or only its development dependencies), or null; a release tool publishes nothing for such a change, and that is not a failure
+    public static MissionReleaseResponse Observe(string repository, ReleasePullRequest? pullRequest, ChecksState pipeline, PublishedRelease? published, ProductionView? production, string? nothingShipped = null)
     {
         if (pullRequest is not { State: ReleasePullRequest.Merged, MergedAt: { } mergedAt })
         {
@@ -77,9 +77,9 @@ public static class ReleaseObserver
         // A release published before the merge is an older one: only what the pipeline of this merge published counts
         if (published is null || published.PublishedAt < mergedAt)
         {
-            if (pipeline == ChecksState.Passing && shipsNothing)
+            if (pipeline == ChecksState.Passing && nothingShipped is not null)
             {
-                return NothingToShip(repository, pullRequest.Number, production);
+                return NothingToShip(repository, pullRequest.Number, nothingShipped, production);
             }
             return pipeline == ChecksState.Passing
                 ? new MissionReleaseResponse(MissionReleaseState.Failed, $"The pipeline of the release branch of {repository} passed on the merge of #{pullRequest.Number} and published no release: nothing in what it carries asks for one.", null)
@@ -105,14 +105,14 @@ public static class ReleaseObserver
         production.Check is { Reason: { Length: > 0 } reason } ? $" (its check on the address of the application: {reason})" : string.Empty;
 
     // No release was due: what is left to see is that production is still up, as Portarr says (the smoke test of a change that ships nothing)
-    private static MissionReleaseResponse NothingToShip(string repository, int number, ProductionView? production)
+    private static MissionReleaseResponse NothingToShip(string repository, int number, string why, ProductionView? production)
     {
         if (production is null)
         {
             return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The change #{number} of {repository} ships nothing and published no release; what runs in production cannot be read now.", null);
         }
         return IsHealthy(production)
-            ? new MissionReleaseResponse(MissionReleaseState.Verified, $"The change #{number} of {repository} touches only its pipeline: no release was due and none was published. Production still runs {Names(production.Images)} and Portarr says {production.Status}{Checked(production)}.", null, production.Check?.At)
+            ? new MissionReleaseResponse(MissionReleaseState.Verified, $"The change #{number} of {repository} {why}: no release was due and none was published. Production still runs {Names(production.Images)} and Portarr says {production.Status}{Checked(production)}.", null, production.Check?.At)
             : new MissionReleaseResponse(MissionReleaseState.Waiting, $"The change #{number} of {repository} ships nothing, but Portarr says production is {production.Status}{Checked(production)}.", null);
     }
 

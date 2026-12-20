@@ -1,0 +1,87 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Orchestrarr.Core.Forge;
+
+namespace Orchestrarr.Core.Missions;
+
+/// <summary>
+/// Whether a merged change ships nothing, so that a release tool that releases by what a change carries publishes no release for it, and that is not a failure (ADR 0098 point 14, ADR 0108). Two kinds only, both judged from the files of
+/// the merged change as the forge says them, never from the nature of the problem or the title of the pull request: (1) every file is a pipeline file (<see cref="PipelineChanges.ShipsNothing"/>); (2) every file is an npm manifest or lock
+/// file, and every manifest changes only its <c>devDependencies</c>: what a development dependency changes is the tools that build and test the application, not what runs in production. Any other change that publishes nothing is still
+/// a failure: a fix of what runs that reached no release is not in production.
+/// </summary>
+public static class ShippedChanges
+{
+    /// <summary>The reason of a change of the pipeline only.</summary>
+    public const string PipelineOnly = "touches only its pipeline";
+
+    /// <summary>The reason of a change of the development dependencies only.</summary>
+    public const string DevelopmentOnly = "changes only its development dependencies";
+
+    private const string Manifest = "package.json";
+
+    private static readonly HashSet<string> LockFiles = new(StringComparer.Ordinal) { "yarn.lock", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml" };
+
+    /// <summary>Why the change ships nothing (<see cref="PipelineOnly"/> or <see cref="DevelopmentOnly"/>), or null when it ships something or cannot be read in full.</summary>
+    public static async Task<string?> WhyNothingAsync(IBranchSource branches, string repository, PullRequestFacts facts, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(branches);
+        ArgumentNullException.ThrowIfNull(facts);
+        if (PipelineChanges.ShipsNothing(facts.ChangedPaths, facts.PathsComplete))
+        {
+            return PipelineOnly;
+        }
+        if (!facts.PathsComplete || facts.ChangedPaths.Count == 0 || !facts.ChangedPaths.All(IsManifestOrLock))
+        {
+            return null;
+        }
+        var manifests = facts.ChangedPaths.Where(path => FileName(path) == Manifest).ToList();
+        // A lock file changed with no manifest is a refresh of what runs: it ships
+        if (manifests.Count == 0)
+        {
+            return null;
+        }
+        foreach (var path in manifests)
+        {
+            var before = await branches.FileAtAsync(repository, facts.BaseSha, path, cancellationToken);
+            var after = await branches.FileAtAsync(repository, facts.HeadSha, path, cancellationToken);
+            if (!DevelopmentOnlyChange(before?.Text, after?.Text))
+            {
+                return null;
+            }
+        }
+        return DevelopmentOnly;
+    }
+
+    /// <summary>Whether an npm manifest changes only its <c>devDependencies</c>: both versions are read, and everything else in them is the same. A manifest that cannot be read or parsed ships.</summary>
+    public static bool DevelopmentOnlyChange(string? before, string? after)
+    {
+        if (Parse(before) is not { } was || Parse(after) is not { } now)
+        {
+            return false;
+        }
+        was.Remove("devDependencies");
+        now.Remove("devDependencies");
+        return JsonNode.DeepEquals(was, now);
+    }
+
+    private static bool IsManifestOrLock(string path) => FileName(path) is var name && (name == Manifest || LockFiles.Contains(name));
+
+    private static string FileName(string path) => path[(path.LastIndexOf('/') + 1)..];
+
+    private static JsonObject? Parse(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+        try
+        {
+            return JsonNode.Parse(text) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}
