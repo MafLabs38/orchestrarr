@@ -120,6 +120,26 @@ public sealed class MachinePool(IMachineStore store, TimeProvider time, MachineO
         return result;
     }
 
+    /// <summary>The reason of the qualification that a runner starts itself on a machine it gave back.</summary>
+    public const string RunnerQualification = "the machine is being restored and checked";
+
+    // Only there may a staging machine be kept for the next attempt of its problem instead of restored (ADR 0107): the runner's own qualification, right after the mission that held the machine gave it back with no reason (a mission
+    // that the control plane ended, a lease that expired, a start of the control plane or a person's request all leave a reason, and a restore is required then)
+    private bool FollowsAMissionGivenBack(string id, DateTimeOffset since)
+    {
+        var recent = store.Transitions(id, since.AddMinutes(-1));
+        var qualifying = recent.Count - 1;
+        while (qualifying >= 0 && recent[qualifying].To != MachineState.Qualifying)
+        {
+            qualifying--;
+        }
+        if (qualifying < 1 || recent[qualifying] is not { From: MachineState.Finished, Reason: RunnerQualification })
+        {
+            return false;
+        }
+        return recent[qualifying - 1] is { From: MachineState.InProcess, To: MachineState.Finished, Reason: null };
+    }
+
     /// <summary>The reason that marks a qualification that the control plane asked by itself after a fault, so that the tries can be counted.</summary>
     public const string AutomaticRequalification = "automatic requalification after a fault";
 
@@ -183,8 +203,7 @@ public sealed class MachinePool(IMachineStore store, TimeProvider time, MachineO
             {
                 return MachineResult.Refused(machine, $"the machine is {machine.State}, it is not being qualified");
             }
-            // A qualification follows a mission when the machine came to it from Finished: only there may a staging machine be kept for the next attempt of its problem instead of restored
-            var afterMission = store.Transitions(id, machine.Since).LastOrDefault(transition => transition.To == MachineState.Qualifying)?.From == MachineState.Finished;
+            var afterMission = FollowsAMissionGivenBack(id, machine.Since);
             var missing = MachineRules.Missing(machine.Role, qualification.Checks, afterMission);
             var passed = qualification.Passed && missing.Count == 0;
             string? reason = null;

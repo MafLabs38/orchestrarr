@@ -125,9 +125,7 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
     // problem, and after BotRebaseWaitMinutes without a new head the problem is put aside with the reason. A bot that has no command is not waited for. True when it is parked, false when it was put aside
     // A bot does not rebase a branch that someone else pushed to (the gateway's update, ADR 0102), but it makes the pull request again from scratch when asked (Missions:BotRecreateCommands, ADR 0107): once its own turn came and the forge
     // refused the update too, it is asked that, under the same bounds; a bot that has no such command is put aside. Before its turn it only waits for it (updateTried: the gateway asked the forge in this pass)
-    private static string? CommandOf(Dictionary<string, string> commands, string? author) =>
-        author is not null && commands.TryGetValue(author, out var written) && !string.IsNullOrWhiteSpace(written) ? written : null;
-
+    // Only the gateway's own push is replaced: a person who pushed a fix to the bot's branch would lose it in a recreate, so that pull request is put aside as before
     internal async Task<bool> ParkAsync(PlanEntry entry, FreshnessVerdict verdict, ParkedProblem? before, bool updateTried, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
@@ -136,7 +134,7 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
         var author = verdict.Author;
         var recreate = verdict.OthersPushed && updateTried;
         string? command = null;
-        if (recreate)
+        if (recreate && await GatewayPushedAsync(verdict, cancellationToken))
         {
             command = CommandOf(options.BotRecreateCommands, author);
         }
@@ -148,7 +146,7 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
         var why = recreate ? ", since another account pushed to its branch" : string.Empty;
         if (recreate && command is null)
         {
-            await PutAsideBeforeStartAsync(entry, $"its bot no longer rebases the pull request, since another account pushed to its branch, the forge did not update it, and the bot has no command to make it again ({reason})", cancellationToken);
+            await PutAsideBeforeStartAsync(entry, $"its bot no longer rebases the pull request, since another account pushed to its branch, the forge did not update it, and the bot is not asked to make it again (it has no command for that, or the push was not the gateway's) ({reason})", cancellationToken);
             return false;
         }
         if (!verdict.OthersPushed && command is null)
@@ -186,6 +184,13 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
         parking.Set(id, new ParkedProblem(since, requests, now, lastRequested, reason, all));
         return true;
     }
+
+    private async Task<bool> GatewayPushedAsync(FreshnessVerdict verdict, CancellationToken cancellationToken) =>
+        verdict.PushedBy is { Length: > 0 } pusher && services.GetService<IForgeActs>() is { } acts && await acts.AccountAsync(cancellationToken) is { Length: > 0 } account
+            && string.Equals(pusher, account, StringComparison.OrdinalIgnoreCase);
+
+    private static string? CommandOf(Dictionary<string, string> commands, string? author) =>
+        author is not null && commands.TryGetValue(author, out var written) && !string.IsNullOrWhiteSpace(written) ? written : null;
 
     internal async Task PutAsideBeforeStartAsync(PlanEntry entry, string why, CancellationToken cancellationToken)
     {

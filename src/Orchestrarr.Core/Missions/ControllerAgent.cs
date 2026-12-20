@@ -323,13 +323,18 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
     {
         ArgumentNullException.ThrowIfNull(text);
         var body = UnFence(text);
+        // A plan written again after a correction is often fenced: the closing fence of the last block is not part of it
+        if (body.StartsWith('{') && body.EndsWith("```", StringComparison.Ordinal))
+        {
+            body = body[..^3].TrimEnd();
+        }
         if (!body.StartsWith('{') || !body.EndsWith('}'))
         {
             return new LeadOutcome(null, "the answer is not a plan");
         }
-        // A model that wrote a broken object and then corrected itself in the same answer gave a plan: the last object that reads whole is it. The plan is the lead's own, which the conductor checks and which can only stop
-        // the work earlier (ADR 0046), so reading it this way widens nothing
-        if (!ReadsWhole(body) && LastWholeObject(body) is { } corrected)
+        // A model that wrote a broken object and then corrected itself in the same answer gave a plan: the one object that opens a line and reads whole to the end is it. Only when the first object is itself broken: a whole plan
+        // followed by anything (a quoted object of what the lead read) is no plan, so that quoted words never become the plan (ADR 0107)
+        if (!ReadsWhole(body) && !FirstObjectIsWhole(body) && CorrectedObject(body) is { } corrected)
         {
             body = corrected;
         }
@@ -383,17 +388,48 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         }
     }
 
-    // The last object of the answer that reads whole, starting at a brace that opens a line: the end of a text that the model corrected
-    private static string? LastWholeObject(string text)
+    private static bool FirstObjectIsWhole(string text)
     {
-        for (var start = text.LastIndexOf('{'); start > 0; start = text.LastIndexOf('{', start - 1))
+        var reader = new Utf8JsonReader(System.Text.Encoding.UTF8.GetBytes(text));
+        try
         {
-            if (text[start - 1] is '\n' or '\r' && ReadsWhole(text[start..]))
+            return reader.Read() && reader.TokenType == JsonTokenType.StartObject && reader.TrySkip();
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private const int MaxCorrectionCandidates = 20;
+
+    // The object of a corrected answer: exactly one brace that opens a line (after spaces at most) from which the rest reads whole; none, or more than one, is no plan
+    private static string? CorrectedObject(string text)
+    {
+        string? found = null;
+        var tried = 0;
+        for (var start = text.IndexOf('{', 1); start > 0 && tried < MaxCorrectionCandidates; start = text.IndexOf('{', start + 1))
+        {
+            var before = start - 1;
+            while (before >= 0 && text[before] is ' ' or '\t')
             {
-                return text[start..];
+                before--;
+            }
+            if (before < 0 || text[before] is not ('\n' or '\r'))
+            {
+                continue;
+            }
+            tried++;
+            if (ReadsWhole(text[start..]))
+            {
+                if (found is not null)
+                {
+                    return null;
+                }
+                found = text[start..];
             }
         }
-        return null;
+        return found;
     }
 
     // The flag is read by a person in the bell: one line, cut short, and none when nothing is said

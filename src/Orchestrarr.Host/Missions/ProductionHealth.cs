@@ -18,7 +18,7 @@ internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog 
     private const string Shows = "Portarr shows ";
 
     /// <summary>Whether a reading says that the application runs and is not healthy (yet): right after a deployment, what was released may still be starting, and when it is Portarr itself, it reads itself while it restarts.</summary>
-    public static bool IsNotHealthy(string? health) => health?.StartsWith(Shows, StringComparison.Ordinal) == true && !health.Contains(" as Healthy in production", StringComparison.Ordinal);
+    public static bool IsNotHealthy(string? health) => health?.StartsWith(Shows, StringComparison.Ordinal) == true && !health.Contains(" as Healthy in production", StringComparison.OrdinalIgnoreCase);
 
     public async Task<string?> ReadAsync(string repository, CancellationToken cancellationToken)
     {

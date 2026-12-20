@@ -294,6 +294,25 @@ public sealed class MachineQualifierTests
     }
 
     [Fact]
+    public async Task A_mission_whose_dossier_is_refused_leaves_its_staging_machine_restored_so_that_nothing_it_left_runs_on()
+    {
+        var plane = Substitute.For<IMissionControlPlane>();
+        plane.ClaimAsync("Staging", "staging-1", Arg.Any<CancellationToken>()).Returns(new ClaimedMission("m1", "p1", "app", "Staging", "Prove it", "example/shop", 7, new string('a', 40), DateTimeOffset.UtcNow.AddHours(1), []));
+        plane.MachineStateAsync("staging-1", Arg.Any<CancellationToken>()).Returns(new MachineStateInfo("InProcess", "Staging", "m1"));
+        plane.StartedAsync("m1", Arg.Any<CancellationToken>()).Returns(true);
+        plane.HandOverAsync("m1", Arg.Any<MissionHandOver>(), Arg.Any<CancellationToken>()).Returns(false);
+        var shell = Shell(Isolated);
+        var memory = new StagingMemory();
+        memory.MarkClean("staging-1");
+        var worker = Worker(plane, shell, Options(), memory);
+
+        (await worker.TakeOneAsync(Ct)).Should().BeTrue();
+
+        await ResetCountAsync(shell, 1);
+        await plane.Received(1).MachineQualifiedAsync("staging-1", Arg.Is<IReadOnlyList<MachineCheck>>(checks => checks.Any(check => check.Name == "restored" && check.Passed) && checks.All(check => check.Name != MachineRules.Kept)), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task A_machine_that_cannot_be_made_ready_for_a_problem_is_not_worked_on_and_is_restored_when_it_is_given_back()
     {
         var plane = Substitute.For<IMissionControlPlane>();

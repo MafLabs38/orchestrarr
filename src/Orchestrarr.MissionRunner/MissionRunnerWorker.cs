@@ -90,20 +90,20 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
             LogFailure($"the control plane did not confirm that mission {mission.MissionId} holds {machine}: nothing is done on it");
             return false;
         }
-        // A staging machine is given back without being restored (the next attempt of the same problem goes on from what is on it); it is restored when a mission of another problem takes it, or when this one cannot use it
-        var restoreAtEnd = false;
+        // A staging machine is given back without being restored only when its mission handed a dossier over that the control plane took (the next attempt of the same problem goes on from what is on it); a mission that was
+        // stopped, refused or failed leaves it restored at once, so that nothing it left runs on (ADR 0107)
+        var restoreAtEnd = true;
         try
         {
             if (!await PrepareMachineAsync(machine, mission, cancellationToken))
             {
-                restoreAtEnd = true;
                 return false;
             }
             if (!await BeginAsync(mission, cancellationToken))
             {
                 return false;
             }
-            // The global stop reaches the work that is going on: it is read while the work runs, and the work is cancelled (the machine is still restored)
+            // The global stop reaches the work that is going on: it is read while the work runs, and the work is cancelled (the machine is restored when it is given back)
             using var stopped = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             var why = new StopReason();
             var watcher = WatchStopAsync(stopped, machine, mission.MissionId, why);
@@ -117,7 +117,11 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
                     (traces ?? NoTraceLog.Instance).Write(TraceScope.Subject, "progress", line);
                     return controlPlane.ProgressAsync(mission.MissionId, line, cancellationToken);
                 }, stopped.Token);
-                if (!await HandOverAsync(mission.MissionId, dossier, cancellationToken))
+                if (await HandOverAsync(mission.MissionId, dossier, cancellationToken))
+                {
+                    restoreAtEnd = false;
+                }
+                else
                 {
                     LogRefused(mission.MissionId);
                 }

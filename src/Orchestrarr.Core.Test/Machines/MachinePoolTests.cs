@@ -153,9 +153,44 @@ public sealed class MachinePoolTests
         var pool = Qualified();
         pool.TryLease("leipzig", "m1");
         pool.Release("leipzig", "m1");
-        pool.BeginQualification("leipzig");
+        pool.BeginQualification("leipzig", MachinePool.RunnerQualification);
 
         pool.Report("leipzig", Kept(_time.GetUtcNow())).Machine!.State.Should().Be(MachineState.Idle);
+    }
+
+    [Theory]
+    [InlineData("ended")]
+    [InlineData("person")]
+    [InlineData("start")]
+    [InlineData("fault")]
+    public void A_staging_machine_that_is_only_kept_needs_a_restore_after_a_mission_the_control_plane_ended_a_person_a_start_or_a_fault(string how)
+    {
+        var pool = Qualified();
+        pool.TryLease("leipzig", "m1");
+        switch (how)
+        {
+            case "ended":
+                pool.Release("leipzig", "m1", "the mission is over");
+                pool.BeginQualification("leipzig", MachinePool.RunnerQualification);
+                break;
+            case "person":
+                pool.Release("leipzig", "m1");
+                pool.BeginQualification("leipzig", "a qualification asked by a person");
+                break;
+            case "start":
+                pool = Pool();
+                pool.Register("leipzig", MachineRole.Staging);
+                break;
+            default:
+                pool.Release("leipzig", "m1");
+                pool.BeginQualification("leipzig", MachinePool.RunnerQualification);
+                pool.Report("leipzig", Failing(_time.GetUtcNow()));
+                _time.Advance(TimeSpan.FromMinutes(10));
+                pool.RequalifyAfterFault(TimeSpan.FromMinutes(5), 3, []);
+                break;
+        }
+
+        pool.Report("leipzig", Kept(_time.GetUtcNow())).Machine!.State.Should().Be(MachineState.Down, how);
     }
 
     [Fact]

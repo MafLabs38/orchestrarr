@@ -152,6 +152,10 @@ public sealed class MissionWorldsApiTests
             return Task.FromResult(Failure);
         }
 
+        public string? Account { get; set; } = "orchestrarr-gateway";
+
+        public Task<string?> AccountAsync(CancellationToken cancellationToken) => Task.FromResult(Account);
+
         public Task<bool> RequestBotRebaseAsync(string repositoryFullName, int number, string command, CancellationToken cancellationToken)
         {
             RebaseAsked.Add(number);
@@ -1182,6 +1186,19 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_bots_pull_request_whose_branch_a_person_pushed_to_is_put_aside_and_its_bot_never_asked_to_make_it_again()
+    {
+        // A recreate replaces the branch: the fix a person pushed to it would be lost
+        var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, Pusher = "a-maintainer", BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
+        using var factory = new WorldsFactory(forge);
+
+        var answer = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        answer.Refusal.Should().Be("putAside");
+        forge.RebaseAsked.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task A_bots_pull_request_whose_branch_another_account_pushed_to_is_put_aside_at_once_when_its_bot_has_no_command_to_make_it_again()
     {
         var forge = new FakeForge { Author = "renovate[bot]", PullMerge = MergeState.Conflicting, Pusher = "orchestrarr-gateway", BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
@@ -1191,7 +1208,7 @@ public sealed class MissionWorldsApiTests
 
         answer.Refusal.Should().Be("putAside");
         forge.RebaseAsked.Should().BeEmpty("waiting for a bot that will not answer is waiting for nothing");
-        factory.Services.GetRequiredService<IProblemStore>().Get("p-bot")!.Note.Should().Contain("another account pushed").And.Contain("no command to make it again");
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-bot")!.Note.Should().Contain("another account pushed").And.Contain("not asked to make it again");
     }
 
     [Fact]

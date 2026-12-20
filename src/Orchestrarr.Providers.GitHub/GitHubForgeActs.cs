@@ -215,6 +215,28 @@ public sealed partial class GitHubForgeActs : IForgeActs
         }
     }
 
+    private string? _account;
+
+    // The account of the token, read once: a token that cannot read it (an app's) gives null, and the bot is then not asked to make its pull request again
+    public async Task<string?> AccountAsync(CancellationToken cancellationToken)
+    {
+        if (_account is not null)
+        {
+            return _account;
+        }
+        try
+        {
+            using var user = await SendAsync(HttpMethod.Get, "user", null, cancellationToken);
+            var login = user.Ok && user.Body?.RootElement.TryGetProperty("login", out var value) == true && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            _account = string.IsNullOrWhiteSpace(login) ? null : login;
+            return _account;
+        }
+        catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            return null;
+        }
+    }
+
     private const int UpdateReads = 8;
 
     // "Update branch" as a developer does it: the base is merged into the branch, on the head that was authorised (the forge refuses with 422 when it has moved, or when the merge conflicts). The forge does it a moment later (202), so the head is read
