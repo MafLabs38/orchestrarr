@@ -38,24 +38,6 @@ public sealed class GitHubPullRequestSourceTests
 
 
     [Fact]
-    public async Task A_run_cancelled_by_a_later_run_of_the_same_check_is_replaced_as_read_from_the_forge()
-    {
-        // The ids and the app come through the real reading of the forge, not only through the rule
-        List($"[{Pull(1)}]");
-        Serve(1, checkRuns: """{ "check_runs": [ { "id": 1, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "success" } ] }""");
-
-        (await ListAsync(Source())).Items.Single().Checks.Should().Be(ChecksState.Passing);
-    }
-
-    [Fact]
-    public void A_failure_is_never_hidden_by_a_later_run_of_the_same_name()
-    {
-        var actions = new GitHubApp("github-actions");
-
-        GitHubPullRequestSource.ChecksOf([new("completed", "failure", "build", 1, actions), new("completed", "success", "build", 2, actions)]).Should().Be(ChecksState.Failing);
-    }
-
-    [Fact]
     public void Checks_that_cannot_run_for_a_bot_are_not_a_failure_of_the_code_but_any_other_failure_is()
     {
         var needSecrets = new[] { "sonarqube", "ai-review*" };

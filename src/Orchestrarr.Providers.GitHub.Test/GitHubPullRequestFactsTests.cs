@@ -51,18 +51,6 @@ public sealed class GitHubPullRequestFactsTests
     [InlineData("""{ "check_runs": [ { "status": "completed", "conclusion": "action_required" } ] }""", ChecksState.Failing)]
     [InlineData("""{ "check_runs": [ { "status": "completed", "conclusion": "neutral" } ] }""", ChecksState.Passing)]
     [InlineData("""{ "total_count": 3, "check_runs": [ { "status": "completed", "conclusion": "success" } ] }""", ChecksState.Unknown)]
-    // A run cancelled by a newer run of its workflow on the same commit: the newer run is the check
-    [InlineData("""{ "check_runs": [ { "id": 1, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Passing)]
-    // Only a cancelled run is replaced: a failure stays red whatever runs after it (another workflow may have a job of the same name)
-    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
-    // The number decides, not the order of the list: a cancelled run after the green one is not replaced
-    [InlineData("""{ "check_runs": [ { "id": 2, "name": "build", "status": "completed", "conclusion": "cancelled" }, { "id": 1, "name": "build", "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
-    // The name is matched as the forge writes it
-    [InlineData("""{ "check_runs": [ { "id": 1, "name": "Build", "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
-    // A later run still going is waited for
-    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "status": "in_progress", "conclusion": null } ] }""", ChecksState.Pending)]
-    // The same name from another app is another check
-    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "other-ci" }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
     public async Task The_checks_are_passing_only_when_every_one_is_over_and_none_failed(string runs, ChecksState expected)
     {
         Serve(runs);
@@ -169,11 +157,40 @@ public sealed class GitHubPullRequestFactsTests
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.BaseWasRed.Should().BeNull("a pipeline of the base that is not over says nothing yet");
     }
 
+    [Theory]
+    // A run cancelled by a newer run of its workflow on the same commit: the newer run is the check
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Passing)]
+    // A job of the same name in another workflow does not replace it
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 3 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // Only a cancelled run is replaced: a failure stays red
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // The number decides, not the order of the list: a cancelled run after the green one is not replaced
+    [InlineData("""{ "check_runs": [ { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "completed", "conclusion": "cancelled" }, { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // The name is matched as the forge writes it
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "Build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // The same name from another app is another check
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "other-ci" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // A run whose workflow is not known is never replaced
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 9 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 9 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // A later run still going is waited for
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "in_progress", "conclusion": null } ] }""", ChecksState.Pending)]
+    public async Task A_cancelled_run_is_replaced_only_by_a_later_run_of_the_same_check_in_the_same_workflow(string runs, ChecksState expected)
+    {
+        Serve(runs);
+        _routes["/repos/example/app/actions/runs"] = Workflows;
+
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(expected);
+    }
+
+    // Suites 1 and 2 are two runs of the same workflow, suite 3 another workflow
+    private const string Workflows = """{ "workflow_runs": [ { "path": ".github/workflows/ai-review.yml", "check_suite_id": 1, "event": "pull_request" }, { "path": ".github/workflows/ai-review.yml", "check_suite_id": 2, "event": "pull_request" }, { "path": ".github/workflows/release.yml", "check_suite_id": 3, "event": "pull_request" } ] }""";
+
     [Fact]
     public async Task A_required_check_cancelled_then_run_again_green_on_the_same_commit_passes()
     {
         Require("build");
-        Serve("""{ "check_runs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "status": "completed", "conclusion": "success" } ] }""");
+        Serve("""{ "check_runs": [ { "id": 1, "name": "build", "check_suite": { "id": 1 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "check_suite": { "id": 2 }, "status": "completed", "conclusion": "success" } ] }""");
+        _routes["/repos/example/app/actions/runs"] = Workflows;
 
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Passing);
     }
@@ -231,7 +248,8 @@ public sealed class GitHubPullRequestFactsTests
         (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Failing, "a pipeline cancelled on the head of its branch was not replaced by anything");
 
         // A cancelled run of the merge that ran again green on the merge itself is replaced there: the head is not needed
-        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "status": "completed", "conclusion": "success" } ] }""";
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "id": 1, "name": "build", "check_suite": { "id": 1 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "check_suite": { "id": 2 }, "status": "completed", "conclusion": "success" } ] }""";
+        _routes["/repos/example/app/actions/runs"] = """{ "workflow_runs": [ { "path": ".github/workflows/ci.yml", "check_suite_id": 1, "event": "push", "head_repository": { "full_name": "example/app" } }, { "path": ".github/workflows/ci.yml", "check_suite_id": 2, "event": "push", "head_repository": { "full_name": "example/app" } } ] }""";
         (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Passing, "the cancelled run was replaced on the merge commit");
     }
 

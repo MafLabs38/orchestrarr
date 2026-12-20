@@ -239,9 +239,6 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
     {
         static bool Failed(GitHubCheckRun run) => run.Conclusion?.ToLowerInvariant() is "failure" or "cancelled" or "timed_out" or "action_required" or "startup_failure";
 
-        // A run cancelled by a later run of the same check (same name, same app) was replaced, as the forge shows it; a failure is never hidden by another run
-        runs = [.. runs.Where(run => !(run is { Name: { } name, Id: { } id } && string.Equals(run.Conclusion, "cancelled", StringComparison.OrdinalIgnoreCase)
-            && runs.Any(later => later.Id > id && string.Equals(later.Name, name, StringComparison.Ordinal) && string.Equals(later.App?.Slug, run.App?.Slug, StringComparison.Ordinal))))];
         var failed = runs.Where(Failed).ToList();
         if (failed.Count > 0)
         {
