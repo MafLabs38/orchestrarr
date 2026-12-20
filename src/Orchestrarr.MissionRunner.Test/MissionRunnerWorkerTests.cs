@@ -539,7 +539,7 @@ public sealed class MissionRunnerWorkerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task A_progress_line_or_a_step_that_cannot_be_sent_is_lost_and_the_work_goes_on(bool timedOut)
+    public async Task A_progress_line_that_cannot_be_sent_is_lost_and_the_work_goes_on(bool timedOut)
     {
         // A control plane that restarts while a release is waited for: the mission was given up for a line of its timeline, and stayed Running with no runner
         var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1" };
@@ -551,8 +551,7 @@ public sealed class MissionRunnerWorkerTests
         })), options);
 
         await plane.Invoking(p => p.ProgressAsync("m1", "Waiting for the new version", Ct)).Should().NotThrowAsync();
-        await plane.Invoking(p => p.StepAsync("m1", "release-wait", "begun", null, Ct)).Should().NotThrowAsync();
-        paths.Should().Equal("/api/v1/runner/missions/m1/progress", "/api/v1/runner/missions/m1/steps");
+        paths.Should().Equal("/api/v1/runner/missions/m1/progress");
     }
 
     [Fact]

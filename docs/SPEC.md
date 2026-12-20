@@ -444,8 +444,8 @@ User interface, deferred: the light theme (its accent text color is ready, nothi
 | 2026-12-19 | v1.06: the work has a time target and an overrun is told while it runs (D-161, ADR 0105) |
 | 2026-12-19 | v1.07: each try knows the earlier ones and shows why each change is needed (D-162, ADR 0106) |
 | 2026-12-20 | v1.08: four faults of a real release are absorbed by the loop (D-163, ADR 0107) |
-| 2026-12-20 | v1.12: a progress line or a step timing that cannot be sent is lost; the mission goes on (a release waited for no longer stops when the control plane restarts) |
 | 2026-12-20 | v1.11: the line of validated problems is kept across a restart (D-103, ADR 0049) |
+| 2026-12-20 | v1.12: a progress line that cannot be sent is lost; the mission goes on (a release waited for no longer stops when the control plane restarts) |
 | 2026-12-20 | v1.10: a merge pipeline cancelled by a newer push is judged on the head of its branch (D-109, ADR 0055 point 8) |
 | 2026-12-20 | v1.09: a change of the development dependencies only ships nothing (D-164, ADR 0108) |
 | 2026-12-19 | v1.05: a Node repository is proved on the version of node that it asks for, not on a fixed node 22 (D-151, ADR 0096 §5) |

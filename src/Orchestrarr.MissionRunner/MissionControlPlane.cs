@@ -165,9 +165,11 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
     public Task ProgressAsync(string missionId, string line, CancellationToken cancellationToken) =>
         PostOrLoseAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/progress", new MissionProgressRequest(line), cancellationToken);
 
-    // The same for a step: its timing is lost, the work goes on
-    public Task StepAsync(string missionId, string step, string state, string? outcome, CancellationToken cancellationToken) =>
-        PostOrLoseAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/steps", new MissionStepRequest(step, state, outcome), cancellationToken);
+    public async Task StepAsync(string missionId, string step, string state, string? outcome, CancellationToken cancellationToken)
+    {
+        // A step that is refused is lost, not a reason to stop the work (StepReport drops one that cannot be sent)
+        using var response = await _http.PostAsJsonAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/steps", new MissionStepRequest(step, state, outcome), MissionWire.Json, cancellationToken);
+    }
 
     private async Task PostOrLoseAsync<T>(string path, T body, CancellationToken cancellationToken)
     {
