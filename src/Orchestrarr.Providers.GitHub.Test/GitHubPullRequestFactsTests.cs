@@ -51,6 +51,14 @@ public sealed class GitHubPullRequestFactsTests
     [InlineData("""{ "check_runs": [ { "status": "completed", "conclusion": "action_required" } ] }""", ChecksState.Failing)]
     [InlineData("""{ "check_runs": [ { "status": "completed", "conclusion": "neutral" } ] }""", ChecksState.Passing)]
     [InlineData("""{ "total_count": 3, "check_runs": [ { "status": "completed", "conclusion": "success" } ] }""", ChecksState.Unknown)]
+    // A run cancelled by a newer run of its workflow on the same commit: the newer run is the check
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Passing)]
+    // The order of the list does not matter, the number does: a later run that failed is red
+    [InlineData("""{ "check_runs": [ { "id": 9, "name": "build", "status": "completed", "conclusion": "failure" }, { "id": 4, "name": "build", "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // A later run still going is waited for
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "status": "in_progress", "conclusion": null } ] }""", ChecksState.Pending)]
+    // The same name from another app is another check
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "other-ci" }, "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
     public async Task The_checks_are_passing_only_when_every_one_is_over_and_none_failed(string runs, ChecksState expected)
     {
         Serve(runs);

@@ -38,6 +38,16 @@ public sealed class GitHubPullRequestSourceTests
 
 
     [Fact]
+    public void A_check_that_ran_again_on_the_same_commit_is_judged_on_its_latest_run()
+    {
+        var actions = new GitHubApp("github-actions");
+
+        GitHubPullRequestSource.ChecksOf([new("completed", "cancelled", "ai-review (token)", 1, actions), new("completed", "success", "ai-review (token)", 2, actions)]).Should().Be(ChecksState.Passing, "the cancelled run was replaced by a newer one");
+        GitHubPullRequestSource.ChecksOf([new("completed", "failure", "build", 9, actions), new("completed", "success", "build", 4, actions)]).Should().Be(ChecksState.Failing, "the latest run failed");
+        GitHubPullRequestSource.ChecksOf([new("completed", "failure", "build", 1, new GitHubApp("other-ci")), new("completed", "success", "build", 2, actions)]).Should().Be(ChecksState.Failing, "another app's check of the same name is another check");
+    }
+
+    [Fact]
     public void Checks_that_cannot_run_for_a_bot_are_not_a_failure_of_the_code_but_any_other_failure_is()
     {
         var needSecrets = new[] { "sonarqube", "ai-review*" };

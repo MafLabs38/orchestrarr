@@ -532,6 +532,8 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         {
             return (ChecksState.Unknown, false, []);
         }
+        // A check that ran again on the same commit (a run cancelled by a newer one of its workflow, a job run again) is judged on its latest run, as the forge shows it on the pull request
+        runs = Latest(runs);
         // What is judged: the checks that the rules of the branch require, when they name some; else every check but the ones that the operator listed
         var judged = runs.Where(run => required.Count > 0 ? run.Name is not null && required.Contains(run.Name, StringComparer.OrdinalIgnoreCase) : run.Name is null || !_ignored.Contains(run.Name, StringComparer.OrdinalIgnoreCase)).ToList();
         // The forge's own service is read only when it could change the verdict: a run that is not green
@@ -555,6 +557,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         // A required check that has not appeared yet is a pipeline that is not over
         var present = judged.Select(run => run.Name).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         return (judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing, false, judged);
+    }
+
+    // The latest run of each check, by its name and the app that runs it (the forge numbers the runs in order); a run with no name or no number is kept as it is
+    private static List<CheckRunRead> Latest(List<CheckRunRead> runs)
+    {
+        var latest = runs.Where(run => run is { Name: not null, Id: not null }).GroupBy(run => (Name: run.Name!.ToUpperInvariant(), run.App)).Select(group => group.MaxBy(run => run.Id)!).ToHashSet();
+        return [.. runs.Where(run => run is not { Name: not null, Id: not null } || latest.Contains(run))];
     }
 
     // The check suites of a commit that the repository's own workflows made for the branch itself (`.github/workflows/`, on the repository itself); null when they cannot be read (then nothing is left out).
@@ -604,7 +613,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     }
 
     // One check run as it was read: its name, whether it is over and green, and the suite it belongs to
-    private sealed record CheckRunRead(string? Name, bool IsCompleted, bool IsGreen, long? Suite, bool IsCancelled = false)
+    private sealed record CheckRunRead(string? Name, bool IsCompleted, bool IsGreen, long? Suite, bool IsCancelled = false, long? Id = null, string? App = null)
     {
         public static CheckRunRead Of(JsonElement run)
         {
@@ -612,7 +621,9 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             var conclusion = completed ? run.GetProperty(ConclusionField).GetString() : null;
             var green = conclusion is "success" or "neutral" or "skipped";
             long? suite = run.TryGetProperty("check_suite", out var owner) && owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty("id", out var id) && id.TryGetInt64(out var number) ? number : null;
-            return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite, conclusion == "cancelled");
+            long? runId = run.TryGetProperty("id", out var runNumber) && runNumber.TryGetInt64(out var numbered) ? numbered : null;
+            string? app = run.TryGetProperty("app", out var by) && by.ValueKind == JsonValueKind.Object && by.TryGetProperty("slug", out var slug) ? slug.GetString() : null;
+            return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite, conclusion == "cancelled", runId, app);
         }
     }
 
