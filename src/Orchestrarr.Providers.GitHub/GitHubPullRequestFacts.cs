@@ -81,7 +81,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                     CommitAuthors: commits, HeadPushedBy: pushedBy);
             }
             // Once it is merged, what runs is the commit that the merge made on the base branch: its tree and the checks of its pipeline are the facts of the later worlds
-            var mergeChecks = await ChecksOfAsync(repositoryFullName, mergeCommit, [], cancellationToken, ownWorkflowsOnly: true);
+            var mergeChecks = await MergeChecksAsync(repositoryFullName, mergeCommit, baseRef, cancellationToken);
             // A merge commit that is red turned the branch red only if the base before it was green (a push-only job that fails on every commit is not the merge's doing). A base that cannot be read, or whose pipeline is not over
             // or never ran, is not known: null, and the merge is not blamed for a red it may not have made
             bool? baseWasRed = false;
@@ -458,7 +458,37 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     // Passing: every check run of the head is over and none failed; Pending: one is not over; Failing: one failed; Unknown: none, or not all of them could be read.
     // The runs of the forge's own dependency service (GitHub runs Dependabot's updates and its dependency graph as workflows of its own, `dynamic/dependabot/...`, on the commits of the default branch) are not
     // the project's pipeline: their failure says nothing about the commit (an image of the service that could not be pulled), and they are left out of the verdict
-    private async Task<ChecksState> ChecksOfAsync(string repository, string sha, IReadOnlyList<string> required, CancellationToken cancellationToken, bool ownWorkflowsOnly = false)
+    // The checks of the commit of a merge. A pipeline cancelled on it, when a newer push on its branch replaced the run (a concurrency group), was not red: the run of the head of the branch carries the merge, and its checks are
+    // the merge's, as a developer reads the branch. Only when every run that is not green was cancelled, and the head of the branch comes after the merge
+    private async Task<ChecksState> MergeChecksAsync(string repository, string mergeCommit, string? branch, CancellationToken cancellationToken)
+    {
+        var (state, onlyCancelled) = await ReadChecksAsync(repository, mergeCommit, [], cancellationToken, ownWorkflowsOnly: true);
+        if (state != ChecksState.Failing || !onlyCancelled || branch is null || await BranchHeadAsync(repository, branch, cancellationToken) is not { } head || head == mergeCommit || !await ComesAfterAsync(repository, mergeCommit, head, cancellationToken))
+        {
+            return state;
+        }
+        return await ChecksOfAsync(repository, head, [], cancellationToken, ownWorkflowsOnly: true);
+    }
+
+    // The commit a branch of the repository points at, the branch named by the forge itself (the base of a merged pull request)
+    private async Task<string?> BranchHeadAsync(string repository, string branch, CancellationToken cancellationToken)
+    {
+        using var reference = await GetAsync($"repos/{repository}/git/ref/heads/{Uri.EscapeDataString(branch)}", cancellationToken);
+        return reference is not null && reference.RootElement.TryGetProperty("object", out var target) && target.TryGetProperty("sha", out var sha) ? sha.GetString() : null;
+    }
+
+    // Whether a commit comes after another on its history: the forge's comparison says the later one is ahead of the earlier
+    private async Task<bool> ComesAfterAsync(string repository, string earlier, string later, CancellationToken cancellationToken)
+    {
+        using var comparison = await GetAsync($"repos/{repository}/compare/{earlier}...{later}", cancellationToken);
+        return comparison is not null && comparison.RootElement.TryGetProperty("status", out var status) && status.GetString() == "ahead";
+    }
+
+    private async Task<ChecksState> ChecksOfAsync(string repository, string sha, IReadOnlyList<string> required, CancellationToken cancellationToken, bool ownWorkflowsOnly = false) =>
+        (await ReadChecksAsync(repository, sha, required, cancellationToken, ownWorkflowsOnly)).State;
+
+    // The state of the checks of a commit, and whether every run that ended and is not green was cancelled
+    private async Task<(ChecksState State, bool OnlyCancelled)> ReadChecksAsync(string repository, string sha, IReadOnlyList<string> required, CancellationToken cancellationToken, bool ownWorkflowsOnly)
     {
         var runs = new List<CheckRunRead>();
         var complete = false;
@@ -467,7 +497,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             using var document = await GetAsync($"repos/{repository}/commits/{sha}/check-runs?per_page=100&page={page}", cancellationToken);
             if (document is null || !document.RootElement.TryGetProperty("check_runs", out var list))
             {
-                return ChecksState.Unknown;
+                return (ChecksState.Unknown, false);
             }
             runs.AddRange(list.EnumerateArray().Select(CheckRunRead.Of));
             var total = document.RootElement.TryGetProperty("total_count", out var count) && count.TryGetInt32(out var number) ? number : runs.Count;
@@ -477,13 +507,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             }
             else if (list.GetArrayLength() == 0)
             {
-                return ChecksState.Unknown;
+                return (ChecksState.Unknown, false);
             }
         }
         // A green that was read only in part is not a green: unknown counts as failing for whoever asks
         if (!complete)
         {
-            return ChecksState.Unknown;
+            return (ChecksState.Unknown, false);
         }
         // What is judged: the checks that the rules of the branch require, when they name some; else every check but the ones that the operator listed
         var judged = runs.Where(run => required.Count > 0 ? run.Name is not null && required.Contains(run.Name, StringComparer.OrdinalIgnoreCase) : run.Name is null || !_ignored.Contains(run.Name, StringComparer.OrdinalIgnoreCase)).ToList();
@@ -499,15 +529,15 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         }
         if (judged.Count == 0 && required.Count == 0)
         {
-            return ChecksState.Unknown;
+            return (ChecksState.Unknown, false);
         }
         if (judged.Any(run => run.IsCompleted && !run.IsGreen))
         {
-            return ChecksState.Failing;
+            return (ChecksState.Failing, judged.Where(run => run.IsCompleted && !run.IsGreen).All(run => run.IsCancelled));
         }
         // A required check that has not appeared yet is a pipeline that is not over
         var present = judged.Select(run => run.Name).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing;
+        return (judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing, false);
     }
 
     // The check suites of a commit that the repository's own workflows made for the branch itself (`.github/workflows/`, on the repository itself); null when they cannot be read (then nothing is left out).
@@ -557,14 +587,15 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     }
 
     // One check run as it was read: its name, whether it is over and green, and the suite it belongs to
-    private sealed record CheckRunRead(string? Name, bool IsCompleted, bool IsGreen, long? Suite)
+    private sealed record CheckRunRead(string? Name, bool IsCompleted, bool IsGreen, long? Suite, bool IsCancelled = false)
     {
         public static CheckRunRead Of(JsonElement run)
         {
             var completed = run.GetProperty("status").GetString() == "completed";
-            var green = completed && run.GetProperty(ConclusionField).GetString() is "success" or "neutral" or "skipped";
+            var conclusion = completed ? run.GetProperty(ConclusionField).GetString() : null;
+            var green = conclusion is "success" or "neutral" or "skipped";
             long? suite = run.TryGetProperty("check_suite", out var owner) && owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty("id", out var id) && id.TryGetInt64(out var number) ? number : null;
-            return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite);
+            return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite, conclusion == "cancelled");
         }
     }
 

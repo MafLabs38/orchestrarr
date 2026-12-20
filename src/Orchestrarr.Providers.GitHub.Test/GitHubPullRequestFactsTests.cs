@@ -158,6 +158,37 @@ public sealed class GitHubPullRequestFactsTests
     }
 
     [Fact]
+    public async Task A_pipeline_of_a_merge_cancelled_by_a_newer_push_is_judged_on_the_head_of_its_branch()
+    {
+        const string MergeSha = "3333333333333333333333333333333333333333";
+        const string Later = "6666666666666666666666666666666666666666";
+        var ct = TestContext.Current.CancellationToken;
+        Serve("""{ "check_runs": [ { "status": "completed", "conclusion": "success" } ] }""");
+        _routes["/repos/example/app/pulls/3"] = $$"""{ "draft": false, "merged": true, "merge_commit_sha": "{{MergeSha}}", "head": { "sha": "{{Head}}" }, "base": { "sha": "{{Base}}", "ref": "develop" } }""";
+        _routes[$"/repos/example/app/git/commits/{MergeSha}"] = """{ "tree": { "sha": "4444444444444444444444444444444444444444" } }""";
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "status": "completed", "conclusion": "cancelled" }, { "status": "completed", "conclusion": "success" } ] }""";
+        _routes["/repos/example/app/git/ref/heads/develop"] = $$"""{ "object": { "sha": "{{Later}}" } }""";
+        _routes[$"/repos/example/app/compare/{MergeSha}...{Later}"] = """{ "status": "ahead" }""";
+        _routes[$"/repos/example/app/commits/{Later}/check-runs"] = """{ "check_runs": [ { "status": "completed", "conclusion": "success" } ] }""";
+
+        (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Passing, "the run of the newer push carries the merge, and it passed");
+
+        _routes[$"/repos/example/app/commits/{Later}/check-runs"] = """{ "check_runs": [ { "status": "in_progress", "conclusion": null } ] }""";
+        (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Pending, "the run that carries the merge is not over");
+
+        _routes[$"/repos/example/app/compare/{MergeSha}...{Later}"] = """{ "status": "diverged" }""";
+        (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Failing, "a head that does not come after the merge does not carry it");
+
+        _routes[$"/repos/example/app/compare/{MergeSha}...{Later}"] = """{ "status": "ahead" }""";
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "status": "completed", "conclusion": "cancelled" }, { "status": "completed", "conclusion": "failure" } ] }""";
+        (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Failing, "a failure beside the cancellation is the merge's own");
+
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "status": "completed", "conclusion": "cancelled" } ] }""";
+        _routes["/repos/example/app/git/ref/heads/develop"] = $$"""{ "object": { "sha": "{{MergeSha}}" } }""";
+        (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Failing, "a pipeline cancelled on the head of its branch was not replaced by anything");
+    }
+
+    [Fact]
     public async Task A_failure_of_the_forges_own_dependency_service_on_a_merge_commit_is_not_the_projects_pipeline()
     {
         const string MergeSha = "3333333333333333333333333333333333333333";
