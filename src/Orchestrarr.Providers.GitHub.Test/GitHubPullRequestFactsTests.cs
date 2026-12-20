@@ -198,6 +198,12 @@ public sealed class GitHubPullRequestFactsTests
         _routes.Remove("/repos/example/app/git/ref/heads/develop");
         (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Failing, "a branch whose head cannot be read gives nothing to judge on");
 
+        // A base that is not a plain branch name is not read
+        _routes["/repos/example/app/pulls/3"] = $$"""{ "draft": false, "merged": true, "merge_commit_sha": "{{MergeSha}}", "head": { "sha": "{{Head}}" }, "base": { "sha": "{{Base}}", "ref": "../develop" } }""";
+        _routes["/repos/example/app/git/ref/heads/../develop"] = $$"""{ "object": { "sha": "{{Later}}" } }""";
+        (await Facts().ReadAsync("example/app", 3, ct))!.MergeChecks.Should().Be(ChecksState.Failing, "a base that walks up the path is not a branch");
+        _routes["/repos/example/app/pulls/3"] = $$"""{ "draft": false, "merged": true, "merge_commit_sha": "{{MergeSha}}", "head": { "sha": "{{Head}}" }, "base": { "sha": "{{Base}}", "ref": "develop" } }""";
+
         // The head of the branch is the merge itself: nothing replaced its run (the merge's own runs are read, whatever another comparison says)
         _routes["/repos/example/app/git/ref/heads/develop"] = $$"""{ "object": { "sha": "{{MergeSha}}" } }""";
         _routes[$"/repos/example/app/compare/{MergeSha}...{MergeSha}"] = """{ "status": "ahead" }""";

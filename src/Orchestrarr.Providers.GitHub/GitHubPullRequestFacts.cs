@@ -482,14 +482,17 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     // The commit a branch of the repository points at, the branch named by the forge itself (the base of a merged pull request)
     private async Task<string?> BranchHeadAsync(string repository, string branch, CancellationToken cancellationToken)
     {
-        // A plain branch name only (its slashes are path segments of the reference): no other character, and no segment that walks up
-        if (branch.Length > 100 || branch.Contains("..", StringComparison.Ordinal) || branch.StartsWith('/') || branch.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-' or '/')))
+        if (!IsBranchName(branch))
         {
             return null;
         }
         using var reference = await GetAsync($"repos/{repository}/git/ref/heads/{branch}", cancellationToken);
         return reference is not null && reference.RootElement.TryGetProperty("object", out var target) && target.TryGetProperty("sha", out var sha) && sha.GetString() is { } commit && Sha().IsMatch(commit) ? commit : null;
     }
+
+    // A plain branch name, as the forge gives the base of a pull request: letters, digits, '.', '_', '-' and '/' (its slashes are path segments of the reference), no segment that walks up
+    private static bool IsBranchName(string branch) =>
+        branch.Length is > 0 and <= 100 && !branch.Contains("..", StringComparison.Ordinal) && !branch.StartsWith('/') && branch.All(character => char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-' or '/');
 
     // Whether a commit comes after another on its history: the forge's comparison says the later one is ahead of the earlier
     private async Task<bool> ComesAfterAsync(string repository, string earlier, string later, CancellationToken cancellationToken)
@@ -650,7 +653,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
 
     private async Task<int?> BehindByAsync(string repositoryFullName, string baseRef, string head, CancellationToken cancellationToken)
     {
-        if (!Sha().IsMatch(head) || baseRef.Length > 100 || baseRef.Any(character => !(char.IsAsciiLetterOrDigit(character) || character is '.' or '_' or '-' or '/')))
+        if (!Sha().IsMatch(head) || !IsBranchName(baseRef))
         {
             return null;
         }
