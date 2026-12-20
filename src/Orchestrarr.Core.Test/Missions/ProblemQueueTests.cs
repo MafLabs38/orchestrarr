@@ -12,6 +12,92 @@ public sealed class ProblemQueueTests
     private static QueuedProblem OfKind(string id, string repository, string kind, int minutes, string? nature = null) =>
         new($"row-{id}", new PlanEntry(id, "app", "x", "x", [repository], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), T0, null, null, new ProblemBrief(kind, repository, "d", true, Nature: nature)), T0.AddMinutes(minutes));
 
+    private sealed class KeptLine : IProblemLineStore
+    {
+        public List<QueuedProblem> Kept { get; } = [];
+
+        public IReadOnlyList<QueuedProblem> Load() => [.. Kept];
+
+        public void Write(IReadOnlyList<QueuedProblem> line)
+        {
+            Kept.Clear();
+            Kept.AddRange(line);
+        }
+    }
+
+    [Fact]
+    public void A_line_kept_in_a_store_comes_back_after_a_restart_with_its_priority_and_its_hold_and_without_what_left_it()
+    {
+        var store = new KeptLine();
+        var line = new ProblemQueue(store);
+        line.Enqueue(Problem("first", "o/one"));
+        line.Enqueue(Problem("second", "o/one", 1));
+        line.Enqueue(Problem("other", "o/two", 2));
+        line.SetPriority("second", 90);
+        line.Hold("other", new HeldProblem("alice", T0, "wait"));
+        line.Remove("first");
+
+        var restarted = new ProblemQueue(store);
+
+        restarted.Ordered().Select(waiting => waiting.Entry.ProblemId).Should().Equal("second", "other");
+        restarted.Ordered()[0].Priority.Should().Be(90);
+        restarted.HeldOf("other")!.By.Should().Be("alice");
+        // What started leaves what is kept too
+        restarted.TakeReady(_ => false).Select(ready => ready.Entry.ProblemId).Should().Equal("second");
+        new ProblemQueue(store).Ordered().Select(waiting => waiting.Entry.ProblemId).Should().Equal("other");
+        restarted.Clear();
+        new ProblemQueue(store).Ordered().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_released_hold_and_a_new_head_are_kept_across_a_restart()
+    {
+        var store = new KeptLine();
+        var line = new ProblemQueue(store);
+        line.Enqueue(Problem("bump", "o/one"));
+        line.Hold("bump", new HeldProblem("alice", T0, "wait"));
+        line.Release("bump");
+        line.Replace("bump", Problem("bump", "o/one").Entry with { HeadSha = "def" });
+
+        var restarted = new ProblemQueue(store);
+
+        restarted.HeldOf("bump").Should().BeNull();
+        restarted.Ordered().Should().ContainSingle().Which.Entry.HeadSha.Should().Be("def");
+    }
+
+    private sealed class FailingLine : IProblemLineStore
+    {
+        public bool Fails { get; set; }
+
+        public IReadOnlyList<QueuedProblem> Load() => [];
+
+        public void Write(IReadOnlyList<QueuedProblem> line)
+        {
+            if (Fails)
+            {
+                throw new InvalidOperationException("the disk is full");
+            }
+        }
+    }
+
+    [Fact]
+    public void A_change_that_cannot_be_kept_changes_nothing()
+    {
+        var store = new FailingLine();
+        var line = new ProblemQueue(store);
+        line.Enqueue(Problem("bump", "o/one"));
+        store.Fails = true;
+
+        // The global stop, a hold and a new problem that cannot be written leave the line as it was: memory never says something else than the store
+        FluentActions.Invoking(() => line.Clear()).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => line.Hold("bump", new HeldProblem("alice", T0, "wait"))).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => line.Enqueue(Problem("other", "o/two"))).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => line.TakeReady(_ => false)).Should().Throw<InvalidOperationException>();
+
+        line.Ordered().Should().ContainSingle().Which.Entry.ProblemId.Should().Be("bump");
+        line.HeldOf("bump").Should().BeNull();
+    }
+
     [Fact]
     public void A_repository_goes_through_its_route_whatever_the_order_of_the_ticks()
     {

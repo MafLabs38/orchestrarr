@@ -282,3 +282,24 @@ public sealed class SqliteMissionUnit(SqliteDatabase database) : IMissionUnit
         });
     }
 }
+
+/// <summary>The line of validated problems in the SQLite file of the control plane: what waited before a restart waits again.</summary>
+public sealed class SqliteProblemLineStore(SqliteDatabase database) : IProblemLineStore
+{
+    public IReadOnlyList<QueuedProblem> Load() =>
+        SqliteDatabase.Guard(() => MissionJson.Read<List<QueuedProblem>>(SqliteMissionStore.Scalar(database, "SELECT body FROM problem_line WHERE id = $key;", "1"))) ?? [];
+
+    public void Write(IReadOnlyList<QueuedProblem> line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        SqliteDatabase.Guard(() =>
+        {
+            using var connection = database.ConnectShared();
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO problem_line (id, body) VALUES (1, $body) ON CONFLICT(id) DO UPDATE SET body = excluded.body;";
+            command.Parameters.AddWithValue("$body", MissionJson.Write(line.ToList()));
+            command.ExecuteNonQuery();
+            return true;
+        });
+    }
+}

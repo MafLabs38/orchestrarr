@@ -169,6 +169,12 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
                         parking.Release(ready.Entry.ProblemId);
                         await StartQueuedAsync(ready, cancellationToken);
                     }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested && problems.Get(ready.Entry.ProblemId) is null)
+                    {
+                        // The control plane stops while the problem starts and nothing was made of it yet: it goes back to the line, which is kept, instead of being lost between the two (ADR 0049)
+                        _ = line.Enqueue(ready);
+                        throw;
+                    }
                     finally
                     {
                         _ = _starting.TryRemove(ready.Entry.ProblemId, out _);

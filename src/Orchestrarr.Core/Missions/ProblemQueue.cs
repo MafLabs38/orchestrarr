@@ -6,12 +6,37 @@ public sealed record QueuedProblem(string RowId, PlanEntry Entry, DateTimeOffset
 /// <summary>
 /// **One work site at a time on a repository** (the maintainer's Git flow rule, 2026-11-24): problems that are validated together on one repository are done one after the other, so that what is proved in staging is what is
 /// merged on a base that nobody else moved, and no two changes of the same repository can conflict because of this product. A problem waits here, planned but not started (no mandate is issued, no approval is used), and starts when
-/// no other problem is in progress on its repository. A problem that fails does not hold the others: it ends, and the next one starts (a release that did not verify is not a failure of the problem: it goes back and keeps its repository, ADR 0050). In memory, like the other stores of the test bed: a restart empties it, and the maintainer validates again.
+/// no other problem is in progress on its repository. A problem that fails does not hold the others: it ends, and the next one starts (a release that did not verify is not a failure of the problem: it goes back and keeps its repository, ADR 0050). Kept in an <see cref="IProblemLineStore"/> (ADR 0049): with the SQLite storage a restart brings the line back; with none it lives in memory.
 /// </summary>
 public sealed class ProblemQueue
 {
     private readonly Lock _gate = new();
     private readonly List<QueuedProblem> _waiting = [];
+    private readonly IProblemLineStore _store;
+
+    /// <summary>A line kept only in memory (the tests, a control plane with no database).</summary>
+    public ProblemQueue()
+        : this(new NoProblemLineStore())
+    {
+    }
+
+    /// <summary>A line kept in <paramref name="store"/>: what waited before a restart of the control plane waits again, with its priority and its hold (a validated problem is never lost by a restart).</summary>
+    public ProblemQueue(IProblemLineStore store)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        _store = store;
+        _waiting.AddRange(store.Load());
+    }
+
+    // Called under the gate for every change of the line: the new line is written first and becomes the line only once it is kept, so a write that fails changes nothing (what the store holds is never another line than this one)
+    private void Commit(List<QueuedProblem> next)
+    {
+        _store.Write(next);
+        _waiting.Clear();
+        _waiting.AddRange(next);
+    }
+
+    private List<QueuedProblem> Copy() => [.. _waiting];
 
     /// <summary>Puts a problem at the end of the line of its repository. Returns false when the same problem already waits.</summary>
     public bool Enqueue(QueuedProblem problem)
@@ -23,7 +48,9 @@ public sealed class ProblemQueue
             {
                 return false;
             }
-            _waiting.Add(problem);
+            var next = Copy();
+            next.Add(problem);
+            Commit(next);
             return true;
         }
     }
@@ -99,7 +126,12 @@ public sealed class ProblemQueue
                     ready.Add(problem);
                 }
             }
-            _waiting.RemoveAll(ready.Contains);
+            if (ready.Count > 0)
+            {
+                var next = Copy();
+                next.RemoveAll(ready.Contains);
+                Commit(next);
+            }
             return ready;
         }
     }
@@ -121,7 +153,9 @@ public sealed class ProblemQueue
             {
                 return false;
             }
-            _waiting[index] = _waiting[index] with { Held = null };
+            var next = Copy();
+            next[index] = next[index] with { Held = null };
+            Commit(next);
             return true;
         }
     }
@@ -144,7 +178,9 @@ public sealed class ProblemQueue
             {
                 return false;
             }
-            _waiting[index] = change(_waiting[index]);
+            var next = Copy();
+            next[index] = change(next[index]);
+            Commit(next);
             return true;
         }
     }
@@ -160,7 +196,9 @@ public sealed class ProblemQueue
             {
                 return false;
             }
-            _waiting[index] = _waiting[index] with { Entry = entry };
+            var next = Copy();
+            next[index] = next[index] with { Entry = entry };
+            Commit(next);
             return true;
         }
     }
@@ -170,7 +208,13 @@ public sealed class ProblemQueue
     {
         lock (_gate)
         {
-            return _waiting.RemoveAll(other => string.Equals(other.Entry.ProblemId, problemId, StringComparison.Ordinal)) > 0;
+            var next = Copy();
+            if (next.RemoveAll(other => string.Equals(other.Entry.ProblemId, problemId, StringComparison.Ordinal)) == 0)
+            {
+                return false;
+            }
+            Commit(next);
+            return true;
         }
     }
 
@@ -180,7 +224,7 @@ public sealed class ProblemQueue
         lock (_gate)
         {
             var all = _waiting.ToList();
-            _waiting.Clear();
+            Commit([]);
             return all;
         }
     }
@@ -188,4 +232,25 @@ public sealed class ProblemQueue
     private static string? RepositoryOf(QueuedProblem problem) => problem.Entry.Repositories.Count == 1 ? problem.Entry.Repositories[0] : null;
 
     private static bool IsOn(QueuedProblem problem, string repository) => string.Equals(RepositoryOf(problem), repository, StringComparison.Ordinal);
+}
+
+/// <summary>Where the line of validated problems is kept, so that a restart of the control plane does not lose it (a problem validated and waiting for its turn, its priority, its hold).</summary>
+public interface IProblemLineStore
+{
+    /// <summary>The line as it was last written; empty when nothing was kept.</summary>
+    IReadOnlyList<QueuedProblem> Load();
+
+    /// <summary>The line as it is now, which replaces what was kept.</summary>
+    void Write(IReadOnlyList<QueuedProblem> line);
+}
+
+/// <summary>Keeps nothing: the line lives in memory only.</summary>
+public sealed class NoProblemLineStore : IProblemLineStore
+{
+    public IReadOnlyList<QueuedProblem> Load() => [];
+
+    public void Write(IReadOnlyList<QueuedProblem> line)
+    {
+        // Nothing is kept
+    }
 }

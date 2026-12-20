@@ -18,6 +18,21 @@ public sealed class SqliteMissionStoresTests : IDisposable
         new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 11, 13, 13, 0, 0, TimeSpan.Zero), MandateSource.Controller, "approval-1", "shop");
 
     [Fact]
+    public void The_line_of_validated_problems_is_kept_across_a_restart()
+    {
+        var entry = new PlanEntry("p1", "shop", "dependency-update", "Prove #7", ["example/shop"], World.Release, new MissionBudget(20, 3, 50), new Validation("alice"), new DateTimeOffset(2026, 11, 13, 11, 0, 0, TimeSpan.Zero), 7, "abc",
+            new ProblemBrief("DependencyUpdate", "example/shop", "Bump", true));
+        var waiting = new QueuedProblem("row-1", entry, new DateTimeOffset(2026, 11, 13, 12, 0, 0, TimeSpan.Zero), 70, new HeldProblem("alice", new DateTimeOffset(2026, 11, 13, 12, 5, 0, TimeSpan.Zero), "later"));
+        new SqliteProblemLineStore(_file.Open()).Load().Should().BeEmpty();
+        new SqliteProblemLineStore(_file.Reopen()).Write([waiting]);
+
+        new SqliteProblemLineStore(_file.Reopen()).Load().Should().ContainSingle().Which.Should().BeEquivalentTo(waiting);
+
+        new SqliteProblemLineStore(_file.Reopen()).Write([]);
+        new SqliteProblemLineStore(_file.Reopen()).Load().Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_mission_is_kept_with_everything_across_a_restart_and_a_save_replaces_it()
     {
         new SqliteMissionStore(_file.Open()).Save(Mission());

@@ -37,7 +37,7 @@ He also asked that the priority be **a number**, not a few names: *"normal is 50
 
 ## What this holds only on the test bed
 
-The **line** is kept in memory, like the other stores of the test bed: a restart empties it and the maintainer validates again. The **priority** is kept with the problem (`ProblemRun`, not the plan entry that the approval covers) in the problem store: it survives a restart wherever that store does. It is not shown on a screen (what the maintainer sees is his to choose, rule 16 of `CLAUDE.md`): it is in the trail (`problem.priority-raised`, written when the new mandate is issued) and in `problemPriority` of the missions list of the API.
+The **line** is kept in memory, like the other stores of the test bed: a restart empties it and the maintainer validates again. *(Amended 2026-12-20: with the SQLite storage the line is kept in `problem_line` and comes back after a restart, ADR 0049.)* The **priority** is kept with the problem (`ProblemRun`, not the plan entry that the approval covers) in the problem store: it survives a restart wherever that store does. It is not shown on a screen (what the maintainer sees is his to choose, rule 16 of `CLAUDE.md`): it is in the trail (`problem.priority-raised`, written when the new mandate is issued) and in `problemPriority` of the missions list of the API.
 
 ## Defaults taken, for the maintainer to veto
 
