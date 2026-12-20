@@ -9,7 +9,7 @@ namespace Orchestrarr.Core.Missions;
 public sealed record ParkedProblem(DateTimeOffset Since, int Requests, DateTimeOffset LastChecked, DateTimeOffset? LastRequested, string Reason, int AllRequests = 0, bool LotWasBusy = false);
 
 /// <summary>
-/// The problems of the line that are **parked**: they wait for a bot, and the lot goes on with the next operation of its route meanwhile (ADR 0055). In memory, like the line itself: a restart empties both.
+/// The problems of the line that are **parked**: they wait for a bot, and the lot goes on with the next operation of its route meanwhile (ADR 0055). In memory: after a restart the line comes back without its parking (ADR 0049), and a problem whose turn comes is brought up to its base by the gateway again, and parked again if that is refused.
 /// </summary>
 public sealed class ProblemParking
 {

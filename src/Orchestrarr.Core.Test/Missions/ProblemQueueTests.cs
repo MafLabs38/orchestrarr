@@ -50,6 +50,55 @@ public sealed class ProblemQueueTests
     }
 
     [Fact]
+    public void A_released_hold_and_a_new_head_are_kept_across_a_restart()
+    {
+        var store = new KeptLine();
+        var line = new ProblemQueue(store);
+        line.Enqueue(Problem("bump", "o/one"));
+        line.Hold("bump", new HeldProblem("alice", T0, "wait"));
+        line.Release("bump");
+        line.Replace("bump", Problem("bump", "o/one").Entry with { HeadSha = "def" });
+
+        var restarted = new ProblemQueue(store);
+
+        restarted.HeldOf("bump").Should().BeNull();
+        restarted.Ordered().Should().ContainSingle().Which.Entry.HeadSha.Should().Be("def");
+    }
+
+    private sealed class FailingLine : IProblemLineStore
+    {
+        public bool Fails { get; set; }
+
+        public IReadOnlyList<QueuedProblem> Load() => [];
+
+        public void Write(IReadOnlyList<QueuedProblem> line)
+        {
+            if (Fails)
+            {
+                throw new InvalidOperationException("the disk is full");
+            }
+        }
+    }
+
+    [Fact]
+    public void A_change_that_cannot_be_kept_changes_nothing()
+    {
+        var store = new FailingLine();
+        var line = new ProblemQueue(store);
+        line.Enqueue(Problem("bump", "o/one"));
+        store.Fails = true;
+
+        // The global stop, a hold and a new problem that cannot be written leave the line as it was: memory never says something else than the store
+        FluentActions.Invoking(() => line.Clear()).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => line.Hold("bump", new HeldProblem("alice", T0, "wait"))).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => line.Enqueue(Problem("other", "o/two"))).Should().Throw<InvalidOperationException>();
+        FluentActions.Invoking(() => line.TakeReady(_ => false)).Should().Throw<InvalidOperationException>();
+
+        line.Ordered().Should().ContainSingle().Which.Entry.ProblemId.Should().Be("bump");
+        line.HeldOf("bump").Should().BeNull();
+    }
+
+    [Fact]
     public void A_repository_goes_through_its_route_whatever_the_order_of_the_ticks()
     {
         var line = new ProblemQueue();

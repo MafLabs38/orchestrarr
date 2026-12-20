@@ -28,8 +28,15 @@ public sealed class ProblemQueue
         _waiting.AddRange(store.Load());
     }
 
-    // Called under the gate after every change of the line: the store keeps the line as it is now
-    private void Persist() => _store.Write([.. _waiting]);
+    // Called under the gate for every change of the line: the new line is written first and becomes the line only once it is kept, so a write that fails changes nothing (what the store holds is never another line than this one)
+    private void Commit(List<QueuedProblem> next)
+    {
+        _store.Write(next);
+        _waiting.Clear();
+        _waiting.AddRange(next);
+    }
+
+    private List<QueuedProblem> Copy() => [.. _waiting];
 
     /// <summary>Puts a problem at the end of the line of its repository. Returns false when the same problem already waits.</summary>
     public bool Enqueue(QueuedProblem problem)
@@ -41,8 +48,9 @@ public sealed class ProblemQueue
             {
                 return false;
             }
-            _waiting.Add(problem);
-            Persist();
+            var next = Copy();
+            next.Add(problem);
+            Commit(next);
             return true;
         }
     }
@@ -118,9 +126,11 @@ public sealed class ProblemQueue
                     ready.Add(problem);
                 }
             }
-            if (_waiting.RemoveAll(ready.Contains) > 0)
+            if (ready.Count > 0)
             {
-                Persist();
+                var next = Copy();
+                next.RemoveAll(ready.Contains);
+                Commit(next);
             }
             return ready;
         }
@@ -143,8 +153,9 @@ public sealed class ProblemQueue
             {
                 return false;
             }
-            _waiting[index] = _waiting[index] with { Held = null };
-            Persist();
+            var next = Copy();
+            next[index] = next[index] with { Held = null };
+            Commit(next);
             return true;
         }
     }
@@ -167,8 +178,9 @@ public sealed class ProblemQueue
             {
                 return false;
             }
-            _waiting[index] = change(_waiting[index]);
-            Persist();
+            var next = Copy();
+            next[index] = change(next[index]);
+            Commit(next);
             return true;
         }
     }
@@ -184,8 +196,9 @@ public sealed class ProblemQueue
             {
                 return false;
             }
-            _waiting[index] = _waiting[index] with { Entry = entry };
-            Persist();
+            var next = Copy();
+            next[index] = next[index] with { Entry = entry };
+            Commit(next);
             return true;
         }
     }
@@ -195,11 +208,12 @@ public sealed class ProblemQueue
     {
         lock (_gate)
         {
-            if (_waiting.RemoveAll(other => string.Equals(other.Entry.ProblemId, problemId, StringComparison.Ordinal)) == 0)
+            var next = Copy();
+            if (next.RemoveAll(other => string.Equals(other.Entry.ProblemId, problemId, StringComparison.Ordinal)) == 0)
             {
                 return false;
             }
-            Persist();
+            Commit(next);
             return true;
         }
     }
@@ -210,8 +224,7 @@ public sealed class ProblemQueue
         lock (_gate)
         {
             var all = _waiting.ToList();
-            _waiting.Clear();
-            Persist();
+            Commit([]);
             return all;
         }
     }
