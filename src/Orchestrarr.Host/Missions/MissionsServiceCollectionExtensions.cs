@@ -41,17 +41,18 @@ internal static class MissionsServiceCollectionExtensions
                 .AddSingleton<IProblemStore>(provider => new SqliteProblemStore(provider.GetRequiredService<SqliteDatabase>()))
                 .AddSingleton<IDossierStore>(provider => new SqliteDossierStore(provider.GetRequiredService<SqliteDatabase>()))
                 .AddSingleton<IMissionUnit>(provider => new SqliteMissionUnit(provider.GetRequiredService<SqliteDatabase>()))
-                .AddSingleton<IStepSpanStore>(provider => new SqliteStepSpanStore(provider.GetRequiredService<SqliteDatabase>()));
+                .AddSingleton<IStepSpanStore>(provider => new SqliteStepSpanStore(provider.GetRequiredService<SqliteDatabase>()))
+                .AddSingleton<IProblemLineStore>(provider => new SqliteProblemLineStore(provider.GetRequiredService<SqliteDatabase>()));
         }
         else
         {
             services.AddSingleton<IMissionStore, InMemoryMissionStore>().AddSingleton<IMandateLedger, InMemoryMandateLedger>()
                 .AddSingleton<IProblemStore, InMemoryProblemStore>().AddSingleton<IDossierStore, InMemoryDossierStore>().AddSingleton<IMissionUnit, InMemoryMissionUnit>()
-                .AddSingleton<IStepSpanStore, InMemoryStepSpanStore>();
+                .AddSingleton<IStepSpanStore, InMemoryStepSpanStore>().AddSingleton<IProblemLineStore, NoProblemLineStore>();
         }
         services
             .AddSingleton<ProblemLocks>()
-            .AddSingleton<ProblemQueue>()
+            .AddSingleton(provider => new ProblemQueue(provider.GetRequiredService<IProblemLineStore>()))
             .AddSingleton<ProblemParking>()
             .AddSingleton<ProblemHolds>()
             .AddSingleton<ProblemPlanning>()

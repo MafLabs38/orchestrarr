@@ -12,6 +12,43 @@ public sealed class ProblemQueueTests
     private static QueuedProblem OfKind(string id, string repository, string kind, int minutes, string? nature = null) =>
         new($"row-{id}", new PlanEntry(id, "app", "x", "x", [repository], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), T0, null, null, new ProblemBrief(kind, repository, "d", true, Nature: nature)), T0.AddMinutes(minutes));
 
+    private sealed class KeptLine : IProblemLineStore
+    {
+        public List<QueuedProblem> Kept { get; } = [];
+
+        public IReadOnlyList<QueuedProblem> Load() => [.. Kept];
+
+        public void Write(IReadOnlyList<QueuedProblem> line)
+        {
+            Kept.Clear();
+            Kept.AddRange(line);
+        }
+    }
+
+    [Fact]
+    public void A_line_kept_in_a_store_comes_back_after_a_restart_with_its_priority_and_its_hold_and_without_what_left_it()
+    {
+        var store = new KeptLine();
+        var line = new ProblemQueue(store);
+        line.Enqueue(Problem("first", "o/one"));
+        line.Enqueue(Problem("second", "o/one", 1));
+        line.Enqueue(Problem("other", "o/two", 2));
+        line.SetPriority("second", 90);
+        line.Hold("other", new HeldProblem("alice", T0, "wait"));
+        line.Remove("first");
+
+        var restarted = new ProblemQueue(store);
+
+        restarted.Ordered().Select(waiting => waiting.Entry.ProblemId).Should().Equal("second", "other");
+        restarted.Ordered()[0].Priority.Should().Be(90);
+        restarted.HeldOf("other")!.By.Should().Be("alice");
+        // What started leaves what is kept too
+        restarted.TakeReady(_ => false).Select(ready => ready.Entry.ProblemId).Should().Equal("second");
+        new ProblemQueue(store).Ordered().Select(waiting => waiting.Entry.ProblemId).Should().Equal("other");
+        restarted.Clear();
+        new ProblemQueue(store).Ordered().Should().BeEmpty();
+    }
+
     [Fact]
     public void A_repository_goes_through_its_route_whatever_the_order_of_the_ticks()
     {

@@ -12,6 +12,24 @@ public sealed class ProblemQueue
 {
     private readonly Lock _gate = new();
     private readonly List<QueuedProblem> _waiting = [];
+    private readonly IProblemLineStore _store;
+
+    /// <summary>A line kept only in memory (the tests, a control plane with no database).</summary>
+    public ProblemQueue()
+        : this(new NoProblemLineStore())
+    {
+    }
+
+    /// <summary>A line kept in <paramref name="store"/>: what waited before a restart of the control plane waits again, with its priority and its hold (a validated problem is never lost by a restart).</summary>
+    public ProblemQueue(IProblemLineStore store)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        _store = store;
+        _waiting.AddRange(store.Load());
+    }
+
+    // Called under the gate after every change of the line: the store keeps the line as it is now
+    private void Persist() => _store.Write([.. _waiting]);
 
     /// <summary>Puts a problem at the end of the line of its repository. Returns false when the same problem already waits.</summary>
     public bool Enqueue(QueuedProblem problem)
@@ -24,6 +42,7 @@ public sealed class ProblemQueue
                 return false;
             }
             _waiting.Add(problem);
+            Persist();
             return true;
         }
     }
@@ -99,7 +118,10 @@ public sealed class ProblemQueue
                     ready.Add(problem);
                 }
             }
-            _waiting.RemoveAll(ready.Contains);
+            if (_waiting.RemoveAll(ready.Contains) > 0)
+            {
+                Persist();
+            }
             return ready;
         }
     }
@@ -122,6 +144,7 @@ public sealed class ProblemQueue
                 return false;
             }
             _waiting[index] = _waiting[index] with { Held = null };
+            Persist();
             return true;
         }
     }
@@ -145,6 +168,7 @@ public sealed class ProblemQueue
                 return false;
             }
             _waiting[index] = change(_waiting[index]);
+            Persist();
             return true;
         }
     }
@@ -161,6 +185,7 @@ public sealed class ProblemQueue
                 return false;
             }
             _waiting[index] = _waiting[index] with { Entry = entry };
+            Persist();
             return true;
         }
     }
@@ -170,7 +195,12 @@ public sealed class ProblemQueue
     {
         lock (_gate)
         {
-            return _waiting.RemoveAll(other => string.Equals(other.Entry.ProblemId, problemId, StringComparison.Ordinal)) > 0;
+            if (_waiting.RemoveAll(other => string.Equals(other.Entry.ProblemId, problemId, StringComparison.Ordinal)) == 0)
+            {
+                return false;
+            }
+            Persist();
+            return true;
         }
     }
 
@@ -181,6 +211,7 @@ public sealed class ProblemQueue
         {
             var all = _waiting.ToList();
             _waiting.Clear();
+            Persist();
             return all;
         }
     }
@@ -188,4 +219,25 @@ public sealed class ProblemQueue
     private static string? RepositoryOf(QueuedProblem problem) => problem.Entry.Repositories.Count == 1 ? problem.Entry.Repositories[0] : null;
 
     private static bool IsOn(QueuedProblem problem, string repository) => string.Equals(RepositoryOf(problem), repository, StringComparison.Ordinal);
+}
+
+/// <summary>Where the line of validated problems is kept, so that a restart of the control plane does not lose it (a problem validated and waiting for its turn, its priority, its hold).</summary>
+public interface IProblemLineStore
+{
+    /// <summary>The line as it was last written; empty when nothing was kept.</summary>
+    IReadOnlyList<QueuedProblem> Load();
+
+    /// <summary>The line as it is now, which replaces what was kept.</summary>
+    void Write(IReadOnlyList<QueuedProblem> line);
+}
+
+/// <summary>Keeps nothing: the line lives in memory only.</summary>
+public sealed class NoProblemLineStore : IProblemLineStore
+{
+    public IReadOnlyList<QueuedProblem> Load() => [];
+
+    public void Write(IReadOnlyList<QueuedProblem> line)
+    {
+        // Nothing is kept
+    }
 }
