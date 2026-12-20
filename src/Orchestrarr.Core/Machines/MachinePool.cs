@@ -183,7 +183,9 @@ public sealed class MachinePool(IMachineStore store, TimeProvider time, MachineO
             {
                 return MachineResult.Refused(machine, $"the machine is {machine.State}, it is not being qualified");
             }
-            var missing = MachineRules.RequiredChecks(machine.Role).Where(required => !qualification.Checks.Any(check => check.Name == required && check.Passed)).ToList();
+            // A qualification follows a mission when the machine came to it from Finished: only there may a staging machine be kept for the next attempt of its problem instead of restored
+            var afterMission = store.Transitions(id, machine.Since).LastOrDefault(transition => transition.To == MachineState.Qualifying)?.From == MachineState.Finished;
+            var missing = MachineRules.Missing(machine.Role, qualification.Checks, afterMission);
             var passed = qualification.Passed && missing.Count == 0;
             string? reason = null;
             if (!passed)

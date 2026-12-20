@@ -327,6 +327,12 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         {
             return new LeadOutcome(null, "the answer is not a plan");
         }
+        // A model that wrote a broken object and then corrected itself in the same answer gave a plan: the last object that reads whole is it. The plan is the lead's own, which the conductor checks and which can only stop
+        // the work earlier (ADR 0046), so reading it this way widens nothing
+        if (!ReadsWhole(body) && LastWholeObject(body) is { } corrected)
+        {
+            body = corrected;
+        }
         try
         {
             var answer = JsonSerializer.Deserialize<PlanAnswer>(body, Json);
@@ -363,6 +369,32 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
     }
 
     private static string OneLine(string value) => value.ReplaceLineEndings(" ").Trim();
+
+    private static bool ReadsWhole(string text)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            return document.RootElement.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    // The last object of the answer that reads whole, starting at a brace that opens a line: the end of a text that the model corrected
+    private static string? LastWholeObject(string text)
+    {
+        for (var start = text.LastIndexOf('{'); start > 0; start = text.LastIndexOf('{', start - 1))
+        {
+            if (text[start - 1] is '\n' or '\r' && ReadsWhole(text[start..]))
+            {
+                return text[start..];
+            }
+        }
+        return null;
+    }
 
     // The flag is read by a person in the bell: one line, cut short, and none when nothing is said
     private static string? FlagOf(string? text)

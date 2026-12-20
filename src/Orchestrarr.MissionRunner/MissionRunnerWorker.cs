@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Orchestrarr.Core.Machines;
 using Orchestrarr.Core.Traces;
 using Orchestrarr.Core.Missions;
 
@@ -282,7 +283,13 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
             return;
         }
         await controlPlane.MachineQualifyingAsync(machine, cancellationToken);
-        var checks = await qualifier.QualifyAsync(machine, restore: restore && options.StagingMachineList().Contains(machine, StringComparer.OrdinalIgnoreCase), cancellationToken);
+        var staging = options.StagingMachineList().Contains(machine, StringComparer.OrdinalIgnoreCase);
+        var checks = await qualifier.QualifyAsync(machine, restore: restore && staging, cancellationToken);
+        if (staging && !restore)
+        {
+            // Not restored on purpose, and said so: the control plane accepts it only right after a mission (ADR 0107)
+            checks = [new MachineCheck(MachineRules.Kept, true, "left as the mission ended it, for the next attempt of the same problem; restored before another problem takes it"), .. checks];
+        }
         await controlPlane.MachineQualifiedAsync(machine, checks, cancellationToken);
     }
 

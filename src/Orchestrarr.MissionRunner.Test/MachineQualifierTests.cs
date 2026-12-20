@@ -289,7 +289,7 @@ public sealed class MachineQualifierTests
         (await worker.TakeOneAsync(Ct)).Should().BeTrue();
 
         await ResetCountAsync(shell, 0);
-        await plane.Received(1).MachineQualifiedAsync("staging-1", Arg.Is<IReadOnlyList<MachineCheck>>(checks => checks.All(check => check.Passed) && checks.All(check => check.Name != "restored")), Arg.Any<CancellationToken>());
+        await plane.Received(1).MachineQualifiedAsync("staging-1", Arg.Is<IReadOnlyList<MachineCheck>>(checks => checks.All(check => check.Passed) && checks.All(check => check.Name != "restored") && checks[0].Name == MachineRules.Kept), Arg.Any<CancellationToken>());
         memory.Take("staging-1", "p1").Should().BeTrue("the machine is still held by the problem, for its next try");
     }
 

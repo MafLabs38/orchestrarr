@@ -695,8 +695,9 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task A_release_that_Portarr_reads_as_not_healthy_is_judged_at_once()
+    public async Task A_release_that_Portarr_reads_as_not_healthy_right_after_its_deployment_is_read_again_and_judged_once_the_time_allowed_has_run_out()
     {
+        // ADR 0107: seen on 2026-12-19, Portarr released read itself Down while it restarted, and the controller sent a healthy release back
         var forge = new FakeForge { DefaultHead = MergeCommit };
         using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch, Clock = new(DateTimeOffset.UtcNow) };
         _ = await StartProblemAsync(factory);
@@ -705,9 +706,18 @@ public sealed class MissionWorldsApiTests
         await HandOverReleaseAsync(runner, release);
         factory.Production.View = new ProductionView("shop", "Critical", ["registry.example/shop:1.2.2"]);
 
-        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var progress = factory.Services.GetRequiredService<MissionProgress>();
 
-        factory.Services.GetRequiredService<MissionProgress>().Lines(release).Should().Contain(line => line.Contains("reads the dossier", StringComparison.Ordinal), "only a Portarr that cannot be read is waited for (ADR 0104 point 3)");
+        await driver.PassAsync(Ct);
+
+        progress.Lines(release).Should().NotContain(line => line.Contains("reads the dossier", StringComparison.Ordinal), "an application that may still be starting is not judged yet");
+        progress.Lines(release).Should().ContainSingle(line => line.Contains("not healthy right after its deployment", StringComparison.Ordinal));
+
+        factory.Clock.Advance(TimeSpan.FromMinutes(factory.Services.GetRequiredService<MissionsOptions>().ProductionReadWaitMinutes + 1));
+        await driver.PassAsync(Ct);
+
+        progress.Lines(release).Should().Contain(line => line.Contains("reads the dossier", StringComparison.Ordinal), "a release that stays down is judged, never held for ever");
     }
 
     [Fact]
@@ -1157,17 +1167,31 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
-    public async Task A_bots_pull_request_whose_branch_another_account_pushed_to_is_put_aside_at_once_since_its_bot_will_not_rebase_it()
+    public async Task A_bots_pull_request_whose_branch_another_account_pushed_to_is_parked_and_its_bot_asked_to_make_it_again()
     {
-        // The gateway updated it before and it is behind again (it was refused by the runner, a merge moved the base): Dependabot leaves a branch that someone else pushed to
+        // The gateway updated it before and it is in conflict now (a merge moved the base): Dependabot no longer rebases a branch that someone else pushed to, but it recreates it when asked (ADR 0107)
         var forge = new FakeForge { Author = "dependabot[bot]", PullMerge = MergeState.Conflicting, Pusher = "orchestrarr-gateway", BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
+        using var factory = new WorldsFactory(forge);
+
+        var answer = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
+
+        answer.Queued.Should().BeTrue("it waits for its bot, the lot goes on");
+        forge.RebaseCommands.Should().Equal((7, "@dependabot recreate"));
+        factory.Services.GetRequiredService<ProblemParking>().IsParked("p-bot").Should().BeTrue();
+        Trail(factory).Should().Contain(line => line.StartsWith(MissionAuditEvents.BotRebaseRequested, StringComparison.Ordinal) && line.Contains("make the pull request again", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_bots_pull_request_whose_branch_another_account_pushed_to_is_put_aside_at_once_when_its_bot_has_no_command_to_make_it_again()
+    {
+        var forge = new FakeForge { Author = "renovate[bot]", PullMerge = MergeState.Conflicting, Pusher = "orchestrarr-gateway", BranchUpdate = new BranchUpdate(false, null, "the forge did not update the branch (422: merge conflict)") };
         using var factory = new WorldsFactory(forge);
 
         var answer = await factory.Services.GetRequiredService<ProblemStarter>().StartOrQueueAsync(Prepared("p-bot", 7, "example/shop"), Ct);
 
         answer.Refusal.Should().Be("putAside");
         forge.RebaseAsked.Should().BeEmpty("waiting for a bot that will not answer is waiting for nothing");
-        factory.Services.GetRequiredService<IProblemStore>().Get("p-bot")!.Note.Should().Contain("another account pushed");
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-bot")!.Note.Should().Contain("another account pushed").And.Contain("no command to make it again");
     }
 
     [Fact]

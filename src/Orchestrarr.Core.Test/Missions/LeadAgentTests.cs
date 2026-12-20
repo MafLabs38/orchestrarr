@@ -109,6 +109,18 @@ public sealed class LeadAgentTests
     }
 
     [Fact]
+    public void A_lead_that_wrote_a_broken_object_and_corrected_itself_in_the_same_answer_gives_the_corrected_plan()
+    {
+        // Seen on 2026-12-19: the model wrote an unclosed string, said so, and wrote the object again (ADR 0107)
+        var text = "{\"steps\":[{\"world\":\"staging\",\"instruction\":\"raise the runtime}]\nWait, that string was not closed. The plan:\n" + Good;
+
+        var outcome = ControllerAgent.ParsePlan(text);
+
+        outcome.Plan.Should().NotBeNull();
+        outcome.Plan.Steps.Should().NotBeEmpty();
+    }
+
+    [Fact]
     public async Task A_lead_that_answers_with_no_step_is_asked_once_more_and_a_plan_that_comes_back_is_taken()
     {
         var gateway = new Sequence("{\"steps\":[],\"reasons\":[\"nothing\"]}", Good);

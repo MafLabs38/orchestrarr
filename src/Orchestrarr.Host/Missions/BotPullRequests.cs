@@ -123,20 +123,34 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
 
     // The pull request is behind its base or in conflict: the bot is asked to rebase it with its own command (Missions:BotRebaseCommands), at most BotRebaseRequests times in one wait and BotRebaseRequestsInAll in the life of the
     // problem, and after BotRebaseWaitMinutes without a new head the problem is put aside with the reason. A bot that has no command is not waited for. True when it is parked, false when it was put aside
-    // A bot does not rebase a branch that someone else pushed to (the gateway's update, ADR 0102): it is not asked. Once its own turn came and the forge refused the update too, waiting would be waiting for nothing: it is put aside.
-    // Before its turn it only waits for it (updateTried: the gateway asked the forge in this pass)
+    // A bot does not rebase a branch that someone else pushed to (the gateway's update, ADR 0102), but it makes the pull request again from scratch when asked (Missions:BotRecreateCommands, ADR 0107): once its own turn came and the forge
+    // refused the update too, it is asked that, under the same bounds; a bot that has no such command is put aside. Before its turn it only waits for it (updateTried: the gateway asked the forge in this pass)
+    private static string? CommandOf(Dictionary<string, string> commands, string? author) =>
+        author is not null && commands.TryGetValue(author, out var written) && !string.IsNullOrWhiteSpace(written) ? written : null;
+
     internal async Task<bool> ParkAsync(PlanEntry entry, FreshnessVerdict verdict, ParkedProblem? before, bool updateTried, CancellationToken cancellationToken)
     {
         var now = time.GetUtcNow();
         var id = entry.ProblemId;
         var reason = verdict.Reason ?? "it is behind its base branch";
         var author = verdict.Author;
-        if (verdict.OthersPushed && updateTried)
+        var recreate = verdict.OthersPushed && updateTried;
+        string? command = null;
+        if (recreate)
         {
-            await PutAsideBeforeStartAsync(entry, $"its bot no longer rebases the pull request, since another account pushed to its branch, and the forge did not update it ({reason})", cancellationToken);
+            command = CommandOf(options.BotRecreateCommands, author);
+        }
+        else if (!verdict.OthersPushed)
+        {
+            command = CommandOf(options.BotRebaseCommands, author);
+        }
+        var asks = recreate ? "make the pull request again" : "rebase the pull request";
+        var why = recreate ? ", since another account pushed to its branch" : string.Empty;
+        if (recreate && command is null)
+        {
+            await PutAsideBeforeStartAsync(entry, $"its bot no longer rebases the pull request, since another account pushed to its branch, the forge did not update it, and the bot has no command to make it again ({reason})", cancellationToken);
             return false;
         }
-        var command = author is not null && options.BotRebaseCommands.TryGetValue(author, out var written) && !string.IsNullOrWhiteSpace(written) ? written : null;
         if (!verdict.OthersPushed && command is null)
         {
             await PutAsideBeforeStartAsync(entry, $"its bot ({author ?? "unknown"}) has no command to ask it to rebase the pull request ({reason})", cancellationToken);
@@ -157,17 +171,17 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
         var all = before?.AllRequests ?? 0;
         var lastRequested = before?.LastRequested;
         var due = lastRequested is null || now - lastRequested >= TimeSpan.FromMinutes(Math.Max(1, options.BotRebaseWaitMinutes) / (double)Math.Max(1, options.BotRebaseRequests));
-        if (!verdict.OthersPushed && command is not null && requests < options.BotRebaseRequests && all < options.BotRebaseRequestsInAll && due && entry.PullRequest is { } number && services.GetService<IForgeActs>() is { } acts)
+        if (command is not null && requests < options.BotRebaseRequests && all < options.BotRebaseRequestsInAll && due && entry.PullRequest is { } number && services.GetService<IForgeActs>() is { } acts)
         {
             var asked = await acts.RequestBotRebaseAsync(entry.Repositories[0], number, command, cancellationToken);
-            _ = await audit.RecordAsync(MissionAuditEvents.BotRebaseRequested, id, asked ? $"asked the bot to rebase the pull request ({reason})" : $"the forge did not take the request to rebase the pull request ({reason})", CancellationToken.None);
+            _ = await audit.RecordAsync(MissionAuditEvents.BotRebaseRequested, id, asked ? $"asked the bot to {asks}{why} ({reason})" : $"the forge did not take the request to {asks} ({reason})", CancellationToken.None);
             requests++;
             all++;
             lastRequested = now;
         }
         if (before is null)
         {
-            _ = await audit.RecordAsync(MissionAuditEvents.ProblemParked, id, $"waits for its bot to rebase the pull request, the lot goes on: {reason}", CancellationToken.None);
+            _ = await audit.RecordAsync(MissionAuditEvents.ProblemParked, id, $"waits for its bot to {asks}, the lot goes on: {reason}", CancellationToken.None);
         }
         parking.Set(id, new ParkedProblem(since, requests, now, lastRequested, reason, all));
         return true;
