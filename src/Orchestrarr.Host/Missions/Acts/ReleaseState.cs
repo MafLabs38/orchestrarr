@@ -8,7 +8,7 @@ namespace Orchestrarr.Host.Missions.Acts;
 /// Where the release stands, read by the control plane itself from the forge and from Portarr, never from the worker's word: the pull request, the pipeline of the release branch on the merge, the release it published and what
 /// runs in production (ADR 0098).
 /// </summary>
-internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IProductionView production)
+internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IProductionView production, IBranchSource branches)
 {
     public async Task<IResult> ReadAsync(string id, string runner, CancellationToken ct)
     {
@@ -30,14 +30,14 @@ internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, 
         var merged = pullRequest is { State: ReleasePullRequest.Merged };
         var pipeline = merged ? (await pulls.ReadAsync(repository, pullRequest!.Number, ct))?.MergeChecks ?? ChecksState.Unknown : ChecksState.Unknown;
         var published = merged ? await releases.LatestReleaseAsync(repository, ct) : null;
-        // A change made only of pipeline files ships nothing: a repository that releases by its commit types publishes no release for it, and what is left to see is that production is up
+        // A change of the pipeline or of the development dependencies only ships nothing: a release tool publishes no release for it, and what is left to see is that production is up
         var nothingPublished = merged && (published is null || published.PublishedAt < pullRequest!.MergedAt);
-        var shipsNothing = nothingPublished && await ShipsNothingAsync(repository, support.Effective(target), ct);
-        var running = published is not null || shipsNothing ? await production.ReadAsync(repository, ct) : null;
-        return Results.Ok(ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running, shipsNothing));
+        var nothingShipped = nothingPublished ? await WhyNothingShipsAsync(repository, support.Effective(target), target.Entry.Brief, ct) : null;
+        var running = published is not null || nothingShipped is not null ? await production.ReadAsync(repository, ct) : null;
+        return Results.Ok(ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running, nothingShipped));
     }
 
     // The files of the change that the problem carried, as the forge says them: the pull request that counts after a repair, else the one the problem started from
-    private async Task<bool> ShipsNothingAsync(string repository, (int Number, string Head)? change, CancellationToken ct) =>
-        change is { } effective && await pulls.ReadAsync(repository, effective.Number, ct) is { } facts && PipelineChanges.ShipsNothing(facts.ChangedPaths, facts.PathsComplete);
+    private async Task<string?> WhyNothingShipsAsync(string repository, (int Number, string Head)? change, ProblemBrief? brief, CancellationToken ct) =>
+        change is { } effective && await pulls.ReadAsync(repository, effective.Number, ct) is { } facts ? await ShippedChanges.WhyNothingAsync(branches, repository, facts, brief, ct) : null;
 }

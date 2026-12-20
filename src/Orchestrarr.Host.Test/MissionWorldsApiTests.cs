@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using Orchestrarr.Core.Applications;
+using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Approvals;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Launch;
@@ -169,6 +170,16 @@ public sealed class MissionWorldsApiTests
         public BranchChange? PullRequestChange { get; init; }
 
         public bool PullRequestUnreadable { get; init; }
+
+        // The manifest of the change at its base and at its head, when a test gives it: null is a file that cannot be read
+        public string? ManifestAtBase { get; set; }
+        public string? ManifestAtHead { get; set; }
+
+        public Task<FileAt?> FileAtAsync(string repositoryFullName, string sha, string path, CancellationToken cancellationToken)
+        {
+            var text = sha == "base" ? ManifestAtBase : ManifestAtHead;
+            return Task.FromResult(text is null ? null : new FileAt(true, text));
+        }
 
         public Task<BranchChange?> CompareAsync(string repositoryFullName, string baseBranch, string headSha, CancellationToken cancellationToken)
         {
@@ -442,10 +453,10 @@ public sealed class MissionWorldsApiTests
         return client;
     }
 
-    private static async Task<string> StartProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds")
+    private static async Task<string> StartProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds", ProblemBrief? brief = null)
     {
         var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
-        var entry = new PlanEntry(problemId, "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        var entry = new PlanEntry(problemId, "example/shop", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head, Brief: brief);
         approvals.Prepare(entry, entry.Validation.By);
         var started = await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
         started.Ok.Should().BeTrue(started.Refusal);
@@ -623,21 +634,33 @@ public sealed class MissionWorldsApiTests
     [Fact]
     public async Task A_change_made_only_of_pipeline_files_that_published_no_release_is_done_when_production_is_healthy_but_any_other_is_not()
     {
-        var cases = new (string[] Paths, bool Complete, string Health, string Expected)[]
+        const string Base = """{"dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"3.0.0"}}""";
+        const string DevBump = """{"dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"4.0.0"}}""";
+        const string RuntimeBump = """{"dependencies":{"react":"19.0.0"},"devDependencies":{"vitest":"3.0.0"}}""";
+        var update = new ProblemBrief(nameof(ProblemKind.DependencyUpdate), "example/shop", "Bump vitest", true);
+        var alert = update with { Kind = nameof(ProblemKind.DependencyAlert) };
+        var cases = new (string[] Paths, bool Complete, string Health, string Expected, string? After, ProblemBrief? Brief)[]
         {
-            ([".github/workflows/ci.yml"], true, "Healthy", "verified"),
-            ([".github/workflows/ci.yml"], true, "Critical", "waiting"),
-            ([".github/workflows/ci.yml", "src/app.cs"], true, "Healthy", "failed"),
-            (["package.json"], true, "Healthy", "failed"),
-            ([".github/workflows/ci.yml"], false, "Healthy", "failed"),
+            ([".github/workflows/ci.yml"], true, "Healthy", "verified", null, null),
+            ([".github/workflows/ci.yml"], true, "Critical", "waiting", null, null),
+            ([".github/workflows/ci.yml", "src/app.cs"], true, "Healthy", "failed", null, null),
+            (["package.json"], true, "Healthy", "failed", null, null),
+            ([".github/workflows/ci.yml"], false, "Healthy", "failed", null, null),
+            // A change of the development dependencies only (ADR 0108): its manifest is read at the base and at the head of the change, for a plain dependency update only
+            (["package.json", "yarn.lock"], true, "Healthy", "verified", DevBump, update),
+            (["package.json", "yarn.lock"], true, "Critical", "waiting", DevBump, update),
+            (["package.json", "yarn.lock"], true, "Healthy", "failed", RuntimeBump, update),
+            (["package.json", "yarn.lock"], true, "Healthy", "failed", DevBump, alert),
+            (["package.json", "yarn.lock"], true, "Healthy", "failed", DevBump, update with { Severity = "High" }),
+            (["package.json", "yarn.lock"], true, "Healthy", "failed", DevBump, null),
         };
         // A release older than the merge is not this merge's: it does not hide that nothing was published (and is not taken for the release of a change that ships something)
         var older = DateTimeOffset.UtcNow.AddDays(-1);
-        foreach (var (paths, complete, health, expected) in cases)
+        foreach (var (paths, complete, health, expected, after, brief) in cases)
         {
-            var forge = new FakeForge { DefaultHead = MergeCommit };
+            var forge = new FakeForge { DefaultHead = MergeCommit, ManifestAtBase = Base, ManifestAtHead = after };
             using var factory = new WorldsFactory(forge) { Catalog = ReleasedByBranch };
-            _ = await StartProblemAsync(factory);
+            _ = await StartProblemAsync(factory, brief: brief);
             using var runner = Runner(factory);
             var release = await WalkToTheReleaseAsync(factory, runner);
             (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).EnsureSuccessStatusCode();
@@ -651,7 +674,7 @@ public sealed class MissionWorldsApiTests
 
             var answer = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
 
-            answer.GetProperty("state").GetString().Should().Be(expected, $"{string.Join(",", paths)} complete={complete} {health}");
+            answer.GetProperty("state").GetString().Should().Be(expected, $"{string.Join(",", paths)} complete={complete} {health} {brief?.Kind ?? "no brief"}");
         }
     }
 

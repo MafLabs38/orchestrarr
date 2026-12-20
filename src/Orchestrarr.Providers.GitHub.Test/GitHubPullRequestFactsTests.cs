@@ -34,6 +34,14 @@ public sealed class GitHubPullRequestFactsTests
         facts.PathsComplete.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task A_renamed_file_gives_both_of_its_names()
+    {
+        Serve("""{ "check_runs": [] }""", """[ { "filename": "package.json" }, { "filename": "yarn.lock", "previous_filename": "src/server.js" } ]""");
+
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.ChangedPaths.Should().Equal("package.json", "yarn.lock", "src/server.js");
+    }
+
     [Theory]
     [InlineData("""{ "check_runs": [ { "status": "completed", "conclusion": "success" }, { "status": "in_progress", "conclusion": null } ] }""", ChecksState.Pending)]
     [InlineData("""{ "check_runs": [ { "status": "completed", "conclusion": "failure" } ] }""", ChecksState.Failing)]

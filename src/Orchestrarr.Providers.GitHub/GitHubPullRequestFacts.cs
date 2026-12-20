@@ -444,8 +444,9 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             {
                 return (paths, false);
             }
-            var batch = files.RootElement.EnumerateArray().Select(file => file.GetProperty("filename").GetString()).OfType<string>().ToList();
-            paths.AddRange(batch);
+            var batch = files.RootElement.EnumerateArray().ToList();
+            // Both sides of a rename: a file renamed into a pipeline or a lock file is still the file it was
+            paths.AddRange(batch.SelectMany(file => new[] { file.GetProperty("filename").GetString(), file.TryGetProperty("previous_filename", out var previous) ? previous.GetString() : null }).OfType<string>());
             if (batch.Count < 100)
             {
                 return (paths, true);
