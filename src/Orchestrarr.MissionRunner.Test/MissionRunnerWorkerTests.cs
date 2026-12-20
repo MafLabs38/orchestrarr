@@ -537,6 +537,49 @@ public sealed class MissionRunnerWorkerTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_progress_line_that_cannot_be_sent_is_lost_and_the_work_goes_on(bool timedOut)
+    {
+        // A control plane that restarts while a release is waited for: the mission was given up for a line of its timeline, and stayed Running with no runner
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1" };
+        var paths = new List<string>();
+        var plane = new MissionControlPlane(new HttpClient(new Answering(request =>
+        {
+            paths.Add(request.RequestUri!.AbsolutePath);
+            throw timedOut ? new TaskCanceledException("timed out") : new HttpRequestException("refused");
+        })), options);
+
+        await plane.Invoking(p => p.ProgressAsync("m1", "Waiting for the new version", Ct)).Should().NotThrowAsync();
+        paths.Should().Equal("/api/v1/runner/missions/m1/progress");
+    }
+
+    [Fact]
+    public async Task A_progress_line_that_fails_for_another_reason_than_the_network_is_not_hidden()
+    {
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1" };
+        var plane = new MissionControlPlane(new HttpClient(new Answering(_ => throw new InvalidOperationException("a defect"))), options);
+
+        await plane.Invoking(p => p.ProgressAsync("m1", "a line", Ct)).Should().ThrowAsync<InvalidOperationException>();
+    }
+
+    [Fact]
+    public async Task A_progress_line_still_ends_when_the_runner_stops()
+    {
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1" };
+        using var stopping = new CancellationTokenSource();
+        // The runner stops while the line is being sent: the call sees its token cancelled
+        var plane = new MissionControlPlane(new HttpClient(new Answering(_ =>
+        {
+            stopping.Cancel();
+            stopping.Token.ThrowIfCancellationRequested();
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        })), options);
+
+        await plane.Invoking(p => p.ProgressAsync("m1", "a line", stopping.Token)).Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Theory]
     [InlineData(404, "")]
     [InlineData(500, "")]
     [InlineData(200, "null")]
