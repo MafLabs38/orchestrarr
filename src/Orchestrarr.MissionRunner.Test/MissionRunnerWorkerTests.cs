@@ -536,6 +536,28 @@ public sealed class MissionRunnerWorkerTests
         (await plane.ReleaseStateAsync("m1", Ct)).State.Should().Be(MissionReleaseState.Waiting);
     }
 
+    [Fact]
+    public async Task A_progress_line_or_a_step_that_cannot_be_sent_is_lost_and_the_work_goes_on()
+    {
+        // A control plane that restarts while a release is waited for: the mission was given up for a line of its timeline, and stayed Running with no runner
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1" };
+        var plane = new MissionControlPlane(new HttpClient(new Answering(_ => throw new HttpRequestException("refused"))), options);
+
+        await plane.Invoking(p => p.ProgressAsync("m1", "Waiting for the new version", Ct)).Should().NotThrowAsync();
+        await plane.Invoking(p => p.StepAsync("m1", "release-wait", "begun", null, Ct)).Should().NotThrowAsync();
+    }
+
+    [Fact]
+    public async Task A_progress_line_still_ends_when_the_runner_stops()
+    {
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1" };
+        var plane = new MissionControlPlane(new HttpClient(new Answering(_ => new HttpResponseMessage(HttpStatusCode.OK))), options);
+        using var stopping = new CancellationTokenSource();
+        await stopping.CancelAsync();
+
+        await plane.Invoking(p => p.ProgressAsync("m1", "a line", stopping.Token)).Should().ThrowAsync<OperationCanceledException>();
+    }
+
     [Theory]
     [InlineData(404, "")]
     [InlineData(500, "")]
