@@ -648,7 +648,7 @@ public sealed class ChangeProofTests : IDisposable
         var (_, machine, _) = await Run(new Machine(), lot);
 
         machine.Prompt.Should().Contain("This job is a lot: 2 pull requests").And.Contain("<<<LOT #12 at aaaaaaaaaaaa: bump a from 1 to 2  b  | #13 at bbbbbbbbbbbb: bump b from 3 to 4 LOT>>>")
-            .And.Contain("a commit of its own").And.Contain("git merge --squash FETCH_HEAD").And.Contain("`Lot kept: #<number>`").And.Contain("`Lot dropped: #<number>: <why>`");
+            .And.Contain("a commit of its own").And.Contain("none is left out because it is a major version").And.Contain("git merge --squash FETCH_HEAD").And.Contain("`Lot kept: #<number>`").And.Contain("`Lot dropped: #<number>: <why>`");
     }
 
     [Fact]
