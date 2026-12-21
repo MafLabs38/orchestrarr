@@ -118,14 +118,14 @@ internal static class PlanEndpoints
             var stopping = services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
             var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Plan");
             var subject = approver.Subject;
-            // What an earlier run of the same problem was allowed to reach: validating again never widens it
-            World? earlierOf(ValidatedRow chosen) => chosen.Id is { } rowId && store?.Get(PlanEntryFactory.ProblemIdOf(rowId)) is { } before ? before.Entry.MaxWorld : null;
-            // The global stop abandons what this validation has not placed yet: it does not go on once the stop is released
-            var abandoned = planned?.Abandoned ?? CancellationToken.None;
             // The pull requests of a bot on one repository are one change, planned once under the first of them (ADR 0109); every other row is planned on its own
             var (units, lotGroups) = LotGrouping.Group(rows, table);
             var lotOfPrimary = lotGroups.ToDictionary(group => group.Primary.Id!, StringComparer.Ordinal);
             var lotIdOf = lotGroups.SelectMany(group => group.All.Select(member => (member.Id, Lot: PlanEntryFactory.LotIdOf(group.Primary.Id!)))).ToDictionary(pair => pair.Id!, pair => pair.Lot, StringComparer.Ordinal);
+            // What an earlier run of the same problem was allowed to reach: validating again never widens it
+            World? earlierOf(ValidatedRow chosen) => EarlierCeiling(chosen, lotIdOf, store);
+            // The global stop abandons what this validation has not placed yet: it does not go on once the stop is released
+            var abandoned = planned?.Abandoned ?? CancellationToken.None;
             _ = Task.Run(async () =>
             {
                 using var bound = CancellationTokenSource.CreateLinkedTokenSource(stopping, abandoned);
@@ -249,6 +249,25 @@ internal static class PlanEndpoints
 
     // What a person reads of a row being planned: the same name as the flow gives it once it is placed
     private static string PlannedTitle(ProblemRow row) => FlowView.TitleOf(row.Kind.ToString(), row.Description, row.ParsedChange ?? row.Description ?? string.Empty);
+
+    /// <summary>
+    /// What an earlier run of the problem of a row was allowed to reach, or null when there was none: the run of the row itself, and for a row that a lot carries the run of that lot too (a lot has a problem of its own, ADR 0109), the lower of the two.
+    /// Validating again never widens what an earlier run was narrowed to.
+    /// </summary>
+    internal static World? EarlierCeiling(ValidatedRow chosen, IReadOnlyDictionary<string, string> lotIdOf, IProblemStore? store)
+    {
+        if (chosen.Id is not { } rowId)
+        {
+            return null;
+        }
+        World? own = store?.Get(PlanEntryFactory.ProblemIdOf(rowId)) is { } before ? before.Entry.MaxWorld : null;
+        World? lot = lotIdOf.TryGetValue(rowId, out var lotId) && store?.Get(lotId) is { } lotBefore ? lotBefore.Entry.MaxWorld : null;
+        if (own is null || lot is null)
+        {
+            return own ?? lot;
+        }
+        return own < lot ? own : lot;
+    }
 
     // The lot of a row is its repository (ADR 0055); a row that the table does not know is a lot of its own
     /// <summary>

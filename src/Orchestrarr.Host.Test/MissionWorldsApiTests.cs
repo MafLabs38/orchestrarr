@@ -2642,6 +2642,24 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_lot_whose_first_pull_request_was_dropped_goes_on_as_the_same_problem_with_the_others()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartLotProblemAsync(factory, members: [new LotMember("pr:example/shop#12", 12, Head, "bump a"), new LotMember("pr:example/shop#13", 13, Head, "bump b"), new LotMember("pr:example/shop#14", 14, "0123456789ab", "bump c")]);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+
+        // #14 moved, but it was dropped: only the pull requests that are kept are judged on the forge
+        (await HandOverBranchAsync(runner, staging, openPoints: ["Lot dropped: #12: its tests fail", "Lot kept: #13", "Lot dropped: #14: moved"])).EnsureSuccessStatusCode();
+
+        var run = factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!;
+        run.Entry.Members!.Select(member => member.PullRequest).Should().Equal(13);
+        run.State.Should().Be(ProblemState.InProgress);
+        (await NextMissionAsync(factory, runner, "Git")).Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
     public async Task A_lot_whose_answer_leaves_a_pull_request_out_is_not_accepted()
     {
         var forge = new FakeForge();

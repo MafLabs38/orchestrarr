@@ -115,4 +115,18 @@ public sealed class LotGroupingTests
         lots.Single().All.Should().HaveCount(LotGrouping.MaxMembers);
         singles.Should().HaveCount(1 + 3, "the lot, and the three that it could not carry");
     }
+
+    [Fact]
+    public void A_lot_that_an_earlier_run_of_its_own_narrowed_stays_narrowed_when_its_rows_are_validated_again()
+    {
+        var store = new Orchestrarr.Core.Missions.InMemoryProblemStore();
+        var lotId = Orchestrarr.Core.Missions.PlanEntryFactory.LotIdOf("pr:example/shop#1");
+        var narrowed = new Orchestrarr.Core.Missions.PlanEntry(lotId, "shop", "DependencyUpdate", "x", ["example/shop"], Orchestrarr.Core.Missions.World.Git, new Orchestrarr.Core.Missions.MissionBudget(1, 1, 1), new Orchestrarr.Core.Missions.Validation("x"), DateTimeOffset.UnixEpoch);
+        store.Save(new Orchestrarr.Core.Missions.ProblemRun(lotId, "shop", Orchestrarr.Core.Missions.ProblemState.Escalated, DateTimeOffset.UnixEpoch, narrowed, Orchestrarr.Core.Missions.World.Git, true,
+            new Orchestrarr.Core.Missions.Approval("c", "p", "shop", ["example/shop"], Orchestrarr.Core.Missions.World.Git, new Orchestrarr.Core.Missions.MissionBudget(1, 1, 1), DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddHours(1), "x")));
+        var lotIdOf = new Dictionary<string, string> { ["pr:example/shop#1"] = lotId, ["pr:example/shop#2"] = lotId };
+
+        PlanEndpoints.EarlierCeiling(new ValidatedRow("pr:example/shop#2", "h"), lotIdOf, store).Should().Be(Orchestrarr.Core.Missions.World.Git, "the second row carries no run of its own, but its lot does");
+        PlanEndpoints.EarlierCeiling(new ValidatedRow("pr:example/shop#3", "h"), lotIdOf, store).Should().BeNull();
+    }
 }
