@@ -42,13 +42,14 @@ internal static class MissionsServiceCollectionExtensions
                 .AddSingleton<IDossierStore>(provider => new SqliteDossierStore(provider.GetRequiredService<SqliteDatabase>()))
                 .AddSingleton<IMissionUnit>(provider => new SqliteMissionUnit(provider.GetRequiredService<SqliteDatabase>()))
                 .AddSingleton<IStepSpanStore>(provider => new SqliteStepSpanStore(provider.GetRequiredService<SqliteDatabase>()))
-                .AddSingleton<IProblemLineStore>(provider => new SqliteProblemLineStore(provider.GetRequiredService<SqliteDatabase>()));
+                .AddSingleton<IProblemLineStore>(provider => new SqliteProblemLineStore(provider.GetRequiredService<SqliteDatabase>()))
+                .AddSingleton<IRepairStore>(provider => new SqliteRepairStore(provider.GetRequiredService<SqliteDatabase>()));
         }
         else
         {
             services.AddSingleton<IMissionStore, InMemoryMissionStore>().AddSingleton<IMandateLedger, InMemoryMandateLedger>()
                 .AddSingleton<IProblemStore, InMemoryProblemStore>().AddSingleton<IDossierStore, InMemoryDossierStore>().AddSingleton<IMissionUnit, InMemoryMissionUnit>()
-                .AddSingleton<IStepSpanStore, InMemoryStepSpanStore>().AddSingleton<IProblemLineStore, NoProblemLineStore>();
+                .AddSingleton<IStepSpanStore, InMemoryStepSpanStore>().AddSingleton<IProblemLineStore, NoProblemLineStore>().AddSingleton<IRepairStore, InMemoryRepairStore>();
         }
         services
             .AddSingleton<ProblemLocks>()

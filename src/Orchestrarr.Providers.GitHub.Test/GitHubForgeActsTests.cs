@@ -97,6 +97,11 @@ public sealed class GitHubForgeActsTests
     [InlineData("Repository rule violations found\n\nRequired status check \"build\" is in progress.", true)]
     [InlineData("Repository rule violations found\n\nRequired status check \"build\" is expected.", true)]
     [InlineData("Repository rule violations found\n\nRequired status check \"build\" is pending.", true)]
+    [InlineData("Repository rule violations found\n\n2 of 9 required status checks are expected.\n\n", true)]
+    [InlineData("Repository rule violations found\n\n2 of 9 required status checks are queued.", true)]
+    [InlineData("Repository rule violations found\n\n2 of 9 required status checks are in progress.", true)]
+    [InlineData("Repository rule violations found\n\n2 of 9 required status checks are pending.", true)]
+    [InlineData("Repository rule violations found\n\n2 of 9 required status checks have failed.", false)]
     [InlineData("Repository rule violations found\n\nRequired status check \"build\" has failed.", false)]
     [InlineData("Head branch was modified. Review and try the merge again.", false)]
     public async Task A_merge_refused_only_because_a_required_check_has_not_reported_is_a_wait(string message, bool pending)

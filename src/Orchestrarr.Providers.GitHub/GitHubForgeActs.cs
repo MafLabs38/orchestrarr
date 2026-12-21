@@ -497,10 +497,11 @@ public sealed partial class GitHubForgeActs : IForgeActs
         message is not null && (message.Contains("approving review", StringComparison.OrdinalIgnoreCase) || message.Contains("Review required", StringComparison.OrdinalIgnoreCase)
             || message.Contains("code owner review", StringComparison.OrdinalIgnoreCase) || message.Contains("Changes requested", StringComparison.OrdinalIgnoreCase));
 
-    // What GitHub says when a check that the rules of the branch require has not reported yet: "Required status check \"build\" is queued" (or in progress, or expected, or pending)
+    // What GitHub says when a check that the rules of the branch require has not reported yet: "Required status check \"build\" is queued" (or in progress, or expected, or pending), and of several at once "2 of 9 required status checks are expected"
     internal static bool ChecksNotOverYet(string? message) =>
-        message is not null && message.Contains("Required status check", StringComparison.OrdinalIgnoreCase)
-        && (message.Contains("is queued", StringComparison.OrdinalIgnoreCase) || message.Contains("is in progress", StringComparison.OrdinalIgnoreCase) || message.Contains("is expected", StringComparison.OrdinalIgnoreCase) || message.Contains("is pending", StringComparison.OrdinalIgnoreCase));
+        message is not null && message.Contains("required status check", StringComparison.OrdinalIgnoreCase) && NotReported.Any(state => message.Contains(state, StringComparison.OrdinalIgnoreCase));
+
+    private static readonly string[] NotReported = ["is queued", "is in progress", "is expected", "is pending", "are queued", "are in progress", "are expected", "are pending"];
 }
 
 /// <summary>A stream that ends after a number of bytes: what is read of a log that the change wrote.</summary>

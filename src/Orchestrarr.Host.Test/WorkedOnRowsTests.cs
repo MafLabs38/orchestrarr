@@ -184,6 +184,45 @@ public sealed class WorkedOnRowsTests
         rows.Select(row => (row.PullRequest, row.InProgress)).Should().Equal((35, true), (36, false));
     }
 
+    [Theory]
+    [InlineData(ProblemState.Failed)]
+    [InlineData(ProblemState.SetAside)]
+    public void The_pull_request_of_a_problem_dropped_for_more_than_a_day_is_a_decision_again(ProblemState state)
+    {
+        var store = new InMemoryProblemStore();
+        store.Save(Run("row-old", state, endedAt: DateTimeOffset.UtcNow.AddDays(-2)));
+        store.Save(Run("row-recent", state, endedAt: DateTimeOffset.UtcNow.AddHours(-1)));
+        var repairs = new Orchestrarr.Host.Missions.RepairRegistry();
+        repairs.Opened(PlanEntryFactory.ProblemIdOf("row-old"), 35, "head", "base");
+        repairs.Opened(PlanEntryFactory.ProblemIdOf("row-recent"), 36, "head", "base");
+        using var services = Services(store, repairs: repairs);
+        static ProblemRow Pull(int number) => Row($"pr:o/shop#{number}") with { PullRequest = number, Source = "o/shop" };
+
+        var rows = ProblemsEndpoints.MarkWorkedOn([Pull(35), Pull(36)], services);
+
+        // what was opened is kept across restarts (ADR 0044): without this, the row of a problem long given up would stay hidden for good
+        rows.Select(row => (row.PullRequest, row.InProgress)).Should().Equal((35, false), (36, true));
+    }
+
+    [Fact]
+    public void A_new_branch_forgets_the_pull_request_of_the_old_one_and_a_restarted_problem_holds_nothing()
+    {
+        var repairs = new Orchestrarr.Host.Missions.RepairRegistry();
+        var branch = new PendingBranch("agent/p1-abc", "head-2", ["package.json"], "reading");
+        repairs.KeepBranch("p1", "head-1", branch);
+        repairs.Opened("p1", 12, "head-2", "head-1");
+
+        repairs.KeepBranch("p1", "head-1", branch with { Sha = "head-3" });
+
+        repairs.FixOf("p1").Should().BeNull();
+        repairs.PendingOf("p1")!.Branch.Sha.Should().Be("head-3");
+        repairs.Opened("p1", 13, "head-3", "head-1");
+        repairs.Restarted("p1");
+        repairs.PendingOf("p1").Should().BeNull();
+        repairs.FixOf("p1").Should().BeNull();
+        repairs.AllFixes().Should().BeEmpty();
+    }
+
     [Fact]
     public void The_bell_does_not_say_that_a_problem_taken_or_done_is_left_aside()
     {

@@ -33,4 +33,4 @@ A key without the permission on workflow files cannot change a pipeline; the for
 
 ## Not covered
 
-What the control plane holds of an opened pull request is in memory: after a restart it is no longer announced, and the row is offered again. A pull request closed without being merged stays announced until a restart or a new validation.
+What the control plane holds of an opened pull request is kept in its database (ADR 0044, amended on 2026-12-21; with no database, a restart forgets it and the row is offered again). A pull request closed without being merged stays announced until a new validation.

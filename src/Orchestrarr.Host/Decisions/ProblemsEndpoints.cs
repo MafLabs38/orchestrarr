@@ -3,6 +3,7 @@ using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Approvals;
 using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Infrastructure;
+using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.WorkItems;
 using Orchestrarr.Core.Tasks;
 using Orchestrarr.Host.Approvals;
@@ -147,8 +148,10 @@ internal static class ProblemsEndpoints
         // 2026-12-01: a validated row never comes back to the decisions to take)
         // One that failed or was put aside more than a day ago and is still reported is a decision to take again: the decisions taken show what is recent
         var now = services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
+        // Failed or put aside for more than a day: nothing is worked on it any more, and it holds neither its row nor the pull request that was opened for it
+        bool Dropped(Orchestrarr.Core.Missions.ProblemRun run) => run.State is Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside && run.EndedAt is { } ended && now - ended >= TakenAfterFailure;
         foreach (var run in runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Escalated
-            || (run.State is Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside && (run.EndedAt is not { } ended || now - ended < TakenAfterFailure))))
+            || (run.State is Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside && !Dropped(run))))
         {
             working.Add(run.ProblemId);
         }
@@ -156,7 +159,7 @@ internal static class ProblemsEndpoints
         var carried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (problemId, fix) in services.GetService<Orchestrarr.Host.Missions.RepairRegistry>()?.AllFixes() ?? [])
         {
-            if (problems.Get(problemId) is { Entry.Repositories.Count: 1 } carrier)
+            if (problems.Get(problemId) is { Entry.Repositories.Count: 1 } carrier && !Dropped(carrier))
             {
                 _ = carried.Add($"{carrier.Entry.Repositories[0]}#{fix.Number}");
             }

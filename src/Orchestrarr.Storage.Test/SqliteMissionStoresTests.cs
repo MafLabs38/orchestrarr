@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+using Orchestrarr.Core.Approvals;
 using Microsoft.Extensions.Time.Testing;
 using Orchestrarr.Core.Missions;
 
@@ -30,6 +32,42 @@ public sealed class SqliteMissionStoresTests : IDisposable
 
         new SqliteProblemLineStore(_file.Reopen()).Write([]);
         new SqliteProblemLineStore(_file.Reopen()).Load().Should().BeEmpty();
+    }
+
+    [Fact]
+    public void A_repair_is_kept_across_a_restart_replaced_by_the_next_write_and_removed()
+    {
+        var branch = new PendingBranch("agent/p1-abc", "head-2", ["package.json"], "files: package.json", "as it started");
+        var held = new HeldRepair(new PendingRepair("head-1", branch), new FixPullRequest(12, "head-3", "head-1"));
+        new SqliteRepairStore(_file.Open()).Write("p1", new HeldRepair(new PendingRepair("head-1", branch), null));
+
+        var store = new SqliteRepairStore(_file.Reopen());
+        store.Write("p1", held);
+        store.Write("p2", new HeldRepair(null, new FixPullRequest(13, "head-4", "head-1")));
+
+        var again = new SqliteRepairStore(_file.Reopen());
+        again.Get("p1").Should().BeEquivalentTo(held);
+        again.All().Select(repair => repair.ProblemId).Should().Equal("p1", "p2");
+        again.Remove("p1");
+        again.Get("p1").Should().BeNull();
+        again.All().Should().ContainSingle().Which.Repair.Fix!.Number.Should().Be(13);
+    }
+
+    [Fact]
+    public void A_repair_that_cannot_be_read_is_a_failure_and_never_read_as_no_repair()
+    {
+        var database = _file.Open();
+        new SqliteRepairStore(database).Write("p1", new HeldRepair(null, new FixPullRequest(12, "head-3", "head-1")));
+        using (var connection = new SqliteConnection($"Data Source={_file.Path}"))
+        {
+            connection.Open();
+            SqliteDatabase.Run(connection, "UPDATE repairs SET body = 'not a document';");
+        }
+
+        var store = new SqliteRepairStore(database);
+
+        store.Invoking(repairs => repairs.Get("p1")).Should().Throw<StorageUnavailableException>();
+        store.Invoking(repairs => repairs.All()).Should().Throw<StorageUnavailableException>();
     }
 
     [Fact]

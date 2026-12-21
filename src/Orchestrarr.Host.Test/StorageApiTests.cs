@@ -6,7 +6,9 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Orchestrarr.Core.Approvals;
 using Orchestrarr.Core.Launch;
+using Orchestrarr.Core.Missions;
 using Orchestrarr.Host.Approvals;
+using Orchestrarr.Host.Missions;
 using Orchestrarr.Storage;
 
 namespace Orchestrarr.Host.Test;
@@ -47,6 +49,25 @@ public sealed class StorageApiTests : IDisposable
         (await Json(await client.GetAsync("/api/v1/system/status", Ct))).GetProperty("storage").GetProperty("kind").GetString().Should().Be("sqlite");
         var activity = await Json(await client.GetAsync("/api/v1/audit", Ct));
         activity.EnumerateArray().Select(entry => entry.GetProperty("event").GetString()).Should().Contain("killswitch.engaged");
+    }
+
+    [Fact]
+    public void A_restart_of_the_host_keeps_the_pull_request_that_the_gateway_opened_for_a_repair()
+    {
+        var sandbox = new Dictionary<string, string?> { ["Missions:Sandbox"] = "true" };
+        using (var first = Sqlite(settings: sandbox))
+        {
+            var held = first.Services.GetRequiredService<RepairRegistry>();
+            held.KeepBranch("p1", "head-1", new PendingBranch("agent/p1-abc", "head-2", ["package.json"], "files: package.json"));
+            held.Opened("p1", 12, "head-2", "head-1");
+        }
+
+        using var second = Sqlite(settings: sandbox);
+        var repairs = second.Services.GetRequiredService<RepairRegistry>();
+
+        repairs.FixOf("p1").Should().Be(new FixPullRequest(12, "head-2", "head-1"));
+        repairs.PendingOf("p1")!.Branch.Name.Should().Be("agent/p1-abc");
+        repairs.AllFixes().Should().ContainSingle().Which.ProblemId.Should().Be("p1");
     }
 
     [Fact]
