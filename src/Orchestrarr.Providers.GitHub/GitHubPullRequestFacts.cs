@@ -540,10 +540,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             judged = [.. judged.Where(run => run.Suite is not { } suite || !service.Contains(suite))];
         }
         // The commit of a merge is judged on the pipelines of the repository itself (its workflows), not on what another app reports on it: a red integration branch is what sends the problem back to fix it forward (ADR 0055)
+        IReadOnlySet<long> unfinishedSuites = new HashSet<long>();
         if (ownWorkflowsOnly && await OwnSuitesAsync(repository, sha, cancellationToken) is { } own)
         {
-            judged = [.. judged.Where(run => run.Suite is { } suite && own.Contains(suite))];
+            judged = [.. judged.Where(run => run.Suite is { } suite && own.Suites.Contains(suite))];
+            unfinishedSuites = own.Unfinished;
         }
+        var unfinished = unfinishedSuites.Any(suite => !WaitsOnlyForIgnored(runs, suite));
         // A run cancelled by a later run of the same check (a newer run of its workflow on the same commit) was replaced, as the forge shows it on the pull request: only among what is judged, so that a run left out never hides one
         if (judged.Any(run => run.IsCancelled) && await WorkflowsBySuiteAsync(repository, sha, cancellationToken) is { Count: > 0 } workflows)
         {
@@ -551,7 +554,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         }
         if (judged.Count == 0 && required.Count == 0)
         {
-            return (ChecksState.Unknown, false, []);
+            return (unfinished ? ChecksState.Pending : ChecksState.Unknown, false, []);
         }
         if (judged.Any(run => run.IsCompleted && !run.IsGreen))
         {
@@ -559,7 +562,8 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         }
         // A required check that has not appeared yet is a pipeline that is not over
         var present = judged.Select(run => run.Name).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return (judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing, false, judged);
+        // A workflow of the repository that is not over is a pipeline that is not over: a run still in the queue has no job yet, and a job that waits for others (needs) does not exist yet, so the checks alone would call it green
+        return (unfinished || judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing, false, judged);
     }
 
     // Only a cancelled run is ever dropped, and only when a later run (the forge numbers them in order) is the same check: the same name, the same app and the same workflow (read from the suites of both runs).
@@ -594,7 +598,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     // The check suites of a commit that the repository's own workflows made for the branch itself (`.github/workflows/`, on the repository itself); null when they cannot be read (then nothing is left out).
     // A run of another pull request whose head is that commit (the release pull request opened from the integration branch) is that pull request's pipeline, not the branch's: a slow job of it (a mutation test of an
     // hour) would keep the merge waiting for a pipeline that says nothing about it
-    private async Task<HashSet<long>?> OwnSuitesAsync(string repository, string sha, CancellationToken cancellationToken)
+    private async Task<(HashSet<long> Suites, HashSet<long> Unfinished)?> OwnSuitesAsync(string repository, string sha, CancellationToken cancellationToken)
     {
         using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&per_page=100", cancellationToken);
         if (document is null || !document.RootElement.TryGetProperty("workflow_runs", out var list))
@@ -602,6 +606,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             return null;
         }
         var suites = new HashSet<long>();
+        var unfinished = new HashSet<long>();
         foreach (var run in list.EnumerateArray())
         {
             if (run.TryGetProperty("path", out var path) && path.GetString() is { } file && file.StartsWith(".github/workflows/", StringComparison.Ordinal)
@@ -610,9 +615,20 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                 && run.TryGetProperty("check_suite_id", out var suite) && suite.TryGetInt64(out var id))
             {
                 _ = suites.Add(id);
+                if (run.TryGetProperty("status", out var status) && status.GetString() != "completed")
+                {
+                    _ = unfinished.Add(id);
+                }
             }
         }
-        return suites;
+        return (suites, unfinished);
+    }
+
+    // A run whose only jobs still going are ones the operator listed to ignore is not waited for. A run with no job going (none yet, or the next one not made yet) is
+    private bool WaitsOnlyForIgnored(List<CheckRunRead> runs, long suite)
+    {
+        var going = runs.Where(run => run.Suite == suite && !run.IsCompleted).ToList();
+        return going.Count > 0 && going.All(run => run.Name is not null && _ignored.Contains(run.Name, StringComparer.OrdinalIgnoreCase));
     }
 
     private static bool IsForgeServiceRun(string path) => path.StartsWith("dynamic/dependabot/", StringComparison.Ordinal);
