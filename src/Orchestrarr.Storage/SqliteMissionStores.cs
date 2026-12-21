@@ -284,6 +284,49 @@ public sealed class SqliteMissionUnit(SqliteDatabase database) : IMissionUnit
 }
 
 /// <summary>The line of validated problems in the SQLite file of the control plane: what waited before a restart waits again.</summary>
+public sealed class SqliteRepairStore(SqliteDatabase database) : IRepairStore
+{
+    public HeldRepair? Get(string problemId) => SqliteDatabase.Guard(() => MissionJson.Read<HeldRepair>(SqliteMissionStore.Scalar(database, "SELECT body FROM repairs WHERE problem_id = $key;", problemId)));
+
+    public void Write(string problemId, HeldRepair repair)
+    {
+        ArgumentNullException.ThrowIfNull(repair);
+        SqliteDatabase.Guard(() =>
+        {
+            using var connection = database.ConnectShared();
+            using var command = connection.CreateCommand();
+            command.CommandText = "INSERT INTO repairs (problem_id, body) VALUES ($problem, $body) ON CONFLICT(problem_id) DO UPDATE SET body = excluded.body;";
+            command.Parameters.AddWithValue("$problem", problemId);
+            command.Parameters.AddWithValue("$body", MissionJson.Write(repair));
+            command.ExecuteNonQuery();
+            return true;
+        });
+    }
+
+    public void Remove(string problemId) => SqliteDatabase.Guard(() =>
+    {
+        using var connection = database.ConnectShared();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM repairs WHERE problem_id = $problem;";
+        command.Parameters.AddWithValue("$problem", problemId);
+        return command.ExecuteNonQuery();
+    });
+
+    public IReadOnlyList<(string ProblemId, HeldRepair Repair)> All() => SqliteDatabase.Guard(() =>
+    {
+        using var connection = database.ConnectShared();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT problem_id, body FROM repairs ORDER BY rowid;";
+        using var reader = command.ExecuteReader();
+        var held = new List<(string, HeldRepair)>();
+        while (reader.Read())
+        {
+            held.Add((reader.GetString(0), MissionJson.Read<HeldRepair>(reader.GetString(1))!));
+        }
+        return (IReadOnlyList<(string, HeldRepair)>)held;
+    });
+}
+
 public sealed class SqliteProblemLineStore(SqliteDatabase database) : IProblemLineStore
 {
     public IReadOnlyList<QueuedProblem> Load() =>

@@ -177,9 +177,9 @@ internal static class ProblemsEndpoints
     // again, until the pull request gets a new commit or is closed (ADR 0094). A change that an agent had to make was proved at the agent's commit: what is announced then is the pull request that the control plane
     // opened from it (ADR 0095), never the one that did not pass
     // Each row proved, with the pull request that Orchestrarr opened for it and its repository, or nothing when the row's own pull request is what was proved
-    private static Dictionary<string, (FixPullRequest? Fix, string? Repository)> ProvenRows(IReadOnlyList<ProblemRow> rows, IReadOnlyList<Orchestrarr.Core.Missions.ProblemRun> runs, IServiceProvider services, Func<ProblemRow, string> runIdOf)
+    private static Dictionary<string, (Orchestrarr.Core.Missions.FixPullRequest? Fix, string? Repository)> ProvenRows(IReadOnlyList<ProblemRow> rows, IReadOnlyList<Orchestrarr.Core.Missions.ProblemRun> runs, IServiceProvider services, Func<ProblemRow, string> runIdOf)
     {
-        var proven = new Dictionary<string, (FixPullRequest? Fix, string? Repository)>(StringComparer.Ordinal);
+        var proven = new Dictionary<string, (Orchestrarr.Core.Missions.FixPullRequest? Fix, string? Repository)>(StringComparer.Ordinal);
         if (services.GetService<Orchestrarr.Core.Missions.IMissionStore>() is not { } missions || services.GetService<Orchestrarr.Core.Missions.IDossierStore>() is not { } dossiers)
         {
             return proven;
@@ -205,7 +205,7 @@ internal static class ProblemsEndpoints
     }
 
     // The row as announced ready to merge: with the pull request that Orchestrarr opened for it, when there is one
-    private static ProblemRow Announced(ProblemRow row, FixPullRequest? fix, string? repository, Uri? forge)
+    private static ProblemRow Announced(ProblemRow row, Orchestrarr.Core.Missions.FixPullRequest? fix, string? repository, Uri? forge)
     {
         if (fix is null)
         {

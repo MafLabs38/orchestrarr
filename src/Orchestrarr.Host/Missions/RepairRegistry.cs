@@ -1,55 +1,53 @@
-using System.Collections.Concurrent;
 using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Host.Missions;
 
-/// <summary>A repair that a staging runner made and handed over, waiting for the gateway to put it in a pull request.</summary>
-internal sealed record PendingRepair(string OriginalHead, PendingBranch Branch);
-
 /// <summary>
-/// The branch of a worker agent that says it has finished (ADR 0048), as the control plane read it on the forge: its name, the commit it was audited at, the paths it changes and what the controller reads of it. The pull request
-/// is opened from this branch at this commit and from nothing else.
+/// What the control plane keeps of the repairs (ADR 0044, ADR 0076): the branch of an agent that finished (read on the forge and checked against the policy before it is kept) and the pull request that the gateway opened for it. Kept in the
+/// store of the control plane, so that a restart does not send a finished repair back to staging. A problem has one repair at a time.
 /// </summary>
-internal sealed record PendingBranch(string Name, string Sha, IReadOnlyList<string> Paths, string Reading, string? PullRequestReading = null);
-
-/// <summary>The pull request that carries a repair: once it exists, it is the one that the Git and release worlds are about, and the pull request it replaces is only where the problem started.</summary>
-internal sealed record FixPullRequest(int Number, string Head, string OriginalHead);
-
-/// <summary>
-/// What the control plane keeps of the repairs (ADR 0044, ADR 0076), in memory: the branch of an agent that finished (read on the forge and checked against the policy before it is kept) and the pull request that the gateway opened for it. In memory because the test bed is, and
-/// because a repair that is lost is made again by the loop of the problem, not trusted from a store that nobody can check. A problem has one repair at a time.
-/// </summary>
-internal sealed class RepairRegistry : IProblemRestarts
+internal sealed class RepairRegistry(IRepairStore? repairs = null) : IProblemRestarts
 {
-    private readonly ConcurrentDictionary<string, PendingRepair> _pending = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, FixPullRequest> _fixes = new(StringComparer.Ordinal);
+    private readonly IRepairStore _store = repairs ?? new InMemoryRepairStore();
+    // A write reads what is held first: two writes of one problem must not cross
+    private readonly Lock _writing = new();
 
     /// <summary>Keeps the branch of an agent that finished, read from the forge: a new one replaces the old one and forgets the pull request of the old one.</summary>
     public void KeepBranch(string problemId, string originalHead, PendingBranch branch)
     {
-        _pending[problemId] = new PendingRepair(originalHead, branch);
-        _fixes.TryRemove(problemId, out _);
+        lock (_writing)
+        {
+            _store.Write(problemId, new HeldRepair(new PendingRepair(originalHead, branch), null));
+        }
     }
 
-    /// <summary>Forgets what is held of a problem's repair: what a restart of the control plane does to all of them.</summary>
+    /// <summary>Forgets what is held of a problem's repair: a new run of it, or a staging pass that repaired nothing.</summary>
     public void Forget(string problemId)
     {
-        _pending.TryRemove(problemId, out _);
-        _fixes.TryRemove(problemId, out _);
+        lock (_writing)
+        {
+            _store.Remove(problemId);
+        }
     }
 
     /// <summary>A problem that starts again from a new base (the integration branch turned red after its merge): the repair and the pull request held are about a change that is merged.</summary>
     public void Restarted(string problemId) => Forget(problemId);
 
-    public PendingRepair? PendingOf(string problemId) => _pending.GetValueOrDefault(problemId);
+    public PendingRepair? PendingOf(string problemId) => _store.Get(problemId)?.Pending;
 
-    /// <summary>The pull request that the gateway opened for the repair. **Only what the control plane itself did is believed**: a runner's dossier is not a source of it. After a restart nothing is held, and a repair that was made is then outstanding (the merge and the deployment are refused, the problem goes back).</summary>
-    public FixPullRequest? FixOf(string problemId) => _fixes.GetValueOrDefault(problemId);
+    /// <summary>The pull request that the gateway opened for the repair. **Only what the control plane itself did is believed**: a runner's dossier is not a source of it. While none is held, a repair that was made is outstanding (the merge and the deployment are refused, the problem goes back).</summary>
+    public FixPullRequest? FixOf(string problemId) => _store.Get(problemId)?.Fix;
 
-    public void Opened(string problemId, int number, string head, string originalHead) => _fixes[problemId] = new FixPullRequest(number, head, originalHead);
+    public void Opened(string problemId, int number, string head, string originalHead)
+    {
+        lock (_writing)
+        {
+            _store.Write(problemId, new HeldRepair(_store.Get(problemId)?.Pending, new FixPullRequest(number, head, originalHead)));
+        }
+    }
 
     /// <summary>The pull requests that the gateway opened, by problem: what the table must not offer as a decision of its own (a pull request that Orchestrarr opened is carried by its problem).</summary>
-    public IReadOnlyList<(string ProblemId, FixPullRequest Fix)> AllFixes() => [.. _fixes.Select(fix => (fix.Key, fix.Value))];
+    public IReadOnlyList<(string ProblemId, FixPullRequest Fix)> AllFixes() => [.. _store.All().Where(held => held.Repair.Fix is not null).Select(held => (held.ProblemId, held.Repair.Fix!))];
 
     /// <summary>The pull request that the problem is about now: the one that carries its repair, else the one it started from.</summary>
     public (int Number, string Head)? Effective(string problemId, PlanEntry entry)
