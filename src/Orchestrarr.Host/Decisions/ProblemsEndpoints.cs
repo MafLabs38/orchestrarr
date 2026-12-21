@@ -3,6 +3,7 @@ using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Approvals;
 using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Infrastructure;
+using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.WorkItems;
 using Orchestrarr.Core.Tasks;
 using Orchestrarr.Host.Approvals;
@@ -147,8 +148,10 @@ internal static class ProblemsEndpoints
         // 2026-12-01: a validated row never comes back to the decisions to take)
         // One that failed or was put aside more than a day ago and is still reported is a decision to take again: the decisions taken show what is recent
         var now = services.GetService<TimeProvider>()?.GetUtcNow() ?? DateTimeOffset.UtcNow;
+        // Failed or put aside for more than a day: nothing is worked on it any more, and it holds neither its row nor the pull request that was opened for it
+        bool Dropped(Orchestrarr.Core.Missions.ProblemRun run) => run.State is Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside && run.EndedAt is { } ended && now - ended >= TakenAfterFailure;
         foreach (var run in runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Escalated
-            || (run.State is Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside && (run.EndedAt is not { } ended || now - ended < TakenAfterFailure))))
+            || (run.State is Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside && !Dropped(run))))
         {
             working.Add(run.ProblemId);
         }
@@ -156,7 +159,7 @@ internal static class ProblemsEndpoints
         var carried = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (problemId, fix) in services.GetService<Orchestrarr.Host.Missions.RepairRegistry>()?.AllFixes() ?? [])
         {
-            if (problems.Get(problemId) is { Entry.Repositories.Count: 1 } carrier)
+            if (problems.Get(problemId) is { Entry.Repositories.Count: 1 } carrier && !Dropped(carrier))
             {
                 _ = carried.Add($"{carrier.Entry.Repositories[0]}#{fix.Number}");
             }
@@ -177,9 +180,9 @@ internal static class ProblemsEndpoints
     // again, until the pull request gets a new commit or is closed (ADR 0094). A change that an agent had to make was proved at the agent's commit: what is announced then is the pull request that the control plane
     // opened from it (ADR 0095), never the one that did not pass
     // Each row proved, with the pull request that Orchestrarr opened for it and its repository, or nothing when the row's own pull request is what was proved
-    private static Dictionary<string, (Orchestrarr.Core.Missions.FixPullRequest? Fix, string? Repository)> ProvenRows(IReadOnlyList<ProblemRow> rows, IReadOnlyList<Orchestrarr.Core.Missions.ProblemRun> runs, IServiceProvider services, Func<ProblemRow, string> runIdOf)
+    private static Dictionary<string, (FixPullRequest? Fix, string? Repository)> ProvenRows(IReadOnlyList<ProblemRow> rows, IReadOnlyList<Orchestrarr.Core.Missions.ProblemRun> runs, IServiceProvider services, Func<ProblemRow, string> runIdOf)
     {
-        var proven = new Dictionary<string, (Orchestrarr.Core.Missions.FixPullRequest? Fix, string? Repository)>(StringComparer.Ordinal);
+        var proven = new Dictionary<string, (FixPullRequest? Fix, string? Repository)>(StringComparer.Ordinal);
         if (services.GetService<Orchestrarr.Core.Missions.IMissionStore>() is not { } missions || services.GetService<Orchestrarr.Core.Missions.IDossierStore>() is not { } dossiers)
         {
             return proven;
@@ -205,7 +208,7 @@ internal static class ProblemsEndpoints
     }
 
     // The row as announced ready to merge: with the pull request that Orchestrarr opened for it, when there is one
-    private static ProblemRow Announced(ProblemRow row, Orchestrarr.Core.Missions.FixPullRequest? fix, string? repository, Uri? forge)
+    private static ProblemRow Announced(ProblemRow row, FixPullRequest? fix, string? repository, Uri? forge)
     {
         if (fix is null)
         {

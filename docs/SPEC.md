@@ -449,10 +449,10 @@ User interface, deferred: the light theme (its accent text color is ready, nothi
 | 2026-12-20 | v1.10: a merge pipeline cancelled by a newer push is judged on the head of its branch (D-109, ADR 0055 point 8) |
 | 2026-12-20 | v1.11: the line of validated problems is kept across a restart (D-103, ADR 0049) |
 | 2026-12-20 | v1.12: a progress line that cannot be sent is lost; the mission goes on (a release waited for no longer stops when the control plane restarts) |
+| 2026-12-20 | v1.13: a cancelled run followed by a later run of the same check in the same workflow, on the same commit, is replaced, not red (D-109, ADR 0055 point 8) |
 | 2026-12-21 | v1.14: the bot pull requests of one repository are one lot, done as one change (D-165, ADR 0109) |
 | 2026-12-21 | v1.15: a workflow of the repository that is not over leaves the pipeline of a merge pending (ADR 0098 point 15) |
 | 2026-12-21 | v1.16: the repairs that the control plane holds survive its restart (ADR 0044 amended) |
-| 2026-12-20 | v1.13: a cancelled run followed by a later run of the same check in the same workflow, on the same commit, is replaced, not red (D-109, ADR 0055 point 8) |
 | 2026-12-19 | v1.05: a Node repository is proved on the version of node that it asks for, not on a fixed node 22 (D-151, ADR 0096 §5) |
 | 2026-12-19 | v1.04: every operation may change its pipeline when its change needs it (D-160, ADR 0057 revised) |
 | 2026-12-18 | v1.03: the worker may ask that a red pipeline be run again, once a try (D-158, ADR 0103) |

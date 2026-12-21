@@ -283,7 +283,7 @@ public sealed class SqliteMissionUnit(SqliteDatabase database) : IMissionUnit
     }
 }
 
-/// <summary>The line of validated problems in the SQLite file of the control plane: what waited before a restart waits again.</summary>
+/// <summary>The repairs that the control plane holds, in its SQLite file: a restart does not forget the branch that was audited nor the pull request that was opened.</summary>
 public sealed class SqliteRepairStore(SqliteDatabase database) : IRepairStore
 {
     public HeldRepair? Get(string problemId) => SqliteDatabase.Guard(() => MissionJson.Read<HeldRepair>(SqliteMissionStore.Scalar(database, "SELECT body FROM repairs WHERE problem_id = $key;", problemId)));
@@ -327,6 +327,7 @@ public sealed class SqliteRepairStore(SqliteDatabase database) : IRepairStore
     });
 }
 
+/// <summary>The line of validated problems in the SQLite file of the control plane: what waited before a restart waits again.</summary>
 public sealed class SqliteProblemLineStore(SqliteDatabase database) : IProblemLineStore
 {
     public IReadOnlyList<QueuedProblem> Load() =>
