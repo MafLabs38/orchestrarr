@@ -115,6 +115,8 @@ public sealed class ShippedChangesTests
     [InlineData(true, "frontend/package.json", "frontend/src/app.ts")]
     [InlineData(false, "frontend/package.json")]
     [InlineData(true)]
+    // A lock file refreshed beside a workflow, with no manifest
+    [InlineData(true, ".github/workflows/ci.yml", "frontend/yarn.lock")]
     // A lock file of another folder than the manifest
     [InlineData(true, "tools/package.json", "yarn.lock")]
     public async Task Other_changes_ship(bool complete, params string[] paths)

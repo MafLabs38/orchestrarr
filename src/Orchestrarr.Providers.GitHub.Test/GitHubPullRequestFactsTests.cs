@@ -296,6 +296,10 @@ public sealed class GitHubPullRequestFactsTests
 
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
 
+        // A check already failed stays failed, whatever is still going
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "name": "analyze", "status": "completed", "conclusion": "failure", "check_suite": { "id": 1 } } ] }""";
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Failing);
+
         // No check at all yet: the pipeline is still pending, not unknown
         _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [] }""";
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
@@ -307,6 +311,15 @@ public sealed class GitHubPullRequestFactsTests
                                  { "path": ".github/workflows/review.yml", "check_suite_id": 2, "event": "pull_request", "status": "{{status}}", "head_repository": { "full_name": "example/app" } } ] }
             """;
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Passing);
+
+        // A job that the operator listed to ignore is not waited for, when it is all that is still going
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "name": "analyze", "status": "completed", "conclusion": "success", "check_suite": { "id": 1 } }, { "name": "slow", "status": "in_progress", "check_suite": { "id": 2 } } ] }""";
+        _routes["/repos/example/app/actions/runs"] = $$"""
+            { "workflow_runs": [ { "path": ".github/workflows/codeql.yml", "check_suite_id": 1, "status": "completed", "head_repository": { "full_name": "example/app" } },
+                                 { "path": ".github/workflows/ci.yml", "check_suite_id": 2, "status": "{{status}}", "head_repository": { "full_name": "example/app" } } ] }
+            """;
+        (await Facts("slow").ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Passing);
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
     }
 
     [Fact]

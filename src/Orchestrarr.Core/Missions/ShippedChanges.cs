@@ -35,12 +35,11 @@ public static class ShippedChanges
         {
             return PipelineOnly;
         }
-        if (!PlainUpdate(brief) || !facts.PathsComplete || facts.ChangedPaths.Count == 0)
+        if (!PlainUpdate(brief) || !facts.PathsComplete)
         {
             return null;
         }
         // The pipeline files are set aside: what is left must be development dependencies only (a lot of updates may carry a workflow beside a manifest)
-        var pipeline = facts.ChangedPaths.Count(PipelineChanges.IsPipeline);
         var rest = facts.ChangedPaths.Where(path => !PipelineChanges.IsPipeline(path)).ToList();
         if (rest.Count == 0 || !rest.All(IsManifestOrLock))
         {
@@ -62,7 +61,7 @@ public static class ShippedChanges
                 return null;
             }
         }
-        return pipeline == 0 ? DevelopmentOnly : PipelineAndDevelopment;
+        return rest.Count == facts.ChangedPaths.Count ? DevelopmentOnly : PipelineAndDevelopment;
     }
 
     /// <summary>Whether the problem is a plain dependency update, with no severity: any other kind of problem, or one whose brief is not known, must reach a release (ADR 0108 point 2).</summary>
