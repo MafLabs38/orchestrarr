@@ -260,6 +260,11 @@ internal static partial class MissionRunnerEndpoints
                 {
                     refused = again;
                 }
+                // A lot (ADR 0109): the agent says what became of each pull request it was given, and the control plane holds it to that: a branch whose answer leaves one out is sent back
+                else if (entry.IsLot && LotAnswer.Parse(request.OpenPoints ?? []).Refusal(entry.Members!) is { } unanswered)
+                {
+                    refused = unanswered;
+                }
                 else
                 {
                     // What is shown to the controller is what the forge says, not what the agent or the runner wrote about it
@@ -268,6 +273,11 @@ internal static partial class MissionRunnerEndpoints
                     var asItStarted = started is null ? "it could not be read" : ChangePolicy.Reading(started, redaction);
                     repairs.KeepBranch(staged.ProblemId, seen ?? change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, redaction, ChangePolicy.Observations(change, before, after)),
                         seen is null ? null : asItStarted));
+                    // A lot is what the agent kept of it: a pull request it dropped goes back to the table as it was, and is no part of what is merged (ADR 0109)
+                    if (entry.IsLot && problems.Get(staged.ProblemId) is { } lotRun)
+                    {
+                        problems.Save(lotRun with { Entry = lotRun.Entry with { Members = LotAnswer.Parse(request.OpenPoints ?? []).KeptOf(entry.Members!) } });
+                    }
                 }
                 if (refused is not null)
                 {
@@ -382,7 +392,9 @@ internal static partial class MissionRunnerEndpoints
             // What the repository declares to be run around its deployment (CASE-18, CASE-12): only the release world reads it, and only the description of the maintainer can hold it
             Declared: mission.World == World.Release ? description?.Declared : null, Resumed: resumed,
             // What the earlier tries of the problem came to (ADR 0106): the worker of the staging world is told, so that a new try does not make again what was sent back
-            EarlierTries: mission.World == World.Staging ? EarlierTriesReader.Of(context.RequestServices.GetService<IAuditLog>(), missions, mission.ProblemId) : null)));
+            EarlierTries: mission.World == World.Staging ? EarlierTriesReader.Of(context.RequestServices.GetService<IAuditLog>(), missions, mission.ProblemId) : null,
+            // The pull requests that the staging world brings into one branch when the problem is a lot of them (ADR 0109): the runner tells the agent which, as data
+            Members: mission.World == World.Staging && entry.IsLot ? entry.Members : null)));
     }
 
     /// <summary>Whether a mission of this world works on a lab machine: the staging world does, the release world does unless the repository is released through its release branch (ADR 0098), which the forge does without a machine.</summary>

@@ -48,9 +48,18 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
     {
         var finished = repair.Branch;
         var repository = entry.Repositories[0];
-        var (title, body) = entry.PullRequest is { } replaced
-            ? ($"fix: repair #{replaced} so that it passes", $"Opened by Orchestrarr for pull request #{replaced}, which did not pass in staging. The change of #{replaced} is carried here with a repair made in staging by an agent ({finished.Paths.Count} file(s) changed in all), proved there.")
-            : ($"fix: {Titled(entry.ProblemClass)} of {repository}", $"Opened by Orchestrarr for a problem that has no pull request ({entry.ProblemClass}). A free agent made the change ({finished.Paths.Count} file(s)) in an isolated staging machine and pushed it to a branch; the control plane read that commit on the forge and audited it before this pull request was opened.");
+        string title;
+        string body;
+        if (entry.IsLot)
+        {
+            (title, body) = ($"fix(deps): update {entry.Members!.Count} dependencies of {repository}", LotBody(entry.Members!, finished.Paths.Count));
+        }
+        else
+        {
+            (title, body) = entry.PullRequest is { } replaced
+                ? ($"fix: repair #{replaced} so that it passes", $"Opened by Orchestrarr for pull request #{replaced}, which did not pass in staging. The change of #{replaced} is carried here with a repair made in staging by an agent ({finished.Paths.Count} file(s) changed in all), proved there.")
+                : ($"fix: {Titled(entry.ProblemClass)} of {repository}", $"Opened by Orchestrarr for a problem that has no pull request ({entry.ProblemClass}). A free agent made the change ({finished.Paths.Count} file(s)) in an isolated staging machine and pushed it to a branch; the control plane read that commit on the forge and audited it before this pull request was opened.");
+        }
         var opened = await forge.Acts.OpenPullRequestFromBranchAsync(repository, baseBranch, finished.Name, finished.Sha, title, WithHandOver(body, LeftOpenOf(problemId)), cancellationToken);
         if (opened.Opened && opened.HeadSha is { } head)
         {
@@ -108,6 +117,20 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
             return (null, "the audit trail cannot be written");
         }
         return work.Stop.Engaged ? (null, stopped) : (baseBranch, null);
+    }
+
+    /// <summary>
+    /// The body of the pull request of a lot (ADR 0109): the pull requests of the bot that it carries, one commit for each, as the control plane read them (never the text of the forge), so that a person can see what is in it and take one out by reverting its commit.
+    /// </summary>
+    internal static string LotBody(IReadOnlyList<LotMember> members, int files)
+    {
+        var text = new System.Text.StringBuilder($"Opened by Orchestrarr for a lot of {members.Count} dependency pull requests of a bot, validated together and proved together in staging by an agent ({files} file(s) changed in all). One commit for each; to take one out, revert its commit.")
+            .AppendLine().AppendLine().AppendLine("### In this lot").AppendLine();
+        foreach (var member in members)
+        {
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"- #{member.PullRequest}: {member.Description}").AppendLine();
+        }
+        return text.ToString();
     }
 
     /// <summary>What the free agent of staging said it left open (the points of its dossier that start with "Left open:"): what it could not fix, and why. Empty when nothing was handed over.</summary>

@@ -58,6 +58,21 @@ public sealed class WorkedOnRowsTests
     }
 
     [Fact]
+    public void The_pull_requests_of_a_lot_read_through_the_lot_and_a_member_it_dropped_is_a_decision_to_take_again()
+    {
+        static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc" };
+        var members = new[] { new LotMember("pr:o/shop#12", 12, "abc", "a"), new LotMember("pr:o/shop#13", 13, "abc", "b") };
+        var lot = Run("pr:o/shop#12", ProblemState.InProgress);
+        var store = new InMemoryProblemStore();
+        store.Save(lot with { Entry = lot.Entry with { Members = members } });
+        using var services = Services(store);
+
+        var rows = ProblemsEndpoints.MarkWorkedOn([Bot("pr:o/shop#12", 12), Bot("pr:o/shop#13", 13), Bot("pr:o/shop#14", 14)], services);
+
+        rows.Select(row => (row.Id, row.InProgress)).Should().Equal(("pr:o/shop#12", true), ("pr:o/shop#13", true), ("pr:o/shop#14", false));
+    }
+
+    [Fact]
     public void A_decision_done_is_taken_until_the_fleet_is_read_again_and_one_put_aside_stays_a_decision_taken()
     {
         var store = new InMemoryProblemStore();

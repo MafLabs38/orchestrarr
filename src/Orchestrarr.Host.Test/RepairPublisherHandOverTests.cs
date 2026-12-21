@@ -31,4 +31,13 @@ public sealed class RepairPublisherHandOverTests
         body.Should().NotContain(new string('x', 700));
         body.Should().Contain("…`");
     }
+
+    [Fact]
+    public void The_body_of_a_lot_lists_what_it_carries_as_the_control_plane_read_it()
+    {
+        var body = RepairPublisher.LotBody([new Orchestrarr.Core.Missions.LotMember("pr:o/s#12", 12, "abc", "bump a from 1 to 2"), new Orchestrarr.Core.Missions.LotMember("pr:o/s#13", 13, "def", "bump b from 3 to 4")], 4);
+
+        body.Should().Contain("a lot of 2 dependency pull requests").And.Contain("(4 file(s) changed in all)").And.Contain("revert its commit")
+            .And.Contain("- #12: bump a from 1 to 2").And.Contain("- #13: bump b from 3 to 4");
+    }
 }

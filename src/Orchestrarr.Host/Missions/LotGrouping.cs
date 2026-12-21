@@ -19,12 +19,15 @@ internal static class LotGrouping
     /// The rows of the validation in route order, each lot taken as one: the singles are what is planned one by one, the lots what is planned as one change. A repository with fewer than two
     /// eligible pull requests has no lot.
     /// </summary>
+    /// <summary>The most pull requests that one lot carries: the dossier keeps twenty points, and the answer of each member is one of them.</summary>
+    public const int MaxMembers = 18;
+
     public static (IReadOnlyList<ValidatedRow> Singles, IReadOnlyList<LotGroup> Lots) Group(IReadOnlyList<ValidatedRow> routed, IReadOnlyDictionary<string, ProblemRow> table)
     {
         ArgumentNullException.ThrowIfNull(routed);
         ArgumentNullException.ThrowIfNull(table);
         var byRepository = routed.Where(chosen => Eligible(chosen, table)).GroupBy(chosen => RepositoryOf(table[chosen.Id!]), StringComparer.Ordinal).Where(group => group.Count() >= 2).ToList();
-        var lots = byRepository.Select(group => new LotGroup(group.First(), [.. group.Skip(1)])).ToList();
+        var lots = byRepository.Select(group => new LotGroup(group.First(), [.. group.Skip(1).Take(MaxMembers - 1)])).ToList();
         var inLots = lots.SelectMany(lot => lot.All).Select(chosen => chosen.Id).ToHashSet(StringComparer.Ordinal);
         // A lot is planned in the place of its first row in the route; the rows it carries are no longer planned on their own
         return ([.. routed.Where(chosen => !inLots.Contains(chosen.Id) || lots.Any(lot => ReferenceEquals(lot.Primary, chosen)))], lots);

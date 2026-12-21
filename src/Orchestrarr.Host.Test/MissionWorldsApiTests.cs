@@ -474,6 +474,18 @@ public sealed class MissionWorldsApiTests
         return problemId;
     }
 
+    /// <summary>A lot (ADR 0109): three pull requests of a bot on one repository, done as one change in staging, with no pull request of its own.</summary>
+    private static async Task<string> StartLotProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds", World ceiling = World.Release)
+    {
+        var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
+        var members = new[] { new LotMember("pr:example/shop#12", 12, "aaaaaaaaaaaa", "bump a from 1 to 2"), new LotMember("pr:example/shop#13", 13, "bbbbbbbbbbbb", "bump b from 3 to 4"), new LotMember("pr:example/shop#14", 14, "cccccccccccc", "bump c from 5 to 6") };
+        var entry = new PlanEntry(problemId, "example/shop", "DependencyUpdate", "Do the 3 dependency updates", ["example/shop"], ceiling, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, null, null, Members: members);
+        approvals.Prepare(entry, entry.Validation.By);
+        var started = await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
+        started.Ok.Should().BeTrue(started.Refusal);
+        return problemId;
+    }
+
     private static async Task<JsonElement> ClaimAsync(HttpClient runner, string world)
     {
         var claim = await (await runner.PostAsJsonAsync($"/api/v1/runner/missions/claim?world={world}", Hello, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
@@ -2589,6 +2601,45 @@ public sealed class MissionWorldsApiTests
         body.Should().Contain("### Left for a person");
         body.Should().Contain("- `Left open: glib 0.18.5 is held by gtk 0.18, @someone ![x](https://host.example/p.png)`", "the agent's words are shown in a code span, so that nothing in them notifies, links or renders");
         body.Should().NotContain("a note of the control plane");
+    }
+
+    [Fact]
+    public async Task A_lot_is_told_to_the_staging_world_as_its_members_and_what_the_agent_kept_of_it_is_opened_as_one_pull_request_with_a_commit_for_each()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartLotProblemAsync(factory);
+        using var runner = Runner(factory);
+        var claim = await ClaimAsync(runner, "Staging");
+        claim.GetProperty("members").EnumerateArray().Select(member => member.GetProperty("pullRequest").GetInt32()).Should().Equal(12, 13, 14);
+        var staging = claim.GetProperty("missionId").GetString()!;
+
+        (await HandOverBranchAsync(runner, staging, openPoints: ["Lot kept: #12", "Lot kept: #13", "Lot dropped: #14: its tests fail with the new major"])).EnsureSuccessStatusCode();
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.Entry.Members!.Select(member => member.PullRequest).Should().Equal([12, 13], "the pull request the agent dropped is no longer carried by the lot");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        var opened = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/open-pull-request", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        opened.GetProperty("opened").GetBoolean().Should().BeTrue(opened.ToString());
+        var (title, body) = forge.Texts.Single();
+        title.Should().Be("fix(deps): update 2 dependencies of example/shop");
+        body.Should().Contain("- #12: bump a from 1 to 2").And.Contain("- #13: bump b from 3 to 4").And.NotContain("#14");
+    }
+
+    [Fact]
+    public async Task A_lot_whose_answer_leaves_a_pull_request_out_is_not_accepted()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartLotProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+
+        (await HandOverBranchAsync(runner, staging, openPoints: ["Lot kept: #12", "Lot kept: #13"])).EnsureSuccessStatusCode();
+
+        factory.Services.GetRequiredService<IDossierStore>().Get(staging)!.OpenPoints.Should().Contain(point => point.Contains("the lot is not answered") && point.Contains("#14"));
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.Entry.Members.Should().HaveCount(3, "nothing was accepted, so the lot is as it was");
+        forge.Opened.Should().BeEmpty();
     }
 
     [Fact]

@@ -78,4 +78,41 @@ public sealed class LotGroupingTests
 
         lots.Should().BeEmpty();
     }
+
+    [Fact]
+    public void A_lot_goes_no_further_than_its_most_limited_pull_request_and_the_lead_reads_its_members_as_data()
+    {
+        var first = Row("pr:example/shop#1", 1, "a1");
+        var second = Row("pr:example/shop#2", 2, "b2", goesUpTo: Ceiling.MergeIntoDevelop);
+        var (_, lots) = LotGrouping.Group([Chosen(first), Chosen(second)], Table(first, second));
+
+        var entry = PlanEndpoints.LotEntryOf(lots.Single(), Table(first, second), _ => null, "alice", DateTimeOffset.UnixEpoch, new Orchestrarr.Core.Missions.MissionBudget(30, 3, 50))!;
+
+        entry.MaxWorld.Should().Be(Orchestrarr.Core.Missions.World.Git, "the second pull request is shown as a merge: the lot does not reach the release");
+        entry.Members!.Select(member => member.PullRequest).Should().Equal(1, 2);
+        entry.Brief!.Details.Should().HaveCount(2).And.AllSatisfy(line => line.Should().StartWith("pull request #"));
+    }
+
+    [Fact]
+    public void A_lot_that_an_earlier_run_narrowed_stays_narrowed()
+    {
+        var first = Row("pr:example/shop#1", 1, "a1");
+        var second = Row("pr:example/shop#2", 2, "b2");
+        var (_, lots) = LotGrouping.Group([Chosen(first), Chosen(second)], Table(first, second));
+
+        var entry = PlanEndpoints.LotEntryOf(lots.Single(), Table(first, second), chosen => chosen.Id == "pr:example/shop#2" ? Orchestrarr.Core.Missions.World.Git : null, "alice", DateTimeOffset.UnixEpoch, new Orchestrarr.Core.Missions.MissionBudget(30, 3, 50));
+
+        entry!.MaxWorld.Should().Be(Orchestrarr.Core.Missions.World.Git);
+    }
+
+    [Fact]
+    public void More_pull_requests_than_a_lot_can_carry_leave_the_rest_to_their_own_path()
+    {
+        var rows = Enumerable.Range(1, LotGrouping.MaxMembers + 3).Select(n => Row($"pr:example/shop#{n}", n, $"h{n}")).ToList();
+
+        var (singles, lots) = LotGrouping.Group([.. rows.Select(Chosen)], Table([.. rows]));
+
+        lots.Single().All.Should().HaveCount(LotGrouping.MaxMembers);
+        singles.Should().HaveCount(1 + 3, "the lot, and the three that it could not carry");
+    }
 }

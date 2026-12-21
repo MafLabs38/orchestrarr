@@ -125,16 +125,25 @@ internal static class PlanEndpoints
                 using var bound = CancellationTokenSource.CreateLinkedTokenSource(stopping, abandoned);
                 try
                 {
-                    var planning = PlannedInTurn(rows, table, Math.Max(1, agents.LeadMaxConcurrent), chosen => PrepareAsync(chosen, earlierOf(chosen), table, subject, lead, sources, conductor, audit, stop, time, applications, bound.Token));
+                    // The pull requests of a bot on one repository are one change, planned once under the first of them (ADR 0109); every other row is planned on its own
+                    var (units, lotGroups) = LotGrouping.Group(rows, table);
+                    var lotOfPrimary = lotGroups.ToDictionary(group => group.Primary.Id!, StringComparer.Ordinal);
+                    var planning = PlannedInTurn(units, table, Math.Max(1, agents.LeadMaxConcurrent), chosen => chosen.Id is { } unitId && lotOfPrimary.TryGetValue(unitId, out var group)
+                        ? PrepareLotAsync(group, earlierOf, table, subject, lead, conductor, audit, stop, time, applications, bound.Token)
+                        : PrepareAsync(chosen, earlierOf(chosen), table, subject, lead, sources, conductor, audit, stop, time, applications, bound.Token));
                     // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the
                     // lots go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
-                    var lots = planning.Select((plan, index) => (Plan: plan, Index: index, Lot: LotOf(rows[index], table)))
+                    var lots = planning.Select((plan, index) => (Plan: plan, Index: index, Lot: LotOf(units[index], table)))
                         .GroupBy(item => item.Lot, StringComparer.Ordinal)
                         .Select(async lot =>
                         {
                             foreach (var (plan, index, _) in lot)
                             {
-                                var mine = plannedRows[index];
+                                var mine = plannedRows.First(row => row.ProblemId == PlanEntryFactory.ProblemIdOf(units[index].Id!));
+                                // The rows that a lot carries are shown as being planned with it, and are put aside with it
+                                var carried = lotOfPrimary.TryGetValue(units[index].Id!, out var carriedLot)
+                                    ? plannedRows.Where(row => carriedLot.Others.Any(other => PlanEntryFactory.ProblemIdOf(other.Id!) == row.ProblemId)).ToList()
+                                    : [];
                                 try
                                 {
                                     var prepared = await plan;
@@ -146,20 +155,24 @@ internal static class PlanEndpoints
                                     if (placed.Refusal is { } refused && refused is not ("alreadyQueued" or "doneByAnotherOperation"))
                                     {
                                         planned?.Refuse(mine, refused, placed.Detail, time.GetUtcNow());
+                                        carried.ForEach(member => planned?.Refuse(member, refused, placed.Detail, time.GetUtcNow()));
                                     }
                                 }
                                 catch (OperationCanceledException) when (abandoned.IsCancellationRequested && !stopping.IsCancellationRequested)
                                 {
                                     planned?.Refuse(mine, "stopEngaged", null, time.GetUtcNow());
+                                    carried.ForEach(member => planned?.Refuse(member, "stopEngaged", null, time.GetUtcNow()));
                                 }
                                 catch (Exception failure) when (failure is not OperationCanceledException)
                                 {
                                     logger.LogWarning(failure, "The planning of {Problem} failed", mine.ProblemId);
                                     planned?.Refuse(mine, "planningFailed", failure.GetType().Name, time.GetUtcNow());
+                                    carried.ForEach(member => planned?.Refuse(member, "planningFailed", failure.GetType().Name, time.GetUtcNow()));
                                 }
                                 finally
                                 {
                                     planned?.Remove(mine);
+                                    carried.ForEach(member => planned?.Remove(member));
                                     live.Publish(LiveTopics.Missions);
                                 }
                             }
@@ -388,6 +401,75 @@ internal static class PlanEndpoints
             return Refused("leadPlanRefused", entry.ProblemId);
         }
         return new PreparedProblem(id, entry with { Brief = brief, Plan = MarkedComplex(fitted, row, outOfSupport) }, null);
+    }
+
+    /// <summary>
+    /// The entry of a lot as it is planned (ADR 0109): the problem of its first row, its members, **the lowest ceiling of its members** (a lot goes no further than its most limited pull request) and the brief the lead reads, which lists the members
+    /// as data: what the control plane read of each, never the text of the forge. Null when the rows cannot make a lot.
+    /// </summary>
+    internal static PlanEntry? LotEntryOf(LotGroup group, IReadOnlyDictionary<string, ProblemRow> table, Func<ValidatedRow, World?> earlierOf, string approver, DateTimeOffset at, MissionBudget budget)
+    {
+        var chosen = group.All.ToList();
+        var rows = chosen.Select(member => member.Id is { } memberId && table.TryGetValue(memberId, out var known) ? known : null).ToList();
+        if (rows.Contains(null))
+        {
+            return null;
+        }
+        var ceiling = chosen.Select((member, index) => CeilingOf(member, rows[index]!.GoesUpTo, earlierOf(member))).Min();
+        if (PlanEntryFactory.FromLot([.. rows.Select(row => row!)], approver, at, ceiling, budget) is not { } entry)
+        {
+            return null;
+        }
+        var members = entry.Members!;
+        return entry with { Brief = new ProblemBrief(rows[0]!.Kind.ToString(), entry.Repositories[0], $"{members.Count} dependency updates of one repository, validated together", DescriptionIsParsed: true, Details: [.. members.Select(member => $"pull request #{member.PullRequest}: {member.Description}")], Nature: rows[0]!.Nature.ToString()) };
+    }
+
+    /// <summary>
+    /// The plan of a lot (ADR 0109): the pull requests of a dependency bot on one repository, validated together, are one problem. The lead is told the members as data (what the control plane read of each, never the text of the forge), and plans the
+    /// lot as it plans one row. The lot goes no further than its most limited member, and is complex when one of its members is.
+    /// </summary>
+    private static async Task<PreparedProblem> PrepareLotAsync(LotGroup group, Func<ValidatedRow, World?> earlierOf, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
+    {
+        var id = group.Primary.Id ?? string.Empty;
+        PreparedProblem Refused(string reason, string? problemId = null) => new(id, null, new ValidatedProblem(id, problemId, null, null, reason));
+        var rows = group.All.Select(member => member.Id is { } memberId && table.TryGetValue(memberId, out var known) ? known : null).ToList();
+        if (rows.Contains(null))
+        {
+            return Refused("theTableChanged");
+        }
+        if (LotEntryOf(group, table, earlierOf, approver, time.GetUtcNow(), BudgetOf(rows[0]!, applications)) is not { } entry)
+        {
+            return Refused("noRepository");
+        }
+        var brief = entry.Brief!;
+        var problemRows = rows.Select(row => row!).ToList();
+        if (stop.Engaged)
+        {
+            return Refused("stopEngaged", entry.ProblemId);
+        }
+        if (conductor.PowersFor(entry) is not { } reachable || reachable < FirstWorld)
+        {
+            return Refused("noPower", entry.ProblemId);
+        }
+        LeadOutcome outcome;
+        try
+        {
+            outcome = await lead.PlanAsync(new LeadInput(brief, reachable, FirstWorld), cancellationToken, () => stop.Engaged);
+        }
+        catch (Exception failure) when (failure is not OperationCanceledException)
+        {
+            outcome = new LeadOutcome(null, failure.GetType().Name);
+        }
+        if (outcome.Plan is not { } plan)
+        {
+            _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"no plan: {outcome.Failure}", CancellationToken.None);
+            return Refused("leadUnavailable", entry.ProblemId);
+        }
+        if (await FittedAsync(plan, reachable, entry.ProblemId, audit) is not { } fitted)
+        {
+            return Refused("leadPlanRefused", entry.ProblemId);
+        }
+        return new PreparedProblem(id, entry with { Brief = brief, Plan = problemRows.Aggregate(fitted, (current, row) => MarkedComplex(current, row, outOfSupport: false)) }, null);
     }
 
     private static readonly World FirstWorld = World.Staging;
