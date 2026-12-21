@@ -544,6 +544,11 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         {
             judged = [.. judged.Where(run => run.Suite is { } suite && own.Contains(suite))];
         }
+        // A run cancelled by a later run of the same check (a newer run of its workflow on the same commit) was replaced, as the forge shows it on the pull request: only among what is judged, so that a run left out never hides one
+        if (judged.Any(run => run.IsCancelled) && await WorkflowsBySuiteAsync(repository, sha, cancellationToken) is { Count: > 0 } workflows)
+        {
+            judged = Replaced(judged, workflows);
+        }
         if (judged.Count == 0 && required.Count == 0)
         {
             return (ChecksState.Unknown, false, []);
@@ -555,6 +560,35 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         // A required check that has not appeared yet is a pipeline that is not over
         var present = judged.Select(run => run.Name).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         return (judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing, false, judged);
+    }
+
+    // Only a cancelled run is ever dropped, and only when a later run (the forge numbers them in order) is the same check: the same name, the same app and the same workflow (read from the suites of both runs).
+    // A run whose workflow is not known is never dropped: a failure is never hidden by a job of the same name in another workflow
+    private static List<CheckRunRead> Replaced(List<CheckRunRead> runs, Dictionary<long, string> workflows)
+    {
+        string? WorkflowOf(CheckRunRead run) => run.Suite is { } suite && workflows.TryGetValue(suite, out var path) ? path : null;
+        return [.. runs.Where(run => !(run is { IsCancelled: true, Name: { } name, Id: { } id } && WorkflowOf(run) is { } workflow
+            && runs.Any(later => later.Id > id && string.Equals(later.Name, name, StringComparison.Ordinal) && string.Equals(later.App, run.App, StringComparison.Ordinal)
+                && string.Equals(WorkflowOf(later), workflow, StringComparison.Ordinal))))];
+    }
+
+    // The workflow file of each check suite of a commit (its workflow runs); empty when they cannot be read, and then nothing is replaced
+    private async Task<Dictionary<long, string>> WorkflowsBySuiteAsync(string repository, string sha, CancellationToken cancellationToken)
+    {
+        var workflows = new Dictionary<long, string>();
+        using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&per_page=100", cancellationToken);
+        if (document is null || !document.RootElement.TryGetProperty("workflow_runs", out var list))
+        {
+            return workflows;
+        }
+        foreach (var run in list.EnumerateArray())
+        {
+            if (run.TryGetProperty("path", out var path) && path.GetString() is { Length: > 0 } file && run.TryGetProperty("check_suite_id", out var suite) && suite.TryGetInt64(out var id))
+            {
+                workflows[id] = file;
+            }
+        }
+        return workflows;
     }
 
     // The check suites of a commit that the repository's own workflows made for the branch itself (`.github/workflows/`, on the repository itself); null when they cannot be read (then nothing is left out).
@@ -604,7 +638,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     }
 
     // One check run as it was read: its name, whether it is over and green, and the suite it belongs to
-    private sealed record CheckRunRead(string? Name, bool IsCompleted, bool IsGreen, long? Suite, bool IsCancelled = false)
+    private sealed record CheckRunRead(string? Name, bool IsCompleted, bool IsGreen, long? Suite, bool IsCancelled = false, long? Id = null, string? App = null)
     {
         public static CheckRunRead Of(JsonElement run)
         {
@@ -612,7 +646,9 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             var conclusion = completed ? run.GetProperty(ConclusionField).GetString() : null;
             var green = conclusion is "success" or "neutral" or "skipped";
             long? suite = run.TryGetProperty("check_suite", out var owner) && owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty("id", out var id) && id.TryGetInt64(out var number) ? number : null;
-            return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite, conclusion == "cancelled");
+            long? runId = run.TryGetProperty("id", out var runNumber) && runNumber.TryGetInt64(out var numbered) ? numbered : null;
+            string? app = run.TryGetProperty("app", out var by) && by.ValueKind == JsonValueKind.Object && by.TryGetProperty("slug", out var slug) ? slug.GetString() : null;
+            return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite, conclusion == "cancelled", runId, app);
         }
     }
 
