@@ -148,6 +148,7 @@ An application with **no staging** skips steps 3 to 5; it goes from the plan str
 **FR-PLAN-6.** The maintainer can remove a problem from the plan (set it aside); the decision is kept and can be taken back. **(M, built)**
 **FR-PLAN-7.** The plan shows, per problem, where it stands: waiting, in a world, waiting for a mandate, closed, failed, set aside. **(P)**
 **FR-PLAN-8.** Nothing starts that is not in the plan or covered by a standing rule. **(M, from "no autonomy of decision")**
+**FR-PLAN-9.** The pull requests of a dependency bot on one repository that are validated together are **one problem, the lot**: one change in staging with a commit for each pull request, one pull request, one pipeline, one release. A pull request that the agent cannot make pass leaves the lot and is dealt with later; nothing else is set aside for being serious (a critical fix and a major version stay in). **(M, 2026-12-21; ADR 0109)**
 
 ### 5.3 Missions
 
