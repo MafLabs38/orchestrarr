@@ -41,5 +41,27 @@ public static partial class PlanEntryFactory
         return new PlanEntry(ProblemIdOf(row.Id), application, row.Kind.ToString(), objective, [repository], maxWorld, budget, new Validation(approver), at, row.PullRequest, row.HeadSha);
     }
 
+    /// <summary>
+    /// The plan entry of a lot (ADR 0109): the pull requests of a dependency bot on one repository that were validated together, done as one change in staging, one branch, one pull request. The lot has the identifier of its first row
+    /// (the route puts the first to do first), no pull request of its own, and the rows as its members. Null when a row names no repository or a head, when the rows are not all pull requests of one repository, or when there are fewer than two.
+    /// </summary>
+    public static PlanEntry? FromLot(IReadOnlyList<ProblemRow> rows, string approver, DateTimeOffset at, World maxWorld, MissionBudget budget)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        if (rows.Count < 2 || rows.Any(row => row.PullRequest is null || string.IsNullOrWhiteSpace(row.HeadSha)))
+        {
+            return null;
+        }
+        var repository = rows[0].Source ?? rows[0].Application;
+        if (!OrderValidation(repository) || rows.Any(row => !string.Equals(row.Source ?? row.Application, repository, StringComparison.Ordinal)) || rows.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != rows.Count)
+        {
+            return null;
+        }
+        var application = rows[0].ApplicationId ?? repository[(repository.IndexOf('/', StringComparison.Ordinal) + 1)..];
+        var members = rows.Select(row => new LotMember(row.Id, row.PullRequest!.Value, row.HeadSha!, Described(row))).ToList();
+        var objective = $"Do the {rows.Count} dependency updates of {repository} that the maintainer validated together as one change in staging: bring the pull requests {string.Join(", ", members.Select(member => "#" + member.PullRequest.ToString(System.Globalization.CultureInfo.InvariantCulture)))} into one branch, one commit for each, then build it and run its tests and its image there. Merging and releasing are the work of the next worlds.";
+        return new PlanEntry(ProblemIdOf(rows[0].Id), application, rows[0].Kind.ToString(), objective, [repository], maxWorld, budget, new Validation(approver), at, PullRequest: null, HeadSha: null, Members: members);
+    }
+
     private static bool OrderValidation(string repository) => Orchestrarr.Core.Launch.OrderValidation.IsRepositoryName(repository);
 }

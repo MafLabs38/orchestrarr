@@ -17,6 +17,12 @@ public enum ProblemState
 public sealed record Validation(string By);
 
 /// <summary>
+/// One row of a lot (ADR 0109): a pull request of a dependency bot that the maintainer validated together with others on the same repository, at the commit he saw. <paramref name="Description"/> is what the control plane
+/// parsed from the row (package, from, to), never the title of the forge.
+/// </summary>
+public sealed record LotMember(string RowId, int PullRequest, string HeadSha, string Description);
+
+/// <summary>
 /// A problem in the plan with the limits it may be solved within (FR-PLAN-2): how far it may go, the budget, the repository (**exactly one**: a problem is on one codebase, and a problem on several repositories is as many problems, ADR 0041). The plan entry is the first source of power; the
 /// grant of the application and the approval are the others (see <see cref="EffectivePower"/>).
 /// </summary>
@@ -34,7 +40,12 @@ public sealed record PlanEntry(
     int? PullRequest = null,
     string? HeadSha = null,
     ProblemBrief? Brief = null,
-    LeadPlan? Plan = null);
+    LeadPlan? Plan = null,
+    IReadOnlyList<LotMember>? Members = null)
+{
+    /// <summary>The problem is a lot (ADR 0109): several pull requests of one repository done as one change. It has no pull request of its own, so it follows the path of a problem with none: a free agent in staging, one branch, one pull request opened from it.</summary>
+    public bool IsLot => Members is { Count: > 0 };
+}
 
 /// <summary>What the control plane keeps about one problem while it is worked on: its plan entry, the approval, the priority of the flow (<see cref="FlowPriority"/>: it changes while the problem runs, so it is not part of the entry that the approval covers), the highest world its powers reached when it started (a display: the power is read again at each crossing), whether its application has a staging, and how many times a merge of it turned the integration branch red and it was fixed forward (ADR 0055), and when it ended, however it ended (ADR 0056).</summary>
 public sealed record ProblemRun(string ProblemId, string ApplicationId, ProblemState State, DateTimeOffset StartedAt, PlanEntry Entry, World HighestAllowed, bool UsesStaging, Approval Approval, World? CurrentWorld = null, string? Note = null, int Priority = FlowPriority.Normal, int FixesForward = 0, DateTimeOffset? EndedAt = null,
