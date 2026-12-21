@@ -16,11 +16,12 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
 
     // What the forge says of the pull request now, against what was ticked. A problem with no pull request, or a forge that does not answer, is ready as it was
     // waitForMergeState: at validation, an unknown merge state is asked again after a short wait; in the passes over the line it is not (a pass holds the repository's gate, and the next pass reads it again)
-    internal async Task<FreshnessVerdict> JudgeAsync(PlanEntry entry, CancellationToken cancellationToken, bool waitForMergeState = true)
+    // unreadIsLeft: what cannot be read is not ready (a pull request that a lot is about to carry: unknown counts as failing, ADR 0035)
+    internal async Task<FreshnessVerdict> JudgeAsync(PlanEntry entry, CancellationToken cancellationToken, bool waitForMergeState = true, bool unreadIsLeft = false)
     {
         if (entry.PullRequest is not { } number || entry.Repositories.Count != 1 || services.GetService<IPullRequestFacts>() is not { } facts)
         {
-            return new FreshnessVerdict(Freshness.Ready, null, null);
+            return unreadIsLeft ? new FreshnessVerdict(Freshness.Left, null, "the pull request cannot be read on the forge") : new FreshnessVerdict(Freshness.Ready, null, null);
         }
         var read = await facts.ReadAsync(entry.Repositories[0], number, cancellationToken);
         // The forge works out whether a pull request still merges when it is asked, a moment after a merge moved the base: an unknown state is asked again before it is taken for a clean one
@@ -29,7 +30,7 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
             await Task.Delay(TimeSpan.FromSeconds(Math.Max(0, options.BotRebaseUnknownWaitSeconds)), time, cancellationToken);
             read = await facts.ReadAsync(entry.Repositories[0], number, cancellationToken);
         }
-        return PullRequestFreshness.Of(entry, read, IsBot);
+        return unreadIsLeft && read is null ? new FreshnessVerdict(Freshness.Left, null, "the pull request cannot be read on the forge") : PullRequestFreshness.Of(entry, read, IsBot);
     }
 
     private bool IsBot(string? login) => login is not null && options.BotAuthorsInEffect.Contains(login, StringComparer.OrdinalIgnoreCase);

@@ -202,7 +202,7 @@ internal static partial class MissionRunnerEndpoints
         // A step of the runner's work begins or ends (ADR 0100): the time is the control plane's own, so that the clocks of two machines are never compared
         group.MapPost("/missions/{id}/steps", (string id, MissionStepRequest request, HttpContext context, RunnerStepReports reports) => reports.Accept(id, runnerName(context), request));
 
-        group.MapPost("/missions/{id}/handover", async (string id, MissionHandOver request, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, RepairRegistry? repairs, IBranchSource branches, IDefaultBranchSource defaults, IExposedSecrets secrets, ILiveNotifier live, [FromServices] FrameReadings? frames, CancellationToken ct) =>
+        group.MapPost("/missions/{id}/handover", async (string id, MissionHandOver request, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, BotPullRequests bots, RepairRegistry? repairs, IBranchSource branches, IDefaultBranchSource defaults, IExposedSecrets secrets, ILiveNotifier live, [FromServices] FrameReadings? frames, CancellationToken ct) =>
         {
             if (!Owns(id, runnerName(context), missions, mandates) || string.IsNullOrWhiteSpace(request.Claim) || string.IsNullOrWhiteSpace(request.WhatChangedAndWhy))
             {
@@ -212,6 +212,7 @@ internal static partial class MissionRunnerEndpoints
             var redaction = SecretRedaction.None;
             // A sign that the change the agent pushed may have sent out a secret that the CI gives to its branch (ADR 0065): the CI already ran it, so the problem goes to the maintainer, whatever else is said of the change
             ExposureSign? exposure = null;
+            IReadOnlyList<LotMember>? lotKept = null;
             // The branch of a free agent that says it has finished (ADR 0048): the control plane reads it on the forge, at the commit named, and keeps what it read. What the runner or the agent says of it is a claim
             if (request.Branch is { Length: > 0 } branch)
             {
@@ -228,6 +229,8 @@ internal static partial class MissionRunnerEndpoints
                 var repository = entry.Repositories[0];
                 // What the control plane cannot accept is **not lost**: the dossier is kept with the reason as an open point, no branch is kept, and the controller (and the maintainer, on the Missions screen) read it and send the work back
                 string? refused = null;
+                // What the agent says of each pull request of a lot, read once (ADR 0109)
+                var lotAnswer = entry.IsLot ? LotAnswer.Parse(request.OpenPoints ?? []) : null;
                 var (atCommit, change) = await RepairBase.ReadBranchAsync(branches, defaults, repository, branch, pushed, ct);
                 if (change is not null)
                 {
@@ -260,6 +263,16 @@ internal static partial class MissionRunnerEndpoints
                 {
                     refused = again;
                 }
+                // A lot (ADR 0109): the agent says what became of each pull request it was given, and the control plane holds it to that: a branch whose answer leaves one out is sent back
+                else if (lotAnswer?.Refusal(entry.Members!) is { } unanswered)
+                {
+                    refused = unanswered;
+                }
+                // A pull request that the agent kept must still be the bot's, as it was ticked: one that was merged, closed by a person or moved by someone other than its bot is not in the lot (the check of ADR 0055 that a lot has no entry-level pull request to apply)
+                else if (lotAnswer is not null && await LotMemberRefusalAsync(entry, lotAnswer, bots, ct) is { } moved)
+                {
+                    refused = moved;
+                }
                 else
                 {
                     // What is shown to the controller is what the forge says, not what the agent or the runner wrote about it
@@ -268,6 +281,8 @@ internal static partial class MissionRunnerEndpoints
                     var asItStarted = started is null ? "it could not be read" : ChangePolicy.Reading(started, redaction);
                     repairs.KeepBranch(staged.ProblemId, seen ?? change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, redaction, ChangePolicy.Observations(change, before, after)),
                         seen is null ? null : asItStarted));
+                    // A lot is what the agent kept of it: a pull request it dropped goes back to the table as it was, and is no part of what is merged (ADR 0109); the conductor saves it once the handover is accepted
+                    lotKept = lotAnswer?.KeptOf(entry.Members!);
                 }
                 if (refused is not null)
                 {
@@ -287,7 +302,7 @@ internal static partial class MissionRunnerEndpoints
                 string.IsNullOrWhiteSpace(request.PipelineJustification) ? null : Cut(redaction.Mask(request.PipelineJustification)),
                 // What the agent found beside its task is its own text: masked like the rest, few and short (ADR 0079)
                 Bounded(request.Findings?.Where(finding => !string.IsNullOrWhiteSpace(finding)).Take(MaxFindings).Select(redaction.Mask).ToList()));
-            var result = await conductor.HandOverAsync(id, dossier, ct);
+            var result = await conductor.HandOverAsync(id, dossier, ct, lotKept);
             if (result.Ok && exposure is not null)
             {
                 result = await conductor.EscalateSuspectedExposureAsync(id, exposure, ct);
@@ -382,7 +397,9 @@ internal static partial class MissionRunnerEndpoints
             // What the repository declares to be run around its deployment (CASE-18, CASE-12): only the release world reads it, and only the description of the maintainer can hold it
             Declared: mission.World == World.Release ? description?.Declared : null, Resumed: resumed,
             // What the earlier tries of the problem came to (ADR 0106): the worker of the staging world is told, so that a new try does not make again what was sent back
-            EarlierTries: mission.World == World.Staging ? EarlierTriesReader.Of(context.RequestServices.GetService<IAuditLog>(), missions, mission.ProblemId) : null)));
+            EarlierTries: mission.World == World.Staging ? EarlierTriesReader.Of(context.RequestServices.GetService<IAuditLog>(), missions, mission.ProblemId) : null,
+            // The pull requests that the staging world brings into one branch when the problem is a lot of them (ADR 0109): the runner tells the agent which, as data
+            Members: mission.World == World.Staging && entry.IsLot ? entry.Members : null)));
     }
 
     /// <summary>Whether a mission of this world works on a lab machine: the staging world does, the release world does unless the repository is released through its release branch (ADR 0098), which the forge does without a machine.</summary>
@@ -416,7 +433,7 @@ internal static partial class MissionRunnerEndpoints
     }
 
     // What a runner may put in a dossier is bounded here as it is in the prompt of the controller: a runner that is not trusted cannot fill the store
-    private const int MaxListed = 20;
+    internal const int MaxListed = 20;
     // The controller reads a field of the dossier up to 4000 characters: the agent's account of why it changed what it changed must reach it whole (ADR 0106)
     private const int MaxTextLength = 4000;
     private const int MaxItemLength = 2000;
@@ -424,6 +441,21 @@ internal static partial class MissionRunnerEndpoints
     // What the policy refuses of a branch: the creation of a pipeline carries new files only, where a pipeline lives (ADR 0071); any other operation reads its change as before
     internal static string? PolicyRefusalOf(PlanEntry entry, IEnumerable<string> forbidden, BranchChange change, IReadOnlyDictionary<string, string?> before, IReadOnlyDictionary<string, string?> after, IReadOnlyList<string>? registries = null) =>
         ChangePolicy.Refusal(change, forbidden, before, after, PipelineChanges.CreatesPipeline(entry) ? PipelineChanges.NewPipelinePaths : null, registries);
+
+    // What a kept member of a lot still has to be (ADR 0109): the same judgment as a pull request that waits for its turn, read on the forge now. A pull request that is merged, closed by a person, or that someone other than its bot pushed to, is refused;
+    // one that its bot made again, or closed because the base already holds it, is not a reason to refuse the lot
+    internal static async Task<string?> LotMemberRefusalAsync(PlanEntry entry, LotAnswer answer, BotPullRequests bots, CancellationToken cancellationToken)
+    {
+        foreach (var member in answer.KeptOf(entry.Members!))
+        {
+            var verdict = await bots.JudgeAsync(entry with { PullRequest = member.PullRequest, HeadSha = member.HeadSha, Members = null }, cancellationToken, waitForMergeState: false, unreadIsLeft: true);
+            if (verdict.Kind == Freshness.Left)
+            {
+                return $"pull request #{member.PullRequest} cannot be in the lot: {verdict.Reason}";
+            }
+        }
+        return null;
+    }
 
     // The registries that the maintainer declared for the repository, besides those of the ecosystems (ADR 0084)
     internal static IReadOnlyList<string>? RegistriesOf(HttpContext context, PlanEntry entry) =>

@@ -25,6 +25,9 @@ public static partial class PlanEntryFactory
         return "p-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rowId)))[..12].ToLowerInvariant();
     }
 
+    /// <summary>The identifier of a lot (ADR 0109): its own, made from its first row but never the problem of that row, so that the first pull request, when the agent drops it, is still a problem of its own.</summary>
+    public static string LotIdOf(string firstRowId) => ProblemIdOf("lot:" + firstRowId);
+
     /// <summary>Null when the row names no repository (a problem is on exactly one, ADR 0041) or no application.</summary>
     public static PlanEntry? From(ProblemRow row, string approver, DateTimeOffset at, World maxWorld, MissionBudget budget)
     {
@@ -39,6 +42,28 @@ public static partial class PlanEntryFactory
             ? $"Prove pull request #{number} of {repository} ({Described(row)}) in staging: build it and run its tests there. Merging and releasing are the work of the next worlds. If it does not pass as it is, a free agent works on the staging machine as a developer would (the code, a dependency, the build, the container, or the machine itself, for example a service that the checks need), and the control plane judges what it pushed or what it left in place."
             : $"Solve the problem of kind {row.Kind} of {repository}.";
         return new PlanEntry(ProblemIdOf(row.Id), application, row.Kind.ToString(), objective, [repository], maxWorld, budget, new Validation(approver), at, row.PullRequest, row.HeadSha);
+    }
+
+    /// <summary>
+    /// The plan entry of a lot (ADR 0109): the pull requests of a dependency bot on one repository that were validated together, done as one change in staging, one branch, one pull request. The lot has an identifier of its own, made from its first row
+    /// (the route puts the first to do first), no pull request of its own, and the rows as its members. Null when a row names no repository or a head, when the rows are not all pull requests of one repository, or when there are fewer than two.
+    /// </summary>
+    public static PlanEntry? FromLot(IReadOnlyList<ProblemRow> rows, string approver, DateTimeOffset at, World maxWorld, MissionBudget budget)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        if (rows.Count < 2 || rows.Any(row => row.PullRequest is null || string.IsNullOrWhiteSpace(row.HeadSha)))
+        {
+            return null;
+        }
+        var repository = rows[0].Source ?? rows[0].Application;
+        if (!OrderValidation(repository) || rows.Any(row => !string.Equals(row.Source ?? row.Application, repository, StringComparison.Ordinal)) || rows.Select(row => row.Id).Distinct(StringComparer.Ordinal).Count() != rows.Count)
+        {
+            return null;
+        }
+        var application = rows[0].ApplicationId ?? repository[(repository.IndexOf('/', StringComparison.Ordinal) + 1)..];
+        var members = rows.Select(row => new LotMember(row.Id, row.PullRequest!.Value, row.HeadSha!, Described(row))).ToList();
+        var objective = $"Do the {rows.Count} dependency updates of {repository} that the maintainer validated together as one change in staging: bring the pull requests {string.Join(", ", members.Select(member => "#" + member.PullRequest.ToString(System.Globalization.CultureInfo.InvariantCulture)))} into one branch, one commit for each, then build it and run its tests and its image there. Merging and releasing are the work of the next worlds.";
+        return new PlanEntry(LotIdOf(rows[0].Id), application, rows[0].Kind.ToString(), objective, [repository], maxWorld, budget, new Validation(approver), at, PullRequest: null, HeadSha: null, Members: members);
     }
 
     private static bool OrderValidation(string repository) => Orchestrarr.Core.Launch.OrderValidation.IsRepositoryName(repository);

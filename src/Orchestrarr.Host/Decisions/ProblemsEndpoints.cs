@@ -81,6 +81,31 @@ internal static class ProblemsEndpoints
     // How long a problem that failed or was put aside stays a decision taken before, still reported, it is a decision to take again
     internal static readonly TimeSpan TakenAfterFailure = TimeSpan.FromDays(1);
 
+    // The problems that are lots, in progress or over, keyed by the identifier of each pull request they carry (ADR 0109); none when no row of the table is carried by one
+    private static Dictionary<string, Orchestrarr.Core.Missions.ProblemRun> LotRunsOf(Orchestrarr.Core.Missions.IProblemStore problems, IReadOnlyList<ProblemRow> rows)
+    {
+        var byRow = new Dictionary<string, Orchestrarr.Core.Missions.ProblemRun>(StringComparer.Ordinal);
+        var wanted = rows.Where(row => row.Kind == ProblemKind.DependencyUpdate && row.PullRequest is not null).Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
+        if (wanted.Count == 0)
+        {
+            return byRow;
+        }
+        // A row that was validated again on its own after a lot carried it is told by its own run, not by the older lot
+        var own = problems.GetMany([.. wanted.Select(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf)]);
+        foreach (var run in problems.InProgress().Concat(problems.Escalated()).Concat(problems.Finished(LotHistory)).Where(run => run.Entry.IsLot))
+        {
+            foreach (var member in run.Entry.Members!.Where(member => wanted.Contains(member.RowId) && !(own.TryGetValue(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(member.RowId), out var alone) && alone.StartedAt > run.StartedAt)))
+            {
+                // The most recent run that carries a row is the one that tells of it: the runs are read in progress first, then escalated, then finished, newest first, and the first one to name a row keeps it
+                byRow.TryAdd(member.RowId, run);
+            }
+        }
+        return byRow;
+    }
+
+    // How many finished problems are read to tell which lot carried a row: what the screens show of what became of a decision is recent
+    private const int LotHistory = 100;
+
     // A row that the conductor works on, or that waits in its line, is marked in progress whatever it is (a pull request or not): the table says that it is being done, and what is ticked again is refused as already being worked on
     internal static IReadOnlyList<ProblemRow> MarkWorkedOn(IReadOnlyList<ProblemRow> rows, IServiceProvider services, DateTimeOffset? fleetReadAt = null)
     {
@@ -112,8 +137,12 @@ internal static class ProblemsEndpoints
         }
         // A decision that was taken and done is not one to take again while the fleet has not been read since it was done (the fleet is read on its own beat, and a read from before the fix still reports what it fixed): it is in the
         // decisions taken (ADR 0056). A read made after it was done that still reports it says the problem is there again: it is a decision to take. What was put aside is shown again, to be ticked again (ADR 0055 point 4)
-        var runs = problems.GetMany([.. rows.Select(row => Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id))]).Values.ToList();
-        var done = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended)).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
+        // The pull requests that a lot carries are worked on with it: the row of each is read through the lot (ADR 0109), a pull request that the agent dropped being no longer one of its members
+        var lotOfRow = LotRunsOf(problems, rows);
+        string runIdOf(ProblemRow row) => lotOfRow.TryGetValue(row.Id, out var lot) ? lot.ProblemId : Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id);
+        var runs = problems.GetMany([.. rows.Select(runIdOf).Distinct(StringComparer.Ordinal)]).Values.ToList();
+        // The pull requests of a lot that is done are closed by their bot at its own pace (they carry what is now merged): they are a decision taken for a day, whatever the fleet read says (ADR 0109)
+        var done = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended || (run.Entry.IsLot && refusedNow - ended < TakenAfterFailure))).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
         // A decision taken whose problem waits for the maintainer, failed or was put aside stays a decision taken: it is not offered again as one to take, and it is validated again from the decisions taken (the maintainer,
         // 2026-12-01: a validated row never comes back to the decisions to take)
         // One that failed or was put aside more than a day ago and is still reported is a decision to take again: the decisions taken show what is recent
@@ -132,10 +161,10 @@ internal static class ProblemsEndpoints
                 _ = carried.Add($"{carrier.Entry.Repositories[0]}#{fix.Number}");
             }
         }
-        var proven = ProvenRows(rows, runs, services);
+        var proven = ProvenRows(rows, runs, services, runIdOf);
         return working.Count == 0 && done.Count == 0 && carried.Count == 0 && proven.Count == 0 ? rows : [.. rows.Select(row =>
         {
-            var id = Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id);
+            var id = runIdOf(row);
             var isCarried = row.PullRequest is { } number && carried.Contains($"{row.Source ?? row.Application}#{number}");
             var marked = !row.InProgress && (working.Contains(id) || isCarried) ? row with { InProgress = true } : row;
             marked = done.Contains(id) ? marked with { RecentlyDone = true } : marked;
@@ -148,7 +177,7 @@ internal static class ProblemsEndpoints
     // again, until the pull request gets a new commit or is closed (ADR 0094). A change that an agent had to make was proved at the agent's commit: what is announced then is the pull request that the control plane
     // opened from it (ADR 0095), never the one that did not pass
     // Each row proved, with the pull request that Orchestrarr opened for it and its repository, or nothing when the row's own pull request is what was proved
-    private static Dictionary<string, (FixPullRequest? Fix, string? Repository)> ProvenRows(IReadOnlyList<ProblemRow> rows, IReadOnlyList<Orchestrarr.Core.Missions.ProblemRun> runs, IServiceProvider services)
+    private static Dictionary<string, (FixPullRequest? Fix, string? Repository)> ProvenRows(IReadOnlyList<ProblemRow> rows, IReadOnlyList<Orchestrarr.Core.Missions.ProblemRun> runs, IServiceProvider services, Func<ProblemRow, string> runIdOf)
     {
         var proven = new Dictionary<string, (FixPullRequest? Fix, string? Repository)>(StringComparer.Ordinal);
         if (services.GetService<Orchestrarr.Core.Missions.IMissionStore>() is not { } missions || services.GetService<Orchestrarr.Core.Missions.IDossierStore>() is not { } dossiers)
@@ -158,7 +187,7 @@ internal static class ProblemsEndpoints
         var closed = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed).ToDictionary(run => run.ProblemId, StringComparer.Ordinal);
         foreach (var row in rows.Where(row => row.GoesUpTo == Ceiling.Qualification))
         {
-            if (!closed.TryGetValue(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id), out var run)
+            if (!closed.TryGetValue(runIdOf(row), out var run)
                 || missions.ForProblem(run.ProblemId) is not [.., { World: Orchestrarr.Core.Missions.World.Staging, State: Orchestrarr.Core.Missions.MissionState.Accepted } last])
             {
                 continue;

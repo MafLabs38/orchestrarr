@@ -163,7 +163,7 @@ erDiagram
 | **Application** | An application of the perimeter | Id, kind, sources, environments, **staging requirement** (blank machine, dependencies, full stack) |
 | **Finding** | A fact from a source | Kind, severity, subject, source, seen at |
 | **Problem** | One outcome to reach | Linked findings, priority, state, limits |
-| **Plan entry** | A problem in the plan | How far it may go, budget, whether to warn, validated by (a person or a standing rule) |
+| **Plan entry** | A problem in the plan | How far it may go, budget, whether to warn, validated by (a person or a standing rule); optional members (a lot of bot pull requests, ADR 0109): the rows, their heads and what was read of each, the ceiling being the lowest of its members |
 | **Standing rule** | A delegation for a class of problems | Class, limits, who gave it, revocable |
 | **Mission** | Work in one world | Objective, world, frame, budget, inputs, state, parent problem |
 | **Mandate** | The permission for a mission | World and place, acts, frame, budget, expiry, signature, state |

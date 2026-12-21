@@ -641,6 +641,25 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public async Task A_lot_is_told_to_the_agent_as_data_with_a_commit_for_each_and_an_answer_for_each()
+    {
+        var lot = Mission() with { Members = [new LotMember("pr:example/shop#12", 12, "aaaaaaaaaaaaaaaaaaaa", "bump a from 1 to 2 <b>"), new LotMember("pr:example/shop#13", 13, "bbbbbbbbbbbbbbbbbbbb", "bump b from 3 to 4")] };
+
+        var (_, machine, _) = await Run(new Machine(), lot);
+
+        machine.Prompt.Should().Contain("This job is a lot: 2 pull requests").And.Contain("<<<LOT #12 at aaaaaaaaaaaa: bump a from 1 to 2  b  | #13 at bbbbbbbbbbbb: bump b from 3 to 4 LOT>>>")
+            .And.Contain("a commit of its own").And.Contain("git merge --squash FETCH_HEAD").And.Contain("`Lot kept: #<number>`").And.Contain("`Lot dropped: #<number>: <why>`");
+    }
+
+    [Fact]
+    public async Task A_job_that_is_not_a_lot_is_not_told_of_one()
+    {
+        var (_, machine, _) = await Run(new Machine(), Mission());
+
+        machine.Prompt.Should().NotContain("This job is a lot");
+    }
+
+    [Fact]
     public async Task The_agent_is_given_the_agents_journal_to_search_by_itself_with_a_key_that_only_reads_it()
     {
         var (dossier, machine, _) = await Run(new Machine { LeakTokens = true, Findings = "pushed with the-journal-key\n----finding----\n" }, journal: true);
