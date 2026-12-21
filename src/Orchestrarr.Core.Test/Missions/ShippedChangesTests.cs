@@ -5,7 +5,7 @@ using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Core.Test.Missions;
 
-/// <summary>A change ships nothing only when it touches the pipeline alone or the development dependencies alone (ADR 0108): anything else that publishes no release is a failure.</summary>
+/// <summary>A change ships nothing only when it touches the pipeline, the development dependencies, or both and nothing else (ADR 0108, ADR 0109): anything else that publishes no release is a failure.</summary>
 public sealed class ShippedChangesTests
 {
     private const string Before = """{"name":"shop","dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"3.0.0"}}""";
@@ -50,6 +50,8 @@ public sealed class ShippedChangesTests
         var ct = TestContext.Current.CancellationToken;
 
         (await ShippedChanges.WhyNothingAsync(branches, "example/shop", Facts("frontend/package.json", "frontend/yarn.lock"), brief, ct)).Should().BeNull();
+        // The same for a workflow beside the development dependencies of a lot: only a plain update lets them ship nothing
+        (await ShippedChanges.WhyNothingAsync(branches, "example/shop", Facts(".github/workflows/ci.yml", "frontend/package.json", "frontend/yarn.lock"), brief, ct)).Should().BeNull();
         // A change of the pipeline alone still ships nothing, whatever the problem
         (await ShippedChanges.WhyNothingAsync(branches, "example/shop", Facts(".github/workflows/ci.yml"), brief, ct)).Should().Be(ShippedChanges.PipelineOnly);
     }
@@ -112,7 +114,6 @@ public sealed class ShippedChangesTests
     [InlineData(true, "frontend/yarn.lock")]
     [InlineData(true, "frontend/package.json", "frontend/src/app.ts")]
     [InlineData(false, "frontend/package.json")]
-    [InlineData(true, ".github/workflows/ci.yml", "frontend/package.json", "frontend/yarn.lock")]
     [InlineData(true)]
     // A lock file of another folder than the manifest
     [InlineData(true, "tools/package.json", "yarn.lock")]
@@ -121,5 +122,25 @@ public sealed class ShippedChangesTests
         var after = Before.Replace("3.0.0", "4.0.0", StringComparison.Ordinal);
 
         (await Why(Branches(Before, after), Facts(paths) with { PathsComplete = complete })).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task A_pipeline_file_beside_a_development_dependency_ships_nothing()
+    {
+        // A lot of bot updates carries a workflow and a development dependency in one pull request: neither ships, so the two together do not
+        var after = Before.Replace("3.0.0", "4.0.0", StringComparison.Ordinal);
+
+        var why = await Why(Branches(Before, after), Facts(".github/workflows/codeql.yml", "frontend/package.json", "frontend/yarn.lock"));
+
+        why.Should().Be(ShippedChanges.PipelineAndDevelopment);
+    }
+
+    [Fact]
+    public async Task A_pipeline_file_beside_a_change_that_ships_still_ships()
+    {
+        var after = Before.Replace("\"react\":\"18.3.1\"", "\"react\":\"19.0.0\"", StringComparison.Ordinal);
+
+        (await Why(Branches(Before, after), Facts(".github/workflows/codeql.yml", "frontend/package.json", "frontend/yarn.lock"))).Should().BeNull();
+        (await Why(Branches(Before, Before.Replace("3.0.0", "4.0.0", StringComparison.Ordinal)), Facts(".github/workflows/codeql.yml", "frontend/src/app.ts"))).Should().BeNull();
     }
 }

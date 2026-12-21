@@ -275,6 +275,40 @@ public sealed class GitHubPullRequestFactsTests
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Failing, "a list of runs that cannot be read leaves nothing out");
     }
 
+    [Theory]
+    // In the queue with no job yet, waiting for an approval, or running with a job (needs) that does not exist yet
+    [InlineData("pending")]
+    [InlineData("queued")]
+    [InlineData("waiting")]
+    [InlineData("in_progress")]
+    public async Task A_workflow_of_the_repository_that_is_not_over_leaves_the_pipeline_of_a_merge_pending(string status)
+    {
+        const string MergeSha = "3333333333333333333333333333333333333333";
+        Serve("""{ "check_runs": [ { "status": "completed", "conclusion": "success" } ] }""");
+        _routes["/repos/example/app/pulls/3"] = $$"""{ "draft": false, "merged": true, "merge_commit_sha": "{{MergeSha}}", "head": { "sha": "{{Head}}" }, "base": { "sha": "{{Base}}" } }""";
+        _routes[$"/repos/example/app/git/commits/{MergeSha}"] = """{ "tree": { "sha": "4444444444444444444444444444444444444444" } }""";
+        // Only the analysis has jobs: the build of the repository has not made any
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "name": "analyze", "status": "completed", "conclusion": "success", "check_suite": { "id": 1 } } ] }""";
+        _routes["/repos/example/app/actions/runs"] = $$"""
+            { "workflow_runs": [ { "path": ".github/workflows/codeql.yml", "check_suite_id": 1, "status": "completed", "head_repository": { "full_name": "example/app" } },
+                                 { "path": ".github/workflows/ci.yml", "check_suite_id": 2, "status": "{{status}}", "head_repository": { "full_name": "example/app" } } ] }
+            """;
+
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
+
+        // No check at all yet: the pipeline is still pending, not unknown
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [] }""";
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
+
+        // The pipeline of another pull request on the same commit is not the branch's: it is not waited for
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "name": "analyze", "status": "completed", "conclusion": "success", "check_suite": { "id": 1 } } ] }""";
+        _routes["/repos/example/app/actions/runs"] = $$"""
+            { "workflow_runs": [ { "path": ".github/workflows/codeql.yml", "check_suite_id": 1, "status": "completed", "head_repository": { "full_name": "example/app" } },
+                                 { "path": ".github/workflows/review.yml", "check_suite_id": 2, "event": "pull_request", "status": "{{status}}", "head_repository": { "full_name": "example/app" } } ] }
+            """;
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Passing);
+    }
+
     [Fact]
     public async Task A_pull_request_that_is_not_merged_has_no_merge_commit()
     {
