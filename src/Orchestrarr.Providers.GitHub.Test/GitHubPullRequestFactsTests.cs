@@ -320,6 +320,10 @@ public sealed class GitHubPullRequestFactsTests
             """;
         (await Facts("slow").ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Passing);
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
+
+        // An ignored job beside one that is judged, both going: the run is waited for
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "name": "analyze", "status": "completed", "conclusion": "success", "check_suite": { "id": 1 } }, { "name": "slow", "status": "in_progress", "check_suite": { "id": 2 } }, { "name": "build", "status": "in_progress", "check_suite": { "id": 2 } } ] }""";
+        (await Facts("slow").ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
     }
 
     [Fact]
