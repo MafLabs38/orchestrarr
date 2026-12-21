@@ -193,7 +193,7 @@ internal static partial class MissionRunnerEndpoints
 
     public static void MapMissionRunnerRoutes(this RouteGroupBuilder group, Func<HttpContext, string> runnerName)
     {
-        // Every call of a runner about a mission of its own is its sign of life: what tells a mission that is worked on from one that was dropped
+        // Every call of a runner about a mission of its own, the acts included (they are mapped on this group), is its sign of life: what tells a mission that is worked on from one that was dropped
         group.AddEndpointFilter(async (invocation, next) =>
         {
             var http = invocation.HttpContext;
