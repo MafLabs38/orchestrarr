@@ -120,7 +120,7 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
     }
 
     /// <summary>
-    /// The body of the pull request of a lot (ADR 0109): the pull requests of the bot that it carries, one commit for each, as the control plane read them (never the text of the forge), so that a person can see what is in it and take one out by reverting its commit.
+    /// The body of the pull request of a lot (ADR 0109): the pull requests of the bot that it carries, one commit for each, as the control plane read them (never the text of the forge), so that a person can see what is in it (the branch holds a commit for each, and the forge squashes them when the pull request is merged).
     /// </summary>
     internal static string LotBody(IReadOnlyList<LotMember> members, int files)
     {

@@ -94,7 +94,7 @@ internal static class ProblemsEndpoints
         {
             foreach (var member in run.Entry.Members!.Where(member => wanted.Contains(member.RowId)))
             {
-                // The most recent run that carries a row is the one that tells of it
+                // The most recent run that carries a row is the one that tells of it: the runs are read in progress first, then escalated, then finished, newest first, and the first one to name a row keeps it
                 byRow.TryAdd(member.RowId, run);
             }
         }

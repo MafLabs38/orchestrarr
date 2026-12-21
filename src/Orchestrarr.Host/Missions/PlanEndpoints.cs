@@ -393,36 +393,7 @@ internal static class PlanEndpoints
             }
             brief = brief with { Details = ExposedSecretFinding.Details(exposed) };
         }
-        // The global stop is read again for each question: a row that waits for a free slot may be asked long after the request came
-        if (stop.Engaged)
-        {
-            return Refused("stopEngaged", entry.ProblemId);
-        }
-        // The lead is told how far the problem can really go (what was asked and the grant of the application), so that it plans within what the conductor accepts
-        if (conductor.PowersFor(entry) is not { } reachable || reachable < FirstWorld)
-        {
-            return Refused("noPower", entry.ProblemId);
-        }
-        LeadOutcome outcome;
-        try
-        {
-            outcome = await lead.PlanAsync(new LeadInput(brief, reachable, FirstWorld), cancellationToken, () => stop.Engaged);
-        }
-        catch (Exception failure) when (failure is not OperationCanceledException)
-        {
-            // One row whose lead cannot answer does not stop the others
-            outcome = new LeadOutcome(null, failure.GetType().Name);
-        }
-        if (outcome.Plan is not { } plan)
-        {
-            _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"no plan: {outcome.Failure}", CancellationToken.None);
-            return Refused("leadUnavailable", entry.ProblemId);
-        }
-        if (await FittedAsync(plan, reachable, entry.ProblemId, audit) is not { } fitted)
-        {
-            return Refused("leadPlanRefused", entry.ProblemId);
-        }
-        return new PreparedProblem(id, entry with { Brief = brief, Plan = MarkedComplex(fitted, row, outOfSupport) }, null);
+        return await AskLeadAsync(id, entry, brief, plan => MarkedComplex(plan, row, outOfSupport), conductor, lead, audit, stop, cancellationToken);
     }
 
     /// <summary>
@@ -463,15 +434,23 @@ internal static class PlanEndpoints
         {
             return Refused("noRepository");
         }
-        var brief = entry.Brief!;
         var problemRows = rows.Select(row => row!).ToList();
+        return await AskLeadAsync(id, entry, entry.Brief!, plan => problemRows.Aggregate(plan, (current, row) => MarkedComplex(current, row, outOfSupport: false)), conductor, lead, audit, stop, cancellationToken);
+    }
+
+    // The question to the lead, for a problem or for a lot (ADR 0109): the global stop is read again for each question (a row that waits for a free slot may be asked long after the request came), the lead is told how far the problem can
+    // really go, and its plan is checked before an approval is made for it. The marking of a plan as complex is the caller's: it knows the rows
+    private static async Task<PreparedProblem> AskLeadAsync(string id, PlanEntry entry, ProblemBrief brief, Func<LeadPlan, LeadPlan> marked, ProblemConductor conductor, LeadPlanner lead, IMissionAudit audit, IStopSignal stop, CancellationToken cancellationToken)
+    {
+        PreparedProblem Refused(string reason) => new(id, null, new ValidatedProblem(id, entry.ProblemId, null, null, reason));
         if (stop.Engaged)
         {
-            return Refused("stopEngaged", entry.ProblemId);
+            return Refused("stopEngaged");
         }
+        // The lead is told how far the problem can really go (what was asked and the grant of the application), so that it plans within what the conductor accepts
         if (conductor.PowersFor(entry) is not { } reachable || reachable < FirstWorld)
         {
-            return Refused("noPower", entry.ProblemId);
+            return Refused("noPower");
         }
         LeadOutcome outcome;
         try
@@ -480,18 +459,19 @@ internal static class PlanEndpoints
         }
         catch (Exception failure) when (failure is not OperationCanceledException)
         {
+            // One row whose lead cannot answer does not stop the others
             outcome = new LeadOutcome(null, failure.GetType().Name);
         }
         if (outcome.Plan is not { } plan)
         {
             _ = await audit.RecordAsync(MissionAuditEvents.LeadRefused, entry.ProblemId, $"no plan: {outcome.Failure}", CancellationToken.None);
-            return Refused("leadUnavailable", entry.ProblemId);
+            return Refused("leadUnavailable");
         }
         if (await FittedAsync(plan, reachable, entry.ProblemId, audit) is not { } fitted)
         {
-            return Refused("leadPlanRefused", entry.ProblemId);
+            return Refused("leadPlanRefused");
         }
-        return new PreparedProblem(id, entry with { Brief = brief, Plan = problemRows.Aggregate(fitted, (current, row) => MarkedComplex(current, row, outOfSupport: false)) }, null);
+        return new PreparedProblem(id, entry with { Brief = brief, Plan = marked(fitted) }, null);
     }
 
     private static readonly World FirstWorld = World.Staging;

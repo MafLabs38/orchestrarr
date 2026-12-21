@@ -44,6 +44,7 @@ public sealed record PlanEntry(
     IReadOnlyList<LotMember>? Members = null)
 {
     /// <summary>The problem is a lot (ADR 0109): several pull requests of one repository done as one change. It has no pull request of its own, so it follows the path of a problem with none: a free agent in staging, one branch, one pull request opened from it.</summary>
+    [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Members))]
     public bool IsLot => Members is { Count: > 0 };
 }
 

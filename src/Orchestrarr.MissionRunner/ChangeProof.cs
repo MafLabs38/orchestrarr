@@ -211,7 +211,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         // The answer that goes to the controller is the agent's whole account (the why of each change and its evidence), not its last lines (ADR 0106)
         var told = Told(finalText);
         // What it says of each pull request of a lot goes with what it left open: the control plane reads both lines from the dossier (ADR 0109)
-        List<string> leftOpen = [.. LotLines(finalText), .. LeftOpen(finalText)];
+        List<string> openPoints = [.. LotLines(finalText), .. LeftOpen(finalText)];
         // Why it changed the pipeline, in its own words (ADR 0057): the control plane requires it when the change touches a pipeline file, and the controller checks it against the lines
         var explained = await OnMachineAsync(machine, "head -c 4000 ~/agentout/pipeline-changes.md 2>/dev/null; true", quick, cancellationToken);
         var justification = string.IsNullOrWhiteSpace(explained.Output) ? null : Scrubbed(explained.Output.Trim());
@@ -268,7 +268,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             return new MissionHandOver(
                 $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)}; the repository has nothing that the runner builds (no package.json, requirements.txt, Dockerfile or compose file), so what it changes is proved by its pipeline on the forge, which the Git world requires green on the exact head.",
                 $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. What the change is, the control plane reads on the forge. The agent said: {told}",
-                evidence, leftOpen, Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
+                evidence, openPoints, Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
         }
         var build = await StepReport.RunAsync(StepNames.Proof, () => OnMachineAsync(machine, $"cd ~/work/repo && {command}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
         // The first run of a pull request stays in the audit under another name: the change failed before the agent worked
@@ -287,7 +287,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         return new MissionHandOver(
             $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)} and the steps of the repository ({kind}) pass on it, on a staging machine that was restored to its reference and qualified before the job and then worked on by the agent.",
             $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The steps were run by the runner on that commit: {Last(build.Output)}{BeforeSaid(evidence)}. What the change is, the control plane reads on the forge. The agent said: {told}",
-            evidence, leftOpen, Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
+            evidence, openPoints, Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
     }
 
     // The clone and the notes that a previous try left, made ready for the next one: the default branch is fetched (what it moved to is the agent's to rebase on), and what the try before produced for the

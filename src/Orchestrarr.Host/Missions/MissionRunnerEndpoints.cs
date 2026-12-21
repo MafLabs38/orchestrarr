@@ -229,6 +229,8 @@ internal static partial class MissionRunnerEndpoints
                 var repository = entry.Repositories[0];
                 // What the control plane cannot accept is **not lost**: the dossier is kept with the reason as an open point, no branch is kept, and the controller (and the maintainer, on the Missions screen) read it and send the work back
                 string? refused = null;
+                // What the agent says of each pull request of a lot, read once (ADR 0109)
+                var lotAnswer = entry.IsLot ? LotAnswer.Parse(request.OpenPoints ?? []) : null;
                 var (atCommit, change) = await RepairBase.ReadBranchAsync(branches, defaults, repository, branch, pushed, ct);
                 if (change is not null)
                 {
@@ -262,12 +264,12 @@ internal static partial class MissionRunnerEndpoints
                     refused = again;
                 }
                 // A lot (ADR 0109): the agent says what became of each pull request it was given, and the control plane holds it to that: a branch whose answer leaves one out is sent back
-                else if (entry.IsLot && LotAnswer.Parse(request.OpenPoints ?? []).Refusal(entry.Members!) is { } unanswered)
+                else if (lotAnswer?.Refusal(entry.Members!) is { } unanswered)
                 {
                     refused = unanswered;
                 }
                 // A pull request that the agent kept must still be the bot's, as it was ticked: one that was merged, closed by a person or moved by someone other than its bot is not in the lot (the check of ADR 0055 that a lot has no entry-level pull request to apply)
-                else if (entry.IsLot && await LotMemberRefusalAsync(entry, LotAnswer.Parse(request.OpenPoints ?? []), bots, ct) is { } moved)
+                else if (lotAnswer is not null && await LotMemberRefusalAsync(entry, lotAnswer, bots, ct) is { } moved)
                 {
                     refused = moved;
                 }
@@ -280,7 +282,7 @@ internal static partial class MissionRunnerEndpoints
                     repairs.KeepBranch(staged.ProblemId, seen ?? change.MergeBase, new PendingBranch(branch, pushed, [.. change.Files.Select(file => file.Path)], ChangePolicy.Reading(change, redaction, ChangePolicy.Observations(change, before, after)),
                         seen is null ? null : asItStarted));
                     // A lot is what the agent kept of it: a pull request it dropped goes back to the table as it was, and is no part of what is merged (ADR 0109); the conductor saves it once the handover is accepted
-                    lotKept = entry.IsLot ? LotAnswer.Parse(request.OpenPoints ?? []).KeptOf(entry.Members!) : null;
+                    lotKept = lotAnswer?.KeptOf(entry.Members!);
                 }
                 if (refused is not null)
                 {
