@@ -41,7 +41,7 @@ public sealed class PlanEntryFactoryTests
         entry.PullRequest.Should().BeNull("a lot has no pull request of its own: it takes the path of a problem with none, and one is opened from its branch");
         entry.HeadSha.Should().BeNull();
         entry.Repositories.Should().Equal("example/shop");
-        entry.ProblemId.Should().Be(PlanEntryFactory.ProblemIdOf("pullrequests:repository:example/shop#3"), "the lot has the identifier of its first row");
+        entry.ProblemId.Should().Be(PlanEntryFactory.LotIdOf("pullrequests:repository:example/shop#3"), "the lot has an identifier of its own");
         entry.Members.Should().Equal(new LotMember("pullrequests:repository:example/shop#3", 3, "aaa", "minimist 0.0.8 → 1.2.8"), new LotMember("pullrequests:repository:example/shop#4", 4, "bbb", "lodash 4.0.0 → 4.17.21"));
         entry.Objective.Should().Contain("#3, #4").And.Contain("example/shop").And.Contain("one commit for each");
     }

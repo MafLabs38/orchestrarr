@@ -124,11 +124,11 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
     /// </summary>
     internal static string LotBody(IReadOnlyList<LotMember> members, int files)
     {
-        var text = new System.Text.StringBuilder($"Opened by Orchestrarr for a lot of {members.Count} dependency pull requests of a bot, validated together and proved together in staging by an agent ({files} file(s) changed in all). One commit for each; to take one out, revert its commit.")
+        var text = new System.Text.StringBuilder($"Opened by Orchestrarr for a lot of {members.Count} dependency pull requests of a bot, validated together and proved together in staging by an agent ({files} file(s) changed in all). The branch holds one commit for each, ending with the number of its pull request; the forge squashes them when this one is merged.")
             .AppendLine().AppendLine().AppendLine("### In this lot").AppendLine();
         foreach (var member in members)
         {
-            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"- #{member.PullRequest}: {member.Description}").AppendLine();
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"- #{member.PullRequest}: `{member.Description}`").AppendLine();
         }
         return text.ToString();
     }

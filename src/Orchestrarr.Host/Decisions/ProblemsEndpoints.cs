@@ -139,7 +139,8 @@ internal static class ProblemsEndpoints
         var lotOfRow = LotRunsOf(problems, rows);
         string runIdOf(ProblemRow row) => lotOfRow.TryGetValue(row.Id, out var lot) ? lot.ProblemId : Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id);
         var runs = problems.GetMany([.. rows.Select(runIdOf).Distinct(StringComparer.Ordinal)]).Values.ToList();
-        var done = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended)).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
+        // The pull requests of a lot that is done are closed by their bot at its own pace (they carry what is now merged): they are a decision taken for a day, whatever the fleet read says (ADR 0109)
+        var done = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended || (run.Entry.IsLot && refusedNow - ended < TakenAfterFailure))).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
         // A decision taken whose problem waits for the maintainer, failed or was put aside stays a decision taken: it is not offered again as one to take, and it is validated again from the decisions taken (the maintainer,
         // 2026-12-01: a validated row never comes back to the decisions to take)
         // One that failed or was put aside more than a day ago and is still reported is a decision to take again: the decisions taken show what is recent

@@ -25,6 +25,9 @@ public static partial class PlanEntryFactory
         return "p-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rowId)))[..12].ToLowerInvariant();
     }
 
+    /// <summary>The identifier of a lot (ADR 0109): its own, made from its first row but never the problem of that row, so that the first pull request, when the agent drops it, is still a problem of its own.</summary>
+    public static string LotIdOf(string firstRowId) => ProblemIdOf("lot:" + firstRowId);
+
     /// <summary>Null when the row names no repository (a problem is on exactly one, ADR 0041) or no application.</summary>
     public static PlanEntry? From(ProblemRow row, string approver, DateTimeOffset at, World maxWorld, MissionBudget budget)
     {
@@ -42,7 +45,7 @@ public static partial class PlanEntryFactory
     }
 
     /// <summary>
-    /// The plan entry of a lot (ADR 0109): the pull requests of a dependency bot on one repository that were validated together, done as one change in staging, one branch, one pull request. The lot has the identifier of its first row
+    /// The plan entry of a lot (ADR 0109): the pull requests of a dependency bot on one repository that were validated together, done as one change in staging, one branch, one pull request. The lot has an identifier of its own, made from its first row
     /// (the route puts the first to do first), no pull request of its own, and the rows as its members. Null when a row names no repository or a head, when the rows are not all pull requests of one repository, or when there are fewer than two.
     /// </summary>
     public static PlanEntry? FromLot(IReadOnlyList<ProblemRow> rows, string approver, DateTimeOffset at, World maxWorld, MissionBudget budget)
@@ -60,7 +63,7 @@ public static partial class PlanEntryFactory
         var application = rows[0].ApplicationId ?? repository[(repository.IndexOf('/', StringComparison.Ordinal) + 1)..];
         var members = rows.Select(row => new LotMember(row.Id, row.PullRequest!.Value, row.HeadSha!, Described(row))).ToList();
         var objective = $"Do the {rows.Count} dependency updates of {repository} that the maintainer validated together as one change in staging: bring the pull requests {string.Join(", ", members.Select(member => "#" + member.PullRequest.ToString(System.Globalization.CultureInfo.InvariantCulture)))} into one branch, one commit for each, then build it and run its tests and its image there. Merging and releasing are the work of the next worlds.";
-        return new PlanEntry(ProblemIdOf(rows[0].Id), application, rows[0].Kind.ToString(), objective, [repository], maxWorld, budget, new Validation(approver), at, PullRequest: null, HeadSha: null, Members: members);
+        return new PlanEntry(LotIdOf(rows[0].Id), application, rows[0].Kind.ToString(), objective, [repository], maxWorld, budget, new Validation(approver), at, PullRequest: null, HeadSha: null, Members: members);
     }
 
     private static bool OrderValidation(string repository) => Orchestrarr.Core.Launch.OrderValidation.IsRepositoryName(repository);

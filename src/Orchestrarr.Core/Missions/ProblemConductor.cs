@@ -217,7 +217,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
     public async Task<ConductResult> StartedAsync(string missionId, CancellationToken cancellationToken) => await OnMissionAsync(missionId, mission => Task.FromResult(Move(mission, MissionEvent.Started)), cancellationToken);
 
     /// <summary>The worker claims it is done: the dossier is kept as an untrusted claim and the mission waits for the controller.</summary>
-    public async Task<ConductResult> HandOverAsync(string missionId, Dossier dossier, CancellationToken cancellationToken)
+    public async Task<ConductResult> HandOverAsync(string missionId, Dossier dossier, CancellationToken cancellationToken, IReadOnlyList<LotMember>? lotKept = null)
     {
         ArgumentNullException.ThrowIfNull(dossier);
         if (!string.Equals(dossier.MissionId, missionId, StringComparison.Ordinal))
@@ -236,6 +236,12 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             if (result.Ok)
             {
                 await BestEffortAsync(MissionAuditEvents.MissionHandedOver, missionId, Text($"complex: {dossier.Complex}"));
+                // A lot is what the agent kept of it, saved here under the lock of the problem, once the handover is accepted: a pull request that was dropped is a decision to take again (ADR 0109)
+                if (lotKept is not null && problems.Get(mission.ProblemId) is { Entry.Members: { } carried } lotRun)
+                {
+                    problems.Save(lotRun with { Entry = lotRun.Entry with { Members = lotKept } });
+                    await BestEffortAsync(MissionAuditEvents.MissionHandedOver, missionId, Text($"lot: kept {string.Join(", ", lotKept.Select(member => "#" + member.PullRequest))}; dropped {string.Join(", ", carried.Where(member => lotKept.All(kept => kept.PullRequest != member.PullRequest)).Select(member => "#" + member.PullRequest))}"));
+                }
                 foreach (var finding in dossier.Findings ?? [])
                 {
                     await BestEffortAsync(MissionAuditEvents.AgentFinding, missionId, finding);

@@ -73,6 +73,21 @@ public sealed class WorkedOnRowsTests
     }
 
     [Fact]
+    public void A_first_pull_request_that_the_lot_dropped_is_not_taken_for_a_member_and_a_lot_that_is_done_is_a_decision_taken_for_a_day()
+    {
+        static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc" };
+        var lot = Run("lot-1", ProblemState.Closed, endedAt: T0.AddMinutes(30)) with { Entry = Entry("lot-1") with { Members = [new LotMember("pr:o/shop#13", 13, "abc", "b")] } };
+        var store = new InMemoryProblemStore();
+        store.Save(lot);
+        var services = new ServiceCollection().AddSingleton<IProblemStore>(store).AddSingleton<TimeProvider>(new Microsoft.Extensions.Time.Testing.FakeTimeProvider(T0.AddHours(2))).BuildServiceProvider();
+        using var scope = services;
+
+        var rows = ProblemsEndpoints.MarkWorkedOn([Bot("pr:o/shop#12", 12), Bot("pr:o/shop#13", 13)], services, fleetReadAt: T0.AddHours(1));
+
+        rows.Select(row => (row.Id, row.RecentlyDone)).Should().Equal(("pr:o/shop#12", false), ("pr:o/shop#13", true));
+    }
+
+    [Fact]
     public void A_decision_done_is_taken_until_the_fleet_is_read_again_and_one_put_aside_stays_a_decision_taken()
     {
         var store = new InMemoryProblemStore();

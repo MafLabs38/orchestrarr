@@ -90,10 +90,12 @@ internal static class PlanEndpoints
             var store = services.GetService<IProblemStore>();
             var line = services.GetService<ProblemQueue>();
             var starting = starter.Starting();
+            // A pull request that a lot in progress or in the line carries has no problem of its own: it is taken with its lot (ADR 0109)
+            var inLots = (store?.InProgress().Select(run => run.Entry) ?? []).Concat(line?.Waiting().Select(waiting => waiting.Entry) ?? []).Where(entry => entry.IsLot).SelectMany(entry => entry.Members!.Select(member => member.RowId)).ToHashSet(StringComparer.Ordinal);
             var alreadyTaken = rows.Except(unknown).Where(chosen =>
             {
                 var problemId = PlanEntryFactory.ProblemIdOf(chosen.Id!);
-                return line?.Contains(problemId) == true || starting.Contains(problemId) || store?.Get(problemId) is { State: ProblemState.InProgress };
+                return inLots.Contains(chosen.Id!) || line?.Contains(problemId) == true || starting.Contains(problemId) || store?.Get(problemId) is { State: ProblemState.InProgress };
             }).ToList();
             rows = [.. rows.Except(unknown).Except(alreadyTaken)];
             var plannedRows = rows.Select(chosen => table[chosen.Id!]).Select(known => new PlannedRow(PlanEntryFactory.ProblemIdOf(known.Id), PlannedTitle(known), known.Kind.ToString(), known.Source ?? known.Application, time.GetUtcNow(), RouteRank.Of(known.Kind, known.Nature))).ToList();
@@ -123,7 +125,7 @@ internal static class PlanEndpoints
             // The pull requests of a bot on one repository are one change, planned once under the first of them (ADR 0109); every other row is planned on its own
             var (units, lotGroups) = LotGrouping.Group(rows, table);
             var lotOfPrimary = lotGroups.ToDictionary(group => group.Primary.Id!, StringComparer.Ordinal);
-            var lotIdOf = lotGroups.SelectMany(group => group.All.Select(member => (member.Id, Lot: PlanEntryFactory.ProblemIdOf(group.Primary.Id!)))).ToDictionary(pair => pair.Id!, pair => pair.Lot, StringComparer.Ordinal);
+            var lotIdOf = lotGroups.SelectMany(group => group.All.Select(member => (member.Id, Lot: PlanEntryFactory.LotIdOf(group.Primary.Id!)))).ToDictionary(pair => pair.Id!, pair => pair.Lot, StringComparer.Ordinal);
             _ = Task.Run(async () =>
             {
                 using var bound = CancellationTokenSource.CreateLinkedTokenSource(stopping, abandoned);

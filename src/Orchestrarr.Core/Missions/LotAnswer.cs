@@ -15,7 +15,7 @@ public sealed partial record LotAnswer(IReadOnlyList<int> Kept, IReadOnlyDiction
     /// <summary>Whether a line of the agent's answer is one of these (what the runner keeps of the answer to hand over).</summary>
     public static bool IsLine(string line) => line.StartsWith(KeptPrefix, StringComparison.OrdinalIgnoreCase) || line.StartsWith(DroppedPrefix, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Reads the lines of an answer that say what became of a pull request; any other line is ignored. A pull request said twice keeps its first word.</summary>
+    /// <summary>Reads the lines of an answer that say what became of a pull request; any other line is ignored. A pull request said both ways is refused by <see cref="Refusal"/>.</summary>
     public static LotAnswer Parse(IEnumerable<string> lines)
     {
         ArgumentNullException.ThrowIfNull(lines);
@@ -27,13 +27,12 @@ public sealed partial record LotAnswer(IReadOnlyList<int> Kept, IReadOnlyDiction
             {
                 continue;
             }
-            if (kept.Contains(number) || dropped.ContainsKey(number))
-            {
-                continue;
-            }
             if (line.StartsWith(KeptPrefix, StringComparison.OrdinalIgnoreCase))
             {
-                kept.Add(number);
+                if (!kept.Contains(number))
+                {
+                    kept.Add(number);
+                }
             }
             else
             {
@@ -50,6 +49,11 @@ public sealed partial record LotAnswer(IReadOnlyList<int> Kept, IReadOnlyDiction
     {
         ArgumentNullException.ThrowIfNull(members);
         var numbers = members.Select(member => member.PullRequest).ToHashSet();
+        var both = Kept.Where(Dropped.ContainsKey).Select(number => $"#{number}").ToList();
+        if (both.Count > 0)
+        {
+            return $"the answer says both that {string.Join(", ", both)} is kept and that it is dropped";
+        }
         var missing = members.Where(member => !Kept.Contains(member.PullRequest) && !Dropped.ContainsKey(member.PullRequest)).Select(member => $"#{member.PullRequest}").ToList();
         if (missing.Count > 0)
         {

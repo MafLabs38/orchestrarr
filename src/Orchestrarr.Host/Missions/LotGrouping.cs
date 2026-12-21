@@ -15,13 +15,13 @@ internal sealed record LotGroup(ValidatedRow Primary, IReadOnlyList<ValidatedRow
 /// </summary>
 internal static class LotGrouping
 {
+    /// <summary>The most pull requests that one lot carries: the answer of each is a point of the dossier, which keeps a few, and four are left for what the agent left open and for the control plane's own note.</summary>
+    public const int MaxMembers = MissionRunnerEndpoints.MaxListed - 4;
+
     /// <summary>
     /// The rows of the validation in route order, each lot taken as one: the singles are what is planned one by one, the lots what is planned as one change. A repository with fewer than two
     /// eligible pull requests has no lot.
     /// </summary>
-    /// <summary>The most pull requests that one lot carries: the dossier keeps twenty points, and the answer of each member is one of them.</summary>
-    public const int MaxMembers = 18;
-
     public static (IReadOnlyList<ValidatedRow> Singles, IReadOnlyList<LotGroup> Lots) Group(IReadOnlyList<ValidatedRow> routed, IReadOnlyDictionary<string, ProblemRow> table)
     {
         ArgumentNullException.ThrowIfNull(routed);

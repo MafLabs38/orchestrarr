@@ -475,10 +475,10 @@ public sealed class MissionWorldsApiTests
     }
 
     /// <summary>A lot (ADR 0109): three pull requests of a bot on one repository, done as one change in staging, with no pull request of its own.</summary>
-    private static async Task<string> StartLotProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds", World ceiling = World.Release)
+    private static async Task<string> StartLotProblemAsync(AccountsApiFactory factory, string problemId = "p-worlds", World ceiling = World.Release, LotMember[]? members = null)
     {
         var approvals = factory.Services.GetRequiredService<PreparedApprovals>();
-        var members = new[] { new LotMember("pr:example/shop#12", 12, "aaaaaaaaaaaa", "bump a from 1 to 2"), new LotMember("pr:example/shop#13", 13, "bbbbbbbbbbbb", "bump b from 3 to 4"), new LotMember("pr:example/shop#14", 14, "cccccccccccc", "bump c from 5 to 6") };
+        members ??= [new LotMember("pr:example/shop#12", 12, Head, "bump a from 1 to 2"), new LotMember("pr:example/shop#13", 13, Head, "bump b from 3 to 4"), new LotMember("pr:example/shop#14", 14, Head, "bump c from 5 to 6")];
         var entry = new PlanEntry(problemId, "example/shop", "DependencyUpdate", "Do the 3 dependency updates", ["example/shop"], ceiling, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, null, null, Members: members);
         approvals.Prepare(entry, entry.Validation.By);
         var started = await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
@@ -2623,7 +2623,22 @@ public sealed class MissionWorldsApiTests
         opened.GetProperty("opened").GetBoolean().Should().BeTrue(opened.ToString());
         var (title, body) = forge.Texts.Single();
         title.Should().Be("fix(deps): update 2 dependencies of example/shop");
-        body.Should().Contain("- #12: bump a from 1 to 2").And.Contain("- #13: bump b from 3 to 4").And.NotContain("#14");
+        body.Should().Contain("- #12: `bump a from 1 to 2`").And.Contain("- #13: `bump b from 3 to 4`").And.NotContain("#14");
+    }
+
+    [Fact]
+    public async Task A_kept_pull_request_that_someone_other_than_its_bot_moved_is_not_in_the_lot()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartLotProblemAsync(factory, members: [new LotMember("pr:example/shop#12", 12, Head, "bump a"), new LotMember("pr:example/shop#13", 13, "0123456789ab", "bump b")]);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+
+        (await HandOverBranchAsync(runner, staging, openPoints: ["Lot kept: #12", "Lot kept: #13"])).EnsureSuccessStatusCode();
+
+        factory.Services.GetRequiredService<IDossierStore>().Get(staging)!.OpenPoints.Should().Contain(point => point.Contains("pull request #13 cannot be in the lot"));
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.Entry.Members.Should().HaveCount(2, "nothing was accepted");
     }
 
     [Fact]

@@ -43,11 +43,10 @@ public class LotAnswerTests
     }
 
     [Fact]
-    public void A_pull_request_said_twice_keeps_its_first_word()
+    public void A_pull_request_said_both_ways_is_refused()
     {
-        var answer = LotAnswer.Parse(["Lot kept: #12", "Lot dropped: #12: changed my mind"]);
+        var answer = LotAnswer.Parse(["Lot kept: #12", "Lot kept: #13", "Lot kept: #14", "Lot dropped: #12: changed my mind"]);
 
-        answer.Kept.Should().Equal(12);
-        answer.Dropped.Should().BeEmpty();
+        answer.Refusal(Members).Should().Contain("#12").And.Contain("both");
     }
 }
