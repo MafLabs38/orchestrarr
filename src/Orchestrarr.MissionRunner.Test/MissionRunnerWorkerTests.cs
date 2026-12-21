@@ -491,6 +491,28 @@ public sealed class MissionRunnerWorkerTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(answer(request));
     }
 
+    // Never answers: only the token of the caller, or the timeout of the client, ends the wait
+    private sealed class Silent : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        }
+    }
+
+    [Fact]
+    public async Task What_watches_the_work_gives_up_quickly_and_a_hand_over_waits_longer()
+    {
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5180"), Token = "t", StagingMachine = "staging-1" };
+        var client = new HttpClient(new Silent());
+        var plane = new MissionControlPlane(client, options) { QuickAnswer = TimeSpan.FromMilliseconds(50) };
+
+        await plane.Invoking(p => p.StopEngagedAsync(Ct)).Should().ThrowAsync<OperationCanceledException>();
+        await plane.Invoking(p => p.MachineHeartbeatAsync("staging-1", "m1", Ct)).Should().ThrowAsync<OperationCanceledException>();
+        client.Timeout.Should().Be(TimeSpan.FromMinutes(5), "a hand-over and an act have the control plane read the forge and judge");
+    }
+
     [Fact]
     public async Task A_release_is_asked_for_and_its_state_read_from_the_routes_of_the_control_plane()
     {

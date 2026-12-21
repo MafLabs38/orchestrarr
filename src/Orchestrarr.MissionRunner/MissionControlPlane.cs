@@ -84,7 +84,13 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
 {
     private const string NoAnswer = "the control plane gave no answer";
 
+    // A hand-over and an act make the control plane read the forge and have the controller judge: they take as long as that takes (a lot of pull requests is checked one by one). What watches the work answers at once, or not at all
+    private static readonly TimeSpan JudgedAnswer = TimeSpan.FromMinutes(5);
+
     private readonly HttpClient _http;
+
+    /// <summary>How long the heartbeat and the reading of the global stop wait: what watches the work answers at once, or not at all.</summary>
+    internal TimeSpan QuickAnswer { get; init; } = TimeSpan.FromSeconds(30);
     private readonly MissionRunnerOptions _options;
 
     public MissionControlPlane(HttpClient http, MissionRunnerOptions options)
@@ -99,7 +105,7 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
         }
         _http.BaseAddress = url;
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", options.TokenValue());
-        _http.Timeout = TimeSpan.FromSeconds(30);
+        _http.Timeout = JudgedAnswer;
     }
 
     public Task<ClaimedMission?> ClaimAsync(string world, CancellationToken cancellationToken) => ClaimAsync(world, null, cancellationToken);
@@ -121,7 +127,8 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
 
     public async Task<bool> MachineHeartbeatAsync(string machine, string missionId, CancellationToken cancellationToken)
     {
-        using var response = await _http.PostAsJsonAsync($"/api/v1/runner/machines/{Uri.EscapeDataString(machine)}/heartbeat", new { missionId }, MissionWire.Json, cancellationToken);
+        using var quick = Quick(cancellationToken);
+        using var response = await _http.PostAsJsonAsync($"/api/v1/runner/machines/{Uri.EscapeDataString(machine)}/heartbeat", new { missionId }, MissionWire.Json, quick.Token);
         // "No such machine of yours" is an answer, not a network error: the work must not go on as if it were still the holder
         if (response.StatusCode == HttpStatusCode.NotFound)
         {
@@ -187,6 +194,13 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
     {
         using var response = await _http.PostAsJsonAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/handover", dossier, MissionWire.Json, cancellationToken);
         return response.IsSuccessStatusCode;
+    }
+
+    private CancellationTokenSource Quick(CancellationToken cancellationToken)
+    {
+        var quick = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        quick.CancelAfter(QuickAnswer);
+        return quick;
     }
 
     public Task<MissionActResponse> MergeAsync(string missionId, CancellationToken cancellationToken) => PostActAsync(missionId, "merge", cancellationToken);
@@ -271,7 +285,8 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
 
     public async Task<bool> StopEngagedAsync(CancellationToken cancellationToken)
     {
-        using var response = await _http.GetAsync("/api/v1/runner/stop", cancellationToken);
+        using var quick = Quick(cancellationToken);
+        using var response = await _http.GetAsync("/api/v1/runner/stop", quick.Token);
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<StopStatus>(RunnerWire.Json, cancellationToken))?.Engaged ?? true;
     }

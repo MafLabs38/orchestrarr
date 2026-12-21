@@ -97,6 +97,21 @@ public sealed class MissionProgress(TimeProvider time)
     /// left to the sweep, which ends it when its mandate expires, and that expiry bounds it in every case.</summary>
     public const int ResumesAllowed = 2;
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _handOvers = new(StringComparer.Ordinal);
+
+    /// <summary>One hand-over of a mission at a time, until the answer is disposed: a runner that gave up waiting sends the same dossier again while the first is still being judged, and the second must find what the first did.</summary>
+    public async Task<IDisposable> HandOverTurnAsync(string missionId, CancellationToken cancellationToken)
+    {
+        var gate = _handOvers.GetOrAdd(missionId, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(cancellationToken);
+        return new Turn(gate);
+    }
+
+    private sealed class Turn(SemaphoreSlim gate) : IDisposable
+    {
+        public void Dispose() => gate.Release();
+    }
+
     /// <summary>Whether a mission whose work stopped with nothing handed over may be offered again (it does not count it).</summary>
     public bool CanResume(string missionId)
     {
@@ -202,11 +217,19 @@ internal static partial class MissionRunnerEndpoints
         // A step of the runner's work begins or ends (ADR 0100): the time is the control plane's own, so that the clocks of two machines are never compared
         group.MapPost("/missions/{id}/steps", (string id, MissionStepRequest request, HttpContext context, RunnerStepReports reports) => reports.Accept(id, runnerName(context), request));
 
-        group.MapPost("/missions/{id}/handover", async (string id, MissionHandOver request, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, BotPullRequests bots, RepairRegistry? repairs, IBranchSource branches, IDefaultBranchSource defaults, IExposedSecrets secrets, ILiveNotifier live, [FromServices] FrameReadings? frames, CancellationToken ct) =>
+        group.MapPost("/missions/{id}/handover", async (string id, MissionHandOver request, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, BotPullRequests bots, RepairRegistry? repairs, IBranchSource branches, IDefaultBranchSource defaults, IExposedSecrets secrets, ILiveNotifier live, [FromServices] FrameReadings? frames, IDossierStore dossiers, MissionProgress progress, CancellationToken ct) =>
         {
             if (!Owns(id, runnerName(context), missions, mandates) || string.IsNullOrWhiteSpace(request.Claim) || string.IsNullOrWhiteSpace(request.WhatChangedAndWhy))
             {
                 return Results.NotFound();
+            }
+            // Only a mission that waits for a hand-over takes one, and one at a time: what follows records the branch of the agent and forgets the pull request the gateway opened for the last one, so a dossier sent
+            // again (the runner gave up waiting for the answer) would undo what the first one led to
+            using var turn = await progress.HandOverTurnAsync(id, ct);
+            if (missions.Get(id) is { State: not MissionState.Running })
+            {
+                // Sent again for a mission that is past it: the same dossier is acknowledged, another one is refused
+                return IsSentAgain(dossiers.Get(id), request) ? Results.Ok() : Results.Conflict(new { error = "the mission does not wait for a hand-over" });
             }
             // What is masked of an exposed secret in what the worker wrote (ADR 0061): read with the branch below; nothing for any other problem
             var redaction = SecretRedaction.None;
@@ -317,6 +340,9 @@ internal static partial class MissionRunnerEndpoints
             return result.Ok ? Results.Ok() : Results.Conflict(new { error = result.Refusal });
         });
     }
+
+    // The dossier that the control plane holds already, which the runner took for lost: the same evidence, and the same commit unless the control plane kept none (it refused the branch)
+    private static bool IsSentAgain(Dossier? held, MissionHandOver request) => held is not null && (held.Commit is null || held.Commit == request.Commit) && held.EvidenceDigests.SequenceEqual(Bounded(request.EvidenceDigests), StringComparer.Ordinal);
 
     // The secrets that the CI gives to the agent's branches are read on the frame of the repository, the pushed commit's workflows included (they ran on the push); with no reader of the frame, every secret may be given
     private static async Task<ExposureSign?> ExposureOfAsync(FrameReadings? frames, string repository, string pushed, BranchChange change, CancellationToken ct)

@@ -181,13 +181,24 @@ public sealed class MissionWorldsApiTests
             return Task.FromResult(text is null ? null : new FileAt(true, text));
         }
 
-        public Task<BranchChange?> CompareAsync(string repositoryFullName, string baseBranch, string headSha, CancellationToken cancellationToken)
+        /// <summary>Holds the next reading of a branch until the test lets it go: a hand-over that takes long.</summary>
+        public TaskCompletionSource? Hold { get; set; }
+
+        /// <summary>Completed when a reading is held.</summary>
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<BranchChange?> CompareAsync(string repositoryFullName, string baseBranch, string headSha, CancellationToken cancellationToken)
         {
+            if (Hold is { } hold)
+            {
+                Held.TrySetResult();
+                await hold.Task.WaitAsync(cancellationToken);
+            }
             if (headSha != Head)
             {
-                return Task.FromResult(Change);
+                return Change;
             }
-            return Task.FromResult(PullRequestUnreadable ? null : PullRequestChange ?? Change);
+            return PullRequestUnreadable ? null : PullRequestChange ?? Change;
         }
 
         public Task<OpenedPullRequest> OpenPullRequestFromBranchAsync(string repositoryFullName, string baseBranch, string branch, string expectedSha, string title, string body, CancellationToken cancellationToken)
@@ -2624,6 +2635,80 @@ public sealed class MissionWorldsApiTests
         var (title, body) = forge.Texts.Single();
         title.Should().Be("fix(deps): update 2 dependencies of example/shop");
         body.Should().Contain("- #12: `bump a from 1 to 2`").And.Contain("- #13: `bump b from 3 to 4`").And.NotContain("#14");
+    }
+
+    [Fact]
+    public async Task A_hand_over_sent_again_is_answered_and_leaves_the_pull_request_that_the_gateway_opened()
+    {
+        // The runner gave up waiting for the answer of the first one and sends the same dossier again: the lot has no pull request of its own, so forgetting the one of the gateway would strand its merge
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartLotProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        string[] kept = ["Lot kept: #12", "Lot kept: #13", "Lot kept: #14"];
+        (await HandOverBranchAsync(runner, staging, openPoints: kept)).EnsureSuccessStatusCode();
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/open-pull-request", null, Ct)).EnsureSuccessStatusCode();
+
+        (await HandOverBranchAsync(runner, staging, start: false, openPoints: kept)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the gateway still knows its pull request");
+    }
+
+    [Fact]
+    public async Task A_hand_over_sent_again_while_the_first_is_still_being_read_waits_for_it_and_records_the_branch_once()
+    {
+        var forge = new FakeForge { Hold = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartLotProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        string[] kept = ["Lot kept: #12", "Lot kept: #13", "Lot kept: #14"];
+
+        var first = HandOverBranchAsync(runner, staging, openPoints: kept);
+        await forge.Held.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        var second = HandOverBranchAsync(runner, staging, start: false, openPoints: kept);
+        (await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(500), Ct))).Should().NotBeSameAs(second, "the second one waits for its turn");
+        forge.Hold.SetResult();
+
+        (await first).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await second).StatusCode.Should().Be(HttpStatusCode.OK);
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/open-pull-request", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Another_dossier_for_a_mission_that_waits_for_none_is_refused()
+    {
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartLotProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        string[] kept = ["Lot kept: #12", "Lot kept: #13", "Lot kept: #14"];
+        (await HandOverBranchAsync(runner, staging, openPoints: kept)).EnsureSuccessStatusCode();
+
+        (await HandOverBranchAsync(runner, staging, start: false, commit: new string('b', 40), openPoints: kept)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task A_refused_hand_over_sent_again_is_acknowledged_too()
+    {
+        // The branch is not at the commit said: the control plane keeps the dossier with the reason and no commit, and the same dossier sent again is still the same
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartLotProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        forge.Change = null;
+        (await HandOverBranchAsync(runner, staging)).EnsureSuccessStatusCode();
+        factory.Services.GetRequiredService<IDossierStore>().Get(staging)!.Commit.Should().BeNull();
+
+        (await HandOverBranchAsync(runner, staging, start: false)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
