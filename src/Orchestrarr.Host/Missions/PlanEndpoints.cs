@@ -120,14 +120,15 @@ internal static class PlanEndpoints
             World? earlierOf(ValidatedRow chosen) => chosen.Id is { } rowId && store?.Get(PlanEntryFactory.ProblemIdOf(rowId)) is { } before ? before.Entry.MaxWorld : null;
             // The global stop abandons what this validation has not placed yet: it does not go on once the stop is released
             var abandoned = planned?.Abandoned ?? CancellationToken.None;
+            // The pull requests of a bot on one repository are one change, planned once under the first of them (ADR 0109); every other row is planned on its own
+            var (units, lotGroups) = LotGrouping.Group(rows, table);
+            var lotOfPrimary = lotGroups.ToDictionary(group => group.Primary.Id!, StringComparer.Ordinal);
+            var lotIdOf = lotGroups.SelectMany(group => group.All.Select(member => (member.Id, Lot: PlanEntryFactory.ProblemIdOf(group.Primary.Id!)))).ToDictionary(pair => pair.Id!, pair => pair.Lot, StringComparer.Ordinal);
             _ = Task.Run(async () =>
             {
                 using var bound = CancellationTokenSource.CreateLinkedTokenSource(stopping, abandoned);
                 try
                 {
-                    // The pull requests of a bot on one repository are one change, planned once under the first of them (ADR 0109); every other row is planned on its own
-                    var (units, lotGroups) = LotGrouping.Group(rows, table);
-                    var lotOfPrimary = lotGroups.ToDictionary(group => group.Primary.Id!, StringComparer.Ordinal);
                     var planning = PlannedInTurn(units, table, Math.Max(1, agents.LeadMaxConcurrent), chosen => chosen.Id is { } unitId && lotOfPrimary.TryGetValue(unitId, out var group)
                         ? PrepareLotAsync(group, earlierOf, table, subject, lead, conductor, audit, stop, time, applications, bound.Token)
                         : PrepareAsync(chosen, earlierOf(chosen), table, subject, lead, sources, conductor, audit, stop, time, applications, bound.Token));
@@ -194,7 +195,7 @@ internal static class PlanEndpoints
                     live.Publish(LiveTopics.Missions);
                 }
             }, CancellationToken.None);
-            var answer = rows.Select(chosen => new ValidatedProblem(chosen.Id!, PlanEntryFactory.ProblemIdOf(chosen.Id!), null, null, null, Planning: true))
+            var answer = rows.Select(chosen => new ValidatedProblem(chosen.Id!, lotIdOf.GetValueOrDefault(chosen.Id!) ?? PlanEntryFactory.ProblemIdOf(chosen.Id!), null, null, null, Planning: true))
                 .Concat(alreadyTaken.Select(chosen => new ValidatedProblem(chosen.Id!, PlanEntryFactory.ProblemIdOf(chosen.Id!), null, null, "alreadyQueued")))
                 .Concat(unknown.Select(chosen => new ValidatedProblem(chosen.Id ?? string.Empty, null, null, null, "theTableChanged"))).ToList();
             return Results.Json(new ValidatePlanResponse(answer), statusCode: StatusCodes.Status202Accepted);
