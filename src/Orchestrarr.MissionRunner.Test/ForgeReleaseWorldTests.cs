@@ -159,6 +159,25 @@ public sealed class ForgeReleaseWorldTests
         validate.Should().NotThrow();
     }
 
+    [Theory]
+    [InlineData(300, false)]
+    [InlineData(301, true)]
+    public void A_runner_that_would_ask_so_rarely_that_it_looks_gone_is_refused_at_the_start(int seconds, bool refused)
+    {
+        var options = new MissionRunnerOptions { ControlPlaneUrl = new Uri("http://127.0.0.1:5000"), Token = "x", StagingMachine = "staging-1", LabTool = "/lab/lab.sh", Worlds = ["Release"], ReleaseBy = "Forge", PipelineAskSeconds = seconds };
+
+        var validate = () => options.Validate();
+
+        if (refused)
+        {
+            validate.Should().Throw<InvalidOperationException>().WithMessage("*PipelineAskSeconds*");
+        }
+        else
+        {
+            validate.Should().NotThrow();
+        }
+    }
+
     [Fact]
     public void A_runner_that_releases_in_the_lab_without_a_deployment_machine_or_by_an_unknown_way_is_refused_at_the_start()
     {

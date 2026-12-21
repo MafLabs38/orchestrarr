@@ -37,6 +37,7 @@ public sealed class MissionProgress(TimeProvider time)
                 {
                     _lines.TryRemove(oldest, out _);
                     _last.TryRemove(oldest, out _);
+                    _heard.TryRemove(oldest, out _);
                 }
             }
         }
@@ -96,6 +97,18 @@ public sealed class MissionProgress(TimeProvider time)
     /// <summary>How many times a mission whose work stopped with nothing handed over is offered again, for one lifetime of the control plane (the count is not kept across a start): a work that stops each time is
     /// left to the sweep, which ends it when its mandate expires, and that expiry bounds it in every case.</summary>
     public const int ResumesAllowed = 2;
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _heard = new(StringComparer.Ordinal);
+    private readonly DateTimeOffset _since = time.GetUtcNow();
+
+    /// <summary>How long a runner may say nothing of a mission it works on: it calls about it every few seconds, and the longest answer it waits for takes five minutes.</summary>
+    public static readonly TimeSpan SilenceAllowed = TimeSpan.FromMinutes(10);
+
+    /// <summary>The runner of the mission called about it.</summary>
+    public void Heard(string missionId) => _heard[missionId] = time.GetUtcNow();
+
+    /// <summary>Whether nothing was heard of the mission for too long: nobody works on it. After a start of the control plane, the silence counts from that start, so that a runner that works has the time to call.</summary>
+    public bool GoneSilent(string missionId) => time.GetUtcNow() - _heard.GetValueOrDefault(missionId, _since) >= SilenceAllowed;
 
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _handOvers = new(StringComparer.Ordinal);
 
@@ -180,6 +193,17 @@ internal static partial class MissionRunnerEndpoints
 
     public static void MapMissionRunnerRoutes(this RouteGroupBuilder group, Func<HttpContext, string> runnerName)
     {
+        // Every call of a runner about a mission of its own, the acts included (they are mapped on this group), is its sign of life: what tells a mission that is worked on from one that was dropped
+        group.AddEndpointFilter(async (invocation, next) =>
+        {
+            var http = invocation.HttpContext;
+            if (http.Request.RouteValues.TryGetValue("id", out var value) && value is string id && Owns(id, runnerName(http), http.RequestServices.GetRequiredService<IMissionStore>(), http.RequestServices.GetRequiredService<IMandateLedger>()))
+            {
+                http.RequestServices.GetRequiredService<MissionProgress>().Heard(id);
+            }
+            return await next(invocation);
+        });
+
         group.MapPost("/missions/claim", (ClaimRequest? request, string? world, string? machine, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IDossierStore dossiers, MissionProgress progress, RepairRegistry? repairs, TimeProvider time, RunnerRegistry registry) =>
         {
             var name = runnerName(context);
@@ -415,6 +439,7 @@ internal static partial class MissionRunnerEndpoints
         {
             progress.Offered(mission.Id, machine);
         }
+        progress.Heard(mission.Id);
         var current = repairs?.Effective(mission.ProblemId, entry);
         return Results.Ok(new MissionClaimResponse(new ClaimedMission(mission.Id, mission.ProblemId, mission.ApplicationId, mission.World.ToString(), mission.Objective, entry.Repositories[0], current?.Number ?? entry.PullRequest, current?.Head ?? entry.HeadSha,
             mandate.ExpiresAt, [.. mandate.Acts.Select(act => act.ToString())], conductor.AcceptedCommit(mission.Id) ?? entry.HeadSha, rework, rework ? progress.RemarksOf(mission.Id) : null, repairs?.FixOf(mission.ProblemId) is not null ? entry.PullRequest : null, mission.Instruction, takesMachine ? machine : null,
@@ -437,13 +462,16 @@ internal static partial class MissionRunnerEndpoints
     // The pass that a send-back asks for has not been handed out yet
     private static bool IsReworkDue(Mission candidate, IDossierStore dossiers, MissionProgress progress) => IsSentBack(candidate, dossiers) && !progress.WasOffered(candidate.Id, candidate.SendBacks);
 
-    // A running mission of a world that works on a lab machine whose work stopped with nothing handed over: no machine holds it any more (the control plane started again and put its machines to qualify, or the lease
-    // expired because its runner gave no sign of life), so no runner works on it. It is offered again, a few times, rather than holding the line of its repository until its mandate expires. Never while the global stop
-    // is engaged: a work that the stop cut is in the same state, and the sweep ends it at its next pass (a stop released before that pass lets it be taken up)
+    // A running mission whose work stopped with nothing handed over, so that no runner works on it. It is offered again, a few times, rather than holding the line of its repository until its mandate expires. In a world that
+    // works on a lab machine, that is a mission no machine holds any more (the control plane started again and put its machines to qualify, or the lease expired because its runner gave no sign of life); in the others (the
+    // Git world, a release by a branch), which hold no machine, one the runner has said nothing of for a while (its work died on an error). Never while the global stop is engaged: a work that the stop cut is in the same
+    // state, and the sweep ends it at its next pass (a stop released before that pass lets it be taken up)
     private static bool IsInterrupted(Mission candidate, MachinePool? pool, IStopSignal? stop, IApplicationCatalog catalog, IProblemStore problems, IDossierStore dossiers, MissionProgress progress) =>
-        candidate.State == MissionState.Running && pool is not null && stop is not { Engaged: true } && !IsReworkDue(candidate, dossiers, progress) && progress.CanResume(candidate.Id)
-        && !pool.All().Any(held => held.State == MachineState.InProcess && string.Equals(held.MissionId, candidate.Id, StringComparison.Ordinal))
-        && problems.Get(candidate.ProblemId)?.Entry is { Repositories.Count: 1 } entry && TakesMachine(candidate.World, catalog.Find($"repository:{entry.Repositories[0]}"));
+        candidate.State == MissionState.Running && stop is not { Engaged: true } && !IsReworkDue(candidate, dossiers, progress) && progress.CanResume(candidate.Id)
+        && problems.Get(candidate.ProblemId)?.Entry is { Repositories.Count: 1 } entry
+        && (TakesMachine(candidate.World, catalog.Find($"repository:{entry.Repositories[0]}"))
+            ? pool is not null && !pool.All().Any(held => held.State == MachineState.InProcess && string.Equals(held.MissionId, candidate.Id, StringComparison.Ordinal))
+            : progress.GoneSilent(candidate.Id));
 
     // One problem at a time on one repository (FR-MIS-6): a mission is offered only when its problem is the oldest of those in progress on its repository, so that what was proved in staging is what is merged and deployed. The priority does not enter here: it changes while a problem runs, and the turn of a repository must not change under a change that is half way to production (ADR 0050)
     internal static bool IsItsTurn(Mission candidate, IProblemStore problems)

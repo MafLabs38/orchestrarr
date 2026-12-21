@@ -21,6 +21,7 @@ namespace Orchestrarr.Host.Test;
 public sealed class MissionWorldsApiTests
 {
     private static readonly string Token = new('w', 48);
+    private static readonly string OtherToken = new('o', 48);
     private static readonly string Head = new('d', 40);
     private static readonly string MergeCommit = new('e', 40);
     private static readonly string Tree = new('7', 40);
@@ -389,6 +390,9 @@ public sealed class MissionWorldsApiTests
         /// <summary>A clock that a test moves, when it needs to wait for what the driver asks again after a while.</summary>
         public Microsoft.Extensions.Time.Testing.FakeTimeProvider? Clock { get; init; }
 
+        /// <summary>A second runner is declared beside the one of the tests.</summary>
+        public bool OtherRunner { get; init; }
+
         /// <summary>The controller of this host.</summary>
         public SaysGateway Controller { get; } = new(decisions);
 
@@ -434,6 +438,11 @@ public sealed class MissionWorldsApiTests
             builder.UseSetting("Missions:ReleaseRunner", "runner-staging");
             builder.UseSetting("Tasks:Runners:0:Name", "runner-staging");
             builder.UseSetting("Tasks:Runners:0:Token", Token);
+            if (OtherRunner)
+            {
+                builder.UseSetting("Tasks:Runners:1:Name", "runner-other");
+                builder.UseSetting("Tasks:Runners:1:Token", OtherToken);
+            }
         }
     }
 
@@ -2709,6 +2718,38 @@ public sealed class MissionWorldsApiTests
         factory.Services.GetRequiredService<IDossierStore>().Get(staging)!.Commit.Should().BeNull();
 
         (await HandOverBranchAsync(runner, staging, start: false)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_git_mission_whose_work_died_is_offered_again_once_its_runner_has_said_nothing_of_it_for_a_while()
+    {
+        // The Git world holds no machine: nothing else says that nobody works on the mission any more
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge) { Clock = new(DateTimeOffset.UtcNow), OtherRunner = true };
+        _ = await StartLotProblemAsync(factory);
+        using var runner = Runner(factory);
+        using var stranger = factory.CreateClient();
+        stranger.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", OtherToken);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        (await HandOverBranchAsync(runner, staging, openPoints: ["Lot kept: #12", "Lot kept: #13", "Lot kept: #14"])).EnsureSuccessStatusCode();
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+
+        factory.Clock.Advance(MissionProgress.SilenceAllowed - TimeSpan.FromMinutes(1));
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/progress", new { line = "Waiting for the pipeline" }, Ct)).EnsureSuccessStatusCode();
+        factory.Clock.Advance(MissionProgress.SilenceAllowed - TimeSpan.FromMinutes(1));
+        (await ClaimAsync(runner, "Git")).ValueKind.Should().Be(JsonValueKind.Null, "its runner was heard: it is working on it");
+
+        factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        (await stranger.PostAsJsonAsync($"/api/v1/runner/missions/{git}/progress", new { line = "not mine" }, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var again = await ClaimAsync(runner, "Git");
+        again.GetProperty("missionId").GetString().Should().Be(git, "a call of another runner is no sign of life");
+        again.GetProperty("resumed").GetBoolean().Should().BeTrue();
+        (await ClaimAsync(runner, "Git")).ValueKind.Should().Be(JsonValueKind.Null, "the claim is a sign of life too: it is not handed to two lanes");
+
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(true, new AuditEntry(factory.Clock.GetUtcNow(), AuditEvents.KillSwitchEngaged, "alice", null, null), Ct);
+        factory.Clock.Advance(MissionProgress.SilenceAllowed);
+        (await ClaimAsync(runner, "Git")).ValueKind.Should().Be(JsonValueKind.Null, "nothing is taken up again under the global stop");
     }
 
     [Fact]

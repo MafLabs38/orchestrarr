@@ -85,6 +85,9 @@ public sealed partial class MissionRunnerOptions
 
     public int PipelineAskSeconds { get; set; } = 15;
 
+    // The control plane takes a mission nobody called about for ten minutes for dropped (and a machine-less one has no other sign of life): asking less often than this would look like that
+    public const int MaxPipelineAskSeconds = 300;
+
     /// <summary>The agent that repairs a change that does not pass in staging (ADR 0044). Not configured: a change that does not pass is handed over as it is.</summary>
     public RepairSettings Repair { get; set; } = new();
 
@@ -134,9 +137,9 @@ public sealed partial class MissionRunnerOptions
         {
             throw new InvalidOperationException($"MissionRunner:GitLanes must be 1 to {MaxGitLanes}.");
         }
-        if (PipelineAskSeconds < 1 || PipelineWaitMinutes < 1 || StepTimeoutMinutes < 1 || StackWaitSeconds < 10 || StackWaitSeconds >= StepTimeoutMinutes * 60 || !DeploymentPort.IsValidBase(DeployPortBase))
+        if (PipelineAskSeconds is < 1 or > MaxPipelineAskSeconds || PipelineWaitMinutes < 1 || StepTimeoutMinutes < 1 || StackWaitSeconds < 10 || StackWaitSeconds >= StepTimeoutMinutes * 60 || !DeploymentPort.IsValidBase(DeployPortBase))
         {
-            throw new InvalidOperationException("MissionRunner: PipelineAskSeconds, PipelineWaitMinutes and StepTimeoutMinutes must be at least 1, StackWaitSeconds at least 10 and below the step's timeout, and DeployPortBase must leave room for 100 ports below 65535.");
+            throw new InvalidOperationException("MissionRunner: PipelineAskSeconds must be 1 to 300, PipelineWaitMinutes and StepTimeoutMinutes at least 1, StackWaitSeconds at least 10 and below the step's timeout, and DeployPortBase must leave room for 100 ports below 65535.");
         }
         if (IsolationCanaries.Concat(RequiredRoutes).FirstOrDefault(address => !MachineAddressShape().IsMatch(address)) is { } wrong)
         {
