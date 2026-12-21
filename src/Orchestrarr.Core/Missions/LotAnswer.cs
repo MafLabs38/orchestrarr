@@ -69,6 +69,6 @@ public sealed partial record LotAnswer(IReadOnlyList<int> Kept, IReadOnlyDiction
     /// <summary>The members that the answer keeps, in the order of the lot; the lot as it is after the answer.</summary>
     public IReadOnlyList<LotMember> KeptOf(IReadOnlyList<LotMember> members) => [.. members.Where(member => Kept.Contains(member.PullRequest))];
 
-    [GeneratedRegex("#(\\d{1,9})", RegexOptions.None, 250)]
+    [GeneratedRegex("^(?:Lot kept|Lot dropped):\\s*#(\\d{1,9})", RegexOptions.IgnoreCase, 250)]
     private static partial Regex Number();
 }

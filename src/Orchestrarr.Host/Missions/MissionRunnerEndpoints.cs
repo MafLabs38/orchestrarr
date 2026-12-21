@@ -448,7 +448,7 @@ internal static partial class MissionRunnerEndpoints
     {
         foreach (var member in answer.KeptOf(entry.Members!))
         {
-            var verdict = await bots.JudgeAsync(entry with { PullRequest = member.PullRequest, HeadSha = member.HeadSha, Members = null }, cancellationToken, waitForMergeState: false);
+            var verdict = await bots.JudgeAsync(entry with { PullRequest = member.PullRequest, HeadSha = member.HeadSha, Members = null }, cancellationToken, waitForMergeState: false, unreadIsLeft: true);
             if (verdict.Kind == Freshness.Left)
             {
                 return $"pull request #{member.PullRequest} cannot be in the lot: {verdict.Reason}";

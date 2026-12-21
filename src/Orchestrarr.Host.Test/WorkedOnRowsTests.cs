@@ -88,6 +88,23 @@ public sealed class WorkedOnRowsTests
     }
 
     [Fact]
+    public void A_pull_request_validated_again_on_its_own_after_a_lot_is_told_by_its_own_run()
+    {
+        static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc" };
+        var older = Run("lot-1", ProblemState.Closed, endedAt: T0.AddMinutes(30)) with { Entry = Entry("lot-1") with { Members = [new LotMember("pr:o/shop#12", 12, "abc", "a")] } };
+        var alone = Run("pr:o/shop#12", ProblemState.InProgress) with { StartedAt = T0.AddDays(2) };
+        var store = new InMemoryProblemStore();
+        store.Save(older);
+        store.Save(alone);
+        using var services = Services(store);
+
+        var rows = ProblemsEndpoints.MarkWorkedOn([Bot("pr:o/shop#12", 12)], services, fleetReadAt: T0.AddDays(3));
+
+        rows.Single().InProgress.Should().BeTrue("its own run is in progress");
+        rows.Single().RecentlyDone.Should().BeFalse("the older lot that carried it is over");
+    }
+
+    [Fact]
     public void A_decision_done_is_taken_until_the_fleet_is_read_again_and_one_put_aside_stays_a_decision_taken()
     {
         var store = new InMemoryProblemStore();
