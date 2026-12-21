@@ -341,8 +341,8 @@ internal static partial class MissionRunnerEndpoints
         });
     }
 
-    // The dossier that the control plane holds already: the same commit on the same evidence, which the runner took for lost
-    private static bool IsSentAgain(Dossier? held, MissionHandOver request) => held is not null && held.Commit == request.Commit && held.EvidenceDigests.SequenceEqual(Bounded(request.EvidenceDigests), StringComparer.Ordinal);
+    // The dossier that the control plane holds already, which the runner took for lost: the same evidence, and the same commit unless the control plane kept none (it refused the branch)
+    private static bool IsSentAgain(Dossier? held, MissionHandOver request) => held is not null && (held.Commit is null || held.Commit == request.Commit) && held.EvidenceDigests.SequenceEqual(Bounded(request.EvidenceDigests), StringComparer.Ordinal);
 
     // The secrets that the CI gives to the agent's branches are read on the frame of the repository, the pushed commit's workflows included (they ran on the push); with no reader of the frame, every secret may be given
     private static async Task<ExposureSign?> ExposureOfAsync(FrameReadings? frames, string repository, string pushed, BranchChange change, CancellationToken ct)

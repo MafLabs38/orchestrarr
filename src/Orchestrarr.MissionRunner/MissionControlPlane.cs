@@ -86,9 +86,11 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
 
     // A hand-over and an act make the control plane read the forge and have the controller judge: they take as long as that takes (a lot of pull requests is checked one by one). What watches the work answers at once, or not at all
     private static readonly TimeSpan JudgedAnswer = TimeSpan.FromMinutes(5);
-    private static readonly TimeSpan QuickAnswer = TimeSpan.FromSeconds(30);
 
     private readonly HttpClient _http;
+
+    /// <summary>How long the heartbeat and the reading of the global stop wait: what watches the work answers at once, or not at all.</summary>
+    internal TimeSpan QuickAnswer { get; init; } = TimeSpan.FromSeconds(30);
     private readonly MissionRunnerOptions _options;
 
     public MissionControlPlane(HttpClient http, MissionRunnerOptions options)
@@ -194,7 +196,7 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
         return response.IsSuccessStatusCode;
     }
 
-    private static CancellationTokenSource Quick(CancellationToken cancellationToken)
+    private CancellationTokenSource Quick(CancellationToken cancellationToken)
     {
         var quick = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         quick.CancelAfter(QuickAnswer);
