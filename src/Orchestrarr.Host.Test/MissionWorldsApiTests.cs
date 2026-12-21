@@ -2627,6 +2627,27 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_hand_over_sent_again_is_answered_and_leaves_the_pull_request_that_the_gateway_opened()
+    {
+        // The runner gave up waiting for the answer of the first one and sends the same dossier again: the lot has no pull request of its own, so forgetting the one of the gateway would strand its merge
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge);
+        _ = await StartLotProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        string[] kept = ["Lot kept: #12", "Lot kept: #13", "Lot kept: #14"];
+        (await HandOverBranchAsync(runner, staging, openPoints: kept)).EnsureSuccessStatusCode();
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/open-pull-request", null, Ct)).EnsureSuccessStatusCode();
+
+        (await HandOverBranchAsync(runner, staging, start: false, openPoints: kept)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await HandOverBranchAsync(runner, staging, start: false, commit: new string('b', 40), openPoints: kept)).StatusCode.Should().Be(HttpStatusCode.Conflict, "another dossier for a mission that waits for none is refused");
+
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).StatusCode.Should().Be(HttpStatusCode.OK, "the gateway still knows its pull request");
+    }
+
+    [Fact]
     public async Task A_kept_pull_request_that_someone_other_than_its_bot_moved_is_not_in_the_lot()
     {
         var forge = new FakeForge();
