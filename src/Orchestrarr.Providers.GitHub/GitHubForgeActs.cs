@@ -73,7 +73,7 @@ public sealed partial class GitHubForgeActs : IForgeActs
                 return new MergeResult(true, commit, null);
             }
             var message = body?.RootElement.TryGetProperty("message", out var text) == true ? text.GetString() : null;
-            return new MergeResult(false, null, $"{(int)response.StatusCode}: {message ?? "the forge refused the merge"}", ChecksNotOverYet(message), ReviewMissing(message), Transient: (int)response.StatusCode >= 500, NotMergeable: NotMergeable(message));
+            return new MergeResult(false, null, $"{(int)response.StatusCode}: {message ?? "the forge refused the merge"}", ChecksNotOverYet(message), ReviewMissing(message), Transient: (int)response.StatusCode >= 500 || BaseBranchMoved(message), NotMergeable: NotMergeable(message));
         }
         catch (Exception failure) when (failure is HttpRequestException or TaskCanceledException or JsonException)
         {
@@ -487,6 +487,11 @@ public sealed partial class GitHubForgeActs : IForgeActs
             return null;
         }
     }
+
+    // What GitHub says (405) when the base branch moved, or its mergeability was not worked out yet, between the moment the pull request was read and the merge: "Base branch was modified. Review and try the merge again." It is what a person
+    // answers by trying again; it is a wait, not a refusal (the same words about the *head* branch are not: the commit that was accepted is no longer the one on the pull request)
+    internal static bool BaseBranchMoved(string? message) =>
+        message is not null && message.Contains("Base branch was modified", StringComparison.OrdinalIgnoreCase);
 
     // What GitHub says (405) of a pull request that cannot be merged as it is: "Pull Request is not mergeable"
     internal static bool NotMergeable(string? message) =>
