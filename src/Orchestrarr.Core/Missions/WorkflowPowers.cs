@@ -157,7 +157,7 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         _ => true,
     };
 
-    // A value an expression can give: whether it is one the reading knows the truth of (a quoted label, `true`, `false`) or one that a matrix gives, which the forge types (a `0`, a `null` and a quoted `'false'` are not told apart here), so that it may be true or false
+    // A value an expression can give: whether it is a boolean (the result of a comparison or a negation: `true` or `false`) or a text, which the forge types as it reads it (a quoted `'false'` is true, a `0` or a `null` of a matrix is false) and which is taken here as possibly true and possibly false
     private readonly record struct Value(string Text, bool Typed);
 
     // More tokens than any `runs-on` has: the reading below recurses once per parenthesis or negation, and the expression comes from a branch that is not trusted
@@ -275,7 +275,7 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
             case ("key", _):
                 return MatrixValues(job, text) is { } values ? [.. values.Select(value => new Value(value, false))] : null;
             case ("text", _):
-                return [new Value(text, true)];
+                return [new Value(text, false)];
             default:
                 return null;
         }
