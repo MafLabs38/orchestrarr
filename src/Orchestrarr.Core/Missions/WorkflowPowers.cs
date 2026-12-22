@@ -157,6 +157,12 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         _ => true,
     };
 
+    // A value an expression can give: whether it is one the reading knows the truth of (a quoted label, `true`, `false`) or one that a matrix gives, which the forge types (a `0`, a `null` and a quoted `'false'` are not told apart here), so that it may be true or false
+    private readonly record struct Value(string Text, bool Typed);
+
+    // More tokens than any `runs-on` has: the reading below recurses once per parenthesis or negation, and the expression comes from a branch that is not trusted
+    private const int MaxExpressionTokens = 64;
+
     private static HashSet<string>? ValuesOf(YamlMappingNode job, string text)
     {
         if (ExpressionBody().Match(text) is not { Success: true } body)
@@ -167,7 +173,7 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         var rest = body.Groups[1].Value.Trim();
         while (rest.Length > 0)
         {
-            if (ExpressionToken().Match(rest) is not { Success: true } token)
+            if (tokens.Count >= MaxExpressionTokens || ExpressionToken().Match(rest) is not { Success: true } token)
             {
                 return null;
             }
@@ -187,21 +193,24 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         }
         var at = 0;
         var values = Or(job, tokens, ref at);
-        return values is not null && at == tokens.Count ? values : null;
+        return values is not null && at == tokens.Count ? values.Select(value => value.Text).ToHashSet(StringComparer.Ordinal) : null;
     }
 
-    private const string True = "true";
-    private const string False = "false";
+    private static readonly Value[] Boolean = [new("true", true), new("false", true)];
+
+    private static bool CanBeTrue(Value value) => !value.Typed || value.Text is not ("false" or "");
+
+    private static bool CanBeFalse(Value value) => !value.Typed || value.Text is "false" or "";
 
     // or := and ('||' and)*   : an operand that is not the last gives its values that can be true
-    private static HashSet<string>? Or(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
+    private static HashSet<Value>? Or(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
     {
         var left = And(job, tokens, ref at);
-        var result = new HashSet<string>(StringComparer.Ordinal);
+        var result = new HashSet<Value>();
         while (left is not null && at < tokens.Count && tokens[at] is ("op", "||"))
         {
             at++;
-            result.UnionWith(left.Where(value => value is not (False or "")));
+            result.UnionWith(left.Where(CanBeTrue));
             left = And(job, tokens, ref at);
         }
         if (left is null)
@@ -213,14 +222,14 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     }
 
     // and := compare ('&&' compare)*   : an operand that is not the last gives its values that can be false
-    private static HashSet<string>? And(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
+    private static HashSet<Value>? And(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
     {
         var left = Compare(job, tokens, ref at);
-        var result = new HashSet<string>(StringComparer.Ordinal);
+        var result = new HashSet<Value>();
         while (left is not null && at < tokens.Count && tokens[at] is ("op", "&&"))
         {
             at++;
-            result.UnionWith(left.Where(value => value is False or ""));
+            result.UnionWith(left.Where(CanBeFalse));
             left = Compare(job, tokens, ref at);
         }
         if (left is null)
@@ -232,19 +241,19 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     }
 
     // compare := unary (('==' | '!=') unary)?   : a comparison gives true or false
-    private static HashSet<string>? Compare(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
+    private static HashSet<Value>? Compare(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
     {
         var left = Unary(job, tokens, ref at);
         if (left is not null && at < tokens.Count && tokens[at] is ("op", "==" or "!="))
         {
             at++;
-            return Unary(job, tokens, ref at) is null ? null : [True, False];
+            return Unary(job, tokens, ref at) is null ? null : [.. Boolean];
         }
         return left;
     }
 
     // unary := '!' unary | '(' or ')' | key | text   : a negation gives true or false
-    private static HashSet<string>? Unary(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
+    private static HashSet<Value>? Unary(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
     {
         if (at >= tokens.Count)
         {
@@ -254,7 +263,7 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         switch (kind, text)
         {
             case ("op", "!"):
-                return Unary(job, tokens, ref at) is null ? null : [True, False];
+                return Unary(job, tokens, ref at) is null ? null : [.. Boolean];
             case ("op", "("):
                 var inner = Or(job, tokens, ref at);
                 if (inner is null || at >= tokens.Count || tokens[at] is not ("op", ")"))
@@ -264,9 +273,9 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
                 at++;
                 return inner;
             case ("key", _):
-                return MatrixValues(job, text) is { } values ? [.. values] : null;
+                return MatrixValues(job, text) is { } values ? [.. values.Select(value => new Value(value, false))] : null;
             case ("text", _):
-                return [text];
+                return [new Value(text, true)];
             default:
                 return null;
         }
