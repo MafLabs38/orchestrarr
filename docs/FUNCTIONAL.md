@@ -169,6 +169,8 @@ An application with **no staging** skips steps 3 to 5; it goes from the plan str
 
 **FR-MIS-12.** **A repository with no pipeline gets a minimal one, and nothing else is merged there until it exists (the maintainer, 2026-12-02, ADR 0071).** A repository whose default branch holds no workflow is a problem of its own, first in its lot: a free agent writes a minimal pipeline (the lint and the tests the project has, a read-only token, no secret, no deployment, triggered by the pull requests and the pushes; the controller keeps it to the default branch) as new files only, checked by code and judged by the controller, and merged once it has run green on its commit. Its other rows go up to the staging only while it is missing (the change is proved there and nothing is merged, ADR 0087), and nothing is released from such a repository. **(M)**
 
+**FR-MIS-13.** **A fault of the infrastructure is not a result of the work** ([ADR 0110](adr/0110-a-fault-of-the-infrastructure-is-not-a-result-of-the-work.md)). When a worker could not work for a cause outside the change (no push credential made by the forge, a repository that could not be fetched, an agent image that could not be made, a machine that did not take its files), the controller is not asked: the code takes the mission up again later, a bounded number of times with a growing delay, and no attempt is used. Past the bound the maintainer is told that the infrastructure failed. **(P)** *Built.*
+
 ### 5.4 The three worlds
 
 Each world has its own **place, rights and acts**. The rights are given by the environment (credentials, protection rules, network), not by the instructions given to the agent.
