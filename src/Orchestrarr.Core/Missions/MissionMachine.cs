@@ -28,6 +28,7 @@ public static class MissionMachine
             MissionEvent.HandedOver => From(mission, MissionState.Running, missionEvent, mission with { State = MissionState.HandingOver }),
             MissionEvent.Granted => From(mission, MissionState.HandingOver, missionEvent, mission with { State = MissionState.Accepted, End = complex ? MissionEnd.DoneComplex : MissionEnd.Done }),
             MissionEvent.SentBack => SendBack(mission, loop),
+            MissionEvent.RetriedAfterInfrastructure => RetryAfterInfrastructure(mission, loop),
             MissionEvent.EndedByController => From(mission, MissionState.HandingOver, missionEvent, Ended(mission, MissionEnd.Refused, reason)),
             // A budget used up stops the mission; it is not a failure of its work (FR-MIS-4, ADR 0067)
             MissionEvent.BudgetExhausted => Ongoing(mission, missionEvent, Ended(mission, MissionEnd.Stopped, reason ?? "the budget is used up")),
@@ -48,7 +49,19 @@ public static class MissionMachine
         {
             return new MissionTransition(Ended(mission, MissionEnd.Stopped, $"its attempts are used up: the controller sent it back {mission.SendBacks} time(s), and its budget allows {mission.Budget.MaxAttempts} attempt(s)"), null);
         }
-        return new MissionTransition(mission with { State = MissionState.Running, SendBacks = mission.SendBacks + 1 }, null);
+        return new MissionTransition(mission with { State = MissionState.Running, SendBacks = mission.SendBacks + 1, NotBefore = null }, null);
+    }
+
+    // A fault of the infrastructure is nobody's attempt: the mission goes back to its worker with its send-backs as they were, a bounded number of times (ADR 0110)
+    private static MissionTransition RetryAfterInfrastructure(Mission mission, LoopPolicy loop)
+    {
+        if (mission.State != MissionState.HandingOver)
+        {
+            return Refuse(mission, MissionEvent.RetriedAfterInfrastructure, "only a mission that handed over is taken up again");
+        }
+        return mission.InfrastructureRetries >= loop.MaxInfrastructureRetriesPerMission
+            ? Refuse(mission, MissionEvent.RetriedAfterInfrastructure, $"it was taken up again {mission.InfrastructureRetries} time(s) already, the most the loop allows")
+            : new MissionTransition(mission with { State = MissionState.Running, InfrastructureRetries = mission.InfrastructureRetries + 1 }, null);
     }
 
     private static Mission Ended(Mission mission, MissionEnd end, string? reason) => mission with { State = MissionState.Ended, End = end, EndReason = reason };

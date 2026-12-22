@@ -398,7 +398,7 @@ internal static partial class MissionRunnerEndpoints
         var pool = context.RequestServices.GetService<MachinePool>();
         var catalog = context.RequestServices.GetRequiredService<IApplicationCatalog>();
         var stop = context.RequestServices.GetService<IStopSignal>();
-        var mission = missions.Open().Where(candidate => ((candidate.State == MissionState.Mandated && !progress.RecentlyOffered(candidate.Id, machine)) || IsReworkDue(candidate, dossiers, progress) || IsInterrupted(candidate, pool, stop, catalog, problems, dossiers, progress)) && MandateOf(candidate, mandates) is { } offered && offered.RunnerId == name && offered.ExpiresAt > time.GetUtcNow() && (world is null || string.Equals(candidate.World.ToString(), world, StringComparison.OrdinalIgnoreCase)))
+        var mission = missions.Open().Where(candidate => ((candidate.State == MissionState.Mandated && !progress.RecentlyOffered(candidate.Id, machine)) || IsReworkDue(candidate, dossiers, progress, time) || IsInterrupted(candidate, pool, stop, catalog, problems, dossiers, progress)) && MandateOf(candidate, mandates) is { } offered && offered.RunnerId == name && offered.ExpiresAt > time.GetUtcNow() && (world is null || string.Equals(candidate.World.ToString(), world, StringComparison.OrdinalIgnoreCase)))
             .Where(candidate => IsItsTurn(candidate, problems))
             .FirstNext(problems);
         if (mission is null || MandateOf(mission, mandates) is not { } mandate || problems.Get(mission.ProblemId)?.Entry is not { Repositories.Count: 1 } entry)
@@ -421,8 +421,8 @@ internal static partial class MissionRunnerEndpoints
         }
         var rework = mission.State == MissionState.Running;
         // A running mission is offered for the pass its send-back asks for, or, when that pass was already handed out, because its work stopped with nothing handed over
-        var resumed = rework && !IsReworkDue(mission, dossiers, progress);
-        if (rework && !resumed && !progress.TakeRework(mission.Id, mission.SendBacks))
+        var resumed = rework && !IsReworkDue(mission, dossiers, progress, time);
+        if (rework && !resumed && !progress.TakeRework(mission.Id, mission.Passes))
         {
             // Nothing is offered after all: a lease that was just taken is given back (one that the mission already held is not touched: its runner is working on it)
             if (leaseTaken && machine is not null)
@@ -450,24 +450,31 @@ internal static partial class MissionRunnerEndpoints
             // What the earlier tries of the problem came to (ADR 0106): the worker of the staging world is told, so that a new try does not make again what was sent back
             EarlierTries: mission.World == World.Staging ? EarlierTriesReader.Of(context.RequestServices.GetService<IAuditLog>(), missions, mission.ProblemId) : null,
             // The pull requests that the staging world brings into one branch when the problem is a lot of them (ADR 0109): the runner tells the agent which, as data
-            Members: mission.World == World.Staging && entry.IsLot ? entry.Members : null)));
+            Members: mission.World == World.Staging && entry.IsLot ? entry.Members : null,
+            // This pass is the one that a fault of the infrastructure asked for (ADR 0110): the runner says so, instead of saying that the controller sent the work back
+            AfterFault: rework && !resumed && mission.NotBefore is not null)));
     }
 
     /// <summary>Whether a mission of this world works on a lab machine: the staging world does, the release world does unless the repository is released through its release branch (ADR 0098), which the forge does without a machine.</summary>
     internal static bool TakesMachine(World world, ApplicationDescription? description) =>
         world == World.Staging || (world == World.Release && description?.ReleaseBranch is null);
 
-    private static bool IsSentBack(Mission candidate, IDossierStore dossiers) => candidate.State == MissionState.Running && candidate.SendBacks > 0 && dossiers.Get(candidate.Id) is not null;
+    // Sent back by the controller, or taken up again after a fault of the infrastructure (ADR 0110): both are another pass of the same mission
+    private static bool IsSentBack(Mission candidate, IDossierStore dossiers) => candidate.State == MissionState.Running && candidate.Passes > 0 && dossiers.Get(candidate.Id) is not null;
 
     // The pass that a send-back asks for has not been handed out yet
-    private static bool IsReworkDue(Mission candidate, IDossierStore dossiers, MissionProgress progress) => IsSentBack(candidate, dossiers) && !progress.WasOffered(candidate.Id, candidate.SendBacks);
+    private static bool IsReworkPending(Mission candidate, IDossierStore dossiers, MissionProgress progress) => IsSentBack(candidate, dossiers) && !progress.WasOffered(candidate.Id, candidate.Passes);
+
+    // ... and the moment before which it is not taken up again has passed (a fault of the infrastructure is not mended by asking at once)
+    private static bool IsReworkDue(Mission candidate, IDossierStore dossiers, MissionProgress progress, TimeProvider time) =>
+        IsReworkPending(candidate, dossiers, progress) && (candidate.NotBefore is not { } notBefore || notBefore <= time.GetUtcNow());
 
     // A running mission whose work stopped with nothing handed over, so that no runner works on it. It is offered again, a few times, rather than holding the line of its repository until its mandate expires. In a world that
     // works on a lab machine, that is a mission no machine holds any more (the control plane started again and put its machines to qualify, or the lease expired because its runner gave no sign of life); in the others (the
     // Git world, a release by a branch), which hold no machine, one the runner has said nothing of for a while (its work died on an error). Never while the global stop is engaged: a work that the stop cut is in the same
     // state, and the sweep ends it at its next pass (a stop released before that pass lets it be taken up)
     private static bool IsInterrupted(Mission candidate, MachinePool? pool, IStopSignal? stop, IApplicationCatalog catalog, IProblemStore problems, IDossierStore dossiers, MissionProgress progress) =>
-        candidate.State == MissionState.Running && stop is not { Engaged: true } && !IsReworkDue(candidate, dossiers, progress) && progress.CanResume(candidate.Id)
+        candidate.State == MissionState.Running && stop is not { Engaged: true } && !IsReworkPending(candidate, dossiers, progress) && progress.CanResume(candidate.Id)
         && problems.Get(candidate.ProblemId)?.Entry is { Repositories.Count: 1 } entry
         && (TakesMachine(candidate.World, catalog.Find($"repository:{entry.Repositories[0]}"))
             ? pool is not null && !pool.All().Any(held => held.State == MachineState.InProcess && string.Equals(held.MissionId, candidate.Id, StringComparison.Ordinal))

@@ -437,6 +437,34 @@ public sealed class MissionRunnerApiTests
     }
 
     [Fact]
+    public async Task A_dossier_that_says_the_infrastructure_failed_is_not_judged_and_the_mission_is_offered_again_only_later()
+    {
+        // ADR 0110: the controller is never asked, no attempt is used, and the runner is not handed the mission again at once
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var factory = new SandboxFactory { Clock = clock, ControllerSays = """{"decision":"send-back","reasons":["nothing was done"],"remarks":"do it"}""" };
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
+        var dossier = new { claim = "Nothing was done", whatChangedAndWhy = "the forge made no credential now", evidenceDigests = new[] { MissionEvidence.InfrastructureCredential }, openPoints = Array.Empty<string>(), complex = true, complexReason = "nothing" };
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover", dossier, Ct)).EnsureSuccessStatusCode();
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+
+        await driver.PassAsync(Ct);
+
+        factory.Services.GetRequiredService<MissionProgress>().Lines(missionId).Should().NotContain(line => line.Contains("reads the dossier", StringComparison.Ordinal));
+        var mission = factory.Services.GetRequiredService<IMissionStore>().Get(missionId)!;
+        (mission.State, mission.SendBacks, mission.InfrastructureRetries).Should().Be((MissionState.Running, 0, 1));
+        (await ClaimedAsync(runner)).Should().BeNull("the mission is not taken up again before its time");
+        clock.Advance(TimeSpan.FromMinutes(2));
+        var again = await ClaimedAsync(runner);
+        again!.MissionId.Should().Be(missionId);
+        again.AfterFault.Should().BeTrue();
+    }
+
+    private static async Task<ClaimedMission?> ClaimedAsync(HttpClient runner) =>
+        (await (await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct)).Content.ReadFromJsonAsync<MissionClaimResponse>(Ct))?.Mission;
+
+    [Fact]
     public async Task A_grant_that_the_facts_do_not_support_ends_the_mission_and_the_controller_is_not_asked_again()
     {
         using var factory = new SandboxFactory { ControllerSays = """{"decision":"grant","reasons":["fine"],"remarks":""}""", ForgeReadable = false };

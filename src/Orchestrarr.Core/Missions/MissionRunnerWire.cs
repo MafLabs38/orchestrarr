@@ -6,7 +6,7 @@ namespace Orchestrarr.Core.Missions;
 /// </summary>
 public sealed record ClaimedMission(string MissionId, string ProblemId, string ApplicationId, string World, string Objective, string Repository, int? PullRequest, string? HeadSha, DateTimeOffset MandateExpiresAt,
     IReadOnlyList<string> Acts, string? Commit = null, bool Rework = false, string? Remarks = null, int? Replaces = null, string? Instruction = null, string? Machine = null, bool WholeStack = false, Applications.DeclaredCommands? Declared = null,
-    bool Resumed = false, IReadOnlyList<string>? EarlierTries = null, IReadOnlyList<LotMember>? Members = null);
+    bool Resumed = false, IReadOnlyList<string>? EarlierTries = null, IReadOnlyList<LotMember>? Members = null, bool AfterFault = false);
 
 public sealed record MissionClaimResponse(ClaimedMission? Mission);
 
@@ -160,6 +160,28 @@ public static class MissionEvidence
             && (declared?.Migrates != true || (Said(BackupStep) && (Said(RestoreStep) || said.Contains(RestoreNone))))
             && ReleaseFailureOf(said) is null;
     }
+
+    /// <summary>
+    /// The work could not be done for a cause outside the change (ADR 0110): what a developer would simply try again without touching the code. A claim of the runner, like every marker: what it can do with it is to
+    /// delay its own work a bounded number of times, never to widen a power. A fixed word follows, never free text.
+    /// </summary>
+    public const string Infrastructure = "infrastructure:";
+
+    /// <summary>The forge made no credential to push the agent's branch now.</summary>
+    public const string InfrastructureCredential = Infrastructure + "push-credential";
+
+    /// <summary>The repository could not be fetched on the staging machine.</summary>
+    public const string InfrastructureFetch = Infrastructure + "fetch";
+
+    /// <summary>The image of the agent could not be made on the staging machine.</summary>
+    public const string InfrastructureAgentImage = Infrastructure + "agent-image";
+
+    /// <summary>The staging machine did not take what the runner placed on it.</summary>
+    public const string InfrastructureMachine = Infrastructure + "machine";
+
+    /// <summary>What a marker of an infrastructure fault says failed, or null when the dossier holds none. Only the fixed words are read.</summary>
+    public static string? InfrastructureOf(IEnumerable<string>? evidence) =>
+        (evidence ?? []).FirstOrDefault(entry => entry is InfrastructureCredential or InfrastructureFetch or InfrastructureAgentImage or InfrastructureMachine)?[Infrastructure.Length..];
 
     /// <summary>The reason written by a refusal marker of a dossier, or null when the dossier holds none.</summary>
     public static string? RefusalOf(IEnumerable<string> evidence) => evidence.FirstOrDefault(entry => entry is RefusedConflict or RefusedMoved);

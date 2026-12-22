@@ -525,14 +525,15 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
     // A mission that is sent back starts another attempt, and an attempt has the time that the approved budget gives it: the checks and the preparation of the machine alone take minutes, so a mandate that counted
     // from the first attempt cut an agent that was making progress. The time of the whole problem is the sweep's (MaxHoursPerProblem), and the approval bounds the end (ADR 0082). Like the issue of a mandate, the
     // longer power is written to the audit trail first: if the trail cannot take it, the mandate keeps the end it has (the order is not crossed by the save of the mission, which holds no power)
-    private async Task RenewTheTimeAsync(Mission mission, ProblemRun run)
+    // after: the wait before the attempt begins (a mission taken up again after a fault of the infrastructure, ADR 0110), which is not time of the attempt
+    private async Task RenewTheTimeAsync(Mission mission, ProblemRun run, TimeSpan after = default)
     {
         if (mission.MandateId is not { } id || mandates.Get(id) is not { } mandate || mandates.IsRevoked(id))
         {
             return;
         }
-        var until = MandateEnd(time.GetUtcNow(), mission.Budget, run.Approval.ExpiresAt);
-        if (until <= mandate.ExpiresAt || !await RequiredAsync(MissionAuditEvents.MandateRenewed, id, Text($"attempt {mission.SendBacks + 1}, until {until:u}"), CancellationToken.None))
+        var until = MandateEnd(time.GetUtcNow() + after, mission.Budget, run.Approval.ExpiresAt);
+        if (until <= mandate.ExpiresAt || !await RequiredAsync(MissionAuditEvents.MandateRenewed, id, Text($"attempt {mission.Passes + 1}, until {until:u}"), CancellationToken.None))
         {
             return;
         }

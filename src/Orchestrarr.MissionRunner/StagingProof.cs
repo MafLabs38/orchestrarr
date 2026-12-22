@@ -73,7 +73,12 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
                 return Refused(mission, $"The pull request conflicts with its base branch and the agent that was given the conflict pushed no resolution{(conflicted.Said.Length > 0 ? $" (it said: {Tail(conflicted.Said)})" : string.Empty)}: {Tail(checkout.Output)}", MissionEvidence.RefusedConflict);
             }
 
-            return Refused(mission, $"The pull request could not be fetched and merged on the staging machine ({(conflict ? "a conflict with the base branch" : "the checkout failed")}): {Tail(checkout.Output)}", conflict ? MissionEvidence.RefusedConflict : null);
+            if (conflict)
+            {
+                return Refused(mission, $"The pull request could not be fetched and merged on the staging machine (a conflict with the base branch): {Tail(checkout.Output)}", MissionEvidence.RefusedConflict);
+            }
+            // Nothing was fetched at all (no head was read): the forge or the network, not the change (ADR 0110)
+            return Refused(mission, $"The pull request could not be fetched and merged on the staging machine (the checkout failed): {Tail(checkout.Output)}", head is null ? MissionEvidence.InfrastructureFetch : null);
         }
         // What is built and tested is the result of the merge, and its tree names the artifact: the release must be that tree (FR-WLD-14)
         evidence.Add($"{MissionEvidence.ArtifactTree}{tree}");

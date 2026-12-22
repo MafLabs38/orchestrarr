@@ -77,8 +77,13 @@ public sealed record Mission(
     int SendBacks = 0,
     MissionEnd? End = null,
     string? EndReason = null,
-    string? Instruction = null)
+    string? Instruction = null,
+    int InfrastructureRetries = 0,
+    DateTimeOffset? NotBefore = null)
 {
+    /// <summary>How many times the mission went back to its worker, whatever sent it there: the pass that a runner is offered is counted with it.</summary>
+    public int Passes => SendBacks + InfrastructureRetries;
+
     public bool IsOver => State is MissionState.Accepted or MissionState.Ended;
 }
 
@@ -94,6 +99,9 @@ public enum MissionEvent
     BudgetExhausted,
     Stopped,
     MandateExpired,
+
+    /// <summary>The work could not be done for a cause outside the change (ADR 0110): the mission is taken up again later, and no attempt is used.</summary>
+    RetriedAfterInfrastructure,
 }
 
 /// <summary>The result of an event: the new mission, or the reason why the event is not allowed in this state.</summary>

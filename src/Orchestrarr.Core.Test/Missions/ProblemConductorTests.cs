@@ -476,6 +476,61 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_fault_of_the_infrastructure_takes_the_mission_up_again_later_with_its_time_and_no_attempt_used()
+    {
+        // ADR 0110: the forge made no credential. Fifteen of the twenty minutes are gone; the mission waits a minute, then has the time of an attempt
+        var conductor = Conductor();
+        var staged = await StartStaged(conductor);
+        var id = staged.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _time.Advance(TimeSpan.FromMinutes(15));
+
+        var result = await conductor.RetryAfterInfrastructureAsync(id, "push-credential", Ct);
+
+        result.Ok.Should().BeTrue();
+        result.Mission!.State.Should().Be(MissionState.Running);
+        result.Mission.SendBacks.Should().Be(0);
+        result.Mission.InfrastructureRetries.Should().Be(1);
+        result.Mission.NotBefore.Should().Be(_time.GetUtcNow().AddMinutes(1));
+        _mandates.Get(staged.Mandate!.Id)!.ExpiresAt.Should().Be(_time.GetUtcNow().AddMinutes(21));
+        _audit.Events.Should().ContainSingle(line => line.StartsWith(MissionAuditEvents.MissionInfrastructureRetry, StringComparison.Ordinal)).Which.Should().Contain("push-credential").And.Contain("try 1 of 5");
+        _audit.Events.Should().NotContain(line => line.StartsWith(MissionAuditEvents.MissionSentBack, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_fault_of_the_infrastructure_that_lasts_goes_to_a_person_and_says_that_the_infrastructure_failed()
+    {
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor)).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        for (var retry = 0; retry < LoopPolicy.Default.MaxInfrastructureRetriesPerMission; retry++)
+        {
+            await conductor.HandOverAsync(id, DossierFor(id), Ct);
+            (await conductor.RetryAfterInfrastructureAsync(id, "fetch", Ct)).Ok.Should().BeTrue();
+        }
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+
+        var result = await conductor.RetryAfterInfrastructureAsync(id, "fetch", Ct);
+
+        result.Ok.Should().BeFalse();
+        result.Mission!.State.Should().Be(MissionState.Ended);
+        var problem = _problems.Get(result.Mission.ProblemId)!;
+        problem.State.Should().Be(ProblemState.Escalated);
+        problem.Note.Should().Contain("infrastructure: fetch");
+    }
+
+    [Fact]
+    public async Task A_mission_that_did_not_hand_over_is_not_taken_up_again()
+    {
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor)).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+
+        (await conductor.RetryAfterInfrastructureAsync(id, "fetch", Ct)).Ok.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task A_mission_that_is_sent_back_is_given_the_time_of_an_attempt_again_and_keeps_it_past_the_end_it_had()
     {
         // The first attempt had 20 minutes and 15 are gone: the send-back starts another one with its own 20

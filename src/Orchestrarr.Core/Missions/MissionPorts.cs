@@ -68,6 +68,9 @@ public static class MissionAuditEvents
     public const string AgentFinding = "agent.finding";
     public const string MissionAccepted = "mission.accepted";
     public const string MissionSentBack = "mission.sent-back";
+
+    /// <summary>The work could not be done for a cause outside the change, and the mission is taken up again later with no attempt used (ADR 0110).</summary>
+    public const string MissionInfrastructureRetry = "mission.infrastructure-retry";
     public const string MissionEnded = "mission.ended";
     public const string ControllerDecided = "controller.decided";
 
