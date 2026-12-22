@@ -173,7 +173,7 @@ internal sealed class GuardedPushCredentials(IPushCredentials inner, IReadOnlyLi
     public Task<PushCredential?> IssueAsync(string repositoryFullName, bool pipelines, CancellationToken cancellationToken) =>
         Covers(repositoryFullName) ? inner.IssueAsync(repositoryFullName, pipelines, cancellationToken) : Task.FromResult<PushCredential?>(null);
 
-    public bool Covers(string repositoryFullName) => allowed.Any(pattern => Orchestrarr.Core.Tasks.RepositoryPattern.Matches(pattern, repositoryFullName)) && inner.Covers(repositoryFullName);
+    public bool Covers(string repositoryFullName) => allowed.Any(pattern => Orchestrarr.Core.Tasks.RepositoryPattern.Matches(pattern, repositoryFullName));
 
     public Task<bool> RevokeAsync(string token, CancellationToken cancellationToken) => inner.RevokeAsync(token, cancellationToken);
 }

@@ -35,5 +35,8 @@ public sealed class NoPushCredentials : IPushCredentials
 {
     public Task<PushCredential?> IssueAsync(string repositoryFullName, bool pipelines, CancellationToken cancellationToken) => Task.FromResult<PushCredential?>(null);
 
+    /// <summary>No source of credentials is set: no repository is covered, and asking again changes nothing.</summary>
+    public bool Covers(string repositoryFullName) => false;
+
     public Task<bool> RevokeAsync(string token, CancellationToken cancellationToken) => Task.FromResult(true);
 }
