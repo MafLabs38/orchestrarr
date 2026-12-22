@@ -86,7 +86,7 @@ internal static class ProblemsEndpoints
     private static Dictionary<string, Orchestrarr.Core.Missions.ProblemRun> LotRunsOf(Orchestrarr.Core.Missions.IProblemStore problems, IReadOnlyList<ProblemRow> rows)
     {
         var byRow = new Dictionary<string, Orchestrarr.Core.Missions.ProblemRun>(StringComparer.Ordinal);
-        var wanted = rows.Where(row => row.Kind == ProblemKind.DependencyUpdate && row.PullRequest is not null).DistinctBy(row => row.Id, StringComparer.Ordinal).ToDictionary(row => row.Id, row => row.Description, StringComparer.Ordinal);
+        var wanted = rows.Where(row => row.Kind == ProblemKind.DependencyUpdate && row.PullRequest is not null).DistinctBy(row => row.Id, StringComparer.Ordinal).ToDictionary(row => row.Id, StringComparer.Ordinal);
         if (wanted.Count == 0)
         {
             return byRow;
@@ -96,7 +96,7 @@ internal static class ProblemsEndpoints
         // A pull request that its bot has since moved to another version is another change: the lot that carried the first one does not carry it (the bot rewrites the same pull request, and its description says what it is now)
         foreach (var run in problems.InProgress().Concat(problems.Escalated()).Concat(problems.Finished(LotHistory)).Where(run => run.Entry.IsLot))
         {
-            foreach (var member in run.Entry.Members!.Where(member => wanted.TryGetValue(member.RowId, out var current) && string.Equals(current, member.Description, StringComparison.Ordinal) && !(own.TryGetValue(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(member.RowId), out var alone) && alone.StartedAt > run.StartedAt)))
+            foreach (var member in run.Entry.Members!.Where(member => IsCarriedBy(member, wanted) && !(own.TryGetValue(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(member.RowId), out var alone) && alone.StartedAt > run.StartedAt)))
             {
                 // The most recent run that carries a row is the one that tells of it: the runs are read in progress first, then escalated, then finished, newest first, and the first one to name a row keeps it
                 byRow.TryAdd(member.RowId, run);
@@ -104,6 +104,10 @@ internal static class ProblemsEndpoints
         }
         return byRow;
     }
+
+    // A member carries its row while the row still shows the change that the lot was made for
+    private static bool IsCarriedBy(Orchestrarr.Core.Missions.LotMember member, Dictionary<string, ProblemRow> wanted) =>
+        wanted.TryGetValue(member.RowId, out var row) && Orchestrarr.Core.Missions.PlanEntryFactory.IsTheChangeOf(member, row);
 
     // How many finished problems are read to tell which lot carried a row: what the screens show of what became of a decision is recent
     private const int LotHistory = 100;

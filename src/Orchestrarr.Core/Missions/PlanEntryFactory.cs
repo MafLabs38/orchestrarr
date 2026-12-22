@@ -18,6 +18,14 @@ public static partial class PlanEntryFactory
 
     private static string Described(ProblemRow row) => row.ParsedChange is { } change && PlainChange().IsMatch(change) ? change : "a change described by the forge";
 
+    /// <summary>Whether a member of a lot was made for the change that a row shows now: a pull request that its bot has rewritten for another version is another change. A row whose change was not parsed is described the same way for every change, and is taken for the one it was.</summary>
+    public static bool IsTheChangeOf(LotMember member, ProblemRow row)
+    {
+        ArgumentNullException.ThrowIfNull(member);
+        ArgumentNullException.ThrowIfNull(row);
+        return string.Equals(member.Description, Described(row), StringComparison.Ordinal);
+    }
+
     /// <summary>The identifier of a problem: stable for a row (the same row is the same problem), plain text, short.</summary>
     public static string ProblemIdOf(string rowId)
     {
