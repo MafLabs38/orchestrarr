@@ -207,9 +207,10 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         }
         // The work could not be done for a cause outside the change (ADR 0110): the mission is taken up again later by the code, with no question to the model and no attempt used. The marker is a claim of the runner, and
         // what it can do with it is to delay its own work a bounded number of times
-        if (MissionEvidence.InfrastructureOf(dossier.EvidenceDigests) is { } fault)
+        // It counts only where an honest runner says it: in staging, on a dossier that carries no work (no commit, no branch, no other marker). Anywhere else the controller judges the dossier as before
+        if (mission.World == World.Staging && dossier.Commit is null && MissionEvidence.RefusalOf(dossier.EvidenceDigests) is null && MissionEvidence.InfrastructureOf(dossier.EvidenceDigests) is { } fault)
         {
-            var retried = await conductor.RetryAfterInfrastructureAsync(mission.Id, fault, cancellationToken);
+            var retried = await conductor.RetryAfterInfrastructureAsync(mission.Id, fault, cancellationToken, dossier.WhatChangedAndWhy);
             progress.Add(mission.Id, retried.Ok
                 ? $"the work could not be done ({fault}), which is not a result of the work: it is taken up again at {retried.Mission?.NotBefore:HH:mm} UTC, and no attempt is used"
                 : $"the work could not be done ({fault}): {retried.Refusal}");

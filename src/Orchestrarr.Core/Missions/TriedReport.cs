@@ -39,7 +39,7 @@ public static class TriedReport
     {
         var why = mission.EndReason is { Length: > 0 } reason ? $" ({Cut(reason, ReasonLength)})" : string.Empty;
         var how = mission.End is { } end ? $"{end}{why}" : mission.State.ToString();
-        var sentBack = mission.SendBacks > 0 ? $", sent back {mission.SendBacks} time(s)" : string.Empty;
+        var sentBack = (mission.SendBacks > 0 ? $", sent back {mission.SendBacks} time(s)" : string.Empty) + (mission.InfrastructureRetries > 0 ? $", taken up again {mission.InfrastructureRetries} time(s) after a fault of the infrastructure" : string.Empty);
         var said = dossier is null ? "nothing handed over" : $"its worker said: {Cut(dossier.Claim, ClaimLength)}";
         return $"({number}) {mission.World}: {how}{sentBack}; {said}.";
     }

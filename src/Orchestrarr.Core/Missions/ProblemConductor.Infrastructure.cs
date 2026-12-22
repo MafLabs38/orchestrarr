@@ -7,7 +7,8 @@ namespace Orchestrarr.Core.Missions;
 /// </summary>
 public sealed partial class ProblemConductor
 {
-    public async Task<ConductResult> RetryAfterInfrastructureAsync(string missionId, string what, CancellationToken cancellationToken)
+    // said: what the runner said failed (its dossier, which the next pass replaces), kept in the trail, cut short
+    public async Task<ConductResult> RetryAfterInfrastructureAsync(string missionId, string what, CancellationToken cancellationToken, string? said = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(what);
         return await OnMissionAsync(missionId, async mission =>
@@ -22,15 +23,22 @@ public sealed partial class ProblemConductor
             }
             if (MissionMachine.Apply(mission, MissionEvent.RetriedAfterInfrastructure, options.Loop).Mission is not { } retried)
             {
-                var why = Text($"infrastructure: {what} (still failing after {mission.InfrastructureRetries} more tries)");
-                return Moved(await EscalateAsync(run, mission, why), $"{why}: a person decides", []);
+                return await ToAPersonAsync(run, mission, Text($"infrastructure: {what} (still failing after {mission.InfrastructureRetries} more tries)"));
             }
             var wait = LoopPolicy.InfrastructureDelay(retried.InfrastructureRetries);
             var later = retried with { NotBefore = time.GetUtcNow() + wait };
-            missions.Save(later);
-            await BestEffortAsync(MissionAuditEvents.MissionInfrastructureRetry, mission.Id, Text($"{what}: try {retried.InfrastructureRetries} of {options.Loop.MaxInfrastructureRetriesPerMission}, not before {later.NotBefore:u}"));
             await RenewTheTimeAsync(later, run, wait);
+            // A mandate that ends before the mission may be taken up again (the approval is near its end, or the trail could not take the longer power) would only expire: a person is told now, with the real reason
+            if (later.MandateId is not { } id || mandates.Get(id) is not { } mandate || mandates.IsRevoked(id) || mandate.ExpiresAt <= later.NotBefore)
+            {
+                return await ToAPersonAsync(run, mission, Text($"infrastructure: {what} (its mandate ends before it can be tried again)"));
+            }
+            missions.Save(later);
+            var heard = said is { Length: > 0 } ? $"; the runner said: {Traces.FileTraceLog.Scrub(said[..Math.Min(said.Length, 300)])}" : string.Empty;
+            await BestEffortAsync(MissionAuditEvents.MissionInfrastructureRetry, mission.Id, Text($"{what}: try {retried.InfrastructureRetries} of {options.Loop.MaxInfrastructureRetriesPerMission}, not before {later.NotBefore:u}{heard}"));
             return ConductResult.Success(later);
         }, cancellationToken);
     }
+
+    private async Task<ConductResult> ToAPersonAsync(ProblemRun run, Mission mission, string why) => Moved(await EscalateAsync(run, mission, why), $"{why}: a person decides", []);
 }

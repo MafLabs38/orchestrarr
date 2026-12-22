@@ -461,6 +461,24 @@ public sealed class MissionRunnerApiTests
         again.AfterFault.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task A_marker_of_the_infrastructure_beside_work_is_not_taken_for_a_fault_and_the_controller_judges_the_dossier()
+    {
+        // The marker is a claim: it counts only on a dossier that carries no work. One that names a commit is judged like any other
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
+        var dossier = new { claim = "c", whatChangedAndWhy = "w", evidenceDigests = new[] { "d", MissionEvidence.InfrastructureMachine }, openPoints = Array.Empty<string>(), complex = false, commit = Head };
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover", dossier, Ct)).EnsureSuccessStatusCode();
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+
+        await driver.PassAsync(Ct);
+
+        factory.Services.GetRequiredService<MissionProgress>().Lines(missionId).Should().Contain(line => line.Contains("reads the dossier", StringComparison.Ordinal));
+        factory.Services.GetRequiredService<IMissionStore>().Get(missionId)!.InfrastructureRetries.Should().Be(0);
+    }
+
     private static async Task<ClaimedMission?> ClaimedAsync(HttpClient runner) =>
         (await (await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct)).Content.ReadFromJsonAsync<MissionClaimResponse>(Ct))?.Mission;
 
