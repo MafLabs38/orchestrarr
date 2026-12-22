@@ -11,6 +11,9 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
 {
     private const string FailureConclusion = "failure";
     private const string ConclusionField = "conclusion";
+    private const string WorkflowRunsField = "workflow_runs";
+    private const string StatusField = "status";
+    private const string CancelledConclusion = "cancelled";
     private const int MaxPages = 10;
 
     private readonly HttpClient _http;
@@ -136,7 +139,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         try
         {
             using var runs = await GetAsync($"repos/{repositoryFullName}/actions/runs?branch={Uri.EscapeDataString(head.Branch)}&exclude_pull_requests=true&per_page=100", cancellationToken);
-            if (runs is null || !runs.RootElement.TryGetProperty("workflow_runs", out var list))
+            if (runs is null || !runs.RootElement.TryGetProperty(WorkflowRunsField, out var list))
             {
                 return [];
             }
@@ -146,12 +149,12 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             {
                 // Only the runs of the repository itself on its branch (a fork's pull request from a branch of the same name is someone else's text), and only the events that run the default branch
                 if (!run.TryGetProperty("path", out var pathValue) || pathValue.GetString() is not { Length: > 0 } path || IsForgeServiceRun(path)
-                    || !OwnRun(run, repositoryFullName) || run.GetProperty("status").GetString() != "completed" || !seen.Add(path))
+                    || !OwnRun(run, repositoryFullName) || run.GetProperty(StatusField).GetString() != "completed" || !seen.Add(path))
                 {
                     continue;
                 }
                 var conclusion = run.TryGetProperty(ConclusionField, out var ended) ? ended.GetString() : null;
-                if (conclusion is FailureConclusion or "timed_out" or "startup_failure" or "cancelled" or "action_required")
+                if (conclusion is FailureConclusion or "timed_out" or "startup_failure" or CancelledConclusion or "action_required")
                 {
                     var name = run.TryGetProperty("name", out var runName) ? runName.GetString() : null;
                     // Why it failed, as the forge recorded it (the failed step and the first error it annotated), for the first few: the worker repairs what failed, and the controller checks a repair against it (ADR 0057)
@@ -186,13 +189,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         }
         foreach (var job in list.EnumerateArray())
         {
-            if (!job.TryGetProperty(ConclusionField, out var ended) || ended.GetString() is not (FailureConclusion or "timed_out" or "cancelled") || !job.TryGetProperty("id", out var jobId) || !jobId.TryGetInt64(out var id))
+            if (!job.TryGetProperty(ConclusionField, out var ended) || ended.GetString() is not (FailureConclusion or "timed_out" or CancelledConclusion) || !job.TryGetProperty("id", out var jobId) || !jobId.TryGetInt64(out var id))
             {
                 continue;
             }
             var jobName = job.TryGetProperty("name", out var named) ? named.GetString() : null;
             var step = job.TryGetProperty("steps", out var steps) && steps.ValueKind == JsonValueKind.Array
-                ? steps.EnumerateArray().Where(candidate => candidate.TryGetProperty(ConclusionField, out var stepEnded) && stepEnded.GetString() is FailureConclusion or "timed_out" or "cancelled")
+                ? steps.EnumerateArray().Where(candidate => candidate.TryGetProperty(ConclusionField, out var stepEnded) && stepEnded.GetString() is FailureConclusion or "timed_out" or CancelledConclusion)
                     .Select(candidate => candidate.TryGetProperty("name", out var stepName) ? stepName.GetString() : null).FirstOrDefault()
                 : null;
             using var annotations = await GetAsync($"repos/{repositoryFullName}/check-runs/{id}/annotations?per_page=20", cancellationToken);
@@ -395,7 +398,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                 var read = root.TryGetProperty("files", out var list) && list.ValueKind == JsonValueKind.Array
                     ? list.EnumerateArray().Select(file => new BranchFile(
                         file.GetProperty("filename").GetString() ?? string.Empty,
-                        file.GetProperty("status").GetString() ?? string.Empty,
+                        file.GetProperty(StatusField).GetString() ?? string.Empty,
                         file.TryGetProperty("changes", out var changes) && changes.TryGetInt32(out var count) ? count : 0,
                         file.TryGetProperty("patch", out var patch) ? patch.GetString() : null,
                         file.TryGetProperty("previous_filename", out var previous) ? previous.GetString() : null)).ToList()
@@ -498,7 +501,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     private async Task<bool> ComesAfterAsync(string repository, string earlier, string later, CancellationToken cancellationToken)
     {
         using var comparison = await GetAsync($"repos/{repository}/compare/{earlier}...{later}", cancellationToken);
-        return comparison is not null && comparison.RootElement.TryGetProperty("status", out var status) && status.GetString() == "ahead";
+        return comparison is not null && comparison.RootElement.TryGetProperty(StatusField, out var status) && status.GetString() == "ahead";
     }
 
     private async Task<ChecksState> ChecksOfAsync(string repository, string sha, IReadOnlyList<string> required, CancellationToken cancellationToken, bool ownWorkflowsOnly = false) =>
@@ -507,31 +510,54 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     // The state of the checks of a commit, whether every run that ended and is not green was cancelled, and the runs that were judged
     private async Task<(ChecksState State, bool OnlyCancelled, IReadOnlyList<CheckRunRead> Runs)> ReadChecksAsync(string repository, string sha, IReadOnlyList<string> required, CancellationToken cancellationToken, bool ownWorkflowsOnly)
     {
+        // A green that was read only in part is not a green: unknown counts as failing for whoever asks
+        if (await ReadAllCheckRunsAsync(repository, sha, cancellationToken) is not { } runs)
+        {
+            return (ChecksState.Unknown, false, []);
+        }
+        var (judged, unfinished) = await JudgedAsync(repository, sha, required, runs, ownWorkflowsOnly, cancellationToken);
+        if (judged.Count == 0 && required.Count == 0)
+        {
+            return (unfinished ? ChecksState.Pending : ChecksState.Unknown, false, []);
+        }
+        if (judged.Any(run => run.IsCompleted && !run.IsGreen))
+        {
+            return (ChecksState.Failing, judged.Where(run => run.IsCompleted && !run.IsGreen).All(run => run.IsCancelled), judged);
+        }
+        // A required check that has not appeared yet is a pipeline that is not over
+        var present = judged.Select(run => run.Name).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // A workflow of the repository that is not over is a pipeline that is not over: a run still in the queue has no job yet, and a job that waits for others (needs) does not exist yet, so the checks alone would call it green
+        return (unfinished || judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing, false, judged);
+    }
+
+    // Every check run of a commit, page by page; null when they could not be read whole
+    private async Task<List<CheckRunRead>?> ReadAllCheckRunsAsync(string repository, string sha, CancellationToken cancellationToken)
+    {
         var runs = new List<CheckRunRead>();
-        var complete = false;
-        for (var page = 1; page <= MaxPages && !complete; page++)
+        for (var page = 1; page <= MaxPages; page++)
         {
             using var document = await GetAsync($"repos/{repository}/commits/{sha}/check-runs?per_page=100&page={page}", cancellationToken);
             if (document is null || !document.RootElement.TryGetProperty("check_runs", out var list))
             {
-                return (ChecksState.Unknown, false, []);
+                return null;
             }
             runs.AddRange(list.EnumerateArray().Select(CheckRunRead.Of));
             var total = document.RootElement.TryGetProperty("total_count", out var count) && count.TryGetInt32(out var number) ? number : runs.Count;
             if (runs.Count >= total)
             {
-                complete = true;
+                return runs;
             }
-            else if (list.GetArrayLength() == 0)
+            if (list.GetArrayLength() == 0)
             {
-                return (ChecksState.Unknown, false, []);
+                return null;
             }
         }
-        // A green that was read only in part is not a green: unknown counts as failing for whoever asks
-        if (!complete)
-        {
-            return (ChecksState.Unknown, false, []);
-        }
+        return null;
+    }
+
+    // What is judged of the check runs of a commit, and whether a workflow of the repository itself is not over
+    private async Task<(List<CheckRunRead> Judged, bool Unfinished)> JudgedAsync(string repository, string sha, IReadOnlyList<string> required, List<CheckRunRead> runs, bool ownWorkflowsOnly, CancellationToken cancellationToken)
+    {
         // What is judged: the checks that the rules of the branch require, when they name some; else every check but the ones that the operator listed
         var judged = runs.Where(run => required.Count > 0 ? run.Name is not null && required.Contains(run.Name, StringComparer.OrdinalIgnoreCase) : run.Name is null || !_ignored.Contains(run.Name, StringComparer.OrdinalIgnoreCase)).ToList();
         // The forge's own service is read only when it could change the verdict: a run that is not green
@@ -552,18 +578,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         {
             judged = Replaced(judged, workflows);
         }
-        if (judged.Count == 0 && required.Count == 0)
-        {
-            return (unfinished ? ChecksState.Pending : ChecksState.Unknown, false, []);
-        }
-        if (judged.Any(run => run.IsCompleted && !run.IsGreen))
-        {
-            return (ChecksState.Failing, judged.Where(run => run.IsCompleted && !run.IsGreen).All(run => run.IsCancelled), judged);
-        }
-        // A required check that has not appeared yet is a pipeline that is not over
-        var present = judged.Select(run => run.Name).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
-        // A workflow of the repository that is not over is a pipeline that is not over: a run still in the queue has no job yet, and a job that waits for others (needs) does not exist yet, so the checks alone would call it green
-        return (unfinished || judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing, false, judged);
+        return (judged, unfinished);
     }
 
     // Only a cancelled run is ever dropped, and only when a later run (the forge numbers them in order) is the same check: the same name, the same app and the same workflow (read from the suites of both runs).
@@ -581,7 +596,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     {
         var workflows = new Dictionary<long, string>();
         using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&per_page=100", cancellationToken);
-        if (document is null || !document.RootElement.TryGetProperty("workflow_runs", out var list))
+        if (document is null || !document.RootElement.TryGetProperty(WorkflowRunsField, out var list))
         {
             return workflows;
         }
@@ -601,7 +616,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     private async Task<(HashSet<long> Suites, HashSet<long> Unfinished)?> OwnSuitesAsync(string repository, string sha, CancellationToken cancellationToken)
     {
         using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&per_page=100", cancellationToken);
-        if (document is null || !document.RootElement.TryGetProperty("workflow_runs", out var list))
+        if (document is null || !document.RootElement.TryGetProperty(WorkflowRunsField, out var list))
         {
             return null;
         }
@@ -615,7 +630,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                 && run.TryGetProperty("check_suite_id", out var suite) && suite.TryGetInt64(out var id))
             {
                 _ = suites.Add(id);
-                if (run.TryGetProperty("status", out var status) && status.GetString() != "completed")
+                if (run.TryGetProperty(StatusField, out var status) && status.GetString() != "completed")
                 {
                     _ = unfinished.Add(id);
                 }
@@ -638,7 +653,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     {
         var suites = new HashSet<long>();
         using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&event=dynamic&per_page=100", cancellationToken);
-        if (document is null || !document.RootElement.TryGetProperty("workflow_runs", out var list))
+        if (document is null || !document.RootElement.TryGetProperty(WorkflowRunsField, out var list))
         {
             return suites;
         }
@@ -658,13 +673,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     {
         public static CheckRunRead Of(JsonElement run)
         {
-            var completed = run.GetProperty("status").GetString() == "completed";
+            var completed = run.GetProperty(StatusField).GetString() == "completed";
             var conclusion = completed ? run.GetProperty(ConclusionField).GetString() : null;
             var green = conclusion is "success" or "neutral" or "skipped";
             long? suite = run.TryGetProperty("check_suite", out var owner) && owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty("id", out var id) && id.TryGetInt64(out var number) ? number : null;
             long? runId = run.TryGetProperty("id", out var runNumber) && runNumber.TryGetInt64(out var numbered) ? numbered : null;
             string? app = run.TryGetProperty("app", out var by) && by.ValueKind == JsonValueKind.Object && by.TryGetProperty("slug", out var slug) ? slug.GetString() : null;
-            return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite, conclusion == "cancelled", runId, app);
+            return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite, conclusion == CancelledConclusion, runId, app);
         }
     }
 

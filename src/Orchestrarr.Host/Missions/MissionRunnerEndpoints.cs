@@ -496,8 +496,8 @@ internal static partial class MissionRunnerEndpoints
     internal static string? PolicyRefusalOf(PlanEntry entry, IEnumerable<string> forbidden, BranchChange change, IReadOnlyDictionary<string, string?> before, IReadOnlyDictionary<string, string?> after, IReadOnlyList<string>? registries = null) =>
         ChangePolicy.Refusal(change, forbidden, before, after, PipelineChanges.CreatesPipeline(entry) ? PipelineChanges.NewPipelinePaths : null, registries);
 
-    // What a kept member of a lot still has to be (ADR 0109): the same judgment as a pull request that waits for its turn, read on the forge now. A pull request that is merged, closed by a person, or that someone other than its bot pushed to, is refused;
-    // one that its bot made again, or closed because the base already holds it, is not a reason to refuse the lot
+    // What a kept member of a lot still has to be (ADR 0109): the same judgment as a pull request that waits for its turn, read on the forge now. A pull request that is merged, closed by a person, or that someone other than its bot pushed to, is refused.
+    // One that its bot made again, or closed because the base already holds it, is not a reason to refuse the lot
     internal static async Task<string?> LotMemberRefusalAsync(PlanEntry entry, LotAnswer answer, BotPullRequests bots, CancellationToken cancellationToken)
     {
         foreach (var member in answer.KeptOf(entry.Members!))

@@ -295,15 +295,9 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             : await conductor.ContinueGrantAsync(mission.Id, decision, cancellationToken);
         if (result is { Ok: false, Mission: null, Refusal: ProblemConductor.PipelineNotOver })
         {
-            var since = waitingSince ?? time.GetUtcNow();
             var allowed = TimeSpan.FromMinutes(options.PipelineWaitMinutes);
-            if (time.GetUtcNow() - since < allowed)
+            if (WaitsForPipeline(mission, decision, waitingSince, allowed))
             {
-                if (_waitingGrants.TryAdd(mission.Id, (decision, since)))
-                {
-                    progress.Add(mission.Id, "the pipeline of the change is not over: the grant waits for it, and the controller is not asked again");
-                }
-                live.Publish(LiveTopics.Missions, mission.Id);
                 return;
             }
             result = await conductor.PipelineGaveNoResultAsync(mission.Id, allowed, cancellationToken);
@@ -314,6 +308,28 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         {
             progress.Add(mission.Id, $"sent back with what the pipeline says: {redJobs}");
         }
+        await RecordResultAsync(mission, result, cancellationToken);
+    }
+
+    // A grant that only waits for the pipeline of the change is kept, with the moment it began to wait, for the time allowed; true while it waits, false when the time is up
+    private bool WaitsForPipeline(Mission mission, ControllerDecision decision, DateTimeOffset? waitingSince, TimeSpan allowed)
+    {
+        var since = waitingSince ?? time.GetUtcNow();
+        if (time.GetUtcNow() - since >= allowed)
+        {
+            return false;
+        }
+        if (_waitingGrants.TryAdd(mission.Id, (decision, since)))
+        {
+            progress.Add(mission.Id, "the pipeline of the change is not over: the grant waits for it, and the controller is not asked again");
+        }
+        live.Publish(LiveTopics.Missions, mission.Id);
+        return true;
+    }
+
+    // What the conductor did with the decision: said on the mission, a repair that stops here published, and the retry clock of a mission that moved forgotten
+    private async Task RecordResultAsync(Mission mission, ConductResult result, CancellationToken cancellationToken)
+    {
         var failed = result.Failures.Count > 0 ? $", its own checks failed: {string.Join(", ", result.Failures)}" : string.Empty;
         progress.Add(mission.Id, result.Ok || result.Moved ? $"the conductor applied it: {result.Mission?.World} {result.Mission?.State}{failed}" : $"the conductor refused: {result.Refusal}");
         // A repair accepted where the work stops has no Git world to open its pull request

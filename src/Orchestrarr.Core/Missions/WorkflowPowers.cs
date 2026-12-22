@@ -146,8 +146,8 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     }
 
     // A runner of the forge is named by one of its labels; a runner of the repository's own (a label of its own, a group, a list of labels, an expression) has the powers of its host: a kubeconfig, a cloud role, a socket
-    // An expression made of nothing but keys of the job's own matrix, quoted labels and the operators `&&`, `||`, `==`, `!=`, `!` and parentheses is worked out for the values it can give, the way the forge does (`a && b` gives `a` when it is
-    // false, else `b`; `a || b` gives `a` when it is true, else `b`; a comparison or a negation gives `true` or `false`): it is the forge's runner only when every value it can give is a label of the forge. Any other shape (a function, another
+    // An expression made of nothing but keys of the job's own matrix, quoted labels and the operators `&&`, `||`, `==`, `!=`, `!` and parentheses is worked out for the values it can give, the way the forge does (an "and" gives its left value when
+    // that one is false, else its right one; an "or" gives its left value when that one is true, else its right one; a comparison or a negation gives true or false): it is the forge's runner only when every value it can give is a label of the forge. Any other shape (a function, another
     // context, a matrix that is itself an expression, a key the matrix does not give) stays an unknown: `${{ matrix.os }}` with no matrix could name any runner
     private static bool OnOwnRunner(YamlMappingNode job) => Yaml.Child(job, "runs-on") switch
     {
@@ -297,31 +297,37 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
             }
             values.AddRange(items.Cast<YamlScalarNode>().Select(item => item.Value!));
         }
-        switch (Yaml.Child(matrix, "include"))
+        return AddIncluded(Yaml.Child(matrix, "include"), key, values) ? values : null;
+    }
+
+    // The values that the `include` entries of a matrix set for a key; false when an entry is not written out (an expression, a nested value)
+    private static bool AddIncluded(YamlNode? include, string key, List<string> values)
+    {
+        switch (include)
         {
             case null:
-                break;
+                return true;
             case YamlSequenceNode included:
                 foreach (var entry in included.Children)
                 {
                     if (entry is not YamlMappingNode mapping)
                     {
-                        return null;
+                        return false;
                     }
-                    if (Yaml.Child(mapping, key) is { } set)
+                    if (Yaml.Child(mapping, key) is not { } set)
                     {
-                        if (set is not YamlScalarNode { Value: { } one })
-                        {
-                            return null;
-                        }
-                        values.Add(one);
+                        continue;
                     }
+                    if (set is not YamlScalarNode { Value: { } one })
+                    {
+                        return false;
+                    }
+                    values.Add(one);
                 }
-                break;
+                return true;
             default:
-                return null;
+                return false;
         }
-        return values;
     }
 
     [GeneratedRegex(@"^\$\{\{(.*)\}\}$", RegexOptions.CultureInvariant | RegexOptions.Singleline, matchTimeoutMilliseconds: 100)]

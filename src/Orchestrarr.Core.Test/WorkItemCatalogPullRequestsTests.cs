@@ -206,6 +206,8 @@ public sealed class WorkItemCatalogPullRequestsTests : IDisposable
     [Fact]
     public async Task A_refresh_while_the_pull_requests_are_read_joins_that_reading_and_one_more_reading_follows_it()
     {
+        // The fake clock is advanced by the waits below as many times as a busy machine needs: the budget of the reading must not be the thing that ends it (it would, after twenty steps, and a follow-up reading would start by itself)
+        _options.ForgeTimeBudget = TimeSpan.FromHours(1);
         var first = new TaskCompletionSource<PullRequestList>();
         var calls = 0;
         _forge.ListDependencyPullRequestsAsync("example/app", Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns(_ => Interlocked.Increment(ref calls) == 1 ? first.Task : Task.FromResult(One(5)));

@@ -86,16 +86,17 @@ internal static class ProblemsEndpoints
     private static Dictionary<string, Orchestrarr.Core.Missions.ProblemRun> LotRunsOf(Orchestrarr.Core.Missions.IProblemStore problems, IReadOnlyList<ProblemRow> rows)
     {
         var byRow = new Dictionary<string, Orchestrarr.Core.Missions.ProblemRun>(StringComparer.Ordinal);
-        var wanted = rows.Where(row => row.Kind == ProblemKind.DependencyUpdate && row.PullRequest is not null).Select(row => row.Id).ToHashSet(StringComparer.Ordinal);
+        var wanted = rows.Where(row => row.Kind == ProblemKind.DependencyUpdate && row.PullRequest is not null).DistinctBy(row => row.Id, StringComparer.Ordinal).ToDictionary(row => row.Id, row => row.Description, StringComparer.Ordinal);
         if (wanted.Count == 0)
         {
             return byRow;
         }
         // A row that was validated again on its own after a lot carried it is told by its own run, not by the older lot
-        var own = problems.GetMany([.. wanted.Select(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf)]);
+        var own = problems.GetMany([.. wanted.Keys.Select(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf)]);
+        // A pull request that its bot has since moved to another version is another change: the lot that carried the first one does not carry it (the bot rewrites the same pull request, and its description says what it is now)
         foreach (var run in problems.InProgress().Concat(problems.Escalated()).Concat(problems.Finished(LotHistory)).Where(run => run.Entry.IsLot))
         {
-            foreach (var member in run.Entry.Members!.Where(member => wanted.Contains(member.RowId) && !(own.TryGetValue(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(member.RowId), out var alone) && alone.StartedAt > run.StartedAt)))
+            foreach (var member in run.Entry.Members!.Where(member => wanted.TryGetValue(member.RowId, out var current) && string.Equals(current, member.Description, StringComparison.Ordinal) && !(own.TryGetValue(Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(member.RowId), out var alone) && alone.StartedAt > run.StartedAt)))
             {
                 // The most recent run that carries a row is the one that tells of it: the runs are read in progress first, then escalated, then finished, newest first, and the first one to name a row keeps it
                 byRow.TryAdd(member.RowId, run);
