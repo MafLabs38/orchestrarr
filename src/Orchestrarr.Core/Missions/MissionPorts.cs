@@ -81,6 +81,9 @@ public static class MissionAuditEvents
     public const string ActRefused = "act.refused";
     public const string ActPerformed = "act.performed";
 
+    /// <summary>An act that only a pipeline still running stands in the way of: it waits, which is not a refusal. Said once for the act and the commit, however many times the runner asks.</summary>
+    public const string ActWaiting = "act.waiting";
+
     /// <summary>An act about to be tried, for the one act that no mandate covers (ADR 0095): its outcome is written after it, as performed.</summary>
     public const string ActIntended = "act.intended";
 

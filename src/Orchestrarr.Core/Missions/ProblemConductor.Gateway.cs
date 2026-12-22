@@ -39,13 +39,35 @@ public sealed partial class ProblemConductor
                 : [];
             if (failures.Count > 0)
             {
-                await BestEffortAsync(MissionAuditEvents.ActRefused, mission.Id, Text($"{act} on {commit ?? "an unknown commit"}: {string.Join(", ", failures)}"));
+                await SayNotAllowedAsync(mission, act, commit, failures);
                 return ActAuthorisation.Refused("a check of the code failed", failures);
             }
+            _waitingActs.TryRemove(mission.Id, out _);
             return await RequiredAsync(MissionAuditEvents.ActAuthorised, mission.Id, Text($"{act} on {commit ?? "no commit"}"), cancellationToken)
                 ? new ActAuthorisation(true, null, [], commit, repository, baseCommit)
                 : ActAuthorisation.Refused("the audit trail cannot be written: no power is granted");
         }, cancellationToken);
+    }
+
+    // The last act of each mission that was said to wait for its pipeline: a runner asks again every few seconds while the pipeline runs, and the trail says it once. Lost at a restart, which says it once more
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _waitingActs = new(StringComparer.Ordinal);
+
+    // An act that only a pipeline still running stands in the way of is not refused: it waits, and the trail says so once for the act and the commit, not at each asking. Everything else is a refusal, said each time
+    private async Task SayNotAllowedAsync(Mission mission, GatedAct act, string? commit, IReadOnlyList<PreconditionFailure> failures)
+    {
+        var what = Text($"{act} on {commit ?? "an unknown commit"}");
+        if (!IsPipelineNotOver(failures))
+        {
+            _waitingActs.TryRemove(mission.Id, out _);
+            await BestEffortAsync(MissionAuditEvents.ActRefused, mission.Id, Text($"{what}: {string.Join(", ", failures)}"));
+            return;
+        }
+        if (_waitingActs.TryGetValue(mission.Id, out var said) && string.Equals(said, what, StringComparison.Ordinal))
+        {
+            return;
+        }
+        _waitingActs[mission.Id] = what;
+        await BestEffortAsync(MissionAuditEvents.ActWaiting, mission.Id, Text($"{what}: its pipeline is not over"));
     }
 
     /// <summary>What a person reads when the merge waits for a review that the repository requires (CASE-15).</summary>

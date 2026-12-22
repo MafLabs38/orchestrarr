@@ -2225,6 +2225,41 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_merge_asked_again_and_again_while_its_pipeline_runs_is_said_to_wait_once_and_never_as_a_refusal()
+    {
+        // The runner asks every few seconds: on the beta, 712 of 719 "refusals" of the trail were this wait
+        var conductor = Conductor();
+        var mission = (await Through(conductor, await StartStaged(conductor))).Mission!.Id;
+        _facts.CiGreen = null;
+
+        for (var asking = 0; asking < 10; asking++)
+        {
+            var waiting = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "abc123", Ct, repository: "example/shop", baseCommit: "base-1");
+            waiting.Allowed.Should().BeFalse();
+            waiting.Failures.Should().Contain(PreconditionFailure.CiResultNotKnown);
+        }
+
+        _audit.Events.Should().ContainSingle(entry => entry.StartsWith(MissionAuditEvents.ActWaiting, StringComparison.Ordinal)).Which.Should().Contain("MergePullRequest on abc123");
+        _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ActRefused, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_pipeline_that_ended_red_is_a_refusal_each_time_and_a_wait_on_another_commit_is_said_again()
+    {
+        var conductor = Conductor();
+        var mission = (await Through(conductor, await StartStaged(conductor))).Mission!.Id;
+        _facts.CiGreen = null;
+        _ = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "abc123", Ct, repository: "example/shop", baseCommit: "base-1");
+        _ = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "def456", Ct, repository: "example/shop", baseCommit: "base-1");
+        _facts.CiGreen = false;
+        _ = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "def456", Ct, repository: "example/shop", baseCommit: "base-1");
+        _ = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "def456", Ct, repository: "example/shop", baseCommit: "base-1");
+
+        _audit.Events.Count(entry => entry.StartsWith(MissionAuditEvents.ActWaiting, StringComparison.Ordinal)).Should().Be(2, "one for each commit that waited");
+        _audit.Events.Count(entry => entry.StartsWith(MissionAuditEvents.ActRefused, StringComparison.Ordinal)).Should().Be(2, "a red pipeline is refused at each asking");
+    }
+
+    [Fact]
     public async Task The_act_gateway_allows_a_merge_only_when_the_facts_of_this_moment_on_this_commit_hold_and_writes_it_down()
     {
         var conductor = Conductor();
