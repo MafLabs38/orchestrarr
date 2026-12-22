@@ -23,6 +23,15 @@ What it means in practice, for every change to this repository:
 - **Count time and cost, not hand-overs.** An iteration is the agent's business inside its budget.
 - Some existing code breaks this principle (the escalation of a failure that the base shares was removed with CASE-20, ADR 0077; ADR 0076 lists what is left). It is removed vertical by vertical, CASE-20 first, and ADR 0076 says which decisions it changes. Until then **do not add to it** (the project stage above already forbids extending the typed path). Rule 19 stays true for everything else: this test is how it is applied in staging.
 
+## THE OBJECTIVE (the maintainer, 2026-12-22): ONE WHOLE APPLICATION, IN ONE LOT, END TO END, TO PRODUCTION, HANDS OFF
+
+**When an application is brought up to date, everything that makes it evolve is handled together: all the bot pull requests of its repository (patches, minors, majors, groups), ticked as one problem, one branch, one pull request, one release, going through Staging, Git and Release and ending verified in production, with no manual step.**
+
+- **A test is the whole application in one lot.** Slices of three or four patches prove nothing and find nothing; do not run them and do not report them as progress.
+- **When it blocks: fix Orchestrarr's structure in a clean pull request, then start again from the initial state.** No patch by hand, no intervention in the course of a lot.
+- **Report the truth**: what was really handled, what is left, what blocked. Do not start another test before the running lot is over and explained.
+- Known gap (2026-12-22): dependency alerts, code scanning alerts and outdated images are still problems apart from the lot of bot pull requests; the direction is that everything that makes the application evolve goes together, to be decided with the maintainer before it is built.
+
 ## Read before any task
 
 | Document | When |
