@@ -146,24 +146,24 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     }
 
     // A runner of the forge is named by one of its labels; a runner of the repository's own (a label of its own, a group, a list of labels, an expression) has the powers of its host: a kubeconfig, a cloud role, a socket
-    // An expression made of nothing but keys of the job's own matrix, quoted labels and the operators that choose between them (`&&`, `||`, `==`, `!=`, `!`, parentheses) can only give a value that one of its operands holds: it is read through the values of
-    // those keys and its own literals, and is the forge's runner only when every one of them is a label of the forge. Any other shape (a function, another context, a matrix that is itself an expression, a key the matrix does not give) stays an unknown:
-    // `${{ matrix.os }}` with no matrix could name any runner
+    // An expression made of nothing but keys of the job's own matrix, quoted labels and the operators `&&`, `||`, `==`, `!=`, `!` and parentheses is worked out for the values it can give, the way the forge does (`a && b` gives `a` when it is
+    // false, else `b`; `a || b` gives `a` when it is true, else `b`; a comparison or a negation gives `true` or `false`): it is the forge's runner only when every value it can give is a label of the forge. Any other shape (a function, another
+    // context, a matrix that is itself an expression, a key the matrix does not give) stays an unknown: `${{ matrix.os }}` with no matrix could name any runner
     private static bool OnOwnRunner(YamlMappingNode job) => Yaml.Child(job, "runs-on") switch
     {
         null => false,
         YamlScalarNode { Value: { } label } when HostedLabel().IsMatch(label) => false,
-        YamlScalarNode { Value: { } label } => OperandsOf(job, label) is not { Count: > 0 } operands || !operands.All(operand => HostedLabel().IsMatch(operand)),
+        YamlScalarNode { Value: { } label } => ValuesOf(job, label) is not { Count: > 0 } values || !values.All(value => HostedLabel().IsMatch(value)),
         _ => true,
     };
 
-    private static List<string>? OperandsOf(YamlMappingNode job, string text)
+    private static HashSet<string>? ValuesOf(YamlMappingNode job, string text)
     {
         if (ExpressionBody().Match(text) is not { Success: true } body)
         {
             return null;
         }
-        var operands = new List<string>();
+        var tokens = new List<(string Kind, string Text)>();
         var rest = body.Groups[1].Value.Trim();
         while (rest.Length > 0)
         {
@@ -173,19 +173,103 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
             }
             if (token.Groups["key"].Success)
             {
-                if (MatrixValues(job, token.Groups["key"].Value) is not { } values)
-                {
-                    return null;
-                }
-                operands.AddRange(values);
+                tokens.Add(("key", token.Groups["key"].Value));
             }
             else if (token.Groups["text"].Success)
             {
-                operands.Add(token.Groups["text"].Value);
+                tokens.Add(("text", token.Groups["text"].Value.Replace("''", "'", StringComparison.Ordinal)));
+            }
+            else
+            {
+                tokens.Add(("op", token.Value));
             }
             rest = rest[token.Length..].TrimStart();
         }
-        return operands;
+        var at = 0;
+        var values = Or(job, tokens, ref at);
+        return values is not null && at == tokens.Count ? values : null;
+    }
+
+    private const string True = "true";
+    private const string False = "false";
+
+    // or := and ('||' and)*   : an operand that is not the last gives its values that can be true
+    private static HashSet<string>? Or(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
+    {
+        var left = And(job, tokens, ref at);
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        while (left is not null && at < tokens.Count && tokens[at] is ("op", "||"))
+        {
+            at++;
+            result.UnionWith(left.Where(value => value is not (False or "")));
+            left = And(job, tokens, ref at);
+        }
+        if (left is null)
+        {
+            return null;
+        }
+        result.UnionWith(left);
+        return result;
+    }
+
+    // and := compare ('&&' compare)*   : an operand that is not the last gives its values that can be false
+    private static HashSet<string>? And(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
+    {
+        var left = Compare(job, tokens, ref at);
+        var result = new HashSet<string>(StringComparer.Ordinal);
+        while (left is not null && at < tokens.Count && tokens[at] is ("op", "&&"))
+        {
+            at++;
+            result.UnionWith(left.Where(value => value is False or ""));
+            left = Compare(job, tokens, ref at);
+        }
+        if (left is null)
+        {
+            return null;
+        }
+        result.UnionWith(left);
+        return result;
+    }
+
+    // compare := unary (('==' | '!=') unary)?   : a comparison gives true or false
+    private static HashSet<string>? Compare(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
+    {
+        var left = Unary(job, tokens, ref at);
+        if (left is not null && at < tokens.Count && tokens[at] is ("op", "==" or "!="))
+        {
+            at++;
+            return Unary(job, tokens, ref at) is null ? null : [True, False];
+        }
+        return left;
+    }
+
+    // unary := '!' unary | '(' or ')' | key | text   : a negation gives true or false
+    private static HashSet<string>? Unary(YamlMappingNode job, List<(string Kind, string Text)> tokens, ref int at)
+    {
+        if (at >= tokens.Count)
+        {
+            return null;
+        }
+        var (kind, text) = tokens[at++];
+        switch (kind, text)
+        {
+            case ("op", "!"):
+                return Unary(job, tokens, ref at) is null ? null : [True, False];
+            case ("op", "("):
+                var inner = Or(job, tokens, ref at);
+                if (inner is null || at >= tokens.Count || tokens[at] is not ("op", ")"))
+                {
+                    return null;
+                }
+                at++;
+                return inner;
+            case ("key", _):
+                return MatrixValues(job, text) is { } values ? [.. values] : null;
+            case ("text", _):
+                return [text];
+            default:
+                return null;
+        }
     }
 
     // The values a key of the matrix takes (its list and the `include` entries that set it), or null when some are not written out (an expression, a nested value)
@@ -234,7 +318,7 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     [GeneratedRegex(@"^\$\{\{(.*)\}\}$", RegexOptions.CultureInvariant | RegexOptions.Singleline, matchTimeoutMilliseconds: 100)]
     private static partial Regex ExpressionBody();
 
-    [GeneratedRegex(@"^(?:matrix\.(?<key>[A-Za-z_][A-Za-z0-9_-]*)(?![A-Za-z0-9_.-])|'(?<text>[^']*)'|&&|\|\||==|!=|!|\(|\))", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    [GeneratedRegex(@"^(?:matrix\.(?<key>[A-Za-z_][A-Za-z0-9_-]*)(?![A-Za-z0-9_.-])|'(?<text>(?:[^']|'')*)'|&&|\|\||==|!=|!|\(|\))", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
     private static partial Regex ExpressionToken();
 
     private static readonly string[] DeployingScopes = ["id-token", "deployments", "pages", "actions"];
