@@ -60,8 +60,8 @@ public sealed class WorkedOnRowsTests
     [Fact]
     public void The_pull_requests_of_a_lot_read_through_the_lot_and_a_member_it_dropped_is_a_decision_to_take_again()
     {
-        static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc" };
-        var members = new[] { new LotMember("pr:o/shop#12", 12, "abc", "a"), new LotMember("pr:o/shop#13", 13, "abc", "b") };
+        static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc", ParsedChange = "vite 8.3.5 → 8.3.7" };
+        var members = new[] { new LotMember("pr:o/shop#12", 12, "abc", "vite 8.3.5 → 8.3.7"), new LotMember("pr:o/shop#13", 13, "abc", "vite 8.3.5 → 8.3.7") };
         var lot = Run("pr:o/shop#12", ProblemState.InProgress);
         var store = new InMemoryProblemStore();
         store.Save(lot with { Entry = lot.Entry with { Members = members } });
@@ -73,10 +73,26 @@ public sealed class WorkedOnRowsTests
     }
 
     [Fact]
+    public void A_pull_request_that_its_bot_moved_to_another_version_is_not_carried_by_the_lot_that_carried_the_first_one()
+    {
+        // The same pull request, rewritten by its bot for the next version: a lot that is stopped and waits for a person does not hold it
+        var lot = Run("lot-1", ProblemState.Escalated) with { Entry = Entry("lot-1") with { Members = [new LotMember("pr:o/shop#12", 12, "abc", "vite 8.3.5 → 8.3.7")] } };
+        var store = new InMemoryProblemStore();
+        store.Save(lot);
+        using var services = Services(store);
+
+        var same = Row("pr:o/shop#12") with { Kind = ProblemKind.DependencyUpdate, PullRequest = 12, HeadSha = "abc", ParsedChange = "vite 8.3.5 → 8.3.7" };
+        var moved = same with { ParsedChange = "vite 8.3.7 → 8.3.9", HeadSha = "def" };
+
+        ProblemsEndpoints.MarkWorkedOn([same], services).Single().InProgress.Should().BeTrue("an escalated lot waits for a person: the decision taken stays taken");
+        ProblemsEndpoints.MarkWorkedOn([moved], services).Single().InProgress.Should().BeFalse("it is another change: a decision to take");
+    }
+
+    [Fact]
     public void A_first_pull_request_that_the_lot_dropped_is_not_taken_for_a_member_and_a_lot_that_is_done_is_a_decision_taken_for_a_day()
     {
-        static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc" };
-        var lot = Run("lot-1", ProblemState.Closed, endedAt: T0.AddMinutes(30)) with { Entry = Entry("lot-1") with { Members = [new LotMember("pr:o/shop#13", 13, "abc", "b")] } };
+        static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc", ParsedChange = "vite 8.3.5 → 8.3.7" };
+        var lot = Run("lot-1", ProblemState.Closed, endedAt: T0.AddMinutes(30)) with { Entry = Entry("lot-1") with { Members = [new LotMember("pr:o/shop#13", 13, "abc", "vite 8.3.5 → 8.3.7")] } };
         var store = new InMemoryProblemStore();
         store.Save(lot);
         var services = new ServiceCollection().AddSingleton<IProblemStore>(store).AddSingleton<TimeProvider>(new Microsoft.Extensions.Time.Testing.FakeTimeProvider(T0.AddHours(2))).BuildServiceProvider();
@@ -90,8 +106,8 @@ public sealed class WorkedOnRowsTests
     [Fact]
     public void A_pull_request_validated_again_on_its_own_after_a_lot_is_told_by_its_own_run()
     {
-        static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc" };
-        var older = Run("lot-1", ProblemState.Closed, endedAt: T0.AddMinutes(30)) with { Entry = Entry("lot-1") with { Members = [new LotMember("pr:o/shop#12", 12, "abc", "a")] } };
+        static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc", ParsedChange = "vite 8.3.5 → 8.3.7" };
+        var older = Run("lot-1", ProblemState.Closed, endedAt: T0.AddMinutes(30)) with { Entry = Entry("lot-1") with { Members = [new LotMember("pr:o/shop#12", 12, "abc", "vite 8.3.5 → 8.3.7")] } };
         var alone = Run("pr:o/shop#12", ProblemState.InProgress) with { StartedAt = T0.AddDays(2) };
         var store = new InMemoryProblemStore();
         store.Save(older);

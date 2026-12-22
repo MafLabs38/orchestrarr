@@ -114,7 +114,7 @@ public sealed partial class GitHubForgeActs : IForgeActs
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            return new OpenedPullRequest(false, 0, null, "the forge did not answer");
+            return new OpenedPullRequest(false, 0, null, ForgeSilent);
         }
     }
 
@@ -175,7 +175,7 @@ public sealed partial class GitHubForgeActs : IForgeActs
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
-            return new OpenedPullRequest(false, 0, null, "the forge did not answer");
+            return new OpenedPullRequest(false, 0, null, ForgeSilent);
         }
     }
 
@@ -268,7 +268,7 @@ public sealed partial class GitHubForgeActs : IForgeActs
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return new BranchUpdate(false, null, "the forge did not answer");
+            return new BranchUpdate(false, null, ForgeSilent);
         }
     }
 
@@ -338,7 +338,7 @@ public sealed partial class GitHubForgeActs : IForgeActs
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return new PipelineRerun(false, "the forge did not answer");
+            return new PipelineRerun(false, ForgeSilent);
         }
     }
 
@@ -421,26 +421,33 @@ public sealed partial class GitHubForgeActs : IForgeActs
                 return "the log of the job could not be read";
             }
             await using var stream = await log.Content.ReadAsStreamAsync(limit.Token);
-            using var reader = new StreamReader(new BoundedStream(stream, LogBytes));
-            var kept = new Queue<string>();
-            while (await reader.ReadLineAsync(limit.Token) is { } whole)
-            {
-                var line = whole.Length > LineChars ? whole[..LineChars] : whole;
-                if (FailureLine().IsMatch(line))
-                {
-                    kept.Enqueue(line.Length > ExcerptChars ? line[..ExcerptChars] : line);
-                    if (kept.Count > ExcerptLines)
-                    {
-                        kept.Dequeue();
-                    }
-                }
-            }
-            return Excerpt(string.Join('\n', kept));
+            return await ExcerptOfAsync(stream, limit.Token);
         }
         catch (Exception failure) when (failure is RegexMatchTimeoutException || (failure is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return "the log of the job could not be read in time";
         }
+    }
+
+    // The lines of a log that speak of a failure, read up to the bounds of the excerpt
+    private static async Task<string> ExcerptOfAsync(Stream stream, CancellationToken cancellationToken)
+    {
+        using var reader = new StreamReader(new BoundedStream(stream, LogBytes));
+        var kept = new Queue<string>();
+        while (await reader.ReadLineAsync(cancellationToken) is { } whole)
+        {
+            var line = whole.Length > LineChars ? whole[..LineChars] : whole;
+            if (!FailureLine().IsMatch(line))
+            {
+                continue;
+            }
+            kept.Enqueue(line.Length > ExcerptChars ? line[..ExcerptChars] : line);
+            if (kept.Count > ExcerptLines)
+            {
+                kept.Dequeue();
+            }
+        }
+        return Excerpt(string.Join('\n', kept));
     }
 
     /// <summary>The last lines of a log that speak of a failure, without their time stamps, bounded: what a developer reads first.</summary>
@@ -456,6 +463,8 @@ public sealed partial class GitHubForgeActs : IForgeActs
     }
 
     private const int OpenAttempts = 3;
+
+    private const string ForgeSilent = "the forge did not answer";
 
     private sealed record Answer(bool Ok, int Status, JsonDocument? Body) : IDisposable
     {

@@ -122,6 +122,16 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
         return update;
     }
 
+    // The command that asks the bot: to make the pull request again when another account pushed to it and the gateway's update was refused (only if the gateway's own push is what would be replaced), to rebase it when nobody else pushed; none otherwise
+    private async Task<string?> CommandForAsync(FreshnessVerdict verdict, bool recreate, CancellationToken cancellationToken)
+    {
+        if (recreate)
+        {
+            return await GatewayPushedAsync(verdict, cancellationToken) ? CommandOf(options.BotRecreateCommands, verdict.Author) : null;
+        }
+        return verdict.OthersPushed ? null : CommandOf(options.BotRebaseCommands, verdict.Author);
+    }
+
     // The pull request is behind its base or in conflict: the bot is asked to rebase it with its own command (Missions:BotRebaseCommands), at most BotRebaseRequests times in one wait and BotRebaseRequestsInAll in the life of the
     // problem, and after BotRebaseWaitMinutes without a new head the problem is put aside with the reason. A bot that has no command is not waited for. True when it is parked, false when it was put aside
     // A bot does not rebase a branch that someone else pushed to (the gateway's update, ADR 0102), but it makes the pull request again from scratch when asked (Missions:BotRecreateCommands, ADR 0107): once its own turn came and the forge
@@ -134,15 +144,7 @@ internal sealed class BotPullRequests(IServiceProvider services, MissionsOptions
         var reason = verdict.Reason ?? "it is behind its base branch";
         var author = verdict.Author;
         var recreate = verdict.OthersPushed && updateTried;
-        string? command = null;
-        if (recreate && await GatewayPushedAsync(verdict, cancellationToken))
-        {
-            command = CommandOf(options.BotRecreateCommands, author);
-        }
-        else if (!verdict.OthersPushed)
-        {
-            command = CommandOf(options.BotRebaseCommands, author);
-        }
+        var command = await CommandForAsync(verdict, recreate, cancellationToken);
         var asks = recreate ? "make the pull request again" : "rebase the pull request";
         var why = recreate ? ", since another account pushed to its branch" : string.Empty;
         if (recreate && command is null)

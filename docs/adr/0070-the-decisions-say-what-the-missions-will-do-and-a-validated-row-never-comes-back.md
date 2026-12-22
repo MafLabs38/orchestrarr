@@ -15,7 +15,7 @@ What he saw:
 
 His rule:
 - every row of the decisions can be validated, or it has nothing to do in the table;
-- once validated, a row never comes back: it is followed in the decisions taken;
+- once validated, a row never comes back: it is followed in the decisions taken (the one exception is a bot pull request that its bot has rewritten for another version: it is another change, ADR 0109 point 5);
 - a list may be as long as he wants, and only the priority and the resources pace it.
 
 The same test, played again by the coding agent and watched on every screen minute by minute, found what broke that rule, and where a screen did not say what the product was doing:
