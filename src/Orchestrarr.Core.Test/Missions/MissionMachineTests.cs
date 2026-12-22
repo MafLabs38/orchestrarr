@@ -91,6 +91,19 @@ public sealed class MissionMachineTests
     }
 
     [Fact]
+    public void A_send_back_after_a_fault_forgets_the_wait_of_the_fault()
+    {
+        // The pass that a send-back asks for is the controller's: the runner must not be told that the infrastructure failed
+        var handed = After(Proposed(), MissionEvent.MandateIssued, MissionEvent.Started, MissionEvent.HandedOver);
+        var retried = MissionMachine.Apply(handed, MissionEvent.RetriedAfterInfrastructure, Loop).Mission! with { NotBefore = DateTimeOffset.UnixEpoch };
+
+        var sentBack = MissionMachine.Apply(After(retried, MissionEvent.HandedOver), MissionEvent.SentBack, Loop).Mission!;
+
+        sentBack.NotBefore.Should().BeNull();
+        (sentBack.SendBacks, sentBack.InfrastructureRetries, sentBack.Passes).Should().Be((1, 1, 2));
+    }
+
+    [Fact]
     public void Only_a_mission_that_handed_over_is_taken_up_again()
     {
         var running = After(Proposed(), MissionEvent.MandateIssued, MissionEvent.Started);

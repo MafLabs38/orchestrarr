@@ -34,11 +34,14 @@ public sealed partial class ProblemConductor
                 return await ToAPersonAsync(run, mission, Text($"infrastructure: {what} (its mandate ends before it can be tried again)"));
             }
             missions.Save(later);
-            var heard = said is { Length: > 0 } ? $"; the runner said: {Traces.FileTraceLog.Scrub(said[..Math.Min(said.Length, 300)])}" : string.Empty;
+            var heard = said is { Length: > 0 } ? $"; the runner said: {Cut(Traces.FileTraceLog.Scrub(said))}" : string.Empty;
             await BestEffortAsync(MissionAuditEvents.MissionInfrastructureRetry, mission.Id, Text($"{what}: try {retried.InfrastructureRetries} of {options.Loop.MaxInfrastructureRetriesPerMission}, not before {later.NotBefore:u}{heard}"));
             return ConductResult.Success(later);
         }, cancellationToken);
     }
+
+    // Scrubbed whole, then cut: a secret cut in two would no longer be recognised
+    private static string Cut(string text) => text[..Math.Min(text.Length, 300)];
 
     private async Task<ConductResult> ToAPersonAsync(ProblemRun run, Mission mission, string why) => Moved(await EscalateAsync(run, mission, why), $"{why}: a person decides", []);
 }

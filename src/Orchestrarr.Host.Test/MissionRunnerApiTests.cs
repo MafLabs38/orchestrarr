@@ -479,6 +479,24 @@ public sealed class MissionRunnerApiTests
         factory.Services.GetRequiredService<IMissionStore>().Get(missionId)!.InfrastructureRetries.Should().Be(0);
     }
 
+    [Fact]
+    public async Task A_marker_of_the_infrastructure_beside_a_refusal_marker_is_not_taken_for_a_fault()
+    {
+        // A conflict ends the problem at once (ADR 0049): a marker of the infrastructure beside it changes nothing to that
+        using var factory = new SandboxFactory();
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
+        var dossier = new { claim = "c", whatChangedAndWhy = "w", evidenceDigests = new[] { MissionEvidence.RefusedConflict, MissionEvidence.InfrastructureFetch }, openPoints = Array.Empty<string>(), complex = true, complexReason = "r" };
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover", dossier, Ct)).EnsureSuccessStatusCode();
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+
+        await driver.PassAsync(Ct);
+
+        var mission = factory.Services.GetRequiredService<IMissionStore>().Get(missionId)!;
+        (mission.State, mission.InfrastructureRetries).Should().Be((MissionState.Ended, 0));
+    }
+
     private static async Task<ClaimedMission?> ClaimedAsync(HttpClient runner) =>
         (await (await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct)).Content.ReadFromJsonAsync<MissionClaimResponse>(Ct))?.Mission;
 

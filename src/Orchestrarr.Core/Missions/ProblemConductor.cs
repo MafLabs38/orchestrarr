@@ -533,7 +533,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             return;
         }
         var until = MandateEnd(time.GetUtcNow() + after, mission.Budget, run.Approval.ExpiresAt);
-        if (until <= mandate.ExpiresAt || !await RequiredAsync(MissionAuditEvents.MandateRenewed, id, Text($"attempt {mission.Passes + 1}, until {until:u}"), CancellationToken.None))
+        if (until <= mandate.ExpiresAt || !await RequiredAsync(MissionAuditEvents.MandateRenewed, id, Text($"attempt {mission.SendBacks + 1}{(mission.InfrastructureRetries > 0 ? $", try {mission.InfrastructureRetries} after a fault of the infrastructure" : string.Empty)}, until {until:u}"), CancellationToken.None))
         {
             return;
         }

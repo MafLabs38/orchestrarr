@@ -521,6 +521,24 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_mandate_that_ends_before_the_mission_can_be_tried_again_goes_to_a_person_at_once()
+    {
+        // The approval ends in thirty seconds and the first wait is a minute: waiting would only let the mandate expire
+        _authority.Lifetime = TimeSpan.FromMinutes(10);
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor)).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _time.Advance(TimeSpan.FromMinutes(9.5));
+
+        var result = await conductor.RetryAfterInfrastructureAsync(id, "fetch", Ct);
+
+        result.Ok.Should().BeFalse();
+        result.Mission!.State.Should().Be(MissionState.Ended);
+        _problems.Get(result.Mission.ProblemId)!.Note.Should().Contain("infrastructure: fetch").And.Contain("mandate ends before");
+    }
+
+    [Fact]
     public async Task A_mission_that_did_not_hand_over_is_not_taken_up_again()
     {
         var conductor = Conductor();

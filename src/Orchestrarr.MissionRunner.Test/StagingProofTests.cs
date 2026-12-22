@@ -254,6 +254,18 @@ public sealed class StagingProofTests
     }
 
     [Fact]
+    public async Task A_checkout_that_fails_once_the_head_was_fetched_is_not_a_fault_of_the_infrastructure()
+    {
+        // The fetch answered (the head is read): what fails after it is in the pull request, and the controller judges it
+        var shell = new ScriptedShell((file, arguments) => file == "ssh" && arguments[^1].Contains("git clone", StringComparison.Ordinal) ? new ShellResult(1, "HEAD 0123456789abcdef0123456789abcdef01234567\nerror: invalid path", TimedOut: false) : Ok());
+
+        var dossier = await new StagingProof(shell, Options()).RunAsync(Mission() with { HeadSha = "0123456789abcdef0123456789abcdef01234567" }, _ => Task.CompletedTask, Ct);
+
+        dossier.Claim.Should().StartWith("Nothing was proven");
+        MissionEvidence.InfrastructureOf(dossier.EvidenceDigests).Should().BeNull();
+    }
+
+    [Fact]
     public async Task The_messages_of_git_are_read_in_the_c_locale()
     {
         var shell = Machine("package.json\n");
