@@ -334,6 +334,22 @@ public sealed class RepositoryFrameTests
         Judge("on: push\njobs:\n  a:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: make\n").BranchCanReachWriteCredential.Should().BeFalse();
     }
 
+    [Theory]
+    [InlineData("strategy:\n      matrix:\n        os: [ubuntu-latest, windows-latest]", false)]
+    [InlineData("strategy:\n      matrix:\n        include:\n          - { runner: ubuntu-24.04 }\n          - { runner: windows-latest }", false)]
+    [InlineData("strategy:\n      matrix:\n        os: [ubuntu-latest]\n        include:\n          - { os: ubuntu-prod }", true)]
+    [InlineData("strategy:\n      matrix:\n        os: [ubuntu-latest, deploy]", true)]
+    [InlineData("strategy:\n      matrix:\n        os: ${{ fromJSON(vars.RUNNERS) }}", true)]
+    [InlineData("strategy:\n      matrix:\n        node: [20, 22]", true)]
+    [InlineData("strategy:\n      matrix: ${{ fromJSON(vars.MATRIX) }}", true)]
+    public void A_runner_named_by_the_matrix_is_the_forges_only_when_every_value_is_one_of_its_labels(string strategy, bool ownRunner)
+    {
+        var key = strategy.Contains("runner:", StringComparison.Ordinal) ? "runner" : "os";
+        var frame = Judge($"on: push\njobs:\n  a:\n    runs-on: ${{{{ matrix.{key} }}}}\n    {strategy}\n    steps:\n      - run: make\n");
+
+        frame.BranchCanReachWriteCredential.Should().Be(ownRunner);
+    }
+
     // The shape of a repository released by a branch (ADR 0098): on a push to its default branch the pipeline builds an image and publishes it with the write right that needs, a release job being skipped there
     private const string IntegrationBuild = "on:\n  push:\n    branches: [main]\njobs:\n  image:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      packages: write\n    steps:\n      - uses: docker/build-push-action@v7\n";
 

@@ -146,12 +146,60 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     }
 
     // A runner of the forge is named by one of its labels; a runner of the repository's own (a label of its own, a group, a list of labels, an expression) has the powers of its host: a kubeconfig, a cloud role, a socket
+    // An expression that is nothing but one key of the job's own matrix is read through the values of that key: every one a label of the forge is the forge's runner; anything else stays an unknown (`${{ matrix.os }}` with no matrix could name any runner)
     private static bool OnOwnRunner(YamlMappingNode job) => Yaml.Child(job, "runs-on") switch
     {
         null => false,
+        YamlScalarNode { Value: { } label } when MatrixKey().Match(label) is { Success: true } key => MatrixValues(job, key.Groups[1].Value) is not { Count: > 0 } values || !values.All(value => HostedLabel().IsMatch(value)),
         YamlScalarNode { Value: { } label } => !HostedLabel().IsMatch(label),
         _ => true,
     };
+
+    // The values a key of the matrix takes (its list and the `include` entries that set it), or null when some are not written out (an expression, a nested value)
+    private static List<string>? MatrixValues(YamlMappingNode job, string key)
+    {
+        if (Yaml.Child(Yaml.Child(job, "strategy"), "matrix") is not YamlMappingNode matrix)
+        {
+            return null;
+        }
+        var values = new List<string>();
+        if (Yaml.Child(matrix, key) is { } listed)
+        {
+            if (listed is not YamlSequenceNode { Children: var items } || items.Any(item => item is not YamlScalarNode { Value: not null }))
+            {
+                return null;
+            }
+            values.AddRange(items.Cast<YamlScalarNode>().Select(item => item.Value!));
+        }
+        switch (Yaml.Child(matrix, "include"))
+        {
+            case null:
+                break;
+            case YamlSequenceNode included:
+                foreach (var entry in included.Children)
+                {
+                    if (entry is not YamlMappingNode mapping)
+                    {
+                        return null;
+                    }
+                    if (Yaml.Child(mapping, key) is { } set)
+                    {
+                        if (set is not YamlScalarNode { Value: { } one })
+                        {
+                            return null;
+                        }
+                        values.Add(one);
+                    }
+                }
+                break;
+            default:
+                return null;
+        }
+        return values;
+    }
+
+    [GeneratedRegex(@"^\$\{\{\s*matrix\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    private static partial Regex MatrixKey();
 
     private static readonly string[] DeployingScopes = ["id-token", "deployments", "pages", "actions"];
 
