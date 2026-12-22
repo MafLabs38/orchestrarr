@@ -115,6 +115,20 @@ public sealed class GitHubForgeActsTests
     }
 
     [Theory]
+    [InlineData("Base branch was modified. Review and try the merge again.", true)]
+    [InlineData("Head branch was modified. Review and try the merge again.", false)]
+    [InlineData("Pull Request is not mergeable", false)]
+    public async Task A_merge_refused_because_the_base_branch_moved_is_tried_again_and_the_head_branch_moving_is_not(string message, bool wait)
+    {
+        var handler = new Recorder(HttpStatusCode.MethodNotAllowed, $$"""{ "message": {{System.Text.Json.JsonSerializer.Serialize(message)}} }""");
+
+        var result = await Acts(handler).MergePullRequestAsync("example/shop", 7, Head, TestContext.Current.CancellationToken);
+
+        result.Merged.Should().BeFalse();
+        result.Transient.Should().Be(wait);
+    }
+
+    [Theory]
     [InlineData("Repository rule violations found\n\nReview required. At least 1 approving review is required by reviewers with write access.", true)]
     [InlineData("At least 1 approving review is required by reviewers with write access.", true)]
     [InlineData("Waiting on code owner review from example/owners.", true)]
