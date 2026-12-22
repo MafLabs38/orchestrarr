@@ -146,14 +146,47 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     }
 
     // A runner of the forge is named by one of its labels; a runner of the repository's own (a label of its own, a group, a list of labels, an expression) has the powers of its host: a kubeconfig, a cloud role, a socket
-    // An expression that is nothing but one key of the job's own matrix is read through the values of that key: every one a label of the forge is the forge's runner; anything else stays an unknown (`${{ matrix.os }}` with no matrix could name any runner)
+    // An expression made of nothing but keys of the job's own matrix, quoted labels and the operators that choose between them (`&&`, `||`, `==`, `!=`, `!`, parentheses) can only give a value that one of its operands holds: it is read through the values of
+    // those keys and its own literals, and is the forge's runner only when every one of them is a label of the forge. Any other shape (a function, another context, a matrix that is itself an expression, a key the matrix does not give) stays an unknown:
+    // `${{ matrix.os }}` with no matrix could name any runner
     private static bool OnOwnRunner(YamlMappingNode job) => Yaml.Child(job, "runs-on") switch
     {
         null => false,
-        YamlScalarNode { Value: { } label } when MatrixKey().Match(label) is { Success: true } key => MatrixValues(job, key.Groups[1].Value) is not { Count: > 0 } values || !values.All(value => HostedLabel().IsMatch(value)),
-        YamlScalarNode { Value: { } label } => !HostedLabel().IsMatch(label),
+        YamlScalarNode { Value: { } label } when HostedLabel().IsMatch(label) => false,
+        YamlScalarNode { Value: { } label } => OperandsOf(job, label) is not { Count: > 0 } operands || !operands.All(operand => HostedLabel().IsMatch(operand)),
         _ => true,
     };
+
+    private static List<string>? OperandsOf(YamlMappingNode job, string text)
+    {
+        if (ExpressionBody().Match(text) is not { Success: true } body)
+        {
+            return null;
+        }
+        var operands = new List<string>();
+        var rest = body.Groups[1].Value.Trim();
+        while (rest.Length > 0)
+        {
+            if (ExpressionToken().Match(rest) is not { Success: true } token)
+            {
+                return null;
+            }
+            if (token.Groups["key"].Success)
+            {
+                if (MatrixValues(job, token.Groups["key"].Value) is not { } values)
+                {
+                    return null;
+                }
+                operands.AddRange(values);
+            }
+            else if (token.Groups["text"].Success)
+            {
+                operands.Add(token.Groups["text"].Value);
+            }
+            rest = rest[token.Length..].TrimStart();
+        }
+        return operands;
+    }
 
     // The values a key of the matrix takes (its list and the `include` entries that set it), or null when some are not written out (an expression, a nested value)
     private static List<string>? MatrixValues(YamlMappingNode job, string key)
@@ -198,8 +231,11 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         return values;
     }
 
-    [GeneratedRegex(@"^\$\{\{\s*matrix\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}$", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
-    private static partial Regex MatrixKey();
+    [GeneratedRegex(@"^\$\{\{(.*)\}\}$", RegexOptions.CultureInvariant | RegexOptions.Singleline, matchTimeoutMilliseconds: 100)]
+    private static partial Regex ExpressionBody();
+
+    [GeneratedRegex(@"^(?:matrix\.(?<key>[A-Za-z_][A-Za-z0-9_-]*)(?![A-Za-z0-9_.-])|'(?<text>[^']*)'|&&|\|\||==|!=|!|\(|\))", RegexOptions.CultureInvariant, matchTimeoutMilliseconds: 100)]
+    private static partial Regex ExpressionToken();
 
     private static readonly string[] DeployingScopes = ["id-token", "deployments", "pages", "actions"];
 
