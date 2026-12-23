@@ -58,6 +58,51 @@ public sealed class GitHubPullRequestFactsTests
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(expected);
     }
 
+    private const string Refused = "refused";
+
+    // A private repository read with a personal token: the forge refuses its check runs, and gives the workflow runs of the commit and their jobs
+    private void ServePrivate(string workflowRuns, params (long Run, string Jobs)[] jobs)
+    {
+        Serve(Refused);
+        _routes["/repos/example/app/actions/runs"] = workflowRuns;
+        foreach (var (run, list) in jobs)
+        {
+            _routes[$"/repos/example/app/actions/runs/{run}/jobs"] = list;
+        }
+    }
+
+    [Fact]
+    public async Task Where_the_forge_refuses_the_check_runs_the_jobs_of_the_workflows_of_the_commit_are_judged()
+    {
+        ServePrivate("""{ "workflow_runs": [ { "id": 7, "status": "completed", "check_suite_id": 70, "name": "CI" } ] }""",
+            (7, """{ "jobs": [ { "id": 1, "name": "lint", "status": "completed", "conclusion": "success" }, { "id": 2, "name": "release", "status": "completed", "conclusion": "skipped" } ] }"""));
+
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Passing);
+    }
+
+    [Fact]
+    public async Task A_job_that_failed_is_a_pipeline_that_failed_and_a_workflow_that_is_not_over_is_a_pipeline_that_is_not_over()
+    {
+        ServePrivate("""{ "workflow_runs": [ { "id": 7, "status": "completed", "check_suite_id": 70, "name": "CI" } ] }""",
+            (7, """{ "jobs": [ { "id": 1, "name": "lint", "status": "completed", "conclusion": "failure" } ] }"""));
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Failing);
+
+        // Its first job is green and the job that needs it does not exist yet: the jobs alone would read as green
+        ServePrivate("""{ "workflow_runs": [ { "id": 7, "status": "in_progress", "check_suite_id": 70, "name": "CI" } ] }""",
+            (7, """{ "jobs": [ { "id": 1, "name": "lint", "status": "completed", "conclusion": "success" } ] }"""));
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Pending);
+    }
+
+    [Fact]
+    public async Task Jobs_that_cannot_be_read_whole_are_no_green_and_a_commit_with_no_workflow_is_unknown()
+    {
+        ServePrivate("""{ "workflow_runs": [ { "id": 7, "status": "completed", "check_suite_id": 70, "name": "CI" } ] }""");
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Unknown, "the jobs of the run could not be read");
+
+        ServePrivate("""{ "workflow_runs": [] }""");
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Unknown);
+    }
+
     [Fact]
     public async Task A_check_that_the_operator_listed_is_not_judged_and_the_others_are()
     {
@@ -636,6 +681,11 @@ public sealed class GitHubPullRequestFactsTests
             // A page after the first is served by its own entry (path?page=N), the first by the plain path
             var page = request.RequestUri.Query.Split('&').FirstOrDefault(part => part.StartsWith("page=", StringComparison.Ordinal) || part.StartsWith("?page=", StringComparison.Ordinal))?.Split('=')[1];
             var key = page is not null and not "1" ? $"{path}?page={page}" : path;
+            // A route that answers "refused" is one the forge refuses to this token
+            if (routes.TryGetValue(key, out var answer) && answer == Refused)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+            }
             return Task.FromResult(routes.TryGetValue(key, out var body)
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") }
                 : new HttpResponseMessage(HttpStatusCode.NotFound));

@@ -14,6 +14,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     private const string WorkflowRunsField = "workflow_runs";
     private const string StatusField = "status";
     private const string CancelledConclusion = "cancelled";
+    private const string ActionsApp = "github-actions";
     private const int MaxPages = 10;
 
     private readonly HttpClient _http;
@@ -539,7 +540,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         var runs = new List<CheckRunRead>();
         for (var page = 1; page <= MaxPages; page++)
         {
-            using var document = await GetAsync($"repos/{repository}/commits/{sha}/check-runs?per_page=100&page={page}", cancellationToken);
+            var (document, refused) = await GetOrRefusedAsync($"repos/{repository}/commits/{sha}/check-runs?per_page=100&page={page}", cancellationToken);
+            using var read = document;
+            if (refused && page == 1)
+            {
+                // The forge refuses the check runs of a private repository to a personal token (it has no right to give for them): the jobs of the repository's own workflows are read instead (ADR 0114)
+                return await JobsAsCheckRunsAsync(repository, sha, cancellationToken);
+            }
             if (document is null || !document.RootElement.TryGetProperty("check_runs", out var list))
             {
                 return null;
@@ -556,6 +563,37 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             }
         }
         return null;
+    }
+
+    // The jobs of the workflow runs of a commit, read as its check runs are (a job of a workflow is a check run of the forge's own app, under the same name and number). A workflow run that is not over
+    // counts as one more run that is not over: its jobs may not all exist yet, and the ones that do would read as green. What another app reports on the commit is not read this way; null when it could not be read whole
+    private async Task<List<CheckRunRead>?> JobsAsCheckRunsAsync(string repository, string sha, CancellationToken cancellationToken)
+    {
+        using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&per_page=100", cancellationToken);
+        if (document is null || !document.RootElement.TryGetProperty(WorkflowRunsField, out var workflows) || workflows.GetArrayLength() >= 100)
+        {
+            return null;
+        }
+        var runs = new List<CheckRunRead>();
+        foreach (var workflow in workflows.EnumerateArray())
+        {
+            if (!workflow.TryGetProperty("id", out var number) || !number.TryGetInt64(out var id))
+            {
+                return null;
+            }
+            long? suite = workflow.TryGetProperty("check_suite_id", out var owner) && owner.TryGetInt64(out var suiteId) ? suiteId : null;
+            if (!(workflow.TryGetProperty(StatusField, out var status) && status.GetString() == "completed"))
+            {
+                runs.Add(new CheckRunRead(workflow.TryGetProperty("name", out var named) ? named.GetString() : null, false, false, suite, App: ActionsApp));
+            }
+            using var jobs = await GetAsync($"repos/{repository}/actions/runs/{id}/jobs?per_page=100", cancellationToken);
+            if (jobs is null || !jobs.RootElement.TryGetProperty("jobs", out var list) || list.GetArrayLength() >= 100)
+            {
+                return null;
+            }
+            runs.AddRange(list.EnumerateArray().Select(job => CheckRunRead.Of(job) with { Suite = suite, App = ActionsApp }));
+        }
+        return runs;
     }
 
     // What is judged of the check runs of a commit, and whether a workflow of the repository itself is not over
@@ -729,6 +767,15 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         }
         using var compared = await GetAsync($"repos/{repositoryFullName}/compare/{Uri.EscapeDataString(baseRef)}...{head}?per_page=1", cancellationToken);
         return compared is not null && compared.RootElement.TryGetProperty("behind_by", out var behind) && behind.TryGetInt32(out var count) ? count : null;
+    }
+
+    // The same reading, which also says when the forge refused it to this token (403): what is refused is not what is missing or what failed
+    private async Task<(JsonDocument? Document, bool Refused)> GetOrRefusedAsync(string path, CancellationToken cancellationToken)
+    {
+        using var response = await _http.GetAsync(new Uri(path, UriKind.Relative), cancellationToken);
+        return response.IsSuccessStatusCode
+            ? (await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken), false)
+            : (null, response.StatusCode == System.Net.HttpStatusCode.Forbidden);
     }
 
     private async Task<JsonDocument?> GetAsync(string path, CancellationToken cancellationToken)
