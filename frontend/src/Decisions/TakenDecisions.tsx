@@ -9,7 +9,7 @@ import useNow from 'Helpers/Hooks/useNow';
 import { iconSizes } from 'Helpers/Props/sizes';
 import { useValidatePlan } from 'Missions/useMissions';
 import useSystemStatus from 'System/useSystemStatus';
-import type { ProblemRow } from 'typings/api';
+import type { BoardOperation, ProblemRow } from 'typings/api';
 import { describeAge, describeOutcomeNote } from 'Utilities/describe';
 import translate from 'Utilities/translate';
 
@@ -27,6 +27,25 @@ function ToMerge({ row }: Readonly<{ row: ProblemRow }>) {
       </a>
     </p>
   );
+}
+
+// What validating a decision again sends: its own row, or for a lot (ADR 0109) the rows it still carries with every row of its repository that is a decision to take now (a
+// member that the agent dropped went back to the table: the lot starts again whole, as it was validated). Nothing when the table has no row left for it
+export function rowsToValidateAgain(operation: BoardOperation, rows: readonly ProblemRow[]): ProblemRow[] {
+  const actionable = rows.filter((row) => row.goesUpTo !== 'noAction');
+  const own = actionable.filter((row) => row.problemId === operation.problemId);
+  if (own.length > 0) {
+    return own;
+  }
+  const carried = actionable.filter((row) => row.lot === operation.problemId);
+  if (carried.length === 0) {
+    return [];
+  }
+  const free = actionable.filter(
+    (row) =>
+      !row.lot && !row.inProgress && !row.recentlyDone && (row.source ?? row.application) === operation.repository,
+  );
+  return [...carried, ...free];
 }
 
 // The decisions taken (ADR 0056): each row that was validated, with what became of it, live, from the same reading as the Flow screen
@@ -63,6 +82,7 @@ export default function TakenDecisions() {
               {operations.map((operation) => {
                 const look = operationLook(operation.state);
                 const row = rowOf.get(operation.problemId);
+                const again = rowsToValidateAgain(operation, problems?.rows ?? []);
                 // Proved and never merged by Orchestrarr: the line says whose move it is, with where to make it (ADR 0094)
                 const toMerge = row?.proven ? row : null;
                 return (
@@ -85,15 +105,20 @@ export default function TakenDecisions() {
                       ) : null}
                       {canValidate &&
                       (operation.state === 'escalated' || operation.state === 'putAside') &&
-                      row &&
-                      row.goesUpTo !== 'noAction' ? (
+                      again.length > 0 ? (
                         <button
                           type="button"
                           className={styles.again}
                           disabled={validate.isPending}
                           aria-label={`${translate('ValidateAgain')}: ${operation.title}`}
                           onClick={() => {
-                            validate.mutate([{ id: row.id, headSha: row.headSha ?? '', stopBeforeProduction: false }]);
+                            validate.mutate(
+                              again.map((chosen) => ({
+                                id: chosen.id,
+                                headSha: chosen.headSha ?? '',
+                                stopBeforeProduction: false,
+                              })),
+                            );
                           }}
                         >
                           {translate('ValidateAgain')}

@@ -86,6 +86,8 @@ public sealed class WorkedOnRowsTests
 
         ProblemsEndpoints.MarkWorkedOn([same], services).Single().InProgress.Should().BeTrue("an escalated lot waits for a person: the decision taken stays taken");
         ProblemsEndpoints.MarkWorkedOn([moved], services).Single().InProgress.Should().BeFalse("it is another change: a decision to take");
+        ProblemsEndpoints.MarkWorkedOn([same], services).Single().Lot.Should().Be(lot.ProblemId, "the row names the lot that carries it: the lot is validated again with it from the decisions taken");
+        ProblemsEndpoints.MarkWorkedOn([moved], services).Single().Lot.Should().BeNull("no lot carries the new change");
     }
 
     [Fact]

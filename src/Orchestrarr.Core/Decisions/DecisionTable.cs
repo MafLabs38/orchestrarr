@@ -105,10 +105,13 @@ public sealed record ProblemRow(
     IReadOnlyList<string>? Environments = null,
     bool Proven = false,
     int? RepairPullRequest = null,
-    string? RepairUrl = null)
+    string? RepairUrl = null,
+    string? Lot = null)
 {
     /// <summary>The problem this row is once it is validated: the screens join a row and what became of it by it.</summary>
     public string ProblemId => Missions.PlanEntryFactory.ProblemIdOf(Id);
+
+    // <c>Lot</c> is the problem that carries this row with others of its repository (ADR 0109), when one does: the screens join the row and what became of the lot by it
 }
 
 /// <summary>Builds the rows of the table from the work items and the descriptions. A pure function: the same input gives the same table.</summary>

@@ -175,6 +175,8 @@ internal static class ProblemsEndpoints
         return working.Count == 0 && done.Count == 0 && doneForItsPullRequests.Count == 0 && carried.Count == 0 && proven.Count == 0 ? rows : [.. rows.Select(row =>
         {
             var id = runIdOf(row);
+            // The row says which lot carries it: a lot that waits for the maintainer is validated again from the decisions taken, with the rows it carries (ADR 0109)
+            row = lotOfRow.ContainsKey(row.Id) ? row with { Lot = id } : row;
             var isCarried = row.PullRequest is { } number && carried.Contains($"{row.Source ?? row.Application}#{number}");
             var marked = !row.InProgress && (working.Contains(id) || isCarried) ? row with { InProgress = true } : row;
             marked = done.Contains(id) || (row.PullRequest is not null && doneForItsPullRequests.Contains(id)) ? marked with { RecentlyDone = true } : marked;
