@@ -106,7 +106,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             {
                 var first = evidence.Count;
                 await report($"Fetching {mission.Repository} (its default branch)");
-                var clone = await StepReport.RunAsync(StepNames.Fetch, () => OnMachineAsync(machine, $"rm -rf ~/work ~/agentin ~/agentout && mkdir -p ~/work ~/agentin ~/agentout && cd ~/work && git clone --quiet {string.Format(CultureInfo.InvariantCulture, settings.FreeRepositoryUrl, mission.Repository)} repo && cd repo && echo \"HEAD $(git rev-parse HEAD)\" && echo \"BRANCH $(git rev-parse --abbrev-ref HEAD)\"", quick, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
+                var clone = await StepReport.RunAsync(StepNames.Fetch, () => ReadForgeAsync(mission, machine, $"rm -rf ~/work ~/agentin ~/agentout && mkdir -p ~/work ~/agentin ~/agentout && cd ~/work && git clone --quiet {string.Format(CultureInfo.InvariantCulture, settings.FreeRepositoryUrl, mission.Repository)} repo && cd repo && echo \"HEAD $(git rev-parse HEAD)\" && echo \"BRANCH $(git rev-parse --abbrev-ref HEAD)\"", quick, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
                 var cloned = HeadLine().Match(clone.Output) is { Success: true } headFound ? headFound.Groups[1].Value : null;
                 var named = BranchLine().Match(clone.Output) is { Success: true } branchFound ? branchFound.Groups[1].Value : null;
                 Keep(evidence, "clone", clone);
@@ -197,7 +197,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             {
                 await report("The control plane could not be told that the agent is done: its credential is revoked when the mission ends, or expires within the hour");
             }
-            if (run.ExitCode != 0 || run.TimedOut || round >= MaxPolicyRounds || await PushedHeadAsync(machine, agentBranch, quick, cancellationToken) is not { } finished
+            if (run.ExitCode != 0 || run.TimedOut || round >= MaxPolicyRounds || await PushedHeadAsync(mission, machine, agentBranch, quick, cancellationToken) is not { } finished
                 || await AskPolicyAsync(mission.MissionId, agentBranch, finished, report, cancellationToken) is not { Length: > 0 } refusal)
             {
                 break;
@@ -226,7 +226,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
 
         // Where the branch is on the forge, asked of the forge: the agent's word that it pushed is not the branch
-        var remote = await OnMachineAsync(machine, $"cd ~/work/repo && git ls-remote origin refs/heads/{agentBranch}", quick, cancellationToken);
+        var remote = await ReadForgeAsync(mission, machine, $"cd ~/work/repo && git ls-remote origin refs/heads/{agentBranch}", quick, cancellationToken);
         var pushed = RemoteHead().Match(remote.Output) is { Success: true } remoteFound ? remoteFound.Groups[1].Value : null;
         if (remote.ExitCode != 0 || pushed is null)
         {
@@ -246,7 +246,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
 
         // The steps of the repository are run on that commit, in a clean tree: the evidence is of what was pushed, not of what the agent left lying around
         await report($"The agent pushed {agentBranch} ({Short(pushed)}); running the steps of the repository on it");
-        var checkout = await OnMachineAsync(machine, $"cd ~/work/repo && git fetch -q origin {agentBranch} && git reset -q --hard {pushed} && git clean -fdxq && echo \"TREE $(git rev-parse {pushed}^{{tree}})\" && echo \"FILES $(git diff --name-only {head} {pushed} | wc -l)\"", quick, cancellationToken);
+        var checkout = await ReadForgeAsync(mission, machine, $"cd ~/work/repo && git fetch -q origin {agentBranch} && git reset -q --hard {pushed} && git clean -fdxq && echo \"TREE $(git rev-parse {pushed}^{{tree}})\" && echo \"FILES $(git diff --name-only {head} {pushed} | wc -l)\"", quick, cancellationToken);
         var tree = TreeLine().Match(checkout.Output) is { Success: true } treeFound ? treeFound.Groups[1].Value : null;
         // What the pushed commit proves replaces what the merge result proved before the agent worked
         evidence.RemoveAll(entry => entry.StartsWith(MissionEvidence.ArtifactTree, StringComparison.Ordinal));
@@ -483,9 +483,9 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     private const int MaxPolicyRounds = 2;
 
     // Where the agent's branch is on the forge, asked of the forge (its word that it pushed is not the branch)
-    private async Task<string?> PushedHeadAsync(string machine, string agentBranch, TimeSpan timeout, CancellationToken cancellationToken)
+    private async Task<string?> PushedHeadAsync(ClaimedMission mission, string machine, string agentBranch, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var remote = await OnMachineAsync(machine, $"cd ~/work/repo && git ls-remote origin refs/heads/{agentBranch}", timeout, cancellationToken);
+        var remote = await ReadForgeAsync(mission, machine, $"cd ~/work/repo && git ls-remote origin refs/heads/{agentBranch}", timeout, cancellationToken);
         return remote.ExitCode == 0 && RemoteHead().Match(remote.Output) is { Success: true } found ? found.Groups[1].Value : null;
     }
 
@@ -609,6 +609,37 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         var host = new Uri(string.Format(CultureInfo.InvariantCulture, settings.FreeRepositoryUrl, "owner/name")).Host;
         return "git config --global user.name orchestrarr-agent\ngit config --global user.email agent@orchestrarr.invalid\ngit config --global --add safe.directory /work\n"
             + $"git config --global credential.https://{host}.helper '!f() {{ echo username=x-access-token; echo password=$(cat /in/git-token 2>/dev/null); }}; f'\n";
+    }
+
+    // What the runner itself reads of the forge on the machine (the clone, where the agent's branch is, its fetch) is read without a credential first: a public repository needs none. When that fails and the control plane
+    // gives the mission a credential, it is read again with it (a private repository, ADR 0113). The credential comes on the standard input and lives in the environment of that one command: it is written nowhere on the
+    // machine, and it is given back when the command is over. A reading that still fails is the failure of the first one, told as before
+    private async Task<ShellResult> ReadForgeAsync(ClaimedMission mission, string machine, string script, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var plain = await OnMachineAsync(machine, script, timeout, cancellationToken);
+        if (plain.ExitCode == 0 || plain.TimedOut)
+        {
+            return plain;
+        }
+        try
+        {
+            var credential = await credentials.PushCredentialAsync(mission.MissionId, cancellationToken);
+            if (!credential.Allowed || credential.Token is not { Length: > 0 } gitToken)
+            {
+                return plain;
+            }
+            var host = new Uri(string.Format(CultureInfo.InvariantCulture, options.Repair.FreeRepositoryUrl, "owner/name")).Host;
+            var withCredential = "IFS= read -r ORCHESTRARR_GIT_TOKEN && export ORCHESTRARR_GIT_TOKEN GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=1 "
+                + $"GIT_CONFIG_KEY_0=credential.https://{host}.helper "
+                + "GIT_CONFIG_VALUE_0='!f() { echo username=x-access-token; echo \"password=$ORCHESTRARR_GIT_TOKEN\"; }; f' && ";
+            var read = await OnMachineAsync(machine, withCredential + script, timeout, cancellationToken, input: gitToken + "\n");
+            await credentials.ReleasePushCredentialAsync(mission.MissionId, keepLatest: false, cancellationToken);
+            return read;
+        }
+        catch (Exception failure) when (failure is HttpRequestException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return plain;
+        }
     }
 
     private Task<ShellResult> OnMachineAsync(string machine, string script, TimeSpan timeout, CancellationToken cancellationToken, string? input = null) =>
