@@ -52,7 +52,8 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
         string body;
         if (entry.IsLot)
         {
-            (title, body) = ($"fix(deps): update {entry.Members!.Count} dependencies of {repository}", LotBody(entry.Members!, finished.Paths.Count));
+            // A lot of the bot's pull requests only is a dependency update; one that also solves problems with no pull request is maintenance
+            (title, body) = (entry.Members!.All(member => member.PullRequest is not null) ? $"fix(deps): update {entry.Members!.Count} dependencies of {repository}" : $"fix: {entry.Members!.Count} maintenance changes of {repository}", LotBody(entry.Members!, finished.Paths.Count));
         }
         else
         {
@@ -124,11 +125,15 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
     /// </summary>
     internal static string LotBody(IReadOnlyList<LotMember> members, int files)
     {
-        var text = new System.Text.StringBuilder($"Opened by Orchestrarr for a lot of {members.Count} dependency pull request(s) of a bot, validated together and proved together in staging by an agent ({files} file(s) changed in all). The branch holds one commit for each, ending with the number of its pull request; the forge squashes them when this one is merged.")
+        var withNone = members.Count(member => member.PullRequest is null);
+        var what = withNone == 0
+            ? $"{members.Count} dependency pull request(s) of a bot"
+            : $"{members.Count} changes ({members.Count - withNone} pull request(s) of a dependency bot, and {withNone} problem(s) that have no pull request, named item-<n>)";
+        var text = new System.Text.StringBuilder($"Opened by Orchestrarr for a lot of {what}, validated together and proved together in staging by an agent ({files} file(s) changed in all). The branch holds one commit for each, ending with the number of its pull request or the name of its item; the forge squashes them when this one is merged.")
             .AppendLine().AppendLine().AppendLine("### In this lot").AppendLine();
         foreach (var member in members)
         {
-            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"- #{member.PullRequest}: `{member.Description}`").AppendLine();
+            text.Append(System.Globalization.CultureInfo.InvariantCulture, $"- {member.Label}: `{member.Description}`").AppendLine();
         }
         return text.ToString();
     }

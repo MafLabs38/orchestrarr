@@ -20,7 +20,8 @@ public sealed class LotGroupingTests
     public void Two_bot_pull_requests_of_one_repository_are_one_lot_planned_in_the_place_of_the_first()
     {
         var first = Row("pr#1", 1, "a1");
-        var other = Row("alert", null, null, kind: ProblemKind.DependencyAlert);
+        // A red pipeline is a situation of its own, not an evolution of the application: it stays on its path (an alert would join the lot, ADR 0111)
+        var other = Row("ci", null, null, kind: ProblemKind.FailingCi);
         var second = Row("pr#2", 2, "b2");
         var routed = new[] { first, other, second }.Select(Chosen).ToList();
 
@@ -29,7 +30,7 @@ public sealed class LotGroupingTests
         lots.Should().ContainSingle();
         lots[0].Primary.Id.Should().Be("pr#1");
         lots[0].Others.Select(row => row.Id).Should().Equal("pr#2");
-        singles.Select(row => row.Id).Should().Equal("pr#1", "alert");
+        singles.Select(row => row.Id).Should().Equal("pr#1", "ci");
     }
 
     [Fact]
@@ -65,6 +66,35 @@ public sealed class LotGroupingTests
 
         lots.Should().ContainSingle().Which.All.Select(row => row.Id).Should().Equal("pr#1", "pr#3");
         singles.Select(row => row.Id).Should().Equal("pr#1", "pr#2");
+    }
+
+    [Fact]
+    public void Everything_that_makes_one_application_evolve_is_one_lot_and_a_situation_of_its_own_stays_alone()
+    {
+        // ADR 0111: pull requests, an alert on a dependency, a finding of the code scanning and an image, ticked together on one repository; an exposed secret is no evolution of the application
+        var first = Row("pr#1", 1, "a1");
+        var second = Row("pr#2", 2, "b2");
+        var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
+        var scan = Row("scan", null, null, kind: ProblemKind.CodeScanningAlert);
+        var image = Row("image", null, null, kind: ProblemKind.ImageUpdate);
+        var floating = Row("floating", null, null, kind: ProblemKind.FloatingImage);
+        var secret = Row("secret", null, null, kind: ProblemKind.ExposedSecret);
+        ProblemRow[] all = [first, alert, second, scan, secret, image, floating];
+
+        var (singles, lots) = LotGrouping.Group([.. all.Select(Chosen)], Table(all));
+
+        lots.Should().ContainSingle().Which.All.Select(row => row.Id).Should().Equal("pr#1", "alerts", "pr#2", "scan", "image", "floating");
+        singles.Select(row => row.Id).Should().Equal("pr#1", "secret");
+    }
+
+    [Fact]
+    public void Two_problems_with_no_pull_request_on_one_repository_are_a_lot_and_one_alone_is_not()
+    {
+        var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
+        var image = Row("image", null, null, kind: ProblemKind.ImageUpdate);
+
+        LotGrouping.Group([Chosen(alert), Chosen(image)], Table(alert, image)).Lots.Should().ContainSingle();
+        LotGrouping.Group([Chosen(alert)], Table(alert)).Lots.Should().BeEmpty();
     }
 
     [Fact]

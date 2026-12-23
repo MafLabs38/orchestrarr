@@ -414,7 +414,7 @@ internal static class PlanEndpoints
             return null;
         }
         var members = entry.Members!;
-        return entry with { Brief = new ProblemBrief(rows[0]!.Kind.ToString(), entry.Repositories[0], $"{members.Count} dependency updates of one repository, validated together", DescriptionIsParsed: true, Details: [.. members.Select(member => $"pull request #{member.PullRequest}: {member.Description}")], Nature: rows[0]!.Nature.ToString()) };
+        return entry with { Brief = new ProblemBrief(rows[0]!.Kind.ToString(), entry.Repositories[0], $"{members.Count} changes of one repository (dependency updates, and problems that have no pull request), validated together", DescriptionIsParsed: true, Details: [.. members.Select(member => member.PullRequest is null ? $"{member.Label} ({member.Kind}): {member.Description}" : $"pull request {member.Label}: {member.Description}")], Nature: rows[0]!.Nature.ToString()) };
     }
 
     /// <summary>

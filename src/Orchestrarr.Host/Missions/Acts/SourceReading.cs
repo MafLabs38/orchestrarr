@@ -25,22 +25,29 @@ internal sealed class SourceReading(ActSupport support, WorkItemCatalog catalog,
         var report = await catalog.GetAsync(refresh: false, ct);
         var code = await infrastructure.GetAsync(refresh: false, ct);
         var table = ProblemsEndpoints.FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, time, policy);
-        return Results.Ok(Judge(target.ProblemId, report, table));
+        return Results.Ok(Judge(target.Entry, report, table));
     }
 
-    // What the table says of one problem: still there (with its present words), gone, or not known because the table is not whole
-    internal static MissionSourceResponse Judge(string problemId, WorkItemReport report, IReadOnlyList<ProblemRow> table)
+    // What the table says of one problem: still there (with its present words), gone, or not known because the table is not whole. **Whole is judged on the repository of the problem**, not on the fleet: on a real
+    // fleet some repository always has a list of pull requests cut short or unread, and no release could ever be said to have solved its problem. A lot is still there while one of its members is
+    internal static MissionSourceResponse Judge(PlanEntry entry, WorkItemReport report, IReadOnlyList<ProblemRow> table)
     {
         var unknown = new MissionSourceResponse(MissionSourceState.Unknown, "The source cannot be read whole now: nothing can be said of the problem.");
-        if (!TableWholeness.IsRead(report) || TableWholeness.PullRequestsAreUnread(table))
+        var repository = entry.Repositories[0];
+        bool IsOfTheRepository(string? name) => string.Equals(name, repository, StringComparison.OrdinalIgnoreCase);
+        var rows = table.Where(row => IsOfTheRepository(row.Source ?? row.Application)).ToList();
+        if (!TableWholeness.IsRead(report) || TableWholeness.PullRequestsAreUnread(rows))
         {
             return unknown;
         }
-        if (table.FirstOrDefault(row => row.ProblemId == problemId) is { } still)
+        var still = entry.IsLot
+            ? [.. rows.Where(row => entry.Members.Any(member => member.RowId == row.Id && PlanEntryFactory.IsTheChangeOf(member, row)))]
+            : rows.Where(row => row.ProblemId == entry.ProblemId).ToList();
+        if (still.Count > 0)
         {
-            return new MissionSourceResponse(MissionSourceState.Reported, $"The source still reports the problem: {still.Description}");
+            return new MissionSourceResponse(MissionSourceState.Reported, $"The source still reports the problem: {string.Join(" | ", still.Take(5).Select(row => row.Description))}");
         }
         // The problem may be a pull request, and a list of pull requests cut short or still being read does not say it is gone
-        return TableWholeness.PullRequestsAreWhole(report.Items) ? new MissionSourceResponse(MissionSourceState.Cleared, "The source no longer reports the problem.") : unknown;
+        return TableWholeness.PullRequestsAreWhole([.. report.Items.Where(item => IsOfTheRepository(item.RepositoryFullName))]) ? new MissionSourceResponse(MissionSourceState.Cleared, "The source no longer reports the problem.") : unknown;
     }
 }

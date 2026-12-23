@@ -494,7 +494,7 @@ internal static partial class MissionRunnerEndpoints
     }
 
     // What a runner may put in a dossier is bounded here as it is in the prompt of the controller: a runner that is not trusted cannot fill the store
-    internal const int MaxListed = 20;
+    internal const int MaxListed = 44;
     // The controller reads a field of the dossier up to 4000 characters: the agent's account of why it changed what it changed must reach it whole (ADR 0106)
     private const int MaxTextLength = 4000;
     private const int MaxItemLength = 2000;
@@ -507,12 +507,13 @@ internal static partial class MissionRunnerEndpoints
     // One that its bot made again, or closed because the base already holds it, is not a reason to refuse the lot
     internal static async Task<string?> LotMemberRefusalAsync(PlanEntry entry, LotAnswer answer, BotPullRequests bots, CancellationToken cancellationToken)
     {
-        foreach (var member in answer.KeptOf(entry.Members!))
+        // A member that has no pull request has nothing to be read on the forge here: the change of the agent is what solves it
+        foreach (var member in answer.KeptOf(entry.Members!).Where(member => member.PullRequest is not null))
         {
             var verdict = await bots.JudgeAsync(entry with { PullRequest = member.PullRequest, HeadSha = member.HeadSha, Members = null }, cancellationToken, waitForMergeState: false, unreadIsLeft: true);
             if (verdict.Kind == Freshness.Left)
             {
-                return $"pull request #{member.PullRequest} cannot be in the lot: {verdict.Reason}";
+                return $"pull request {member.Label} cannot be in the lot: {verdict.Reason}";
             }
         }
         return null;

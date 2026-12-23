@@ -40,4 +40,12 @@ public sealed class RepairPublisherHandOverTests
         body.Should().Contain("a lot of 2 dependency pull request(s)").And.Contain("(4 file(s) changed in all)").And.Contain("one commit for each")
             .And.Contain("- #12: `bump a from 1 to 2`").And.Contain("- #13: `bump b from 3 to 4`");
     }
+
+    [Fact]
+    public void The_body_of_a_lot_names_the_members_that_have_no_pull_request_by_their_item()
+    {
+        var body = RepairPublisher.LotBody([new Orchestrarr.Core.Missions.LotMember("pr:o/s#12", 12, "abc", "bump a from 1 to 2"), new Orchestrarr.Core.Missions.LotMember("alerts:o/s", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1)], 4);
+
+        body.Should().Contain("a lot of 2 changes (1 pull request(s) of a dependency bot, and 1 problem(s) that have no pull request").And.Contain("- #12: `bump a from 1 to 2`").And.Contain("- item-1: `3 finding(s) of kind DependencyAlert`");
+    }
 }
