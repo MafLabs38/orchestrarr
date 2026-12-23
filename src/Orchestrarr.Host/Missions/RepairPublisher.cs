@@ -143,8 +143,11 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
     }
 
     /// <summary>What the free agent of staging said it left open (the points of its dossier that start with "Left open:"): what it could not fix, and why. Empty when nothing was handed over.</summary>
-    private IReadOnlyList<string> LeftOpenOf(string problemId) =>
-        work.Missions.ForProblem(problemId).Where(mission => mission.World == World.Staging).Select(mission => work.Dossiers.Get(mission.Id)).LastOrDefault(dossier => dossier is not null)?.OpenPoints
+    private IReadOnlyList<string> LeftOpenOf(string problemId) => LeftOpenOf(work.Missions, work.Dossiers, problemId);
+
+    /// <summary>The same reading, for whoever holds the stores: one rule says what staging left open.</summary>
+    internal static IReadOnlyList<string> LeftOpenOf(IMissionStore missions, IDossierStore dossiers, string problemId) =>
+        missions.ForProblem(problemId).Where(mission => mission.World == World.Staging).Select(mission => dossiers.Get(mission.Id)).LastOrDefault(dossier => dossier is not null)?.OpenPoints
             .Where(point => point.StartsWith(LeftOpenPrefix, StringComparison.OrdinalIgnoreCase)).ToList() ?? [];
 
     internal const string LeftOpenPrefix = "Left open:";

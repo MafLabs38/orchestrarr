@@ -65,6 +65,7 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
     // What the dossier says of the re-reading of the source: nothing when it is cleared (the evidence says it), what was read when the problem is still reported or cannot be read
     private string SourceSentence(MissionSourceResponse? source) => source?.State switch
     {
+        MissionSourceState.Reported when source.Settled => $" {source.Detail} It counts fewer findings than before the change, and staging said what it left open.",
         MissionSourceState.Reported => $" {source.Detail} It was read again for {options.SourceWaitMinutes} minutes.",
         MissionSourceState.Unknown => $" {source.Detail}",
         _ => string.Empty,
@@ -115,7 +116,8 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
             var source = await controlPlane.SourceAsync(mission.MissionId, cancellationToken);
             // A source that cannot be read whole says nothing: that may pass (pull requests still being read, one failed read) or last (no source), so it is asked a few times, then the controller is told so
             unknown = source.State == MissionSourceState.Unknown ? unknown + 1 : 0;
-            if (source.State == MissionSourceState.Cleared || unknown >= UnknownReadingsBeforeGivingUp)
+            // Settled: what is still reported is what staging left open, and waiting would not change the answer (ADR 0115)
+            if (source.State == MissionSourceState.Cleared || source.Settled || unknown >= UnknownReadingsBeforeGivingUp)
             {
                 waiting.Done();
                 await report(source.Detail);

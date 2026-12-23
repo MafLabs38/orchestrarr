@@ -52,8 +52,8 @@ public static class MissionSourceState
     public const string Unknown = "unknown";
 }
 
-/// <summary>The answer of the control plane to "does the source still report the problem?", with the sentence that says what it read.</summary>
-public sealed record MissionSourceResponse(string State, string Detail);
+/// <summary>The answer of the control plane to "does the source still report the problem?", with the sentence that says what it read. <c>Settled</c>: the problem is still reported and waiting would change nothing (what is left is what staging said it left open, and the source has caught up with what was fixed).</summary>
+public sealed record MissionSourceResponse(string State, string Detail, bool Settled = false);
 
 /// <summary>
 /// Where a release by the release branch stands, from what the control plane read: the pull request that carries it, the pipeline of the release branch on the commit of the merge, the release that this pipeline published and what runs

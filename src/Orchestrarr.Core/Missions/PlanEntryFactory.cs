@@ -27,7 +27,7 @@ public static partial class PlanEntryFactory
         row.Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage && PlainImage().IsMatch(row.Description) ? $"{ImageWord}{row.Description}" : Counted(row);
 
     private static string Counted(ProblemRow row) =>
-        row.Count is > 0 and var count ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{count} finding(s) of kind {row.Kind}") : $"a problem of kind {row.Kind}";
+        row.Count is > 0 and var count ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{count}{FindingsWord}{row.Kind}") : $"a problem of kind {row.Kind}";
 
     /// <summary>Whether a member of a lot was made for the change that a row shows now: a pull request that its bot has rewritten for another version is another change. A row whose change was not parsed is described the same way for every change, and is taken for the one it was.</summary>
     public static bool IsTheChangeOf(LotMember member, ProblemRow row)
@@ -65,7 +65,17 @@ public static partial class PlanEntryFactory
         return image is null || string.Equals(image, ImageOf(row.Description), StringComparison.Ordinal);
     }
 
+    /// <summary>How many findings a member with no pull request counted when the lot was made (its description states it); null when it states none.</summary>
+    public static int? CountOf(LotMember member)
+    {
+        ArgumentNullException.ThrowIfNull(member);
+        var space = member.Description.IndexOf(' ', StringComparison.Ordinal);
+        return member.PullRequest is null && space > 0 && member.Description[space..].StartsWith(FindingsWord, StringComparison.Ordinal)
+            && int.TryParse(member.Description[..space], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count) ? count : null;
+    }
+
     private const string ImageWord = "image ";
+    private const string FindingsWord = " finding(s) of kind ";
 
     // The reference of an image in the description of its row ("reference → version", or the reference alone)
     private static string? ImageOf(string? description) => description?.Split(" → ")[0];

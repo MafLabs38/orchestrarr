@@ -246,6 +246,22 @@ public sealed class ForgeReleaseWorldTests
     }
 
     [Fact]
+    public async Task A_source_that_is_settled_is_not_waited_for_and_the_dossier_keeps_the_point_open()
+    {
+        var plane = Plane();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(State(MissionReleaseState.Verified, "runs 1.2.3", "1.2.3"));
+        plane.SourceAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionSourceResponse(MissionSourceState.Reported, "still one alert", Settled: true));
+
+        var dossier = await new ForgeReleaseWorld(plane, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.EvidenceDigests.Should().Contain("source:reported");
+        dossier.OpenPoints.Should().ContainSingle().Which.Should().Be("still one alert");
+        dossier.Claim.Should().Contain("staging said what it left open");
+        await plane.Received(1).SourceAsync("m1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task The_source_is_read_again_until_it_no_longer_reports_the_problem_and_the_dossier_says_so()
     {
         var plane = Plane();

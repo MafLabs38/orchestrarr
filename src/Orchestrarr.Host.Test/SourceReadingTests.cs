@@ -91,6 +91,24 @@ public sealed class SourceReadingTests
         SourceReading.Judge(lot, Report(), [Row("finding:w:ImageUpdate", ProblemKind.ImageUpdate, "postgres:16 → 17")]).State.Should().Be(MissionSourceState.Cleared);
     }
 
+    // ADR 0115: staging left an alert open, and the source counts fewer alerts than before: waiting longer would say the same
+    [Fact]
+    public void What_staging_left_open_is_settled_once_the_source_counts_fewer_findings_and_never_otherwise()
+    {
+        var lot = Of("lot") with { Members = [new LotMember("row-1", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1), new LotMember("pr", 12, "abc", "a 1 → 2")] };
+        static ProblemRow Alerts(int count) => Row("row-1", ProblemKind.DependencyAlert, "alerts") with { Count = count };
+
+        var settled = SourceReading.Judge(lot, Report(), [Alerts(1)], leftOpen: true);
+        settled.State.Should().Be(MissionSourceState.Reported);
+        settled.Settled.Should().BeTrue();
+
+        SourceReading.Judge(lot, Report(), [Alerts(3)], leftOpen: true).Settled.Should().BeFalse("the source has not caught up with what was fixed");
+        SourceReading.Judge(lot, Report(), [Alerts(1)]).Settled.Should().BeFalse("staging left nothing open: the alert that is left was to be fixed");
+        // A pull request of the lot that is still listed is not something staging left open
+        var pending = Row("pr", ProblemKind.DependencyUpdate, "a") with { PullRequest = 12, ParsedChange = "a 1 → 2" };
+        SourceReading.Judge(lot, Report(), [Alerts(1), pending], leftOpen: true).Should().Match<MissionSourceResponse>(answer => answer.State == MissionSourceState.Reported && !answer.Settled);
+    }
+
     [Fact]
     public void Alerts_that_could_not_be_read_or_a_repository_that_the_source_does_not_show_say_nothing_of_a_problem_about_alerts()
     {

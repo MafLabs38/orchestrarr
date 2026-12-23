@@ -25,12 +25,15 @@ internal sealed class SourceReading(ActSupport support, WorkItemCatalog catalog,
         var report = await catalog.GetAsync(refresh: false, ct);
         var code = await infrastructure.GetAsync(refresh: false, ct);
         var table = ProblemsEndpoints.FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, time, policy);
-        return Results.Ok(Judge(target.Entry, report, table));
+        return Results.Ok(Judge(target.Entry, report, table, support.StagingLeftOpen(target.ProblemId)));
     }
 
     // What the table says of one problem: still there (with its present words), gone, or not known because the table is not whole. **Whole is judged on the repository of the problem**, not on the fleet: on a real
     // fleet some repository always has a list of pull requests cut short or unread, and no release could ever be said to have solved its problem. A lot is still there while one of its members is
-    internal static MissionSourceResponse Judge(PlanEntry entry, WorkItemReport report, IReadOnlyList<ProblemRow> table)
+    //
+    // **Settled** (ADR 0115): staging said it left something open, and every row still listed is a member with no pull request that counts fewer findings than when the lot was made. The source has caught up with
+    // what was fixed and will go on reporting what was left: the answer is "reported" now as it would be when the time is up
+    internal static MissionSourceResponse Judge(PlanEntry entry, WorkItemReport report, IReadOnlyList<ProblemRow> table, bool leftOpen = false)
     {
         var unknown = new MissionSourceResponse(MissionSourceState.Unknown, "The source cannot be read whole now: nothing can be said of the problem.");
         var repository = entry.Repositories[0];
@@ -48,7 +51,9 @@ internal sealed class SourceReading(ActSupport support, WorkItemCatalog catalog,
             : rows.Where(row => row.ProblemId == entry.ProblemId).ToList();
         if (still.Count > 0)
         {
-            return new MissionSourceResponse(MissionSourceState.Reported, $"The source still reports the problem: {string.Join(" | ", still.Take(5).Select(row => row.Description))}");
+            var settled = leftOpen && entry.IsLot && still.TrueForAll(row => row.PullRequest is null && row.Count is { } now
+                && entry.Members.Any(member => PlanEntryFactory.IsStillTheRowOf(member, row) && PlanEntryFactory.CountOf(member) > now));
+            return new MissionSourceResponse(MissionSourceState.Reported, $"The source still reports the problem: {string.Join(" | ", still.Take(5).Select(row => row.Description))}", settled);
         }
         // The problem may be a pull request, and a list of pull requests cut short or still being read does not say it is gone
         return TableWholeness.PullRequestsAreWhole(items) ? new MissionSourceResponse(MissionSourceState.Cleared, "The source no longer reports the problem.") : unknown;
