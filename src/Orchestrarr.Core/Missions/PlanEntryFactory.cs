@@ -65,6 +65,15 @@ public static partial class PlanEntryFactory
         return image is null || string.Equals(image, ImageOf(row.Description), StringComparison.Ordinal);
     }
 
+    /// <summary>How many findings a member with no pull request counted when the lot was made (its description states it); null when it states none.</summary>
+    public static int? CountOf(LotMember member)
+    {
+        ArgumentNullException.ThrowIfNull(member);
+        var space = member.Description.IndexOf(' ', StringComparison.Ordinal);
+        return member.PullRequest is null && space > 0 && member.Description[space..].StartsWith(" finding(s) of kind ", StringComparison.Ordinal)
+            && int.TryParse(member.Description[..space], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count) ? count : null;
+    }
+
     private const string ImageWord = "image ";
 
     // The reference of an image in the description of its row ("reference → version", or the reference alone)

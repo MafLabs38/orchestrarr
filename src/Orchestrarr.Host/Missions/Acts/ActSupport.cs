@@ -41,6 +41,11 @@ internal sealed class ActSupport(RepairWork work, IMandateLedger mandates, Missi
     public (int Number, string Head)? Effective(ActTarget target) =>
         repairs?.Effective(target.ProblemId, target.Entry) ?? (target.Entry is { PullRequest: { } number, HeadSha: { } head } ? (number, head) : null);
 
+    /// <summary>Whether the staging dossier of the problem says that the agent left something open (a point that starts with "Left open:").</summary>
+    public bool StagingLeftOpen(string problemId) =>
+        missions.ForProblem(problemId).Where(mission => mission.World == World.Staging).Select(mission => dossiers.Get(mission.Id)).LastOrDefault(dossier => dossier is not null)?.OpenPoints
+            .Any(point => point.StartsWith(RepairPublisher.LeftOpenPrefix, StringComparison.OrdinalIgnoreCase)) ?? false;
+
     /// <summary>A repair was made and no pull request carries it: it is opened first, and a repair that was lost goes back to staging.</summary>
     public bool RepairIsOutstanding(string problemId) => repairs?.FixOf(problemId) is null && RepairWasMade(problemId);
 
