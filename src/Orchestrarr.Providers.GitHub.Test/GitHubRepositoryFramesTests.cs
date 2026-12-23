@@ -49,6 +49,17 @@ public sealed class GitHubRepositoryFramesTests
     }
 
     [Fact]
+    public async Task The_runners_that_the_operator_accepts_reach_the_judgement_of_the_workflows_with_whatever_token_reads()
+    {
+        Serve("on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: self-hosted\n    steps:\n      - run: make\n");
+        var accepting = new GitHubOptions { Token = "ghp_secret", OwnRunnersAccepted = true };
+        IRepositoryFrames accepted = GitHubPullRequestFacts.Create(accepting.WithToken("ghp_other"), new Handler(_routes, _asked, _byRef));
+
+        (await Frames().ReadAsync("example/app", true, true, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeTrue("nothing is accepted by default");
+        (await accepted.ReadAsync("example/app", true, true, null, TestContext.Current.CancellationToken)).MergeMayDeploy.Should().BeFalse("the setting travels with the options, whatever the token");
+    }
+
+    [Fact]
     public async Task A_workflow_of_the_base_context_and_a_setting_of_the_repository_are_read()
     {
         Serve("on: pull_request_target\njobs: {}\n", """{ "default_workflow_permissions": "write", "can_approve_pull_request_reviews": true }""");

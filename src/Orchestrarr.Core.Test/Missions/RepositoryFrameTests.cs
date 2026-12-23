@@ -416,6 +416,10 @@ public sealed class RepositoryFrameTests
 
         RepositoryFrame.Judge("main", Safe, [commented], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse();
         RepositoryFrame.Judge("main", Safe, [real], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
+        RepositoryFrame.Judge("main", Safe, [commented], mergeDeclaredNotToDeploy: true).MergeMayDeploy.Should().BeFalse("with no release branch either: a comment publishes nothing");
+        // What a block of a step holds is read whole: a line that starts with '#' there is content of the script, and the command after it applies
+        var block = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: |\n          # roll out\n          kubectl apply -f k8s/\n");
+        RepositoryFrame.Judge("main", Safe, [block], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
     }
 
     [Theory]

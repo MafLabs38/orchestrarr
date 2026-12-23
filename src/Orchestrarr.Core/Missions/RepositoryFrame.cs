@@ -190,10 +190,14 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         var onMerge = OnMerge(triggers, defaultBranch);
         // A repository released by a branch (ADR 0098) integrates in its default branch and deploys from the release branch, so what the pipeline of its default branch builds and publishes does not deploy
         // A runner of the operator's own that the operator accepts (ADR 0112) is noted and is no reason: what else the workflow does on a merge is judged as on a runner of the forge
-        var judged = declared.OwnRunnersAccepted ? powers with { OwnRunner = false } : powers;
-        if (onMerge is not null && powers.OwnRunner && declared.OwnRunnersAccepted)
+        var judged = powers;
+        if (declared.OwnRunnersAccepted && powers.OwnRunner)
         {
-            notices.Add(Accepted($"{whose} {workflow.Path} runs on {onMerge} on a runner that is not one of the forge's, which the operator accepts"));
+            judged = powers with { OwnRunner = false };
+            if (onMerge is not null)
+            {
+                notices.Add(Accepted($"{whose} {workflow.Path} runs on {onMerge} on a runner that is not one of the forge's, which the operator accepts"));
+            }
         }
         var deploying = judged.DeploysIn(declared.ReleasedByBranch);
         if (onMerge is not null && deploying)

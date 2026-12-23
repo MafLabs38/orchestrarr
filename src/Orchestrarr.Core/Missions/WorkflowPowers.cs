@@ -102,16 +102,15 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     /// <summary>The powers of a workflow: its own, its jobs', and those of the workflows of the repository that its jobs call (through <paramref name="calls"/>).</summary>
     public static WorkflowPowers Of(YamlMappingNode root, string written, WorkflowCalls calls)
     {
-        // The text as written and as the forge decodes it (a quoted scalar may spell a word with escapes): both are read. For the secrets, the lines of comment are taken out of the text as written only: the decoded one
+        // The text as written and as the forge decodes it (a quoted scalar may spell a word with escapes): both are read. For the secrets and the commands, the lines of comment are taken out of the text as written only: the decoded one
         // holds no comment of the YAML, and a line that starts with '#' inside a block is content, where the forge still fills in an expression
         var decoded = Yaml.Text(root);
-        var text = written + "\n" + decoded;
         var code = CommentLine().Replace(written, string.Empty) + "\n" + decoded;
+        // A command that publishes or applies is looked for in the code too, not in the comments: a comment that names a GitOps controller applies nothing (ADR 0112)
         var secrets = SecretUse().IsMatch(code);
-        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, PermissionsKey)), secrets, false, Publishing().IsMatch(text), false, false)
+        var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, PermissionsKey)), secrets, false, Publishing().IsMatch(code), false, false)
         {
             SecretNames = secrets ? Names(code) : [],
-            // A command that applies is looked for in the code, not in the comments: a comment that names a GitOps controller applies nothing
             Applies = Applying().IsMatch(code),
             WritesToDeploy = GrantsDeployingWrite(Yaml.Child(root, PermissionsKey)),
         };
