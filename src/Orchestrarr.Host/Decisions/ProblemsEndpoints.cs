@@ -82,11 +82,11 @@ internal static class ProblemsEndpoints
     // How long a problem that failed or was put aside stays a decision taken before, still reported, it is a decision to take again
     internal static readonly TimeSpan TakenAfterFailure = TimeSpan.FromDays(1);
 
-    // The problems that are lots, in progress or over, keyed by the identifier of each pull request they carry (ADR 0109); none when no row of the table is carried by one
+    // The problems that are lots, in progress or over, keyed by the identifier of each row they carry, a pull request or a problem that has none (ADR 0109, ADR 0111); none when no row of the table is carried by one
     private static Dictionary<string, Orchestrarr.Core.Missions.ProblemRun> LotRunsOf(Orchestrarr.Core.Missions.IProblemStore problems, IReadOnlyList<ProblemRow> rows)
     {
         var byRow = new Dictionary<string, Orchestrarr.Core.Missions.ProblemRun>(StringComparer.Ordinal);
-        var wanted = rows.Where(row => row.Kind == ProblemKind.DependencyUpdate && row.PullRequest is not null).DistinctBy(row => row.Id, StringComparer.Ordinal).ToDictionary(row => row.Id, StringComparer.Ordinal);
+        var wanted = rows.Where(Orchestrarr.Host.Missions.LotGrouping.CanBeMember).DistinctBy(row => row.Id, StringComparer.Ordinal).ToDictionary(row => row.Id, StringComparer.Ordinal);
         if (wanted.Count == 0)
         {
             return byRow;
@@ -148,7 +148,9 @@ internal static class ProblemsEndpoints
         string runIdOf(ProblemRow row) => lotOfRow.TryGetValue(row.Id, out var lot) ? lot.ProblemId : Orchestrarr.Core.Missions.PlanEntryFactory.ProblemIdOf(row.Id);
         var runs = problems.GetMany([.. rows.Select(runIdOf).Distinct(StringComparer.Ordinal)]).Values.ToList();
         // The pull requests of a lot that is done are closed by their bot at its own pace (they carry what is now merged): they are a decision taken for a day, whatever the fleet read says (ADR 0109)
-        var done = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended || (run.Entry.IsLot && refusedNow - ended < TakenAfterFailure))).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
+        var done = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.EndedAt is { } ended && (fleetReadAt is not { } readAt || readAt <= ended)).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
+        // No bot closes a member that has no pull request (ADR 0111): a read made after the lot was done that still reports it is a decision to take, as for a problem done alone
+        var doneForItsPullRequests = runs.Where(run => run.State == Orchestrarr.Core.Missions.ProblemState.Closed && run.Entry.IsLot && run.EndedAt is { } ended && refusedNow - ended < TakenAfterFailure).Select(run => run.ProblemId).ToHashSet(StringComparer.Ordinal);
         // A decision taken whose problem waits for the maintainer, failed or was put aside stays a decision taken: it is not offered again as one to take, and it is validated again from the decisions taken (the maintainer,
         // 2026-12-01: a validated row never comes back to the decisions to take)
         // One that failed or was put aside more than a day ago and is still reported is a decision to take again: the decisions taken show what is recent
@@ -170,12 +172,12 @@ internal static class ProblemsEndpoints
             }
         }
         var proven = ProvenRows(rows, runs, services, runIdOf);
-        return working.Count == 0 && done.Count == 0 && carried.Count == 0 && proven.Count == 0 ? rows : [.. rows.Select(row =>
+        return working.Count == 0 && done.Count == 0 && doneForItsPullRequests.Count == 0 && carried.Count == 0 && proven.Count == 0 ? rows : [.. rows.Select(row =>
         {
             var id = runIdOf(row);
             var isCarried = row.PullRequest is { } number && carried.Contains($"{row.Source ?? row.Application}#{number}");
             var marked = !row.InProgress && (working.Contains(id) || isCarried) ? row with { InProgress = true } : row;
-            marked = done.Contains(id) ? marked with { RecentlyDone = true } : marked;
+            marked = done.Contains(id) || (row.PullRequest is not null && doneForItsPullRequests.Contains(id)) ? marked with { RecentlyDone = true } : marked;
             return proven.TryGetValue(row.Id, out var found) ? Announced(marked, found.Fix, found.Repository, services.GetService<WorkItemCatalog>()?.ForgeWebUrl) : marked;
         })];
     }

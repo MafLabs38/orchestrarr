@@ -240,7 +240,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
                 if (lotKept is not null && problems.Get(mission.ProblemId) is { Entry.Members: { } carried } lotRun)
                 {
                     problems.Save(lotRun with { Entry = lotRun.Entry with { Members = lotKept } });
-                    await BestEffortAsync(MissionAuditEvents.MissionHandedOver, missionId, Text($"lot: kept {string.Join(", ", lotKept.Select(member => "#" + member.PullRequest))}; dropped {string.Join(", ", carried.Where(member => lotKept.All(kept => kept.PullRequest != member.PullRequest)).Select(member => "#" + member.PullRequest))}"));
+                    await BestEffortAsync(MissionAuditEvents.MissionHandedOver, missionId, Text($"lot: kept {string.Join(", ", lotKept.Select(member => member.Label))}; dropped {string.Join(", ", carried.Where(member => lotKept.All(kept => kept.RowId != member.RowId)).Select(member => member.Label))}"));
                 }
                 foreach (var finding in dossier.Findings ?? [])
                 {

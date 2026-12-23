@@ -17,10 +17,18 @@ public enum ProblemState
 public sealed record Validation(string By);
 
 /// <summary>
-/// One row of a lot (ADR 0109): a pull request of a dependency bot that the maintainer validated together with others on the same repository, at the commit he saw. <paramref name="Description"/> is what the control plane
-/// parsed from the row (package, from, to), never the title of the forge.
+/// One row of a lot (ADR 0109, ADR 0111): something that makes the application evolve, validated by the maintainer together with others on the same repository. A pull request of a dependency bot is named by its number, at
+/// the commit he saw; a problem that has no pull request (an alert on a dependency, an image that is behind or under a moving tag) is named by its place among those of the lot
+/// (<paramref name="Item"/>, from 1). <paramref name="Description"/> is what the control plane read of the row, never the text of the forge.
 /// </summary>
-public sealed record LotMember(string RowId, int PullRequest, string HeadSha, string Description);
+public sealed record LotMember(string RowId, int? PullRequest, string? HeadSha, string Description, string? Kind = null, int? Item = null)
+{
+    public const string ItemPrefix = "item-";
+
+    /// <summary>How the member is named to the agent and in its answer: <c>#12</c> for a pull request, <c>item-2</c> for a problem that has none.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Label => PullRequest is { } number ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"#{number}") : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{ItemPrefix}{Item ?? 0}");
+}
 
 /// <summary>
 /// A problem in the plan with the limits it may be solved within (FR-PLAN-2): how far it may go, the budget, the repository (**exactly one**: a problem is on one codebase, and a problem on several repositories is as many problems, ADR 0041). The plan entry is the first source of power; the

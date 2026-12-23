@@ -52,6 +52,9 @@ internal static class PlanEndpoints
     // The places of an image that the lead is told about: a few are enough to know what the change touches
     private const int MaxPlaces = 10;
 
+    // What the lead is told of the members of a lot that have no pull request, beyond their list: a few lines for each, bounded on the whole
+    private const int MaxLotFacts = 60;
+
     public static void MapPlanEndpoints(this RouteGroupBuilder api)
     {
         // Whether the validation goes through the missions here: the screen sends the selection to the plan when it does, and says so
@@ -132,7 +135,7 @@ internal static class PlanEndpoints
                 try
                 {
                     var planning = PlannedInTurn(units, table, Math.Max(1, agents.LeadMaxConcurrent), chosen => chosen.Id is { } unitId && lotOfPrimary.TryGetValue(unitId, out var group)
-                        ? PrepareLotAsync(group, earlierOf, table, subject, lead, conductor, audit, stop, time, applications, bound.Token)
+                        ? PrepareLotAsync(group, earlierOf, table, subject, lead, sources, conductor, audit, stop, time, applications, bound.Token)
                         : PrepareAsync(chosen, earlierOf(chosen), table, subject, lead, sources, conductor, audit, stop, time, applications, bound.Token));
                     // One work site at a time on a repository: the first problem of a free repository starts, the others wait for their turn (ProblemQueue). The plans of a lot are placed in the order of its route, and the
                     // lots go side by side: a plan that is slow to come holds its own lot only, never the machines of the others
@@ -414,14 +417,38 @@ internal static class PlanEndpoints
             return null;
         }
         var members = entry.Members!;
-        return entry with { Brief = new ProblemBrief(rows[0]!.Kind.ToString(), entry.Repositories[0], $"{members.Count} dependency updates of one repository, validated together", DescriptionIsParsed: true, Details: [.. members.Select(member => $"pull request #{member.PullRequest}: {member.Description}")], Nature: rows[0]!.Nature.ToString()) };
+        // The lot is said to be of the kind worked out from all its rows, and of the nature of the first row of that kind: the order of the ticks decides nothing
+        var typical = rows.First(row => row!.Kind.ToString() == entry.ProblemClass)!;
+        return entry with { Brief = new ProblemBrief(entry.ProblemClass, entry.Repositories[0], $"{members.Count} changes of one repository (dependency updates, and problems that have no pull request), validated together", DescriptionIsParsed: true, Details: [.. members.Select(member => member.PullRequest is null ? $"{member.Label} ({member.Kind}): {member.Description}" : $"pull request {member.Label}: {member.Description}")], Nature: typical.Nature.ToString()) };
+    }
+
+    // A member that has no pull request is told to the lead as it is when it is planned alone (ADR 0111): what the source knows of the dependencies for an alert, the places that write the image for an image, each
+    // under the name of its member, as data. A framework out of support marks the lot complex, as it marks the alert alone
+    internal static async Task<(IReadOnlyList<string> Facts, bool OutOfSupport)> LotFactsAsync(PlanEntry entry, IReadOnlyList<ProblemRow> rows, IDependencyFindings findings, CancellationToken cancellationToken)
+    {
+        var facts = new List<string>();
+        var outOfSupport = false;
+        foreach (var (member, row) in entry.Members!.Zip(rows).Where(pair => pair.First.PullRequest is null))
+        {
+            if (row.Kind == ProblemKind.DependencyAlert)
+            {
+                var known = await findings.ReadAsync(entry.Repositories[0], cancellationToken);
+                facts.AddRange(known.Select(finding => $"{member.Label}: {finding.Line}"));
+                outOfSupport |= known.Any(finding => finding.Kind.Equals("unsupported", StringComparison.OrdinalIgnoreCase));
+            }
+            else
+            {
+                facts.AddRange(ImageFacts(row, entry.Repositories[0]).Select(fact => $"{member.Label}: {fact}"));
+            }
+        }
+        return ([.. facts.Take(MaxLotFacts)], outOfSupport);
     }
 
     /// <summary>
     /// The plan of a lot (ADR 0109): the pull requests of a dependency bot on one repository, validated together, are one problem. The lead is told the members as data (what the control plane read of each, never the text of the forge), and plans the
     /// lot as it plans one row. The lot goes no further than its most limited member, and is complex when one of its members is.
     /// </summary>
-    private static async Task<PreparedProblem> PrepareLotAsync(LotGroup group, Func<ValidatedRow, World?> earlierOf, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
+    private static async Task<PreparedProblem> PrepareLotAsync(LotGroup group, Func<ValidatedRow, World?> earlierOf, Dictionary<string, ProblemRow> table, string approver, LeadPlanner lead, ProblemSources sources, ProblemConductor conductor, IMissionAudit audit, IStopSignal stop, TimeProvider time, IApplicationCatalog applications, CancellationToken cancellationToken)
     {
         var id = group.Primary.Id ?? string.Empty;
         PreparedProblem Refused(string reason, string? problemId = null) => new(id, null, new ValidatedProblem(id, problemId, null, null, reason));
@@ -435,7 +462,9 @@ internal static class PlanEndpoints
             return Refused("noRepository");
         }
         var problemRows = rows.Select(row => row!).ToList();
-        return await AskLeadAsync(id, entry, entry.Brief!, plan => problemRows.Aggregate(plan, (current, row) => MarkedComplex(current, row, outOfSupport: false)), conductor, lead, audit, stop, cancellationToken);
+        var (facts, outOfSupport) = await LotFactsAsync(entry, problemRows, sources.Findings, cancellationToken);
+        var brief = entry.Brief! with { Details = [.. entry.Brief.Details ?? [], .. facts] };
+        return await AskLeadAsync(id, entry, brief, plan => problemRows.Aggregate(plan, (current, row) => MarkedComplex(current, row, outOfSupport && row.Kind == ProblemKind.DependencyAlert)), conductor, lead, audit, stop, cancellationToken);
     }
 
     // The question to the lead, for a problem or for a lot (ADR 0109): the global stop is read again for each question (a row that waits for a free slot may be asked long after the request came), the lead is told how far the problem can

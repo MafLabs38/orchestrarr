@@ -334,7 +334,7 @@ public sealed class MissionRunnerApiTests
         var view = await person.GetFromJsonAsync<JsonElement>($"/api/v1/missions/{missionId}", Ct);
 
         view.GetProperty("dossier").GetProperty("claim").GetString().Should().Be("c");
-        factory.Services.GetRequiredService<IDossierStore>().Get(missionId)!.EvidenceDigests.Should().HaveCount(20).And.OnlyContain(digest => digest.Length == 2000);
+        factory.Services.GetRequiredService<IDossierStore>().Get(missionId)!.EvidenceDigests.Should().HaveCount(Orchestrarr.Host.Missions.MissionRunnerEndpoints.MaxListed).And.OnlyContain(digest => digest.Length == 2000);
     }
 
     [Fact]

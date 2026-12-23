@@ -30,7 +30,7 @@ What it means in practice, for every change to this repository:
 - **A test is the whole application in one lot.** Slices of three or four patches prove nothing and find nothing; do not run them and do not report them as progress.
 - **When it blocks: fix Orchestrarr's structure in a clean pull request, then start again from the initial state.** No patch by hand, no intervention in the course of a lot.
 - **Report the truth**: what was really handled, what is left, what blocked. Do not start another test before the running lot is over and explained.
-- Known gap (2026-12-22): dependency alerts, code scanning alerts and outdated images are still problems apart from the lot of bot pull requests; the direction is that everything that makes the application evolve goes together, to be decided with the maintainer before it is built.
+- Since ADR 0111 a lot takes the bot's pull requests, the dependency alerts and the images of one repository together. Known gap (2026-12-23): a finding of the code scanning has no action defined and is still apart; giving it one is to be decided with the maintainer before it is built.
 
 ## Read before any task
 

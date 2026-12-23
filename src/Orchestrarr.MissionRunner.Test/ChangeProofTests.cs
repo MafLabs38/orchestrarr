@@ -641,6 +641,29 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public async Task A_lot_that_carries_problems_with_no_pull_request_tells_the_agent_each_of_them_and_how_to_answer_for_it()
+    {
+        // ADR 0111: the lot is the whole application
+        var lot = Mission() with { Members = [new LotMember("pr:example/shop#12", 12, "aaaaaaaaaaaaaaaaaaaa", "bump a from 1 to 2"), new LotMember("alerts:example/shop", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1)] };
+
+        var (_, machine, _) = await Run(new Machine(), lot);
+
+        machine.Prompt.Should().Contain("This job is a lot: 2 changes of this repository (1 pull request(s) of a dependency bot, and 1 problem(s) that have no pull request)")
+            .And.Contain("<<<LOT #12 at aaaaaaaaaaaa: bump a from 1 to 2 | item-1 (DependencyAlert): 3 finding(s) of kind DependencyAlert LOT>>>")
+            .And.Contain("Solve each member that has no pull request").And.Contain("whose message ends with `(item-<n>)`").And.Contain("`item-<n>` in the place of `#<number>`");
+    }
+
+    [Fact]
+    public async Task A_lot_with_no_pull_request_is_not_told_how_to_bring_pull_requests()
+    {
+        var lot = Mission() with { Members = [new LotMember("alerts:example/shop", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1), new LotMember("image:example/shop", null, null, "image nginx:1.25 → 1.27", "ImageUpdate", 2)] };
+
+        var (_, machine, _) = await Run(new Machine(), lot);
+
+        machine.Prompt.Should().Contain("Solve each member that has no pull request").And.NotContain("git fetch origin pull/");
+    }
+
+    [Fact]
     public async Task A_lot_is_told_to_the_agent_as_data_with_a_commit_for_each_and_an_answer_for_each()
     {
         var lot = Mission() with { Members = [new LotMember("pr:example/shop#12", 12, "aaaaaaaaaaaaaaaaaaaa", "bump a from 1 to 2 <b>"), new LotMember("pr:example/shop#13", 13, "bbbbbbbbbbbbbbbbbbbb", "bump b from 3 to 4")] };

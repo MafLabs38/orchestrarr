@@ -10,12 +10,13 @@ internal sealed record LotGroup(ValidatedRow Primary, IReadOnlyList<ValidatedRow
 }
 
 /// <summary>
-/// Which rows of a validation are done as one lot (ADR 0109): the pull requests of a dependency bot that were validated together on one repository, as the maintainer saw them (the head he saw is the head of the row now). A
-/// pull request alone, a row that is not a bot's pull request, and a pull request that has moved since it was shown keep the path they had. Pure: the same rows give the same lots.
+/// Which rows of a validation are done as one lot (ADR 0109, ADR 0111): **everything that makes one application evolve**, validated together on one repository: the pull requests of a dependency bot, as the maintainer saw them
+/// (the head he saw is the head of the row now), and the problems that have no pull request and that a change of the code solves (an alert on a dependency, an image that is behind or under a
+/// moving tag). A row alone, a row of another kind, and a pull request that has moved since it was shown keep the path they had. Pure: the same rows give the same lots.
 /// </summary>
 internal static class LotGrouping
 {
-    /// <summary>The most pull requests that one lot carries: the answer of each is a point of the dossier, which keeps a few, and four are left for what the agent left open and for the control plane's own note.</summary>
+    /// <summary>The most members that one lot carries: the answer of each is a point of the dossier, which keeps a few, and four are left for what the agent left open and for the control plane's own note.</summary>
     public const int MaxMembers = MissionRunnerEndpoints.MaxListed - 4;
 
     /// <summary>
@@ -35,8 +36,23 @@ internal static class LotGrouping
 
     private static bool Eligible(ValidatedRow chosen, IReadOnlyDictionary<string, ProblemRow> table) =>
         chosen.Id is { } id && table.TryGetValue(id, out var row)
-        && row.Kind == ProblemKind.DependencyUpdate && row.PullRequest is not null && !string.IsNullOrWhiteSpace(row.HeadSha)
-        && string.Equals(row.HeadSha, chosen.HeadSha, StringComparison.Ordinal) && row.GoesUpTo != Ceiling.NoAction && (row.Source ?? row.Application) is { Length: > 0 };
+        && row.GoesUpTo != Ceiling.NoAction && (row.Source ?? row.Application) is { Length: > 0 }
+        && CanBeMember(row) && (row.PullRequest is null || IsAsSeen(row, chosen));
+
+    /// <summary>Whether a row is of the kinds that a lot carries (ADR 0111): the pull request of a dependency bot, or what makes the application evolve and has no pull request. The table reads the rows of a lot with the same rule.</summary>
+    public static bool CanBeMember(ProblemRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.PullRequest is null ? IsChangeWithNoPullRequest(row) : row.Kind == ProblemKind.DependencyUpdate;
+    }
+
+    // A pull request is taken at the head that the maintainer saw
+    private static bool IsAsSeen(ProblemRow row, ValidatedRow chosen) => !string.IsNullOrWhiteSpace(row.HeadSha) && string.Equals(row.HeadSha, chosen.HeadSha, StringComparison.Ordinal);
+
+    // What makes the application evolve and has no pull request (ADR 0111): what the free agent already solves alone, on a clone of the default branch. The other kinds are situations of their own (an exposed secret,
+    // a red pipeline, no pipeline, a backup that fails, a repository that sleeps) and keep their path, and an alert of the code scanning has no action defined yet
+    private static bool IsChangeWithNoPullRequest(ProblemRow row) =>
+        row.Kind is ProblemKind.DependencyAlert or ProblemKind.ImageUpdate or ProblemKind.FloatingImage;
 
     private static string RepositoryOf(ProblemRow row) => row.Source ?? row.Application;
 }

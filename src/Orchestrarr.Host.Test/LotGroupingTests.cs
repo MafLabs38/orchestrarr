@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Host.Missions;
+using NSubstitute;
 using Xunit;
 
 namespace Orchestrarr.Host.Test;
@@ -20,7 +21,8 @@ public sealed class LotGroupingTests
     public void Two_bot_pull_requests_of_one_repository_are_one_lot_planned_in_the_place_of_the_first()
     {
         var first = Row("pr#1", 1, "a1");
-        var other = Row("alert", null, null, kind: ProblemKind.DependencyAlert);
+        // A red pipeline is a situation of its own, not an evolution of the application: it stays on its path (an alert would join the lot, ADR 0111)
+        var other = Row("ci", null, null, kind: ProblemKind.FailingCi);
         var second = Row("pr#2", 2, "b2");
         var routed = new[] { first, other, second }.Select(Chosen).ToList();
 
@@ -29,7 +31,7 @@ public sealed class LotGroupingTests
         lots.Should().ContainSingle();
         lots[0].Primary.Id.Should().Be("pr#1");
         lots[0].Others.Select(row => row.Id).Should().Equal("pr#2");
-        singles.Select(row => row.Id).Should().Equal("pr#1", "alert");
+        singles.Select(row => row.Id).Should().Equal("pr#1", "ci");
     }
 
     [Fact]
@@ -68,6 +70,35 @@ public sealed class LotGroupingTests
     }
 
     [Fact]
+    public void Everything_that_makes_one_application_evolve_is_one_lot_and_a_situation_of_its_own_stays_alone()
+    {
+        // ADR 0111: pull requests, an alert on a dependency and images, ticked together on one repository; an exposed secret is a situation of its own, and a finding of the code scanning has no action defined yet
+        var first = Row("pr#1", 1, "a1");
+        var second = Row("pr#2", 2, "b2");
+        var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
+        var scan = Row("scan", null, null, kind: ProblemKind.CodeScanningAlert);
+        var image = Row("image", null, null, kind: ProblemKind.ImageUpdate);
+        var floating = Row("floating", null, null, kind: ProblemKind.FloatingImage);
+        var secret = Row("secret", null, null, kind: ProblemKind.ExposedSecret);
+        ProblemRow[] all = [first, alert, second, scan, secret, image, floating];
+
+        var (singles, lots) = LotGrouping.Group([.. all.Select(Chosen)], Table(all));
+
+        lots.Should().ContainSingle().Which.All.Select(row => row.Id).Should().Equal("pr#1", "alerts", "pr#2", "image", "floating");
+        singles.Select(row => row.Id).Should().Equal("pr#1", "scan", "secret");
+    }
+
+    [Fact]
+    public void Two_problems_with_no_pull_request_on_one_repository_are_a_lot_and_one_alone_is_not()
+    {
+        var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
+        var image = Row("image", null, null, kind: ProblemKind.ImageUpdate);
+
+        LotGrouping.Group([Chosen(alert), Chosen(image)], Table(alert, image)).Lots.Should().ContainSingle();
+        LotGrouping.Group([Chosen(alert)], Table(alert)).Lots.Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_row_with_nothing_to_act_on_or_that_is_not_a_pull_request_of_a_bot_is_not_a_member()
     {
         var first = Row("pr#1", 1, "a1");
@@ -77,6 +108,52 @@ public sealed class LotGroupingTests
         var (_, lots) = LotGrouping.Group([Chosen(first), Chosen(none), Chosen(red)], Table(first, none, red));
 
         lots.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_lead_is_told_what_is_known_of_each_member_with_no_pull_request_and_a_framework_out_of_support_is_seen()
+    {
+        // ADR 0111: in a lot, an alert and an image are told as they are told alone
+        var first = Row("pr:example/shop#1", 1, "a1");
+        var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
+        var image = Row("image", null, null, kind: ProblemKind.ImageUpdate) with { Environments = ["prod", "lab"] };
+        var (_, lots) = LotGrouping.Group([Chosen(first), Chosen(alert), Chosen(image)], Table(first, alert, image));
+        var entry = PlanEndpoints.LotEntryOf(lots.Single(), Table(first, alert, image), _ => null, "alice", DateTimeOffset.UnixEpoch, new Orchestrarr.Core.Missions.MissionBudget(30, 3, 50))!;
+        var findings = Substitute.For<Orchestrarr.Core.Missions.IDependencyFindings>();
+        findings.ReadAsync("example/shop", Arg.Any<CancellationToken>()).Returns([new Orchestrarr.Core.Missions.DependencyFinding("unsupported", "framework", "6", null, null, null, null)]);
+
+        var (facts, outOfSupport) = await PlanEndpoints.LotFactsAsync(entry, [first, alert, image], findings, TestContext.Current.CancellationToken);
+
+        outOfSupport.Should().BeTrue();
+        facts.Should().Contain(fact => fact.StartsWith("item-1: ", StringComparison.Ordinal) && fact.Contains("framework")).And.Contain("item-2: the image runs in several environments: prod, lab");
+    }
+
+    [Fact]
+    public async Task A_kept_member_with_no_pull_request_is_not_read_on_the_forge()
+    {
+        // Nothing of an item is on the forge before the change is merged: the judge of the bot's pull requests is never asked (it is not even there)
+        var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
+        var image = Row("image", null, null, kind: ProblemKind.ImageUpdate);
+        var (_, lots) = LotGrouping.Group([Chosen(alert), Chosen(image)], Table(alert, image));
+        var entry = PlanEndpoints.LotEntryOf(lots.Single(), Table(alert, image), _ => null, "alice", DateTimeOffset.UnixEpoch, new Orchestrarr.Core.Missions.MissionBudget(30, 3, 50))!;
+
+        var refusal = await MissionRunnerEndpoints.LotMemberRefusalAsync(entry, Orchestrarr.Core.Missions.LotAnswer.Parse(["Lot kept: item-1", "Lot kept: item-2"]), null!, TestContext.Current.CancellationToken);
+
+        refusal.Should().BeNull();
+    }
+
+    [Fact]
+    public void The_kind_of_a_mixed_lot_does_not_depend_on_the_order_of_the_ticks_and_is_never_a_plain_update()
+    {
+        var first = Row("pr:example/shop#1", 1, "a1");
+        var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
+        var image = Row("image", null, null, kind: ProblemKind.ImageUpdate);
+        static Orchestrarr.Core.Missions.PlanEntry Lot(params ProblemRow[] rows) => PlanEndpoints.LotEntryOf(LotGrouping.Group([.. rows.Select(Chosen)], Table(rows)).Lots.Single(), Table(rows), _ => null, "alice", DateTimeOffset.UnixEpoch, new Orchestrarr.Core.Missions.MissionBudget(30, 3, 50))!;
+
+        Lot(first, image, alert).Brief!.Kind.Should().Be(nameof(ProblemKind.DependencyAlert));
+        Lot(image, first, alert).ProblemClass.Should().Be(nameof(ProblemKind.DependencyAlert));
+        Orchestrarr.Core.Missions.ShippedChanges.PlainUpdate(Lot(first, image).Brief).Should().BeFalse("a lot that moves an image must reach a release (ADR 0108)");
+        Orchestrarr.Core.Missions.ShippedChanges.PlainUpdate(Lot(first, Row("pr:example/shop#2", 2, "b2")).Brief).Should().BeTrue();
     }
 
     [Fact]
