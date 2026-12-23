@@ -11,7 +11,7 @@ internal sealed record LotGroup(ValidatedRow Primary, IReadOnlyList<ValidatedRow
 
 /// <summary>
 /// Which rows of a validation are done as one lot (ADR 0109, ADR 0111): **everything that makes one application evolve**, validated together on one repository: the pull requests of a dependency bot, as the maintainer saw them
-/// (the head he saw is the head of the row now), and the problems that have no pull request and that a change of the code solves (an alert on a dependency, a finding of the code scanning, an image that is behind or under a
+/// (the head he saw is the head of the row now), and the problems that have no pull request and that a change of the code solves (an alert on a dependency, an image that is behind or under a
 /// moving tag). A row alone, a row of another kind, and a pull request that has moved since it was shown keep the path they had. Pure: the same rows give the same lots.
 /// </summary>
 internal static class LotGrouping

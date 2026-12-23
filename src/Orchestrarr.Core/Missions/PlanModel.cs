@@ -18,7 +18,7 @@ public sealed record Validation(string By);
 
 /// <summary>
 /// One row of a lot (ADR 0109, ADR 0111): something that makes the application evolve, validated by the maintainer together with others on the same repository. A pull request of a dependency bot is named by its number, at
-/// the commit he saw; a problem that has no pull request (an alert on a dependency, a finding of the code scanning, an image that is behind or under a moving tag) is named by its place among those of the lot
+/// the commit he saw; a problem that has no pull request (an alert on a dependency, an image that is behind or under a moving tag) is named by its place among those of the lot
 /// (<paramref name="Item"/>, from 1). <paramref name="Description"/> is what the control plane read of the row, never the text of the forge.
 /// </summary>
 public sealed record LotMember(string RowId, int? PullRequest, string? HeadSha, string Description, string? Kind = null, int? Item = null)
