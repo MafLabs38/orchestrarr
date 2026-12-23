@@ -93,6 +93,7 @@ const whys = {
   notInScope: 'WhyNotInScope',
   codeNotFullyRead: 'WhyCodeNotFullyRead',
   mergeMayDeploy: 'WhyMergeMayDeploy',
+  imageMadeElsewhere: 'WhyImageMadeElsewhere',
   nothingVerifies: 'WhyNothingVerifies',
   nothingToRelease: 'WhyNothingToRelease',
 } as const satisfies Record<CeilingReason, string>;
@@ -161,6 +162,7 @@ const whyShorts = {
   notInScope: 'WhyShortNotInScope',
   codeNotFullyRead: 'WhyShortCodeNotFullyRead',
   mergeMayDeploy: 'WhyShortMergeMayDeploy',
+  imageMadeElsewhere: 'WhyShortImageMadeElsewhere',
   nothingVerifies: 'WhyShortNothingVerifies',
   nothingToRelease: 'WhyShortNothingToRelease',
 } as const satisfies Record<CeilingReason, string>;

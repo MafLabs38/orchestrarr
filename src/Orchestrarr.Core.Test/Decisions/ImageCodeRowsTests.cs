@@ -43,11 +43,36 @@ public sealed class ImageCodeRowsTests
 
         var row = DecisionTable.Build([item], Described(), [new ApplicationInfo("n8n", "n8n", null)], policy: Acting, infrastructure: Code("        image: n8nio/n8n:1.108.2\n")).Single();
 
-        row.GoesUpTo.Should().Be(Ceiling.Production);
-        row.Why.Should().Be(CeilingReason.None);
+        row.GoesUpTo.Should().Be(Ceiling.Qualification, "merging and releasing such a repository is not built");
+        row.Why.Should().Be(CeilingReason.ImageMadeElsewhere);
+        row.CanStopBeforeProduction.Should().BeFalse();
         row.Source.Should().Be("example/infra", "the repository is what the agent clones");
         row.Application.Should().Be("n8n", "the application stays the one the image is");
         row.ApplicationId.Should().Be("n8n");
+    }
+
+    [Fact]
+    public void An_image_under_a_tag_that_moves_is_tied_to_its_repository_the_same_way()
+    {
+        var floating = new Finding(FindingKind.FloatingImage, Severity.Info, 1, Image: new ImageUpdate("n8nio/n8n:latest", "1.108.2", null, ImageChange.None));
+
+        var row = DecisionTable.Build([ImageItem(floating)], Described(), [], policy: Acting, infrastructure: Code("image: n8nio/n8n:latest\n")).Single();
+
+        row.Kind.Should().Be(ProblemKind.FloatingImage);
+        row.Source.Should().Be("example/infra");
+        row.Why.Should().Be(CeilingReason.ImageMadeElsewhere);
+    }
+
+    [Fact]
+    public void A_row_that_stopped_for_a_reason_of_its_own_is_not_tied()
+    {
+        var unreadable = new RepositoryProblem("example/gone", "not found or no access");
+        var notRead = InfrastructureIndex.Build(new InfrastructureSnapshot(DateTimeOffset.UnixEpoch, [new InfrastructureFile("example/infra", "k8s/n8n.yaml", "kubernetes", "image: other:1\n")], [unreadable]));
+
+        var row = DecisionTable.Build([ImageItem(Behind())], Described(), [], policy: Acting, infrastructure: notRead).Single();
+
+        row.GoesUpTo.Should().Be(Ceiling.NoAction);
+        row.Why.Should().Be(CeilingReason.CodeNotFullyRead, "the code was not read whole: nothing says where the image is written");
     }
 
     [Fact]

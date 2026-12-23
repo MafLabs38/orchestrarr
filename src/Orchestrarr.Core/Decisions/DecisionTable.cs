@@ -46,6 +46,9 @@ public enum CeilingReason
 
     /// <summary>A pipeline that is created is merged and not released: there is nothing to deploy in a workflow.</summary>
     NothingToRelease,
+
+    /// <summary>The image is made by somebody else and the row is a problem of the repository where its version is written: the new version is proved in staging and goes no further, because merging and releasing such a repository is not built (ADR 0117).</summary>
+    ImageMadeElsewhere,
 }
 
 /// <summary>The kinds of problem the table shows (one row each).</summary>
@@ -316,11 +319,12 @@ public static class DecisionTable
                 continue;
             }
             var repository = places[0].Repository;
-            if (places.Any(place => !string.Equals(place.Repository, repository, StringComparison.OrdinalIgnoreCase)) || applications.Find($"repository:{repository}") is null)
+            if (places.Any(place => !string.Equals(place.Repository, repository, StringComparison.Ordinal)) || applications.Find($"repository:{repository}") is null)
             {
                 continue;
             }
-            rows[index] = row with { Source = repository, GoesUpTo = Ceiling.Production, Why = CeilingReason.None, CanStopBeforeProduction = true, UpdateClass = null };
+            // Proved in staging and no further: what merges such a repository and what verifies the application afterwards read the repository, not the image (ADR 0117 point 4)
+            rows[index] = row with { Source = repository, GoesUpTo = Ceiling.Qualification, Why = CeilingReason.ImageMadeElsewhere, CanStopBeforeProduction = false, UpdateClass = null };
         }
     }
 

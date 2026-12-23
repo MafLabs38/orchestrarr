@@ -39,6 +39,7 @@ describe('the words of the table', () => {
     'missionsOff',
     'mergeMayDeploy',
     'nothingVerifies',
+    'imageMadeElsewhere',
     'nothingToRelease',
   ])('has a sentence for the reason %s', (reason) => {
     expect(describeWhy(reason).length).toBeGreaterThan(10);

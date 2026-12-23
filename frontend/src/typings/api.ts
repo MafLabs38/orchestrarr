@@ -145,6 +145,7 @@ export type CeilingReason =
   | 'notInScope'
   | 'codeNotFullyRead'
   | 'mergeMayDeploy'
+  | 'imageMadeElsewhere'
   | 'nothingVerifies'
   | 'nothingToRelease';
 

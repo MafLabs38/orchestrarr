@@ -38,8 +38,8 @@ internal static class MissionCeilings
         {
             return Ceilinged(row, Ceiling.NoAction, CeilingReason.NotGranted, false);
         }
-        // A repository that nothing verifies: the table already said that the change is proved in staging and goes no further; the grant can only lower that
-        if (row.Why == CeilingReason.NothingVerifies)
+        // A repository that nothing verifies, an image that somebody else makes (ADR 0117): the table already said that the change is proved in staging and goes no further; the grant can only lower that
+        if (row.Why is CeilingReason.NothingVerifies or CeilingReason.ImageMadeElsewhere)
         {
             return row;
         }
