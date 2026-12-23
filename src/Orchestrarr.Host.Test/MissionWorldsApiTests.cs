@@ -556,6 +556,11 @@ public sealed class MissionWorldsApiTests
         merge.GetProperty("allowed").GetBoolean().Should().BeTrue(merge.ToString());
         merge.GetProperty("commit").GetString().Should().Be(MergeCommit);
         forge.Merged.Should().BeTrue();
+        // A pipeline that is red on the merge is run again once and waited for (ADR 0116)
+        forge.MergeChecks = ChecksState.Failing;
+        (await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{git}/pipeline", Ct)).GetProperty("state").GetString().Should().Be("pending");
+        forge.RerunAsked.Should().Equal(MergeCommit);
+        forge.MergeChecks = ChecksState.Passing;
         (await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{git}/pipeline", Ct)).GetProperty("state").GetString().Should().Be("passing");
         (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/handover", new { claim = "merged", whatChangedAndWhy = "squash", evidenceDigests = new[] { "pipeline:passing" }, openPoints = Array.Empty<string>(), complex = false, commit = MergeCommit }, Ct)).EnsureSuccessStatusCode();
 
@@ -658,8 +663,14 @@ public sealed class MissionWorldsApiTests
         factory.Production.View = new ProductionView("shop", "Healthy", ["registry.example/shop:1.2.3"], new ProductionCheck("Critical", "HTTP 502 in 12 ms", checkedAt));
         (await StateAsync()).State.Should().Be("waiting");
         // The pipeline of the release branch failed: the release does not come to pass
+        // A pipeline that is red on the merge is run again once first (ADR 0116): it is waited for while its failed jobs start again
         forge.MergeChecks = ChecksState.Failing;
         forge.Published = null;
+        (await StateAsync()).State.Should().Be("waiting");
+        forge.RerunAsked.Should().ContainSingle();
+        // A re-run that the forge refuses is no wait: the failure is told
+        forge.RerunStarts = false;
+        forge.ReleasePull = forge.ReleasePull! with { MergeCommit = new string('8', 40) };
         (await StateAsync()).State.Should().Be("failed");
     }
 
@@ -2178,6 +2189,30 @@ public sealed class MissionWorldsApiTests
         store.Get(staging)!.State.Should().Be(MissionState.Accepted);
     }
 
+    // ADR 0116: a pipeline that is red on a commit already merged is run again once; while its jobs start again it is not over, and red once more is a failure
+    [Fact]
+    public async Task A_pipeline_that_is_red_after_the_merge_is_run_again_once_and_is_a_failure_if_it_is_red_again()
+    {
+        var problems = new InMemoryProblemStore();
+        var entry = new PlanEntry("p-1", "example/shop", "dependency-update", "x", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        problems.Save(new ProblemRun("p-1", "example/shop", ProblemState.InProgress, DateTimeOffset.UtcNow, entry, World.Release, true, null!));
+        var forge = new FakeForge();
+        var services = new ServiceCollection().AddSingleton<IForgeActs>(forge).BuildServiceProvider();
+        var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        var mission = new Mission("m-1", "p-1", "example/shop", World.Release, "x", new MissionFrame(["example/shop"], [], "place"), new MissionBudget(30, 3, 50), MissionState.Running);
+        var reruns = new PipelineReruns(services, Substitute.For<IMissionAudit>(), new MissionProgress(time), Substitute.For<IStopSignal>(), problems, time);
+
+        (await reruns.RunsAgainAfterMergeAsync(mission, "example/shop", "merge1", Ct)).Should().BeTrue();
+        (await reruns.RunsAgainAfterMergeAsync(mission, "example/shop", "merge1", Ct)).Should().BeTrue("the forge takes a moment to show the jobs as running");
+        time.Advance(PipelineReruns.Settling);
+        (await reruns.RunsAgainAfterMergeAsync(mission, "example/shop", "merge1", Ct)).Should().BeFalse("red again after its one re-run: it failed");
+        forge.RerunAsked.Should().Equal("merge1");
+
+        // A re-run that the forge refuses is no wait: the failure is told as before
+        forge.RerunStarts = false;
+        (await reruns.RunsAgainAfterMergeAsync(mission, "example/shop", "merge2", Ct)).Should().BeFalse();
+    }
+
     [Theory]
     [InlineData(7, true)]
     [InlineData(null, false)]
@@ -2190,7 +2225,7 @@ public sealed class MissionWorldsApiTests
         var services = new ServiceCollection().AddSingleton<IForgeActs>(new FakeForge()).BuildServiceProvider();
         var progress = new MissionProgress(TimeProvider.System);
         var mission = new Mission("m-1", "p-1", "example/shop", World.Staging, "x", new MissionFrame(["example/shop"], [], "place"), new MissionBudget(30, 3, 50), MissionState.HandingOver);
-        var reruns = new PipelineReruns(services, Substitute.For<IMissionAudit>(), progress, Substitute.For<IStopSignal>(), problems);
+        var reruns = new PipelineReruns(services, Substitute.For<IMissionAudit>(), progress, Substitute.For<IStopSignal>(), problems, TimeProvider.System);
 
         _ = await reruns.RemarkAsync(mission, "example/shop", Head, Ct);
 

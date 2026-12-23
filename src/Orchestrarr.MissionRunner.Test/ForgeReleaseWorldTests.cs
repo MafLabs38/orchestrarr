@@ -85,7 +85,8 @@ public sealed class ForgeReleaseWorldTests
         dossier.Claim.Should().Contain("did not come to pass").And.Contain("the pipeline of the release branch failed");
         dossier.OpenPoints.Should().NotBeEmpty();
         MissionEvidence.ReleaseVerified(dossier.EvidenceDigests).Should().BeFalse();
-        MissionEvidence.ReleaseFailureOf(dossier.EvidenceDigests).Should().StartWith("verify:exit=1");
+        MissionEvidence.ReleaseFailureOf(dossier.EvidenceDigests).Should().StartWith("release-pipeline:exit=1", "what failed is the pipeline that makes the release, not the application (ADR 0116)");
+        dossier.EvidenceDigests.Should().Contain(entry => entry.StartsWith("verify:exit=1", StringComparison.Ordinal));
     }
 
     [Fact]

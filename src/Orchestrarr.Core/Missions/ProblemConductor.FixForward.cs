@@ -90,12 +90,23 @@ public sealed partial class ProblemConductor
         }
         var again = attempt > 1 ? Text($" This is fix forward {attempt} of this problem: the {attempt - 1} before it did not hold. Find out why the last one did not, and do not repeat it.") : "";
         var at = merged is { Length: >= 8 } commit ? Text($" at commit {commit[..8]}") : "";
-        var objective = releaseFailure is null
-            ? Text($"The integration branch of {string.Join(", ", entry.Repositories)} is green again: the merge of {change}{at} turned its pipeline red.{again}")
-            : Text($"The integration branch of {string.Join(", ", entry.Repositories)} deploys and answers its health check again: the release of {change}{at} failed in production.{again}");
-        var instruction = releaseFailure is null
-            ? Text($"The merge of {change} into the integration branch{at} turned the pipeline of the integration branch red.{again} Find out why (run the steps of its pipeline here, on the branch as it is now) and make the change that brings it back to green. {PipelineChanges.RepairRules} Keep what was merged unless it cannot be made to work; if it must be undone, say so and why.")
-            : Text($"{change} is merged into the integration branch{at}, and its release failed on the deployment machine at the step {ReleaseStep(releaseFailure)}.{again} Reproduce it here the way production builds and runs it (the Dockerfile of the repository: build the image, start the container, call its health route), find why, and make the change that makes it build, start and answer. A base image is raised to the smallest newer version of the same image that the change needs, never replaced by another image. {PipelineChanges.RepairRules} Keep what was merged unless it cannot be made to work; if it must be undone, say so and why.");
+        string objective;
+        string instruction;
+        if (releaseFailure is null)
+        {
+            objective = Text($"The integration branch of {string.Join(", ", entry.Repositories)} is green again: the merge of {change}{at} turned its pipeline red.{again}");
+            instruction = Text($"The merge of {change} into the integration branch{at} turned the pipeline of the integration branch red.{again} Find out why (run the steps of its pipeline here, on the branch as it is now) and make the change that brings it back to green. {PipelineChanges.RepairRules} Keep what was merged unless it cannot be made to work; if it must be undone, say so and why.");
+        }
+        else if (releaseFailure.StartsWith(MissionEvidence.ReleasePipelineStep + ":", StringComparison.Ordinal))
+        {
+            objective = Text($"The pipeline of the release branch of {string.Join(", ", entry.Repositories)} passes and publishes its release again: the release of {change}{at} did not come to pass.{again}");
+            instruction = Text($"{change} is merged into the integration branch{at}, and its release did not come to pass: the pipeline of the release branch failed on it (its failed jobs were run again once where the forge allowed it), or published no release. Nothing new was deployed and the application was not seen to fail.{again} Find out why (run the steps of the pipeline here, on the branch as it is now; a test that fails only sometimes is made reliable) and make the change that makes that pipeline pass. {PipelineChanges.RepairRules} Keep what was merged unless it cannot be made to work; if it must be undone, say so and why.");
+        }
+        else
+        {
+            objective = Text($"The integration branch of {string.Join(", ", entry.Repositories)} deploys and answers its health check again: the release of {change}{at} failed in production.{again}");
+            instruction = Text($"{change} is merged into the integration branch{at}, and its release failed on the deployment machine at the step {ReleaseStep(releaseFailure)}.{again} Reproduce it here the way production builds and runs it (the Dockerfile of the repository: build the image, start the container, call its health route), find why, and make the change that makes it build, start and answer. A base image is raised to the smallest newer version of the same image that the change needs, never replaced by another image. {PipelineChanges.RepairRules} Keep what was merged unless it cannot be made to work; if it must be undone, say so and why.");
+        }
         var later = entry.Plan is { Steps.Count: > 0 } plan
             ? plan.Steps.Where(step => step.World > World.Staging).ToList()
             : [.. Enum.GetValues<World>().Where(world => world > World.Staging && world <= highest).Select(world => new PlannedStep(world, null))];

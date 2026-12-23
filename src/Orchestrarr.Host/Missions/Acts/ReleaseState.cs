@@ -8,7 +8,7 @@ namespace Orchestrarr.Host.Missions.Acts;
 /// Where the release stands, read by the control plane itself from the forge and from Portarr, never from the worker's word: the pull request, the pipeline of the release branch on the merge, the release it published and what
 /// runs in production (ADR 0098).
 /// </summary>
-internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IProductionView production, IBranchSource branches)
+internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IProductionView production, IBranchSource branches, PipelineReruns reruns)
 {
     public async Task<IResult> ReadAsync(string id, string runner, CancellationToken ct)
     {
@@ -29,6 +29,11 @@ internal sealed class ReleaseState(ActSupport support, IPullRequestFacts pulls, 
         }
         var merged = pullRequest is { State: ReleasePullRequest.Merged };
         var pipeline = merged ? (await pulls.ReadAsync(repository, pullRequest!.Number, ct))?.MergeChecks ?? ChecksState.Unknown : ChecksState.Unknown;
+        // A pipeline that is red on the merge is run again once before it is called a failure (ADR 0116): while its failed jobs run again, it is a pipeline that is not over
+        if (pipeline == ChecksState.Failing && pullRequest is { MergeCommit: { Length: > 0 } mergeCommit } && await reruns.RunsAgainAfterMergeAsync(target.Mission, repository, mergeCommit, ct))
+        {
+            pipeline = ChecksState.Pending;
+        }
         var published = merged ? await releases.LatestReleaseAsync(repository, ct) : null;
         // A change of the pipeline or of the development dependencies only ships nothing: a release tool publishes no release for it, and what is left to see is that production is up
         var nothingPublished = merged && (published is null || published.PublishedAt < pullRequest!.MergedAt);

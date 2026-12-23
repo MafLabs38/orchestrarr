@@ -1678,6 +1678,21 @@ public sealed class ProblemConductorTests
         again.Entry.Plan!.Steps[0].Instruction.Should().Contain(step).And.NotContain(injected, "the output of the build or of the application is never quoted to the agent");
     }
 
+    // ADR 0116: a release that its pipeline makes and that did not come to pass is told as a pipeline to mend, not as an application that does not answer
+    [Fact]
+    public async Task A_release_whose_pipeline_failed_is_fixed_forward_as_a_pipeline_and_not_as_an_application_that_does_not_answer()
+    {
+        var conductor = Conductor();
+        var release = await ReleaseHandedOver(conductor, DossierFor("x") with { EvidenceDigests = ["deploy:exit=0:sha256=aa", "release-pipeline:exit=1:sha256=bb", "verify:exit=1:sha256=cc"] });
+
+        _ = await conductor.DecideAsync(release.Id, Grant(), Ct);
+
+        var again = _problems.Get("problem-1")!;
+        again.FixesForward.Should().Be(1);
+        again.Entry.Objective.Should().Contain("The pipeline of the release branch").And.NotContain("health check");
+        again.Entry.Plan!.Steps[0].Instruction.Should().Contain("the pipeline of the release branch failed on it").And.Contain("Nothing new was deployed").And.NotContain("health route");
+    }
+
     [Fact]
     public async Task A_release_fixed_forward_as_many_times_as_the_bound_allows_then_goes_to_a_person()
     {

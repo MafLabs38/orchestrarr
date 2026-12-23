@@ -45,3 +45,5 @@ The maintainer decided (chat of 2026-12-15) that the loop must reach production 
 - A repository whose merge into its default branch deploys (a trunk): merging it under a release mandate is still not built (ADR 0063 point 6).
 - A rollback, or a rule that decides one (ADR 0040).
 - Following more than one workload or environment of an application: production is what Portarr says of the application as a whole.
+
+Extended by [ADR 0116](0116-a-pipeline-that-is-red-after-a-merge-is-run-again-once.md): a pipeline that is red after a merge is run again once before it is called a failure.

@@ -10,7 +10,7 @@ namespace Orchestrarr.Host.Missions;
 /// A worker that was told the failure and finds that it does not come from the change (the forge, a registry or a service of the pipeline did not answer) asks, in the last line of its answer, that the failed jobs be run
 /// again: the gateway does it once for that try, as a developer runs a flaky pipeline again, and the send-backs of the mission bound how often (ADR 0103).
 /// </summary>
-internal sealed partial class PipelineReruns(IServiceProvider services, IMissionAudit audit, MissionProgress progress, IStopSignal stop, IProblemStore problems)
+internal sealed partial class PipelineReruns(IServiceProvider services, IMissionAudit audit, MissionProgress progress, IStopSignal stop, IProblemStore problems, TimeProvider time)
 {
     private const int RemarkChars = 1000;
     private const int ReasonChars = 200;
@@ -26,7 +26,34 @@ internal sealed partial class PipelineReruns(IServiceProvider services, IMission
     /// Runs the failed jobs of the commit again: once for that commit, and once more for each try whose worker asked it (<paramref name="asked"/>, its reason). True when they started: the grant then waits for the pipeline
     /// as for one that is not over.
     /// </summary>
-    public async Task<bool> TryAsync(Mission mission, string repository, string head, CancellationToken cancellationToken, string? asked = null)
+    public Task<bool> TryAsync(Mission mission, string repository, string head, CancellationToken cancellationToken, string? asked = null) =>
+        TryAsync(mission, repository, head, "the pipeline of the change", "the grant waits", asked, cancellationToken);
+
+    // When the failed jobs of a commit were started again after its merge: the forge takes a moment to show them as running, and a reading made meanwhile still says "failed"
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _startedAfterMerge = new(StringComparer.OrdinalIgnoreCase);
+    internal static readonly TimeSpan Settling = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// A pipeline that is red on a commit that is already merged (the integration branch after the merge, the release branch after the release; ADR 0116): its failed jobs are run again **once** for that commit before it is
+    /// called a failure, as a developer runs again a pipeline whose change passed everywhere before. True when they were started (now, or a moment ago): whoever asks then reads the pipeline as one that is not over.
+    /// </summary>
+    public async Task<bool> RunsAgainAfterMergeAsync(Mission mission, string repository, string commit, CancellationToken cancellationToken)
+    {
+        var key = $"{repository}@{commit}";
+        // Written before the forge is asked: a second reading made meanwhile (the runner asks again, two readings at once) finds a re-run that started a moment ago and waits, instead of reading the red pipeline as a failure
+        if (!_startedAfterMerge.TryAdd(key, time.GetUtcNow()))
+        {
+            return _startedAfterMerge.TryGetValue(key, out var at) && time.GetUtcNow() - at < Settling;
+        }
+        if (await TryAsync(mission, repository, commit, "the pipeline that follows the merge", "the world waits", null, cancellationToken))
+        {
+            return true;
+        }
+        _ = _startedAfterMerge.TryRemove(key, out _);
+        return false;
+    }
+
+    private async Task<bool> TryAsync(Mission mission, string repository, string head, string what, string waits, string? asked, CancellationToken cancellationToken)
     {
         // An act with no mandate: never while the global stop is engaged, and only for a problem still in progress (ADR 0103)
         if (stop.Engaged || problems.Get(mission.ProblemId) is not { State: ProblemState.InProgress } || services.GetService<IForgeActs>() is not { } acts)
@@ -41,7 +68,7 @@ internal sealed partial class PipelineReruns(IServiceProvider services, IMission
             return false;
         }
         var why = first ? "asks the forge to run its failed jobs again, once" : $"the worker says the failure does not come from the change and asks that its failed jobs be run again ({asked})";
-        _ = await audit.RecordAsync(MissionAuditEvents.PipelineRerun, mission.ProblemId, $"the pipeline of {Short(head)} is red: {why}", CancellationToken.None);
+        _ = await audit.RecordAsync(MissionAuditEvents.PipelineRerun, mission.ProblemId, $"{what} is red on {Short(head)}: {why}", CancellationToken.None);
         var rerun = await acts.RerunFailedJobsAsync(repository, head, cancellationToken);
         // Only a re-run that started counts: one the forge refused (a token without the permission) is asked again at the next grant
         if (rerun.Started)
@@ -52,9 +79,9 @@ internal sealed partial class PipelineReruns(IServiceProvider services, IMission
         {
             _ = _rerun.TryRemove(key, out _);
         }
-        var said = rerun.Started ? "the failed jobs run again: the grant waits for their result" : $"the failed jobs were not run again: {rerun.Error}";
+        var said = rerun.Started ? $"the failed jobs run again: {waits} for their result" : $"the failed jobs were not run again: {rerun.Error}";
         _ = await audit.RecordAsync(MissionAuditEvents.PipelineRerun, mission.ProblemId, said, CancellationToken.None);
-        progress.Add(mission.Id, $"the pipeline of the change is red on {Short(head)}: {said}");
+        progress.Add(mission.Id, $"{what} is red on {Short(head)}: {said}");
         return rerun.Started;
     }
 
