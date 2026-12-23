@@ -190,15 +190,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         var onMerge = OnMerge(triggers, defaultBranch);
         // A repository released by a branch (ADR 0098) integrates in its default branch and deploys from the release branch, so what the pipeline of its default branch builds and publishes does not deploy
         // A runner of the operator's own that the operator accepts (ADR 0112) is noted and is no reason: what else the workflow does on a merge is judged as on a runner of the forge
-        var judged = powers;
-        if (declared.OwnRunnersAccepted && powers.OwnRunner)
-        {
-            judged = powers with { OwnRunner = false };
-            if (onMerge is not null)
-            {
-                notices.Add(Accepted($"{whose} {workflow.Path} runs on {onMerge} on a runner that is not one of the forge's, which the operator accepts"));
-            }
-        }
+        var judged = WithoutAcceptedRunner(powers, declared, onMerge is null ? null : $"{whose} {workflow.Path} runs on {onMerge}", notices);
         var deploying = judged.DeploysIn(declared.ReleasedByBranch);
         if (onMerge is not null && deploying)
         {
@@ -219,6 +211,20 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             Both(reasons, notices, $"{whose} {workflow.Path} calls a workflow or an action that is not read: what cannot be read cannot be judged");
         }
         return (deploys, reaches, powers.Unreadable || defaultTokenUnknown);
+    }
+
+    // The powers as they are judged on a merge: without the runner of the operator's own when the operator accepts it (ADR 0112), which is then noted when the workflow runs on a merge
+    private static WorkflowPowers WithoutAcceptedRunner(WorkflowPowers powers, Declared declared, string? runsOnMerge, List<string> notices)
+    {
+        if (!declared.OwnRunnersAccepted || !powers.OwnRunner)
+        {
+            return powers;
+        }
+        if (runsOnMerge is not null)
+        {
+            notices.Add(Accepted($"{runsOnMerge} on a runner that is not one of the forge's, which the operator accepts"));
+        }
+        return powers with { OwnRunner = false };
     }
 
     // What runs what a merge brings: a push to the default branch, a pull request closed into it (a merge closes it, and the run is on the merge's commit), or a schedule (it runs the default branch)
