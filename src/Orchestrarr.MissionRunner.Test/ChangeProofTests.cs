@@ -170,7 +170,7 @@ public sealed class ChangeProofTests : IDisposable
         private ShellResult Answer(string script, string? input)
         {
             Scripts.Add(script);
-            var readsForge = script.Contains("git clone --quiet https", StringComparison.Ordinal) || script.Contains("git ls-remote origin", StringComparison.Ordinal) || script.Contains("git fetch -q origin", StringComparison.Ordinal);
+            var readsForge = script.Contains("git clone --quiet https", StringComparison.Ordinal) || script.Contains("git ls-remote https", StringComparison.Ordinal) || script.Contains("git -C ~/work/pushed fetch", StringComparison.Ordinal);
             if (readsForge && script.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal))
             {
                 ReadWith.Add(input ?? string.Empty);
@@ -303,7 +303,9 @@ public sealed class ChangeProofTests : IDisposable
         var (dossier, _, _) = await Run(machine, credentials: credentials);
 
         dossier.Commit.Should().NotBeNull("the clone, the branch and its fetch were read with the credential");
-        machine.ReadWith.Should().NotBeEmpty().And.OnlyContain(given => given == "the-git-token\n", "the credential comes on the standard input of the one command that reads");
+        machine.ReadWith.Should().HaveCountGreaterThanOrEqualTo(3, "the clone, where the branch is and its fetch").And.OnlyContain(given => given == "the-git-token\n", "the credential comes on the standard input of the one command that reads");
+        machine.Scripts.Where(script => script.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal)).Should().OnlyContain(script => !script.Contains("cd ~/work/repo", StringComparison.Ordinal) && script.Contains("GIT_CONFIG_GLOBAL=/dev/null", StringComparison.Ordinal),
+            "a credential never goes into a command run in the tree the agent had, nor reads a configuration the agent may have left");
         machine.Scripts.Where(script => script.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal)).Should().OnlyContain(script => !script.Contains("the-git-token", StringComparison.Ordinal), "it is in no script");
         credentials.Released.Should().BeGreaterThanOrEqualTo(machine.ReadWith.Count, "each one is given back when its command is over");
     }
@@ -329,6 +331,31 @@ public sealed class ChangeProofTests : IDisposable
 
         machine.ReadWith.Should().BeEmpty();
         dossier.Commit.Should().BeNull();
+        refused.Released.Should().Be(0, "nothing was given, so nothing is given back");
+    }
+
+    [Fact]
+    public async Task A_control_plane_that_does_not_answer_for_the_credential_of_a_reading_leaves_the_first_failure()
+    {
+        var silent = Substitute.For<IPushCredentialSource>();
+        silent.PushCredentialAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns<Task<PushCredentialResponse>>(_ => throw new HttpRequestException("no answer"));
+
+        var (dossier, machine, _) = await Run(new Machine { Private = true }, credentials: silent);
+
+        machine.ReadWith.Should().BeEmpty();
+        dossier.Commit.Should().BeNull("the clone failed, and that is what is told");
+    }
+
+    [Fact]
+    public async Task A_reading_that_worked_with_a_credential_is_kept_when_the_credential_cannot_be_given_back()
+    {
+        var credentials = Substitute.For<IPushCredentialSource>();
+        credentials.PushCredentialAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Credentials.Given("the-git-token", DateTimeOffset.UtcNow.AddHours(1)));
+        credentials.ReleasePushCredentialAsync(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns<Task>(_ => throw new HttpRequestException("no answer"));
+
+        var (dossier, _, _) = await Run(new Machine { Private = true }, credentials: credentials);
+
+        dossier.Commit.Should().NotBeNull("what was read is what counts");
     }
 
     [Fact]
