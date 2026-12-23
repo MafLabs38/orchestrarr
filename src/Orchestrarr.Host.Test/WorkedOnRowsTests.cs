@@ -86,6 +86,12 @@ public sealed class WorkedOnRowsTests
 
         ProblemsEndpoints.MarkWorkedOn([same], services).Single().InProgress.Should().BeTrue("an escalated lot waits for a person: the decision taken stays taken");
         ProblemsEndpoints.MarkWorkedOn([moved], services).Single().InProgress.Should().BeFalse("it is another change: a decision to take");
+        ProblemsEndpoints.MarkWorkedOn([same], services).Single().AgainWith.Should().Be(lot.ProblemId, "the row names the lot that carries it: the lot is validated again with it from the decisions taken");
+        // What went back to the table goes with the lot of its repository when it is of the kinds a lot carries, and nothing else does (ADR 0111)
+        var alert = Row("finding:repository:o/shop:DependencyAlerts") with { Kind = ProblemKind.DependencyAlert, Application = "o/shop", Source = "o/shop" };
+        var secret = Row("row-secret") with { Kind = ProblemKind.ExposedSecret, Application = "o/shop", Source = "o/shop" };
+        var elsewhere = alert with { Id = "finding:repository:o/other:DependencyAlerts", Application = "o/other", Source = "o/other" };
+        ProblemsEndpoints.MarkWorkedOn([same, alert, secret, elsewhere], services).Select(row => row.AgainWith).Should().Equal(lot.ProblemId, lot.ProblemId, null, null);
     }
 
     [Fact]

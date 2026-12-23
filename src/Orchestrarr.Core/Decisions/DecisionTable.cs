@@ -75,7 +75,7 @@ public enum ProblemKind
 
 /// <summary>
 /// One problem, one row (ADR 0019). A repository is only an attribute. <c>PullRequest</c> and <c>HeadSha</c> bind a dependency update to the commit that
-/// was read; <c>Severity</c> is known for an alert and not for an update. <c>Environments</c> names them when an image runs in more than one: a fact for the agents, never a reason to stop (ADR 0091).
+/// was read; <c>AgainWith</c> names the lot (ADR 0109) that waits for the maintainer and that this row is sent with when that lot is validated again; <c>Severity</c> is known for an alert and not for an update. <c>Environments</c> names them when an image runs in more than one: a fact for the agents, never a reason to stop (ADR 0091).
 /// </summary>
 public sealed record ProblemRow(
     string Id,
@@ -105,7 +105,8 @@ public sealed record ProblemRow(
     IReadOnlyList<string>? Environments = null,
     bool Proven = false,
     int? RepairPullRequest = null,
-    string? RepairUrl = null)
+    string? RepairUrl = null,
+    string? AgainWith = null)
 {
     /// <summary>The problem this row is once it is validated: the screens join a row and what became of it by it.</summary>
     public string ProblemId => Missions.PlanEntryFactory.ProblemIdOf(Id);

@@ -9,7 +9,7 @@ import useNow from 'Helpers/Hooks/useNow';
 import { iconSizes } from 'Helpers/Props/sizes';
 import { useValidatePlan } from 'Missions/useMissions';
 import useSystemStatus from 'System/useSystemStatus';
-import type { ProblemRow } from 'typings/api';
+import type { BoardOperation, ProblemRow } from 'typings/api';
 import { describeAge, describeOutcomeNote } from 'Utilities/describe';
 import translate from 'Utilities/translate';
 
@@ -27,6 +27,14 @@ function ToMerge({ row }: Readonly<{ row: ProblemRow }>) {
       </a>
     </p>
   );
+}
+
+// What validating a decision again sends: its own row, or for a lot (ADR 0111) the rows that the server says go with it (the rows it still carries, and the rows of its repository that went back to the
+// table and that a lot can carry). Nothing when the table has no row left for it
+export function rowsToValidateAgain(operation: BoardOperation, rows: readonly ProblemRow[]): ProblemRow[] {
+  const actionable = rows.filter((row) => row.goesUpTo !== 'noAction');
+  const own = actionable.filter((row) => row.problemId === operation.problemId);
+  return own.length > 0 ? own : actionable.filter((row) => row.againWith === operation.problemId);
 }
 
 // The decisions taken (ADR 0056): each row that was validated, with what became of it, live, from the same reading as the Flow screen
@@ -63,6 +71,7 @@ export default function TakenDecisions() {
               {operations.map((operation) => {
                 const look = operationLook(operation.state);
                 const row = rowOf.get(operation.problemId);
+                const again = rowsToValidateAgain(operation, problems?.rows ?? []);
                 // Proved and never merged by Orchestrarr: the line says whose move it is, with where to make it (ADR 0094)
                 const toMerge = row?.proven ? row : null;
                 return (
@@ -85,15 +94,21 @@ export default function TakenDecisions() {
                       ) : null}
                       {canValidate &&
                       (operation.state === 'escalated' || operation.state === 'putAside') &&
-                      row &&
-                      row.goesUpTo !== 'noAction' ? (
+                      again.length > 0 ? (
                         <button
                           type="button"
                           className={styles.again}
                           disabled={validate.isPending}
                           aria-label={`${translate('ValidateAgain')}: ${operation.title}`}
+                          title={again.map((chosen) => chosen.description).join('\n')}
                           onClick={() => {
-                            validate.mutate([{ id: row.id, headSha: row.headSha ?? '', stopBeforeProduction: false }]);
+                            validate.mutate(
+                              again.map((chosen) => ({
+                                id: chosen.id,
+                                headSha: chosen.headSha ?? '',
+                                stopBeforeProduction: false,
+                              })),
+                            );
                           }}
                         >
                           {translate('ValidateAgain')}

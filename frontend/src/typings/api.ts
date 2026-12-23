@@ -204,6 +204,8 @@ export interface ProblemRow {
   proven?: boolean;
   repairPullRequest?: number | null;
   repairUrl?: string | null;
+  // The lot (a problem) that waits for the maintainer and that this row is sent with when that lot is validated again (ADR 0111): the server decides it
+  againWith?: string | null;
   // The application a person knows, as the source of the fleet names it, and the name of its icon; the repository or the image stays in `source`
   applicationId: string | null;
   icon: string | null;
