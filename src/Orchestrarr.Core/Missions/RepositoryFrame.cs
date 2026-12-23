@@ -66,8 +66,9 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     /// <param name="workflows">The workflows of the default branch; null when they could not be read.</param>
     /// <param name="mergeDeclaredNotToDeploy">The description says that a merge into the default branch does not deploy.</param>
     /// <param name="ofTheChange">The workflows are the change's (its head), not the base's: the reasons say so.</param>
+    /// <param name="ownRunnersAccepted">The operator accepts that the runners that are not the forge's run what an agent changed (ADR 0112): a run on one after a merge is noted and refuses nothing.</param>
     /// <param name="releasedByBranch">The description names a release branch (<c>promote.release</c>, ADR 0098): a release is a merge of the default branch into it, so what the default branch's pipeline builds and publishes (an image, with the write right that needs) is its integration, not a deployment. What still deploys: an environment, a runner of the repository's own, a step that applies to a cluster, an infrastructure or a site, a write permission that deploys (an id token, deployments, pages, actions).</param>
-    public static RepositoryFrame Judge(string defaultBranch, ActionsSettings? settings, IReadOnlyList<WorkflowFile>? workflows, bool mergeDeclaredNotToDeploy, bool ofTheChange = false, bool releasedByBranch = false)
+    public static RepositoryFrame Judge(string defaultBranch, ActionsSettings? settings, IReadOnlyList<WorkflowFile>? workflows, bool mergeDeclaredNotToDeploy, bool ofTheChange = false, bool releasedByBranch = false, bool ownRunnersAccepted = false)
     {
         var whose = ofTheChange ? "the change's workflow" : "the workflow";
         ArgumentException.ThrowIfNullOrWhiteSpace(defaultBranch);
@@ -108,7 +109,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         var calls = new WorkflowCalls(workflows.ToDictionary(workflow => workflow.Path, workflow => WorkflowStructure.Root(workflow.Text), StringComparer.Ordinal));
         foreach (var workflow in workflows)
         {
-            var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, new Told(reasons, notices, given), whose, settings?.DefaultTokenReadOnly, releasedByBranch);
+            var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, new Told(reasons, notices, given), whose, settings?.DefaultTokenReadOnly, new Declared(releasedByBranch, ownRunnersAccepted));
             deploys |= deploy;
             reaches |= reached;
             deployUnknown |= unreadable;
@@ -139,12 +140,15 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     // What the reading says, by kind: what decides of the merge, what is only noted, the secrets given
     private sealed record Told(List<string> Reasons, List<string> Notices, List<string> Given);
 
-    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose, bool? tokenReadOnly, bool releasedByBranch)
+    // What the operator declared of the repository and of the forge: released by a branch (ADR 0098), runners of its own accepted (ADR 0112)
+    private readonly record struct Declared(bool ReleasedByBranch, bool OwnRunnersAccepted);
+
+    private static (bool Deploys, bool Reaches, bool Unreadable) Judged(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose, bool? tokenReadOnly, Declared declared)
     {
         var (reasons, notices) = (said.Reasons, said.Notices);
         try
         {
-            return Workflow(workflow, calls, defaultBranch, said, whose, tokenReadOnly, releasedByBranch);
+            return Workflow(workflow, calls, defaultBranch, said, whose, tokenReadOnly, declared);
         }
         catch (RegexMatchTimeoutException)
         {
@@ -154,7 +158,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     }
 
     // One workflow: whether it runs on a merge with a power that deploys, whether it hands a write credential to a pushed branch, whether it could not be read
-    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose, bool? tokenReadOnly, bool releasedByBranch)
+    private static (bool Deploys, bool Reaches, bool Unreadable) Workflow(WorkflowFile workflow, WorkflowCalls calls, string defaultBranch, Told said, string whose, bool? tokenReadOnly, Declared declared)
     {
         var (reasons, notices) = (said.Reasons, said.Notices);
         if (calls.Root(workflow.Path) is not { } root)
@@ -185,11 +189,21 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         }
         var onMerge = OnMerge(triggers, defaultBranch);
         // A repository released by a branch (ADR 0098) integrates in its default branch and deploys from the release branch, so what the pipeline of its default branch builds and publishes does not deploy
-        var deploying = powers.DeploysIn(releasedByBranch);
+        // A runner of the operator's own that the operator accepts (ADR 0112) is noted and is no reason: what else the workflow does on a merge is judged as on a runner of the forge
+        var judged = powers;
+        if (declared.OwnRunnersAccepted && powers.OwnRunner)
+        {
+            judged = powers with { OwnRunner = false };
+            if (onMerge is not null)
+            {
+                notices.Add(Accepted($"{whose} {workflow.Path} runs on {onMerge} on a runner that is not one of the forge's, which the operator accepts"));
+            }
+        }
+        var deploying = judged.DeploysIn(declared.ReleasedByBranch);
         if (onMerge is not null && deploying)
         {
             deploys = true;
-            reasons.Add($"{whose} {workflow.Path} runs on {onMerge} and {Said(powers.DeployingPartsIn(releasedByBranch))}");
+            reasons.Add($"{whose} {workflow.Path} runs on {onMerge} and {Said(judged.DeployingPartsIn(declared.ReleasedByBranch))}");
         }
         // A job that declares no permissions runs with the default token of the repository: where that token can write, or could not be read, its run on a merge is judged the same way
         var defaultTokenUnknown = false;

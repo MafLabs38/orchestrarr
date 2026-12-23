@@ -11,6 +11,12 @@ public sealed class GitHubOptions
     /// </summary>
     public string[] IgnoredChecks { get; set; } = [];
 
+    /// <summary>
+    /// The runners that are not the forge's (self-hosted) are machines the operator accepts to run what an agent changed (ADR 0112): a pipeline that runs on one after a merge is noted and refuses nothing. False by default:
+    /// such a runner has the powers of its host, and a repository whose pipeline runs on one is not admitted. Set it only when those machines are isolated from what matters.
+    /// </summary>
+    public bool OwnRunnersAccepted { get; set; }
+
     public static readonly string[] DefaultBotLogins = ["dependabot[bot]", "renovate[bot]"];
 
     /// <summary>Address of the REST API. It must be https (http only to the local machine): the token is sent in a header. Redirects are not followed.</summary>
@@ -44,6 +50,7 @@ public sealed class GitHubOptions
     public GitHubOptions WithToken(string? token) => new()
     {
         IgnoredChecks = IgnoredChecks,
+        OwnRunnersAccepted = OwnRunnersAccepted,
         ApiUrl = ApiUrl,
         WebUrl = WebUrl,
         Token = token,
