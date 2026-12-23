@@ -100,7 +100,7 @@ public sealed partial class ProblemConductor
         else if (releaseFailure.StartsWith(MissionEvidence.ReleasePipelineStep + ":", StringComparison.Ordinal))
         {
             objective = Text($"The pipeline of the release branch of {string.Join(", ", entry.Repositories)} passes and publishes its release again: the release of {change}{at} did not come to pass.{again}");
-            instruction = Text($"{change} is merged into the integration branch{at}, and its release did not come to pass: the pipeline of the release branch failed on it, also when its failed jobs were run again, or published no release. Nothing new was deployed and the application was not seen to fail.{again} Find out why (run the steps of the pipeline here, on the branch as it is now; a test that fails only sometimes is made reliable) and make the change that makes that pipeline pass. {PipelineChanges.RepairRules} Keep what was merged unless it cannot be made to work; if it must be undone, say so and why.");
+            instruction = Text($"{change} is merged into the integration branch{at}, and its release did not come to pass: the pipeline of the release branch failed on it (its failed jobs were run again once where the forge allowed it), or published no release. Nothing new was deployed and the application was not seen to fail.{again} Find out why (run the steps of the pipeline here, on the branch as it is now; a test that fails only sometimes is made reliable) and make the change that makes that pipeline pass. {PipelineChanges.RepairRules} Keep what was merged unless it cannot be made to work; if it must be undone, say so and why.");
         }
         else
         {

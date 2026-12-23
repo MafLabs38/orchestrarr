@@ -556,6 +556,11 @@ public sealed class MissionWorldsApiTests
         merge.GetProperty("allowed").GetBoolean().Should().BeTrue(merge.ToString());
         merge.GetProperty("commit").GetString().Should().Be(MergeCommit);
         forge.Merged.Should().BeTrue();
+        // A pipeline that is red on the merge is run again once and waited for (ADR 0116)
+        forge.MergeChecks = ChecksState.Failing;
+        (await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{git}/pipeline", Ct)).GetProperty("state").GetString().Should().Be("pending");
+        forge.RerunAsked.Should().Equal(MergeCommit);
+        forge.MergeChecks = ChecksState.Passing;
         (await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{git}/pipeline", Ct)).GetProperty("state").GetString().Should().Be("passing");
         (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/handover", new { claim = "merged", whatChangedAndWhy = "squash", evidenceDigests = new[] { "pipeline:passing" }, openPoints = Array.Empty<string>(), complex = false, commit = MergeCommit }, Ct)).EnsureSuccessStatusCode();
 

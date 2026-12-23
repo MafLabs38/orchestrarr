@@ -3,8 +3,11 @@ using Orchestrarr.Core.Missions;
 
 namespace Orchestrarr.Host.Missions.Acts;
 
-/// <summary>What a runner asks the control plane to read for it, and that is not an act: the policy's word on a branch before it is proved, and where the pipeline of its pull request stands.</summary>
-internal sealed class MissionReadings(ActSupport support, IPullRequestFacts pulls, IBranchSource branches, IDefaultBranchSource defaults, PipelineReruns? reruns = null)
+/// <summary>
+/// What a runner asks the control plane to read for it: the policy's word on a branch before it is proved, and where the pipeline of its pull request stands. One reading starts an act of the gateway: a pipeline read as red on
+/// the commit of the merge has its failed jobs run again once (ADR 0116), with the conditions and the audit trail of that act (<see cref="PipelineReruns"/>).
+/// </summary>
+internal sealed class MissionReadings(ActSupport support, IPullRequestFacts pulls, IBranchSource branches, IDefaultBranchSource defaults, PipelineReruns reruns)
 {
     // What the policy says of a branch that the agent pushed, asked before the runner proves it (ADR 0081): the runner gives the answer back to the agent, which mends its branch like a developer whose pull request was refused.
     // Nothing is kept and nothing is decided here: the hand-over reads the branch again, and it is the control plane's own reading that counts
@@ -34,7 +37,7 @@ internal sealed class MissionReadings(ActSupport support, IPullRequestFacts pull
             return Results.Ok(new MissionPipelineResponse(MissionPipelineState.Unknown, null));
         }
         // The pipeline of the integration branch, red on the merge: run again once before it is called a failure (ADR 0116)
-        if (read is { Merged: true, MergeChecks: ChecksState.Failing, MergeCommit: { Length: > 0 } mergeCommit } && reruns is not null && await reruns.RunsAgainAfterMergeAsync(target.Mission, target.Repository, mergeCommit, ct))
+        if (read is { Merged: true, MergeChecks: ChecksState.Failing, MergeCommit: { Length: > 0 } mergeCommit } && await reruns.RunsAgainAfterMergeAsync(target.Mission, target.Repository, mergeCommit, ct))
         {
             return Results.Ok(new MissionPipelineResponse(MissionPipelineState.Of(ChecksState.Pending), mergeCommit));
         }

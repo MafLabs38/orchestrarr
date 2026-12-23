@@ -14,6 +14,8 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     private const string WorkflowRunsField = "workflow_runs";
     private const string StatusField = "status";
     private const string CancelledConclusion = "cancelled";
+    private const string CompletedStatus = "completed";
+    private const string SuiteField = "check_suite_id";
     private const int MaxPages = 10;
 
     private readonly HttpClient _http;
@@ -152,7 +154,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             {
                 // Only the runs of the repository itself on its branch (a fork's pull request from a branch of the same name is someone else's text), and only the events that run the default branch
                 if (!run.TryGetProperty("path", out var pathValue) || pathValue.GetString() is not { Length: > 0 } path || IsForgeServiceRun(path)
-                    || !OwnRun(run, repositoryFullName) || run.GetProperty(StatusField).GetString() != "completed" || !seen.Add(path))
+                    || !OwnRun(run, repositoryFullName) || run.GetProperty(StatusField).GetString() != CompletedStatus || !seen.Add(path))
                 {
                     continue;
                 }
@@ -576,25 +578,36 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         var runs = new List<CheckRunRead>();
         foreach (var workflow in workflows.EnumerateArray())
         {
-            if (!workflow.TryGetProperty("id", out var number) || !number.TryGetInt64(out var id))
+            if (await JobsOfAsync(repository, workflow, cancellationToken) is not { } jobs)
             {
                 return null;
             }
-            long? suite = workflow.TryGetProperty("check_suite_id", out var owner) && owner.TryGetInt64(out var suiteId) ? suiteId : null;
-            var over = workflow.TryGetProperty(StatusField, out var status) && status.GetString() == "completed";
-            var conclusion = over && workflow.TryGetProperty(ConclusionField, out var ended) ? ended.GetString() : null;
-            using var jobs = await GetAsync($"repos/{repository}/actions/runs/{id}/jobs?per_page=100", cancellationToken);
-            if (jobs is null || !jobs.RootElement.TryGetProperty("jobs", out var list) || list.GetArrayLength() >= 100)
-            {
-                return null;
-            }
-            runs.AddRange(list.EnumerateArray().Select(job => CheckRunRead.Of(job) with { Suite = suite }));
-            // A run that is not over is one more run of its own (its jobs may not all exist yet), and so is a run that ended badly with no job to say so (a workflow that could not start).
-            // A run that ended badly and has jobs is told by its jobs alone: a job the operator listed as ignored makes its run fail too. The stand-in has no name: no listed name takes it out
-            if (!over || (list.GetArrayLength() == 0 && !CheckRunRead.Green(conclusion) && conclusion != CancelledConclusion))
-            {
-                runs.Add(new CheckRunRead(null, over, false, suite));
-            }
+            runs.AddRange(jobs);
+        }
+        return runs;
+    }
+
+    // The jobs of one workflow run, as check runs of its suite; null when they cannot be read whole
+    private async Task<List<CheckRunRead>?> JobsOfAsync(string repository, JsonElement workflow, CancellationToken cancellationToken)
+    {
+        if (!workflow.TryGetProperty("id", out var number) || !number.TryGetInt64(out var id))
+        {
+            return null;
+        }
+        using var jobs = await GetAsync($"repos/{repository}/actions/runs/{id}/jobs?per_page=100", cancellationToken);
+        if (jobs is null || !jobs.RootElement.TryGetProperty("jobs", out var list) || list.GetArrayLength() >= 100)
+        {
+            return null;
+        }
+        long? suite = workflow.TryGetProperty(SuiteField, out var owner) && owner.TryGetInt64(out var suiteId) ? suiteId : null;
+        var over = workflow.TryGetProperty(StatusField, out var status) && status.GetString() == CompletedStatus;
+        var conclusion = over && workflow.TryGetProperty(ConclusionField, out var ended) ? ended.GetString() : null;
+        List<CheckRunRead> runs = [.. list.EnumerateArray().Select(job => CheckRunRead.Of(job) with { Suite = suite })];
+        // A run that is not over is one more run of its own (its jobs may not all exist yet), and so is a run that ended badly with no job to say so (a workflow that could not start).
+        // A run that ended badly and has jobs is told by its jobs alone: a job the operator listed as ignored makes its run fail too. The stand-in has no name: no listed name takes it out
+        if (!over || (runs.Count == 0 && !CheckRunRead.Green(conclusion) && conclusion != CancelledConclusion))
+        {
+            runs.Add(new CheckRunRead(null, over, false, suite));
         }
         return runs;
     }
@@ -646,7 +659,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         }
         foreach (var run in list.EnumerateArray())
         {
-            if (run.TryGetProperty("path", out var path) && path.GetString() is { Length: > 0 } file && run.TryGetProperty("check_suite_id", out var suite) && suite.TryGetInt64(out var id))
+            if (run.TryGetProperty("path", out var path) && path.GetString() is { Length: > 0 } file && run.TryGetProperty(SuiteField, out var suite) && suite.TryGetInt64(out var id))
             {
                 workflows[id] = file;
             }
@@ -671,10 +684,10 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             if (run.TryGetProperty("path", out var path) && path.GetString() is { } file && file.StartsWith(".github/workflows/", StringComparison.Ordinal)
                 && !(run.TryGetProperty("event", out var trigger) && trigger.GetString() is "pull_request" or "pull_request_target")
                 && run.TryGetProperty("head_repository", out var head) && head.ValueKind == JsonValueKind.Object && head.TryGetProperty("full_name", out var name) && string.Equals(name.GetString(), repository, StringComparison.OrdinalIgnoreCase)
-                && run.TryGetProperty("check_suite_id", out var suite) && suite.TryGetInt64(out var id))
+                && run.TryGetProperty(SuiteField, out var suite) && suite.TryGetInt64(out var id))
             {
                 _ = suites.Add(id);
-                if (run.TryGetProperty(StatusField, out var status) && status.GetString() != "completed")
+                if (run.TryGetProperty(StatusField, out var status) && status.GetString() != CompletedStatus)
                 {
                     _ = unfinished.Add(id);
                 }
@@ -704,7 +717,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         foreach (var run in list.EnumerateArray())
         {
             if (run.TryGetProperty("path", out var path) && path.GetString() is { } file && IsForgeServiceRun(file)
-                && run.TryGetProperty("check_suite_id", out var suite) && suite.TryGetInt64(out var id))
+                && run.TryGetProperty(SuiteField, out var suite) && suite.TryGetInt64(out var id))
             {
                 _ = suites.Add(id);
             }
@@ -719,7 +732,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
 
         public static CheckRunRead Of(JsonElement run)
         {
-            var completed = run.GetProperty(StatusField).GetString() == "completed";
+            var completed = run.GetProperty(StatusField).GetString() == CompletedStatus;
             var conclusion = completed ? run.GetProperty(ConclusionField).GetString() : null;
             var green = Green(conclusion);
             long? suite = run.TryGetProperty("check_suite", out var owner) && owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty("id", out var id) && id.TryGetInt64(out var number) ? number : null;

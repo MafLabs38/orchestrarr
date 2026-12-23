@@ -40,16 +40,17 @@ internal sealed partial class PipelineReruns(IServiceProvider services, IMission
     public async Task<bool> RunsAgainAfterMergeAsync(Mission mission, string repository, string commit, CancellationToken cancellationToken)
     {
         var key = $"{repository}@{commit}";
-        if (_startedAfterMerge.TryGetValue(key, out var at))
+        // Written before the forge is asked: a second reading made meanwhile (the runner asks again, two readings at once) finds a re-run that started a moment ago and waits, instead of reading the red pipeline as a failure
+        if (!_startedAfterMerge.TryAdd(key, time.GetUtcNow()))
         {
-            return time.GetUtcNow() - at < Settling;
+            return _startedAfterMerge.TryGetValue(key, out var at) && time.GetUtcNow() - at < Settling;
         }
-        if (!await TryAsync(mission, repository, commit, "the pipeline that follows the merge", "the world waits", null, cancellationToken))
+        if (await TryAsync(mission, repository, commit, "the pipeline that follows the merge", "the world waits", null, cancellationToken))
         {
-            return false;
+            return true;
         }
-        _startedAfterMerge[key] = time.GetUtcNow();
-        return true;
+        _ = _startedAfterMerge.TryRemove(key, out _);
+        return false;
     }
 
     private async Task<bool> TryAsync(Mission mission, string repository, string head, string what, string waits, string? asked, CancellationToken cancellationToken)
