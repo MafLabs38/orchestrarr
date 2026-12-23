@@ -42,6 +42,19 @@ public sealed class RepairPublisherHandOverTests
     }
 
     [Fact]
+    public void The_bots_of_the_pull_requests_that_a_merged_lot_carried_are_asked_and_nothing_else_is()
+    {
+        // Left alone they stay open, in conflict, and come back to the table although their change is merged
+        var now = new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
+        var single = new Orchestrarr.Core.Missions.PlanEntry("p-1", "shop", "DependencyUpdate", "o", ["o/s"], Orchestrarr.Core.Missions.World.Release, new Orchestrarr.Core.Missions.MissionBudget(1, 1, 1), new Orchestrarr.Core.Missions.Validation("alice"), now, PullRequest: 12, HeadSha: "abc");
+        var lot = single with { PullRequest = null, HeadSha = null, Members = [new Orchestrarr.Core.Missions.LotMember("pr:o/s#12", 12, "abc", "a 1 → 2"), new Orchestrarr.Core.Missions.LotMember("alerts", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1), new Orchestrarr.Core.Missions.LotMember("pr:o/s#13", 13, "def", "b 1 → 2")] };
+
+        Orchestrarr.Host.Missions.Acts.MergeAct.ToAsk(lot, 40).Select(member => member.PullRequest).Should().Equal(12, 13);
+        Orchestrarr.Host.Missions.Acts.MergeAct.ToAsk(lot, 13).Select(member => member.PullRequest).Should().Equal(12);
+        Orchestrarr.Host.Missions.Acts.MergeAct.ToAsk(single, 40).Should().BeEmpty();
+    }
+
+    [Fact]
     public void The_title_of_a_lot_says_a_dependency_update_for_pull_requests_only_and_maintenance_when_it_solves_something_else()
     {
         var bot = new Orchestrarr.Core.Missions.LotMember("pr:o/s#12", 12, "abc", "a 1 → 2");
