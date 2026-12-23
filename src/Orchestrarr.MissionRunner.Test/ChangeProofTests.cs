@@ -111,6 +111,12 @@ public sealed class ChangeProofTests : IDisposable
 
         public bool BaseCloneFails { get; set; }
 
+        /// <summary>The repository is private: what reads the forge without a credential fails.</summary>
+        public bool Private { get; set; }
+
+        /// <summary>The credentials that came with a reading of the forge by the runner itself, in order.</summary>
+        public List<string> ReadWith { get; } = [];
+
         /// <summary>The clone that a previous try left is gone from the machine.</summary>
         public bool CloneGone { get; set; }
         public bool LeakTokens { get; set; }
@@ -164,6 +170,15 @@ public sealed class ChangeProofTests : IDisposable
         private ShellResult Answer(string script, string? input)
         {
             Scripts.Add(script);
+            var readsForge = script.Contains("git clone --quiet https", StringComparison.Ordinal) || script.Contains("git ls-remote https", StringComparison.Ordinal) || script.Contains("git -C ~/work/pushed fetch", StringComparison.Ordinal);
+            if (readsForge && script.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal))
+            {
+                ReadWith.Add(input ?? string.Empty);
+            }
+            else if (readsForge && Private)
+            {
+                return new ShellResult(128, "fatal: could not read Username for 'https://github.com': terminal prompts disabled", false);
+            }
             if (script.Contains("test -d ~/work/repo/.git", StringComparison.Ordinal))
             {
                 return new ShellResult(CloneGone ? 1 : 0, string.Empty, false);
@@ -277,6 +292,70 @@ public sealed class ChangeProofTests : IDisposable
         memory.MarkClean("staging-1");
         _ = memory.Take("staging-1", problem);
         return memory;
+    }
+
+    [Fact]
+    public async Task A_private_repository_is_read_by_the_runner_with_the_credential_of_the_mission_which_is_written_nowhere_on_the_machine()
+    {
+        var credentials = Issued();
+        var machine = new Machine { Private = true };
+
+        var (dossier, _, _) = await Run(machine, credentials: credentials);
+
+        dossier.Commit.Should().NotBeNull("the clone, the branch and its fetch were read with the credential");
+        machine.ReadWith.Should().HaveCountGreaterThanOrEqualTo(3, "the clone, where the branch is and its fetch").And.OnlyContain(given => given == "the-git-token\n", "the credential comes on the standard input of the one command that reads");
+        machine.Scripts.Where(script => script.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal)).Should().OnlyContain(script => !script.Contains("cd ~/work/repo", StringComparison.Ordinal) && script.Contains("GIT_CONFIG_GLOBAL=/dev/null", StringComparison.Ordinal),
+            "a credential never goes into a command run in the tree the agent had, nor reads a configuration the agent may have left");
+        machine.Scripts.Where(script => script.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal)).Should().OnlyContain(script => !script.Contains("the-git-token", StringComparison.Ordinal), "it is in no script");
+        credentials.Released.Should().BeGreaterThanOrEqualTo(machine.ReadWith.Count, "each one is given back when its command is over");
+    }
+
+    [Fact]
+    public async Task A_public_repository_is_read_without_asking_for_a_credential()
+    {
+        var credentials = Issued();
+        var machine = new Machine();
+
+        _ = await Run(machine, credentials: credentials);
+
+        machine.ReadWith.Should().BeEmpty();
+        credentials.Asked.Should().Be(1, "only the agent's own credential is asked for");
+    }
+
+    [Fact]
+    public async Task A_private_repository_that_the_control_plane_gives_no_credential_for_fails_as_before()
+    {
+        var refused = new Credentials(new PushCredentialResponse(false, "the mandate does not allow it", null, null, []));
+
+        var (dossier, machine, _) = await Run(new Machine { Private = true }, credentials: refused);
+
+        machine.ReadWith.Should().BeEmpty();
+        dossier.Commit.Should().BeNull();
+        refused.Released.Should().Be(0, "nothing was given, so nothing is given back");
+    }
+
+    [Fact]
+    public async Task A_control_plane_that_does_not_answer_for_the_credential_of_a_reading_leaves_the_first_failure()
+    {
+        var silent = Substitute.For<IPushCredentialSource>();
+        silent.PushCredentialAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns<Task<PushCredentialResponse>>(_ => throw new HttpRequestException("no answer"));
+
+        var (dossier, machine, _) = await Run(new Machine { Private = true }, credentials: silent);
+
+        machine.ReadWith.Should().BeEmpty();
+        dossier.Commit.Should().BeNull("the clone failed, and that is what is told");
+    }
+
+    [Fact]
+    public async Task A_reading_that_worked_with_a_credential_is_kept_when_the_credential_cannot_be_given_back()
+    {
+        var credentials = Substitute.For<IPushCredentialSource>();
+        credentials.PushCredentialAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Credentials.Given("the-git-token", DateTimeOffset.UtcNow.AddHours(1)));
+        credentials.ReleasePushCredentialAsync(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<CancellationToken>()).Returns<Task>(_ => throw new HttpRequestException("no answer"));
+
+        var (dossier, _, _) = await Run(new Machine { Private = true }, credentials: credentials);
+
+        dossier.Commit.Should().NotBeNull("what was read is what counts");
     }
 
     [Fact]
