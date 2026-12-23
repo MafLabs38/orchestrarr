@@ -20,10 +20,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
 
     private readonly string[] _ignored;
 
-    private GitHubPullRequestFacts(HttpClient http, string[] ignored)
+    private readonly bool _ownRunnersAccepted;
+
+    private GitHubPullRequestFacts(HttpClient http, string[] ignored, bool ownRunnersAccepted)
     {
         _http = http;
         _ignored = ignored;
+        _ownRunnersAccepted = ownRunnersAccepted;
     }
 
     [GeneratedRegex(@"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9._-]{1,100}$", RegexOptions.None, 250)]
@@ -41,7 +44,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("orchestrarr", "1"));
         http.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
-        return new GitHubPullRequestFacts(http, options.IgnoredChecks);
+        return new GitHubPullRequestFacts(http, options.IgnoredChecks, options.OwnRunnersAccepted);
     }
 
     public async Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken)

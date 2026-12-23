@@ -111,7 +111,8 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
         var powers = new WorkflowPowers(GrantsWrite(Yaml.Child(root, PermissionsKey)), secrets, false, Publishing().IsMatch(text), false, false)
         {
             SecretNames = secrets ? Names(code) : [],
-            Applies = Applying().IsMatch(text),
+            // A command that applies is looked for in the code, not in the comments: a comment that names a GitOps controller applies nothing
+            Applies = Applying().IsMatch(code),
             WritesToDeploy = GrantsDeployingWrite(Yaml.Child(root, PermissionsKey)),
         };
         if (Yaml.Child(root, "jobs") is not YamlMappingNode jobs)

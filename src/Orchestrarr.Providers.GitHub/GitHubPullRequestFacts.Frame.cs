@@ -39,7 +39,7 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
         {
             var settings = await SettingsAsync(repository, cancellationToken);
             var based = await WorkflowsAsync(repository, head.HeadSha, absentIsNone: true, cancellationToken);
-            var frame = RepositoryFrame.Judge(head.Branch, settings, based, mergeDeclaredNotToDeploy, releasedByBranch: releasedByBranch);
+            var frame = RepositoryFrame.Judge(head.Branch, settings, based, mergeDeclaredNotToDeploy, releasedByBranch: releasedByBranch, ownRunnersAccepted: _ownRunnersAccepted);
             // The change's own workflows run on its branch and come in with its merge: judged as well, the stricter answer kept
             if (changeHead is null || string.Equals(changeHead, head.HeadSha, StringComparison.Ordinal))
             {
@@ -50,7 +50,7 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             {
                 return frame.Worse(RepositoryFrame.Unknown("the workflows of the change could not be read"));
             }
-            return frame.Worse(RepositoryFrame.Judge(head.Branch, settings, change, mergeDeclaredNotToDeploy, ofTheChange: true, releasedByBranch: releasedByBranch));
+            return frame.Worse(RepositoryFrame.Judge(head.Branch, settings, change, mergeDeclaredNotToDeploy, ofTheChange: true, releasedByBranch: releasedByBranch, ownRunnersAccepted: _ownRunnersAccepted));
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {

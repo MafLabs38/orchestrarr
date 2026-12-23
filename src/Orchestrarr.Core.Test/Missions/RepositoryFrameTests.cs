@@ -395,6 +395,29 @@ public sealed class RepositoryFrameTests
         RepositoryFrame.Judge("main", Safe, [ownRunner], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
     }
 
+    [Fact]
+    public void A_runner_of_its_own_that_the_operator_accepts_is_noted_and_refuses_nothing_and_what_else_the_workflow_does_is_still_judged()
+    {
+        var ownRunner = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: self-hosted\n    steps:\n      - run: make\n");
+        var applies = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: self-hosted\n    steps:\n      - run: kubectl apply -f k8s/\n");
+
+        var accepted = RepositoryFrame.Judge("main", Safe, [ownRunner], mergeDeclaredNotToDeploy: true, releasedByBranch: true, ownRunnersAccepted: true);
+        accepted.MergeMayDeploy.Should().BeFalse("the operator accepts the machine: it is no reason any more");
+        accepted.Notices.Should().Contain(notice => notice.Contains("which the operator accepts"), "what is accepted is still said");
+        RepositoryFrame.Judge("main", Safe, [applies], mergeDeclaredNotToDeploy: true, releasedByBranch: true, ownRunnersAccepted: true).MergeMayDeploy.Should().BeTrue("a step that applies to a cluster deploys, on whatever runner");
+        RepositoryFrame.Judge("main", Safe, [ownRunner], mergeDeclaredNotToDeploy: true, ownRunnersAccepted: true).MergeMayDeploy.Should().BeFalse("with no release branch either");
+    }
+
+    [Fact]
+    public void A_comment_that_names_a_tool_that_applies_is_not_a_step_that_applies()
+    {
+        var commented = new WorkflowFile(".github/workflows/ci.yml", "# main publishes what Flux deploys\non:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      # flux reconcile is done elsewhere\n      - run: make\n");
+        var real = new WorkflowFile(".github/workflows/ci.yml", "on:\n  push:\n    branches: [main]\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: flux reconcile source git app\n");
+
+        RepositoryFrame.Judge("main", Safe, [commented], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeFalse();
+        RepositoryFrame.Judge("main", Safe, [real], mergeDeclaredNotToDeploy: true, releasedByBranch: true).MergeMayDeploy.Should().BeTrue();
+    }
+
     [Theory]
     [InlineData("      - run: kubectl apply -f k8s/\n")]
     [InlineData("      - run: helm upgrade app ./chart\n")]
