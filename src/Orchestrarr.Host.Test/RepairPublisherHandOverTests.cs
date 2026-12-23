@@ -42,6 +42,16 @@ public sealed class RepairPublisherHandOverTests
     }
 
     [Fact]
+    public void The_title_of_a_lot_says_a_dependency_update_for_pull_requests_only_and_maintenance_when_it_solves_something_else()
+    {
+        var bot = new Orchestrarr.Core.Missions.LotMember("pr:o/s#12", 12, "abc", "a 1 → 2");
+        var item = new Orchestrarr.Core.Missions.LotMember("alerts", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1);
+
+        RepairPublisher.LotTitle([bot, bot with { PullRequest = 13 }], "o/s").Should().Be("fix(deps): update 2 dependencies of o/s");
+        RepairPublisher.LotTitle([bot, item], "o/s").Should().Be("fix: 2 maintenance changes of o/s");
+    }
+
+    [Fact]
     public void The_body_of_a_lot_names_the_members_that_have_no_pull_request_by_their_item()
     {
         var body = RepairPublisher.LotBody([new Orchestrarr.Core.Missions.LotMember("pr:o/s#12", 12, "abc", "bump a from 1 to 2"), new Orchestrarr.Core.Missions.LotMember("alerts:o/s", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1)], 4);

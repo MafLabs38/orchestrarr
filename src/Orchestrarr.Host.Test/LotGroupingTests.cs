@@ -129,6 +129,34 @@ public sealed class LotGroupingTests
     }
 
     [Fact]
+    public async Task A_kept_member_with_no_pull_request_is_not_read_on_the_forge()
+    {
+        // Nothing of an item is on the forge before the change is merged: the judge of the bot's pull requests is never asked (it is not even there)
+        var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
+        var image = Row("image", null, null, kind: ProblemKind.ImageUpdate);
+        var (_, lots) = LotGrouping.Group([Chosen(alert), Chosen(image)], Table(alert, image));
+        var entry = PlanEndpoints.LotEntryOf(lots.Single(), Table(alert, image), _ => null, "alice", DateTimeOffset.UnixEpoch, new Orchestrarr.Core.Missions.MissionBudget(30, 3, 50))!;
+
+        var refusal = await MissionRunnerEndpoints.LotMemberRefusalAsync(entry, Orchestrarr.Core.Missions.LotAnswer.Parse(["Lot kept: item-1", "Lot kept: item-2"]), null!, TestContext.Current.CancellationToken);
+
+        refusal.Should().BeNull();
+    }
+
+    [Fact]
+    public void The_kind_of_a_mixed_lot_does_not_depend_on_the_order_of_the_ticks_and_is_never_a_plain_update()
+    {
+        var first = Row("pr:example/shop#1", 1, "a1");
+        var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
+        var image = Row("image", null, null, kind: ProblemKind.ImageUpdate);
+        static Orchestrarr.Core.Missions.PlanEntry Lot(params ProblemRow[] rows) => PlanEndpoints.LotEntryOf(LotGrouping.Group([.. rows.Select(Chosen)], Table(rows)).Lots.Single(), Table(rows), _ => null, "alice", DateTimeOffset.UnixEpoch, new Orchestrarr.Core.Missions.MissionBudget(30, 3, 50))!;
+
+        Lot(first, image, alert).Brief!.Kind.Should().Be(nameof(ProblemKind.DependencyAlert));
+        Lot(image, first, alert).ProblemClass.Should().Be(nameof(ProblemKind.DependencyAlert));
+        Orchestrarr.Core.Missions.ShippedChanges.PlainUpdate(Lot(first, image).Brief).Should().BeFalse("a lot that moves an image must reach a release (ADR 0108)");
+        Orchestrarr.Core.Missions.ShippedChanges.PlainUpdate(Lot(first, Row("pr:example/shop#2", 2, "b2")).Brief).Should().BeTrue();
+    }
+
+    [Fact]
     public void A_lot_goes_no_further_than_its_most_limited_pull_request_and_the_lead_reads_its_members_as_data()
     {
         var first = Row("pr:example/shop#1", 1, "a1");

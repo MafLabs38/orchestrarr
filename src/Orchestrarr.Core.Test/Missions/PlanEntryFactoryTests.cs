@@ -82,6 +82,24 @@ public sealed class PlanEntryFactoryTests
         entry.Objective.Should().Contain("bring the pull requests #3").And.Contain("solve the 2 problem(s) that have no pull request").And.NotContain("token", "the text of the forge never reaches the objective");
     }
 
+    [Theory]
+    [InlineData("finding:w:FloatingImage:nginx:latest", "image nginx:latest", ProblemKind.FloatingImage, "finding:w:FloatingImage", "nginx:latest", true)]
+    [InlineData("finding:w:FloatingImage", "image nginx:latest", ProblemKind.FloatingImage, "finding:w:FloatingImage:nginx:latest", "nginx:latest", true)]
+    [InlineData("finding:w:FloatingImage", "image nginx:latest", ProblemKind.FloatingImage, "finding:w:FloatingImage:redis:latest", "redis:latest", false)]
+    [InlineData("finding:w:ImageUpdate", "a problem of kind ImageUpdate", ProblemKind.ImageUpdate, "finding:w:ImageUpdate:redis:7", "redis:7 → 8", true)]
+    [InlineData("finding:w:ImageUpdate", "image nginx:1 → 2", ProblemKind.FloatingImage, "finding:w:FloatingImage", "nginx:1", false)]
+    [InlineData("alerts", "3 finding(s) of kind DependencyAlert", ProblemKind.DependencyAlert, "alerts-renamed", "3", false)]
+    public void A_member_with_no_pull_request_is_found_again_by_its_row_or_by_its_image(string memberRow, string described, ProblemKind rowKind, string rowId, string rowDescription, bool expected)
+    {
+        // An image that cannot be told (fourth line) errs on the side of "still reported"; another kind, or an alert under another identifier, is not the member
+        var kind = memberRow.Contains("ImageUpdate", StringComparison.Ordinal) ? "ImageUpdate" : rowKind.ToString();
+        var member = new LotMember(memberRow, null, null, described, kind, 1);
+        var row = Row(rowId, pullRequest: null, head: null) with { Kind = rowKind, Description = rowDescription, ParsedChange = null };
+
+        PlanEntryFactory.IsStillTheRowOf(member, row).Should().Be(expected);
+        PlanEntryFactory.IsStillTheRowOf(member with { PullRequest = 3 }, row).Should().BeFalse("a pull request is found by its own rule");
+    }
+
     [Fact]
     public void A_lot_can_be_made_of_problems_that_have_no_pull_request_only()
     {

@@ -124,7 +124,19 @@ public static partial class PlanEntryFactory
         var objective = items == 0
             ? $"Do the {rows.Count} dependency updates of {repository} that the maintainer validated together as one change in staging: {bring}{Then}"
             : $"Do the {rows.Count} changes of {repository} that the maintainer validated together as one change in staging: {bring}solve the {items} problem(s) that have no pull request (the members named {LotMember.ItemPrefix}1 and up), one commit for each, {Then}";
-        return new PlanEntry(LotIdOf(rows[0].Id), application, rows[0].Kind.ToString(), objective, [repository], maxWorld, budget, new Validation(approver), at, PullRequest: null, HeadSha: null, Members: members);
+        return new PlanEntry(LotIdOf(rows[0].Id), application, KindOfLot(rows).ToString(), objective, [repository], maxWorld, budget, new Validation(approver), at, PullRequest: null, HeadSha: null, Members: members);
+    }
+
+    // What a lot is said to be, whatever the order in which its rows were ticked: a dependency update when it holds pull requests of the bot only, else the kind of its first member with no pull request in this
+    // order. A lot that solves an alert or moves an image is never taken for a plain dependency update (ADR 0108 point 2: it must reach a release)
+    private static readonly ProblemKind[] KindsOfItems = [ProblemKind.DependencyAlert, ProblemKind.ImageUpdate, ProblemKind.FloatingImage];
+
+    /// <summary>The kind of a lot, from all its rows (ADR 0111).</summary>
+    public static ProblemKind KindOfLot(IReadOnlyList<ProblemRow> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        var items = rows.Where(row => row.PullRequest is null).Select(row => row.Kind).ToHashSet();
+        return items.Count == 0 ? rows[0].Kind : KindsOfItems.Where(items.Contains).DefaultIfEmpty(rows.First(row => row.PullRequest is null).Kind).First();
     }
 
     private static bool OrderValidation(string repository) => Orchestrarr.Core.Launch.OrderValidation.IsRepositoryName(repository);

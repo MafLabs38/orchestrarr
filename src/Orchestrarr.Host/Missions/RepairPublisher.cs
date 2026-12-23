@@ -53,7 +53,7 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
         if (entry.IsLot)
         {
             // A lot of the bot's pull requests only is a dependency update; one that also solves problems with no pull request is maintenance
-            (title, body) = (entry.Members!.All(member => member.PullRequest is not null) ? $"fix(deps): update {entry.Members!.Count} dependencies of {repository}" : $"fix: {entry.Members!.Count} maintenance changes of {repository}", LotBody(entry.Members!, finished.Paths.Count));
+            (title, body) = (LotTitle(entry.Members!, repository), LotBody(entry.Members!, finished.Paths.Count));
         }
         else
         {
@@ -119,6 +119,10 @@ internal sealed class RepairPublisher(RepairForge forge, RepairWork work, Repair
         }
         return work.Stop.Engaged ? (null, stopped) : (baseBranch, null);
     }
+
+    // The title of the pull request of a lot: a dependency update when it holds pull requests of the bot only, maintenance when it also solves problems with no pull request (ADR 0111)
+    internal static string LotTitle(IReadOnlyList<LotMember> members, string repository) =>
+        members.All(member => member.PullRequest is not null) ? $"fix(deps): update {members.Count} dependencies of {repository}" : $"fix: {members.Count} maintenance changes of {repository}";
 
     /// <summary>
     /// The body of the pull request of a lot (ADR 0109): the pull requests of the bot that it carries, one commit for each, as the control plane read them (never the text of the forge), so that a person can see what is in it (the branch holds a commit for each, and the forge squashes them when the pull request is merged).

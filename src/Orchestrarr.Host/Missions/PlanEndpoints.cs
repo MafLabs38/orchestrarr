@@ -417,7 +417,9 @@ internal static class PlanEndpoints
             return null;
         }
         var members = entry.Members!;
-        return entry with { Brief = new ProblemBrief(rows[0]!.Kind.ToString(), entry.Repositories[0], $"{members.Count} changes of one repository (dependency updates, and problems that have no pull request), validated together", DescriptionIsParsed: true, Details: [.. members.Select(member => member.PullRequest is null ? $"{member.Label} ({member.Kind}): {member.Description}" : $"pull request {member.Label}: {member.Description}")], Nature: rows[0]!.Nature.ToString()) };
+        // The lot is said to be of the kind worked out from all its rows, and of the nature of the first row of that kind: the order of the ticks decides nothing
+        var typical = rows.First(row => row!.Kind.ToString() == entry.ProblemClass)!;
+        return entry with { Brief = new ProblemBrief(entry.ProblemClass, entry.Repositories[0], $"{members.Count} changes of one repository (dependency updates, and problems that have no pull request), validated together", DescriptionIsParsed: true, Details: [.. members.Select(member => member.PullRequest is null ? $"{member.Label} ({member.Kind}): {member.Description}" : $"pull request {member.Label}: {member.Description}")], Nature: typical.Nature.ToString()) };
     }
 
     // A member that has no pull request is told to the lead as it is when it is planned alone (ADR 0111): what the source knows of the dependencies for an alert, the places that write the image for an image, each
