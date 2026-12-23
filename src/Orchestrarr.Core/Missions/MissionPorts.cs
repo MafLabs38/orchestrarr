@@ -68,6 +68,9 @@ public static class MissionAuditEvents
     public const string AgentFinding = "agent.finding";
     public const string MissionAccepted = "mission.accepted";
     public const string MissionSentBack = "mission.sent-back";
+
+    /// <summary>The work could not be done for a cause outside the change, and the mission is taken up again later with no attempt used (ADR 0110).</summary>
+    public const string MissionInfrastructureRetry = "mission.infrastructure-retry";
     public const string MissionEnded = "mission.ended";
     public const string ControllerDecided = "controller.decided";
 
@@ -77,6 +80,9 @@ public static class MissionAuditEvents
     public const string ActAuthorised = "act.authorised";
     public const string ActRefused = "act.refused";
     public const string ActPerformed = "act.performed";
+
+    /// <summary>An act that only a pipeline still running stands in the way of: it waits, which is not a refusal. Said once for the act and the commit, however many times the runner asks.</summary>
+    public const string ActWaiting = "act.waiting";
 
     /// <summary>An act about to be tried, for the one act that no mandate covers (ADR 0095): its outcome is written after it, as performed.</summary>
     public const string ActIntended = "act.intended";

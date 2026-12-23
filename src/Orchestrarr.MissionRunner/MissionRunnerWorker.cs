@@ -234,7 +234,12 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
         {
             return await controlPlane.StartedAsync(mission.MissionId, cancellationToken);
         }
-        await controlPlane.ProgressAsync(mission.MissionId, mission.Resumed ? "Taken up again: the previous pass stopped before it handed anything over." : $"Sent back by the controller: {mission.Remarks ?? "no remarks"}", cancellationToken);
+        await controlPlane.ProgressAsync(mission.MissionId, (mission.Resumed, mission.AfterFault) switch
+        {
+            (true, _) => "Taken up again: the previous pass stopped before it handed anything over.",
+            (_, true) => "Taken up again: the previous pass could not work for a cause outside the change.",
+            _ => $"Sent back by the controller: {mission.Remarks ?? "no remarks"}",
+        }, cancellationToken);
         return true;
     }
 

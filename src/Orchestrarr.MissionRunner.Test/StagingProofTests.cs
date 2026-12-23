@@ -240,15 +240,29 @@ public sealed class StagingProofTests
     }
 
     [Fact]
-    public async Task A_checkout_that_fails_for_another_reason_than_a_conflict_carries_no_marker_and_goes_to_the_controller()
+    public async Task A_checkout_that_fetched_nothing_is_a_fault_of_the_infrastructure_and_never_a_refusal_that_ends_the_problem()
     {
+        // ADR 0110: the forge or the network did not answer. It was the controller's to judge, which sent the work back to a runner that could only fail the same way
         var shell = new ScriptedShell((file, arguments) => file == "ssh" && arguments[^1].Contains("git clone", StringComparison.Ordinal) ? new ShellResult(128, "fatal: unable to access the repository", TimedOut: false) : Ok());
 
         var dossier = await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
 
         dossier.Claim.Should().StartWith("Nothing was proven");
         dossier.WhatChangedAndWhy.Should().Contain("the checkout failed");
-        dossier.EvidenceDigests.Should().BeEmpty("only a conflict or a pull request that moved is ended at once: a network failure is for the controller to judge");
+        MissionEvidence.InfrastructureOf(dossier.EvidenceDigests).Should().Be("fetch");
+        MissionEvidence.RefusalOf(dossier.EvidenceDigests!).Should().BeNull("only a conflict or a pull request that moved is ended at once");
+    }
+
+    [Fact]
+    public async Task A_checkout_that_fails_once_the_head_was_fetched_is_not_a_fault_of_the_infrastructure()
+    {
+        // The fetch answered (the head is read): what fails after it is in the pull request, and the controller judges it
+        var shell = new ScriptedShell((file, arguments) => file == "ssh" && arguments[^1].Contains("git clone", StringComparison.Ordinal) ? new ShellResult(1, "HEAD 0123456789abcdef0123456789abcdef01234567\nerror: invalid path", TimedOut: false) : Ok());
+
+        var dossier = await new StagingProof(shell, Options()).RunAsync(Mission() with { HeadSha = "0123456789abcdef0123456789abcdef01234567" }, _ => Task.CompletedTask, Ct);
+
+        dossier.Claim.Should().StartWith("Nothing was proven");
+        MissionEvidence.InfrastructureOf(dossier.EvidenceDigests).Should().BeNull();
     }
 
     [Fact]

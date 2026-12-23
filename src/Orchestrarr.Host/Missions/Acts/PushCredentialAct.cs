@@ -32,7 +32,7 @@ internal sealed class PushCredentialAct(ActSupport support, IPushCredentials? cr
         var grant = PushGrants.For(target.Entry, target.Mission.Frame);
         if (credentials is null || await credentials.IssueAsync(repository, grant.Pipelines, ct) is not { } issued)
         {
-            return Results.Ok(new PushCredentialResponse(false, "no push credential can be made now (Missions:SandboxAgentTokenFile or SandboxAgentApp, the repositories of Missions:SandboxMergeRepositories, or the forge did not answer)", null, null, [], Retry: credentials is not null));
+            return Results.Ok(new PushCredentialResponse(false, "no push credential can be made now (Missions:SandboxAgentTokenFile or SandboxAgentApp, the repositories of Missions:SandboxMergeRepositories, or the forge did not answer)", null, null, [], Retry: credentials?.Covers(repository) == true));
         }
         var until = issued.Revocable ? $"until {issued.ExpiresAt:u}" : "the operator's own key, which Orchestrarr cannot take back";
         var said = $"push credential for {repository} ({string.Join(", ", issued.Permissions)}) {until}: {grant.Justification}";

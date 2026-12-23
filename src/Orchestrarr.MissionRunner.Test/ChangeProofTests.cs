@@ -852,6 +852,17 @@ public sealed class ChangeProofTests : IDisposable
     }
 
     [Fact]
+    public async Task A_forge_that_makes_no_credential_now_is_handed_over_as_a_fault_of_the_infrastructure_and_a_refusal_is_not()
+    {
+        // ADR 0110: authorised, and only the forge did not answer, is what a developer tries again; a refusal of the control plane is judged
+        var (fault, _, _) = await Run(new Machine(), credentials: new Credentials(new PushCredentialResponse(false, "the forge did not answer", null, null, [], Retry: true)));
+        var (refused, _, _) = await Run(new Machine(), credentials: new Credentials(new PushCredentialResponse(false, "the global stop is engaged", null, null, [])));
+
+        MissionEvidence.InfrastructureOf(fault.EvidenceDigests).Should().Be("push-credential");
+        MissionEvidence.InfrastructureOf(refused.EvidenceDigests).Should().BeNull();
+    }
+
+    [Fact]
     public async Task While_the_agent_works_its_credential_is_renewed_before_it_expires_and_taken_away_when_the_control_plane_refuses()
     {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 27, 9, 0, 0, TimeSpan.Zero));

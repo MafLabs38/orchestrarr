@@ -45,7 +45,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var evidence = new List<string>();
         await report($"Fetching {mission.Repository} pull request #{number}");
         var checkout = await StepReport.RunAsync(StepNames.Fetch, () => OnMachineAsync(machine,
-            $"rm -rf ~/work && mkdir -p ~/work && cd ~/work && git clone --quiet https://github.com/{mission.Repository}.git repo && cd repo && git fetch --quiet origin pull/{number}/head:pr && git checkout --quiet pr && echo \"HEAD $(git rev-parse HEAD)\" && {MergeResult}",
+            $"rm -rf ~/work && mkdir -p ~/work && cd ~/work && git clone --quiet https://github.com/{mission.Repository}.git repo && cd repo && git fetch --quiet origin pull/{number}/head:pr && echo \"HEAD $(git rev-parse pr)\" && git checkout --quiet pr && {MergeResult}",
             timeout, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
         Keep(evidence, "checkout", checkout);
         var head = HeadLine().Match(checkout.Output) is { Success: true } found ? found.Groups[1].Value : null;
@@ -73,7 +73,12 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
                 return Refused(mission, $"The pull request conflicts with its base branch and the agent that was given the conflict pushed no resolution{(conflicted.Said.Length > 0 ? $" (it said: {Tail(conflicted.Said)})" : string.Empty)}: {Tail(checkout.Output)}", MissionEvidence.RefusedConflict);
             }
 
-            return Refused(mission, $"The pull request could not be fetched and merged on the staging machine ({(conflict ? "a conflict with the base branch" : "the checkout failed")}): {Tail(checkout.Output)}", conflict ? MissionEvidence.RefusedConflict : null);
+            if (conflict)
+            {
+                return Refused(mission, $"The pull request could not be fetched and merged on the staging machine (a conflict with the base branch): {Tail(checkout.Output)}", MissionEvidence.RefusedConflict);
+            }
+            // Nothing was fetched at all (the head is read as soon as the fetch ends, before the checkout): the forge or the network, not the change (ADR 0110)
+            return Refused(mission, $"The pull request could not be fetched and merged on the staging machine (the checkout failed): {Tail(checkout.Output)}", head is null ? MissionEvidence.InfrastructureFetch : null);
         }
         // What is built and tested is the result of the merge, and its tree names the artifact: the release must be that tree (FR-WLD-14)
         evidence.Add($"{MissionEvidence.ArtifactTree}{tree}");

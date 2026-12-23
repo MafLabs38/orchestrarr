@@ -11,6 +11,9 @@ public interface IPushCredentials
 {
     Task<PushCredential?> IssueAsync(string repositoryFullName, bool pipelines, CancellationToken cancellationToken);
 
+    /// <summary>Whether the installation lets a credential be made for this repository at all. One that it does not cover is a matter of its settings, which asking again does not change (ADR 0110).</summary>
+    bool Covers(string repositoryFullName) => true;
+
     /// <summary>Makes a credential unusable on the forge at once, before it expires (the agent finished, the control plane refused, the stop is engaged). True when the forge says it is revoked, or that it was no longer valid.</summary>
     Task<bool> RevokeAsync(string token, CancellationToken cancellationToken);
 }
@@ -31,6 +34,9 @@ public sealed class OperatorPushCredentials(string token, TimeProvider time) : I
 public sealed class NoPushCredentials : IPushCredentials
 {
     public Task<PushCredential?> IssueAsync(string repositoryFullName, bool pipelines, CancellationToken cancellationToken) => Task.FromResult<PushCredential?>(null);
+
+    /// <summary>No source of credentials is set: no repository is covered, and asking again changes nothing.</summary>
+    public bool Covers(string repositoryFullName) => false;
 
     public Task<bool> RevokeAsync(string token, CancellationToken cancellationToken) => Task.FromResult(true);
 }

@@ -112,7 +112,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
                 Keep(evidence, "clone", clone);
                 if (clone.ExitCode != 0 || cloned is null || named is null)
                 {
-                    return Refused(mission, $"The repository could not be fetched on the staging machine: {Last(clone.Output)}");
+                    return Refused(mission, $"The repository could not be fetched on the staging machine: {Last(clone.Output)}", MissionEvidence.InfrastructureFetch);
                 }
 
                 (head, branch) = (cloned, named);
@@ -130,7 +130,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         var image = await StepReport.RunAsync(StepNames.PrepareAgent, () => OnMachineAsync(machine, $"docker image inspect {tag} >/dev/null 2>&1 || docker build -q -t {tag} -", TimeSpan.FromMinutes(20), cancellationToken, input: dockerfile), result => result.ExitCode != 0);
         if (image.ExitCode != 0)
         {
-            return Refused(mission, $"The free agent's image could not be built: {Last(image.Output)}");
+            return Refused(mission, $"The free agent's image could not be built: {Last(image.Output)}", MissionEvidence.InfrastructureAgentImage);
         }
         var token = (await File.ReadAllTextAsync(settings.TokenFile!, cancellationToken)).Trim();
         if (token.Length == 0)
@@ -163,7 +163,8 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             var credential = await credentials.PushCredentialAsync(mission.MissionId, cancellationToken);
             if (!credential.Allowed || credential.Token is not { Length: > 0 } gitToken || credential.ExpiresAt is not { } expiresAt)
             {
-                return Refused(mission, $"The control plane gave no credential to push the agent's branch: {credential.Refusal ?? "no reason was given"}.");
+                // Authorised, and only the forge made none now: a fault of the infrastructure. A credential that the control plane refuses is a refusal, handed over as one
+                return Refused(mission, $"The control plane gave no credential to push the agent's branch: {credential.Refusal ?? "no reason was given"}.", credential.Retry ? MissionEvidence.InfrastructureCredential : null);
             }
             issued.Add(gitToken);
             var written = await OnMachineAsync(machine, "cat > ~/agentin/prompt.txt", quick, cancellationToken, input: promptText);
@@ -174,7 +175,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             if (configured.ExitCode != 0)
             {
                 _ = await OnMachineAsync(machine, "rm -f ~/agentin/mcp.json", quick, cancellationToken);
-                return Refused(mission, $"The task of the agent could not be written on the machine: {Last(configured.Output)}");
+                return Refused(mission, $"The task of the agent could not be written on the machine: {Last(configured.Output)}", MissionEvidence.InfrastructureMachine);
             }
             await report($"The control plane gave the agent a credential that pushes to {mission.Repository} only ({string.Join(", ", credential.Permissions)}), until {expiresAt:HH:mm} UTC");
 
@@ -596,8 +597,9 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             ? shell.RunAsync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", machine, Prelude + script], timeout, cancellationToken)
             : shell.RunAsync("ssh", ["-o", "BatchMode=yes", "-o", "ConnectTimeout=15", machine, Prelude + script], input, timeout, cancellationToken);
 
-    private static MissionHandOver Refused(ClaimedMission mission, string reason) =>
-        new($"Nothing was done for {mission.Repository}: {reason}", reason, [], [reason], Complex: true, reason, Commit: null);
+    // marker: what a refusal that is a fault of the infrastructure says failed (ADR 0110), so that the control plane takes the mission up again instead of having it judged
+    private static MissionHandOver Refused(ClaimedMission mission, string reason, string? marker = null) =>
+        new($"Nothing was done for {mission.Repository}: {reason}", reason, marker is null ? [] : [marker], [reason], Complex: true, reason, Commit: null);
 
     // The agent worked and nothing can be carried: said as it is, with no files, so that the controller judges a dossier that holds no change
     private static MissionHandOver Unfinished(ClaimedMission mission, string claim, List<string> evidence, string head, bool complex = false) =>

@@ -62,6 +62,56 @@ public sealed class MissionMachineTests
     }
 
     [Fact]
+    public void Taken_up_again_after_a_fault_of_the_infrastructure_the_mission_runs_again_and_no_attempt_is_used()
+    {
+        // ADR 0110: one attempt approved, and a fault of the infrastructure does not use it
+        var handed = After(Proposed() with { Budget = new MissionBudget(20, 1, 50) }, MissionEvent.MandateIssued, MissionEvent.Started, MissionEvent.HandedOver);
+
+        var retried = MissionMachine.Apply(handed, MissionEvent.RetriedAfterInfrastructure, Loop).Mission!;
+
+        retried.State.Should().Be(MissionState.Running);
+        retried.SendBacks.Should().Be(0);
+        retried.InfrastructureRetries.Should().Be(1);
+        retried.Passes.Should().Be(1);
+    }
+
+    [Fact]
+    public void A_mission_is_taken_up_again_a_bounded_number_of_times_and_the_next_one_is_refused()
+    {
+        var mission = After(Proposed(), MissionEvent.MandateIssued, MissionEvent.Started);
+        for (var i = 0; i < Loop.MaxInfrastructureRetriesPerMission; i++)
+        {
+            mission = After(mission, MissionEvent.HandedOver, MissionEvent.RetriedAfterInfrastructure);
+        }
+
+        var last = MissionMachine.Apply(After(mission, MissionEvent.HandedOver), MissionEvent.RetriedAfterInfrastructure, Loop);
+
+        last.Allowed.Should().BeFalse();
+        last.Refusal.Should().Contain("the most the loop allows");
+    }
+
+    [Fact]
+    public void A_send_back_after_a_fault_forgets_the_wait_of_the_fault()
+    {
+        // The pass that a send-back asks for is the controller's: the runner must not be told that the infrastructure failed
+        var handed = After(Proposed(), MissionEvent.MandateIssued, MissionEvent.Started, MissionEvent.HandedOver);
+        var retried = MissionMachine.Apply(handed, MissionEvent.RetriedAfterInfrastructure, Loop).Mission! with { NotBefore = DateTimeOffset.UnixEpoch };
+
+        var sentBack = MissionMachine.Apply(After(retried, MissionEvent.HandedOver), MissionEvent.SentBack, Loop).Mission!;
+
+        sentBack.NotBefore.Should().BeNull();
+        (sentBack.SendBacks, sentBack.InfrastructureRetries, sentBack.Passes).Should().Be((1, 1, 2));
+    }
+
+    [Fact]
+    public void Only_a_mission_that_handed_over_is_taken_up_again()
+    {
+        var running = After(Proposed(), MissionEvent.MandateIssued, MissionEvent.Started);
+
+        MissionMachine.Apply(running, MissionEvent.RetriedAfterInfrastructure, Loop).Allowed.Should().BeFalse();
+    }
+
+    [Fact]
     public void A_mission_sent_back_too_many_times_stops_instead_of_looping()
     {
         var mission = After(Proposed(), MissionEvent.MandateIssued, MissionEvent.Started);

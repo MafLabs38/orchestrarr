@@ -476,6 +476,79 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_fault_of_the_infrastructure_takes_the_mission_up_again_later_with_its_time_and_no_attempt_used()
+    {
+        // ADR 0110: the forge made no credential. Fifteen of the twenty minutes are gone; the mission waits a minute, then has the time of an attempt
+        var conductor = Conductor();
+        var staged = await StartStaged(conductor);
+        var id = staged.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _time.Advance(TimeSpan.FromMinutes(15));
+
+        var result = await conductor.RetryAfterInfrastructureAsync(id, "push-credential", Ct);
+
+        result.Ok.Should().BeTrue();
+        result.Mission!.State.Should().Be(MissionState.Running);
+        result.Mission.SendBacks.Should().Be(0);
+        result.Mission.InfrastructureRetries.Should().Be(1);
+        result.Mission.NotBefore.Should().Be(_time.GetUtcNow().AddMinutes(1));
+        _mandates.Get(staged.Mandate!.Id)!.ExpiresAt.Should().Be(_time.GetUtcNow().AddMinutes(21));
+        _audit.Events.Should().ContainSingle(line => line.StartsWith(MissionAuditEvents.MissionInfrastructureRetry, StringComparison.Ordinal)).Which.Should().Contain("push-credential").And.Contain("try 1 of 5");
+        _audit.Events.Should().NotContain(line => line.StartsWith(MissionAuditEvents.MissionSentBack, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_fault_of_the_infrastructure_that_lasts_goes_to_a_person_and_says_that_the_infrastructure_failed()
+    {
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor)).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        for (var retry = 0; retry < LoopPolicy.Default.MaxInfrastructureRetriesPerMission; retry++)
+        {
+            await conductor.HandOverAsync(id, DossierFor(id), Ct);
+            (await conductor.RetryAfterInfrastructureAsync(id, "fetch", Ct)).Ok.Should().BeTrue();
+        }
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+
+        var result = await conductor.RetryAfterInfrastructureAsync(id, "fetch", Ct);
+
+        result.Ok.Should().BeFalse();
+        result.Mission!.State.Should().Be(MissionState.Ended);
+        var problem = _problems.Get(result.Mission.ProblemId)!;
+        problem.State.Should().Be(ProblemState.Escalated);
+        problem.Note.Should().Contain("infrastructure: fetch");
+    }
+
+    [Fact]
+    public async Task A_mandate_that_ends_before_the_mission_can_be_tried_again_goes_to_a_person_at_once()
+    {
+        // The approval ends in thirty seconds and the first wait is a minute: waiting would only let the mandate expire
+        _authority.Lifetime = TimeSpan.FromMinutes(10);
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor)).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        await conductor.HandOverAsync(id, DossierFor(id), Ct);
+        _time.Advance(TimeSpan.FromMinutes(9.5));
+
+        var result = await conductor.RetryAfterInfrastructureAsync(id, "fetch", Ct);
+
+        result.Ok.Should().BeFalse();
+        result.Mission!.State.Should().Be(MissionState.Ended);
+        _problems.Get(result.Mission.ProblemId)!.Note.Should().Contain("infrastructure: fetch").And.Contain("mandate ends before");
+    }
+
+    [Fact]
+    public async Task A_mission_that_did_not_hand_over_is_not_taken_up_again()
+    {
+        var conductor = Conductor();
+        var id = (await StartStaged(conductor)).Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+
+        (await conductor.RetryAfterInfrastructureAsync(id, "fetch", Ct)).Ok.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task A_mission_that_is_sent_back_is_given_the_time_of_an_attempt_again_and_keeps_it_past_the_end_it_had()
     {
         // The first attempt had 20 minutes and 15 are gone: the send-back starts another one with its own 20
@@ -2167,6 +2240,41 @@ public sealed class ProblemConductorTests
         refused.Ok.Should().BeFalse();
         refused.Failures.Should().Contain(PreconditionFailure.MergeMayDeployUnderGitMandate);
         _missions.ForProblem("problem-1").Should().BeEmpty("no mandate was issued");
+    }
+
+    [Fact]
+    public async Task A_merge_asked_again_and_again_while_its_pipeline_runs_is_said_to_wait_once_and_never_as_a_refusal()
+    {
+        // The runner asks every few seconds: on the beta, 712 of 719 "refusals" of the trail were this wait
+        var conductor = Conductor();
+        var mission = (await Through(conductor, await StartStaged(conductor))).Mission!.Id;
+        _facts.CiGreen = null;
+
+        for (var asking = 0; asking < 10; asking++)
+        {
+            var waiting = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "abc123", Ct, repository: "example/shop", baseCommit: "base-1");
+            waiting.Allowed.Should().BeFalse();
+            waiting.Failures.Should().Contain(PreconditionFailure.CiResultNotKnown);
+        }
+
+        _audit.Events.Should().ContainSingle(entry => entry.StartsWith(MissionAuditEvents.ActWaiting, StringComparison.Ordinal)).Which.Should().Contain("MergePullRequest on abc123");
+        _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ActRefused, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_pipeline_that_ended_red_is_a_refusal_each_time_and_a_wait_on_another_commit_is_said_again()
+    {
+        var conductor = Conductor();
+        var mission = (await Through(conductor, await StartStaged(conductor))).Mission!.Id;
+        _facts.CiGreen = null;
+        _ = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "abc123", Ct, repository: "example/shop", baseCommit: "base-1");
+        _ = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "def456", Ct, repository: "example/shop", baseCommit: "base-1");
+        _facts.CiGreen = false;
+        _ = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "def456", Ct, repository: "example/shop", baseCommit: "base-1");
+        _ = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "def456", Ct, repository: "example/shop", baseCommit: "base-1");
+
+        _audit.Events.Count(entry => entry.StartsWith(MissionAuditEvents.ActWaiting, StringComparison.Ordinal)).Should().Be(2, "one for each commit that waited");
+        _audit.Events.Count(entry => entry.StartsWith(MissionAuditEvents.ActRefused, StringComparison.Ordinal)).Should().Be(2, "a red pipeline is refused at each asking");
     }
 
     [Fact]
