@@ -14,7 +14,6 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     private const string WorkflowRunsField = "workflow_runs";
     private const string StatusField = "status";
     private const string CancelledConclusion = "cancelled";
-    private const string ActionsApp = "github-actions";
     private const int MaxPages = 10;
 
     private readonly HttpClient _http;
@@ -582,16 +581,19 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                 return null;
             }
             long? suite = workflow.TryGetProperty("check_suite_id", out var owner) && owner.TryGetInt64(out var suiteId) ? suiteId : null;
-            if (!(workflow.TryGetProperty(StatusField, out var status) && status.GetString() == "completed"))
+            // A run that is not over, or that ended badly (a workflow that could not start has no job to say so), is one more run of its own. It has no name: no name the operator listed takes it out
+            var over = workflow.TryGetProperty(StatusField, out var status) && status.GetString() == "completed";
+            var conclusion = over && workflow.TryGetProperty(ConclusionField, out var ended) ? ended.GetString() : null;
+            if (!over || conclusion is not ("success" or "neutral" or "skipped" or CancelledConclusion))
             {
-                runs.Add(new CheckRunRead(workflow.TryGetProperty("name", out var named) ? named.GetString() : null, false, false, suite, App: ActionsApp));
+                runs.Add(new CheckRunRead(null, over, false, suite));
             }
             using var jobs = await GetAsync($"repos/{repository}/actions/runs/{id}/jobs?per_page=100", cancellationToken);
             if (jobs is null || !jobs.RootElement.TryGetProperty("jobs", out var list) || list.GetArrayLength() >= 100)
             {
                 return null;
             }
-            runs.AddRange(list.EnumerateArray().Select(job => CheckRunRead.Of(job) with { Suite = suite, App = ActionsApp }));
+            runs.AddRange(list.EnumerateArray().Select(job => CheckRunRead.Of(job) with { Suite = suite }));
         }
         return runs;
     }
@@ -769,18 +771,17 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         return compared is not null && compared.RootElement.TryGetProperty("behind_by", out var behind) && behind.TryGetInt32(out var count) ? count : null;
     }
 
-    // The same reading, which also says when the forge refused it to this token (403): what is refused is not what is missing or what failed
+    // A reading, which also says when the forge refused it to this key for want of a right (a 403 that says the resource is not accessible): that is not what is missing, what failed, or a limit of rate, which is a 403 too
     private async Task<(JsonDocument? Document, bool Refused)> GetOrRefusedAsync(string path, CancellationToken cancellationToken)
     {
         using var response = await _http.GetAsync(new Uri(path, UriKind.Relative), cancellationToken);
-        return response.IsSuccessStatusCode
-            ? (await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken), false)
-            : (null, response.StatusCode == System.Net.HttpStatusCode.Forbidden);
+        if (response.IsSuccessStatusCode)
+        {
+            return (await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken), false);
+        }
+        return (null, response.StatusCode == System.Net.HttpStatusCode.Forbidden
+            && (await response.Content.ReadAsStringAsync(cancellationToken)).Contains("Resource not accessible", StringComparison.OrdinalIgnoreCase));
     }
 
-    private async Task<JsonDocument?> GetAsync(string path, CancellationToken cancellationToken)
-    {
-        using var response = await _http.GetAsync(new Uri(path, UriKind.Relative), cancellationToken);
-        return response.IsSuccessStatusCode ? await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken) : null;
-    }
+    private async Task<JsonDocument?> GetAsync(string path, CancellationToken cancellationToken) => (await GetOrRefusedAsync(path, cancellationToken)).Document;
 }

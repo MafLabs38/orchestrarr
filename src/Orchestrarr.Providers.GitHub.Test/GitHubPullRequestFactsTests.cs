@@ -59,6 +59,9 @@ public sealed class GitHubPullRequestFactsTests
     }
 
     private const string Refused = "refused";
+    private const string RateLimited = "rate limited";
+    private const string OneRun = """{ "workflow_runs": [ { "id": 7, "status": "completed", "conclusion": "success", "check_suite_id": 70, "name": "CI", "path": ".github/workflows/ci.yml" } ] }""";
+    private const string GreenJob = """{ "id": 1, "name": "lint", "status": "completed", "conclusion": "success" }""";
 
     // A private repository read with a personal token: the forge refuses its check runs, and gives the workflow runs of the commit and their jobs
     private void ServePrivate(string workflowRuns, params (long Run, string Jobs)[] jobs)
@@ -74,7 +77,7 @@ public sealed class GitHubPullRequestFactsTests
     [Fact]
     public async Task Where_the_forge_refuses_the_check_runs_the_jobs_of_the_workflows_of_the_commit_are_judged()
     {
-        ServePrivate("""{ "workflow_runs": [ { "id": 7, "status": "completed", "check_suite_id": 70, "name": "CI" } ] }""",
+        ServePrivate(OneRun,
             (7, """{ "jobs": [ { "id": 1, "name": "lint", "status": "completed", "conclusion": "success" }, { "id": 2, "name": "release", "status": "completed", "conclusion": "skipped" } ] }"""));
 
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Passing);
@@ -83,7 +86,7 @@ public sealed class GitHubPullRequestFactsTests
     [Fact]
     public async Task A_job_that_failed_is_a_pipeline_that_failed_and_a_workflow_that_is_not_over_is_a_pipeline_that_is_not_over()
     {
-        ServePrivate("""{ "workflow_runs": [ { "id": 7, "status": "completed", "check_suite_id": 70, "name": "CI" } ] }""",
+        ServePrivate(OneRun,
             (7, """{ "jobs": [ { "id": 1, "name": "lint", "status": "completed", "conclusion": "failure" } ] }"""));
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Failing);
 
@@ -96,11 +99,61 @@ public sealed class GitHubPullRequestFactsTests
     [Fact]
     public async Task Jobs_that_cannot_be_read_whole_are_no_green_and_a_commit_with_no_workflow_is_unknown()
     {
-        ServePrivate("""{ "workflow_runs": [ { "id": 7, "status": "completed", "check_suite_id": 70, "name": "CI" } ] }""");
+        ServePrivate(OneRun);
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Unknown, "the jobs of the run could not be read");
 
         ServePrivate("""{ "workflow_runs": [] }""");
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Unknown);
+    }
+
+    // Only a refusal for want of a right opens the other reading: check runs that are missing, or a limit of rate (a 403 too), leave the checks unknown
+    [Theory]
+    [InlineData(null)]
+    [InlineData(RateLimited)]
+    public async Task Check_runs_that_are_not_refused_for_want_of_a_right_are_not_replaced_by_the_jobs(string? checkRuns)
+    {
+        ServePrivate(OneRun, (7, $$"""{ "jobs": [ {{GreenJob}} ] }"""));
+        if (checkRuns is null)
+        {
+            _routes.Remove($"/repos/example/app/commits/{Head}/check-runs");
+        }
+        else
+        {
+            _routes[$"/repos/example/app/commits/{Head}/check-runs"] = checkRuns;
+        }
+
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Unknown);
+    }
+
+    [Fact]
+    public async Task A_full_page_of_runs_or_of_jobs_is_unknown_and_never_green()
+    {
+        var hundred = string.Join(",", Enumerable.Repeat(GreenJob, 100));
+        ServePrivate(OneRun, (7, $$"""{ "jobs": [ {{hundred}} ] }"""));
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Unknown);
+
+        var runs = string.Join(",", Enumerable.Repeat("""{ "id": 7, "status": "completed", "conclusion": "success", "check_suite_id": 70 }""", 100));
+        ServePrivate($$"""{ "workflow_runs": [ {{runs}} ] }""", (7, $$"""{ "jobs": [ {{GreenJob}} ] }"""));
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Unknown);
+    }
+
+    [Fact]
+    public async Task The_jobs_are_judged_as_check_runs_are_an_ignored_name_a_replaced_run_and_a_workflow_that_could_not_start()
+    {
+        // A job the operator listed is not judged
+        ServePrivate(OneRun, (7, $$"""{ "jobs": [ {{GreenJob}}, { "id": 2, "name": "slow", "status": "completed", "conclusion": "failure" } ] }"""));
+        (await Facts("slow").ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Passing);
+
+        // A job cancelled by a newer run of the same workflow: the newer one is the check
+        ServePrivate("""{ "workflow_runs": [ { "id": 7, "status": "completed", "conclusion": "cancelled", "check_suite_id": 70, "path": ".github/workflows/ci.yml" }, { "id": 8, "status": "completed", "conclusion": "success", "check_suite_id": 80, "path": ".github/workflows/ci.yml" } ] }""",
+            (7, """{ "jobs": [ { "id": 1, "name": "lint", "status": "completed", "conclusion": "cancelled" } ] }"""),
+            (8, """{ "jobs": [ { "id": 2, "name": "lint", "status": "completed", "conclusion": "success" } ] }"""));
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Passing);
+
+        // A workflow that ended badly with no job (its file no longer parses) is red, beside another that passed
+        ServePrivate("""{ "workflow_runs": [ { "id": 7, "status": "completed", "conclusion": "success", "check_suite_id": 70 }, { "id": 8, "status": "completed", "conclusion": "startup_failure", "check_suite_id": 80 } ] }""",
+            (7, $$"""{ "jobs": [ {{GreenJob}} ] }"""), (8, """{ "jobs": [] }"""));
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Failing);
     }
 
     [Fact]
@@ -684,7 +737,11 @@ public sealed class GitHubPullRequestFactsTests
             // A route that answers "refused" is one the forge refuses to this token
             if (routes.TryGetValue(key, out var answer) && answer == Refused)
             {
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden));
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("""{ "message": "Resource not accessible by personal access token" }""", Encoding.UTF8, "application/json") });
+            }
+            if (answer == RateLimited)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden) { Content = new StringContent("""{ "message": "You have exceeded a secondary rate limit" }""", Encoding.UTF8, "application/json") });
             }
             return Task.FromResult(routes.TryGetValue(key, out var body)
                 ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") }
