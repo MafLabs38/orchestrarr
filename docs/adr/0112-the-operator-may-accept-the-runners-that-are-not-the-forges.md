@@ -17,7 +17,7 @@ The same refusal carried a second reason that was false: "a step that applies to
 1. **A setting of the forge, `GitHub:OwnRunnersAccepted`, false by default.** It says that the runners that are not the forge's are machines the operator accepts to run what an agent changed. It is a statement about machines, so it is said once for the forge, not per repository.
 2. **When it is set, a run on such a runner after a merge is noted and refuses nothing** (the notice says which workflow, and that the operator accepts it). Everything else the workflow does on a merge is judged as on a runner of the forge: an environment, a step that applies to a cluster or an infrastructure, a write permission that deploys still make the merge one that may deploy.
 3. **When it is not set, nothing changes**: the repository is not admitted, with the reason.
-4. **A command that applies is looked for in the code of a workflow, not in its comments** (the whole lines of comment are left out, as they already are for the secrets). What a block of a step holds is still read whole.
+4. **A command that publishes or applies is looked for in the code of a workflow, not in its comments** (the whole lines of comment are left out, as they already are for the secrets). What a block of a step holds is still read whole.
 
 ## Consequences
 
