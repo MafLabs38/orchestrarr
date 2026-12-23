@@ -172,16 +172,37 @@ internal static class ProblemsEndpoints
             }
         }
         var proven = ProvenRows(rows, runs, services, runIdOf);
+        // The lots that wait for the maintainer (escalated, or failed or put aside lately), by repository: the newest one of a repository is the one validated again
+        var waitingLots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var run in runs.Where(run => run.Entry.IsLot && working.Contains(run.ProblemId) && run.State is Orchestrarr.Core.Missions.ProblemState.Escalated or Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside
+            && run.Entry.Repositories is [_, ..]).OrderByDescending(run => run.StartedAt))
+        {
+            _ = waitingLots.TryAdd(run.Entry.Repositories[0], run.ProblemId);
+        }
         return working.Count == 0 && done.Count == 0 && doneForItsPullRequests.Count == 0 && carried.Count == 0 && proven.Count == 0 ? rows : [.. rows.Select(row =>
         {
             var id = runIdOf(row);
-            // The row says which lot carries it: a lot that waits for the maintainer is validated again from the decisions taken, with the rows it carries (ADR 0109)
-            row = lotOfRow.ContainsKey(row.Id) ? row with { Lot = id } : row;
             var isCarried = row.PullRequest is { } number && carried.Contains($"{row.Source ?? row.Application}#{number}");
             var marked = !row.InProgress && (working.Contains(id) || isCarried) ? row with { InProgress = true } : row;
             marked = done.Contains(id) || (row.PullRequest is not null && doneForItsPullRequests.Contains(id)) ? marked with { RecentlyDone = true } : marked;
+            marked = AgainWithOf(marked, lotOfRow, waitingLots) is { } lot ? marked with { AgainWith = lot } : marked;
             return proven.TryGetValue(row.Id, out var found) ? Announced(marked, found.Fix, found.Repository, services.GetService<WorkItemCatalog>()?.ForgeWebUrl) : marked;
         })];
+    }
+
+    // The lot that a row is sent with when the maintainer validates that lot again from the decisions taken (ADR 0111): the lot that carries it and waits for a person, or, for a row that is a decision to take
+    // and of the kinds a lot carries, the lot of its repository that waits (a member that the agent dropped went back to the table, and the lot starts again whole). Decided here, with the rule of the grouping
+    private static string? AgainWithOf(ProblemRow row, Dictionary<string, Orchestrarr.Core.Missions.ProblemRun> lotOfRow, Dictionary<string, string> waitingLots)
+    {
+        if (row.GoesUpTo == Ceiling.NoAction)
+        {
+            return null;
+        }
+        if (lotOfRow.TryGetValue(row.Id, out var carrier))
+        {
+            return waitingLots.ContainsValue(carrier.ProblemId) ? carrier.ProblemId : null;
+        }
+        return !row.InProgress && !row.RecentlyDone && Orchestrarr.Host.Missions.LotGrouping.CanBeMember(row) && waitingLots.TryGetValue(row.Source ?? row.Application, out var waiting) ? waiting : null;
     }
 
     // The rows that go to staging only (a merge may deploy, no grant beyond it, no pipeline to verify a merge) and were proved there, at the commit their pull request still has. The pull request of the run is compared too: the

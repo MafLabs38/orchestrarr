@@ -25,14 +25,12 @@ describe('rowsToValidateAgain', () => {
     expect(rowsToValidateAgain(operation('p-a'), rows).map((chosen) => chosen.id)).toEqual(['a']);
   });
 
-  it('sends the rows a lot carries with the rows of its repository that are decisions to take', () => {
+  it('sends the rows that the server says go with a lot', () => {
     const rows = [
-      row('kept', { lot: 'p-lot', inProgress: true }),
-      row('dropped'),
-      row('elsewhere', { source: 'example/other', application: 'example/other' }),
-      row('busy', { inProgress: true }),
-      row('done', { recentlyDone: true }),
-      row('nothing', { goesUpTo: 'noAction' }),
+      row('kept', { againWith: 'p-lot', inProgress: true }),
+      row('dropped', { againWith: 'p-lot' }),
+      row('other'),
+      row('nothing', { againWith: 'p-lot', goesUpTo: 'noAction' }),
     ];
     expect(rowsToValidateAgain(operation('p-lot'), rows).map((chosen) => chosen.id)).toEqual(['kept', 'dropped']);
   });

@@ -29,23 +29,12 @@ function ToMerge({ row }: Readonly<{ row: ProblemRow }>) {
   );
 }
 
-// What validating a decision again sends: its own row, or for a lot (ADR 0109) the rows it still carries with every row of its repository that is a decision to take now (a
-// member that the agent dropped went back to the table: the lot starts again whole, as it was validated). Nothing when the table has no row left for it
+// What validating a decision again sends: its own row, or for a lot (ADR 0111) the rows that the server says go with it (the rows it still carries, and the rows of its repository that went back to the
+// table and that a lot can carry). Nothing when the table has no row left for it
 export function rowsToValidateAgain(operation: BoardOperation, rows: readonly ProblemRow[]): ProblemRow[] {
   const actionable = rows.filter((row) => row.goesUpTo !== 'noAction');
   const own = actionable.filter((row) => row.problemId === operation.problemId);
-  if (own.length > 0) {
-    return own;
-  }
-  const carried = actionable.filter((row) => row.lot === operation.problemId);
-  if (carried.length === 0) {
-    return [];
-  }
-  const free = actionable.filter(
-    (row) =>
-      !row.lot && !row.inProgress && !row.recentlyDone && (row.source ?? row.application) === operation.repository,
-  );
-  return [...carried, ...free];
+  return own.length > 0 ? own : actionable.filter((row) => row.againWith === operation.problemId);
 }
 
 // The decisions taken (ADR 0056): each row that was validated, with what became of it, live, from the same reading as the Flow screen
@@ -111,6 +100,7 @@ export default function TakenDecisions() {
                           className={styles.again}
                           disabled={validate.isPending}
                           aria-label={`${translate('ValidateAgain')}: ${operation.title}`}
+                          title={again.map((chosen) => chosen.description).join('\n')}
                           onClick={() => {
                             validate.mutate(
                               again.map((chosen) => ({
