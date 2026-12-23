@@ -64,7 +64,8 @@ public sealed class ControllerAgentTests
         var lot = input with
         {
             Dossier = input.Dossier with { OpenPoints = ["Lot kept: #222", "Lot dropped: item-1: no version is patched", "Left open: promzard"] },
-            Lot = [new LotMember("pr", 222, "abc", "a 1 → 2"), new LotMember("alerts", null, null, "1 finding(s) of kind DependencyAlert", "DependencyAlert", 1)],
+            // As the driver gives it: once the handover is accepted the problem holds the kept members only
+            Lot = [new LotMember("pr", 222, "abc", "a 1 → 2")],
         };
 
         var request = agent.Build(lot, "MARK");

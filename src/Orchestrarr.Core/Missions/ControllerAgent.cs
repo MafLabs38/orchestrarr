@@ -23,7 +23,7 @@ public sealed record FactsView(IReadOnlyList<string> ChangedFiles, string Pipeli
 
 public sealed record ControllerInput(Mission Mission, Dossier Dossier, FactsView Facts, ProblemBrief? Brief = null, IReadOnlyList<string>? LeadReasons = null, IReadOnlyList<string>? EarlierTries = null)
 {
-    /// <summary>The members of the lot as they were validated together, when the problem is a lot (ADR 0109, ADR 0111): the controller is told which the worker kept and which it dropped.</summary>
+    /// <summary>The members of the problem when it is a lot (ADR 0109, ADR 0111), which says that it is one: the controller is then told which members the worker kept and which it dropped, read from the worker's checked answer.</summary>
     public IReadOnlyList<LotMember>? Lot { get; init; }
 }
 
@@ -94,9 +94,9 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         text.AppendLine(CultureInvariant($"  pipelines: {Flat(input.Facts.Pipelines)}"));
         text.AppendLine(CultureInvariant($"  health: {Flat(input.Facts.Health)}"));
         text.AppendLine(CultureInvariant($"  checks of the code that failed: {(input.Facts.FailedChecks.Count == 0 ? "none" : string.Join(", ", input.Facts.FailedChecks))}"));
-        if (input.Mission.World == World.Staging && input.Lot is { Count: > 0 } lot)
+        if (input.Mission.World == World.Staging && input.Lot is { Count: > 0 })
         {
-            text.AppendLine(LotLine(lot, input.Dossier));
+            text.AppendLine(LotLine(input.Dossier));
         }
         if (input.Mission.World == World.Staging && MissionEvidence.BeforeHeld(input.Dossier.EvidenceDigests) is { } before)
         {
@@ -212,12 +212,13 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
     }
 
     // What became of a lot, said by the control plane from the answer it checked (every member answered once): the names are its own (`#12`, `item-2`), the worker's reasons stay in the data
-    private static string LotLine(IReadOnlyList<LotMember> lot, Dossier dossier)
+    // They are read from the answer and not from the members of the problem: once the handover is accepted the problem holds what was kept only (the conductor checked the answer against the members before that)
+    private static string LotLine(Dossier dossier)
     {
         var answer = LotAnswer.Parse(dossier.OpenPoints);
-        var kept = lot.Where(member => answer.Kept.Contains(member.Label)).Select(member => member.Label).ToList();
-        var dropped = lot.Where(member => answer.Dropped.ContainsKey(member.Label)).Select(member => member.Label).ToList();
-        return CultureInvariant($"  this problem is a lot: {lot.Count} changes of one repository that the maintainer validated together, done as one change. Kept by the worker (in the change): {(kept.Count == 0 ? "none" : string.Join(", ", kept))}. Dropped by the worker (not in the change; each goes back to the maintainer's table with the worker's reason, which is in the data): {(dropped.Count == 0 ? "none" : string.Join(", ", dropped))}");
+        var kept = answer.Kept;
+        var dropped = answer.Dropped.Keys.ToList();
+        return CultureInvariant($"  this problem is a lot: {kept.Count + dropped.Count} changes of one repository that the maintainer validated together, done as one change. Kept by the worker (in the change): {(kept.Count == 0 ? "none" : string.Join(", ", kept))}. Dropped by the worker (not in the change; each goes back to the maintainer's table with the worker's reason, which is in the data): {(dropped.Count == 0 ? "none" : string.Join(", ", dropped))}");
     }
 
     /// <summary>Reads the answer as the fixed structure. Anything else is no decision, never a grant.</summary>

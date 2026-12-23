@@ -42,16 +42,20 @@ public sealed class RepairPublisherHandOverTests
     }
 
     [Fact]
-    public void The_bots_of_the_pull_requests_that_a_merged_lot_carried_are_asked_and_nothing_else_is()
+    public void The_bot_of_a_pull_request_that_a_merged_lot_carried_is_asked_only_when_the_pull_request_is_still_as_the_lot_took_it()
     {
-        // Left alone they stay open, in conflict, and come back to the table although their change is merged
-        var now = new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
-        var single = new Orchestrarr.Core.Missions.PlanEntry("p-1", "shop", "DependencyUpdate", "o", ["o/s"], Orchestrarr.Core.Missions.World.Release, new Orchestrarr.Core.Missions.MissionBudget(1, 1, 1), new Orchestrarr.Core.Missions.Validation("alice"), now, PullRequest: 12, HeadSha: "abc");
-        var lot = single with { PullRequest = null, HeadSha = null, Members = [new Orchestrarr.Core.Missions.LotMember("pr:o/s#12", 12, "abc", "a 1 → 2"), new Orchestrarr.Core.Missions.LotMember("alerts", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1), new Orchestrarr.Core.Missions.LotMember("pr:o/s#13", 13, "def", "b 1 → 2")] };
+        // Left alone they stay open, in conflict, and come back to the table although their change is merged. The request is a write on the forge: every guard is pinned
+        var member = new Orchestrarr.Core.Missions.LotMember("pr:o/s#12", 12, "abc", "a 1 → 2");
+        var commands = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["dependabot[bot]"] = "@dependabot rebase", ["silent[bot]"] = " " };
+        var open = new Orchestrarr.Core.Forge.PullRequestFacts("abc", "base", false, Orchestrarr.Core.Forge.ChecksState.Passing, [], PathsComplete: true, Author: "dependabot[bot]");
 
-        Orchestrarr.Host.Missions.Acts.MergeAct.ToAsk(lot, 40).Select(member => member.PullRequest).Should().Equal(12, 13);
-        Orchestrarr.Host.Missions.Acts.MergeAct.ToAsk(lot, 13).Select(member => member.PullRequest).Should().Equal(12);
-        Orchestrarr.Host.Missions.Acts.MergeAct.ToAsk(single, 40).Should().BeEmpty();
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open, commands).Should().Be("@dependabot rebase");
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open with { HeadSha = "moved" }, commands).Should().BeNull("its bot moved it: another change");
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open with { Merged = true }, commands).Should().BeNull();
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open with { Closed = true }, commands).Should().BeNull();
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open with { Author = "alice" }, commands).Should().BeNull("a person's pull request is never commented");
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open with { Author = "silent[bot]" }, commands).Should().BeNull();
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, null, commands).Should().BeNull();
     }
 
     [Fact]

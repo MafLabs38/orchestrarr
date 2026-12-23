@@ -50,7 +50,7 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
         if (merged.Merged)
         {
             await CloseReplacedAsync(id, target, ct);
-            await AskTheBotsOfTheLotAsync(id, target, number, ct);
+            await AskTheBotsOfTheLotAsync(id, target, ct);
         }
         return await AnswerAsync(id, repository, number, merged, ct);
     }
@@ -81,24 +81,28 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
     // The pull requests of the bot that a merged lot carried hold a change that is now in the base branch. The gateway does not close them (ADR 0109: a bot may ignore a version whose pull request was closed by hand); it asks
     // the bot to rebase each with the bot's own command (Missions:BotRebaseCommands), and the bot, finding the version already there, closes its pull request itself. Left alone, a bot that runs once a week keeps them open, in
     // conflict, and they come back to the table as decisions to take (seen on the first whole lot, 2026-12-22). One that its bot moved since the lot took it is another change and is left as it is
-    private async Task AskTheBotsOfTheLotAsync(string id, ActTarget target, int merged, CancellationToken ct)
+    private async Task AskTheBotsOfTheLotAsync(string id, ActTarget target, CancellationToken ct)
     {
-        foreach (var member in ToAsk(target.Entry, merged))
+        foreach (var member in target.Entry.Members?.Where(member => member.PullRequest is not null) ?? [])
         {
             var number = member.PullRequest!.Value;
-            if (await pulls.ReadAsync(target.Repository, number, ct) is not { Merged: false, Author: { } author } read || !string.Equals(read.HeadSha, member.HeadSha, StringComparison.Ordinal)
-                || !settings.BotRebaseCommands.TryGetValue(author, out var command) || string.IsNullOrWhiteSpace(command))
+            if (CommandFor(member, await pulls.ReadAsync(target.Repository, number, ct), settings.BotRebaseCommands) is not { } command)
             {
                 continue;
             }
             var asked = await forge.RequestBotRebaseAsync(target.Repository, number, command, ct);
             support.Say(id, asked ? $"asked the bot to rebase pull request #{number}, whose change is merged with the lot: it closes it itself" : $"the forge did not take the request to rebase pull request #{number}");
+            // A comment on the forge is an act: it is written down like the merge
+            await support.RecordOrSayAsync(id, GatedAct.MergePullRequest, asked ? $"{target.Repository}#{number}: the bot was asked to rebase it, its change being merged with the lot" : $"{target.Repository}#{number}: the forge did not take the request to rebase it", "the audit trail could not be written after the request to the bot", ct);
         }
     }
 
-    /// <summary>The members of a lot whose bot is asked once the lot is merged: its pull requests, never the merged one itself; none for a problem that is not a lot.</summary>
-    internal static IReadOnlyList<LotMember> ToAsk(PlanEntry entry, int merged) =>
-        entry.IsLot ? [.. entry.Members.Where(member => member.PullRequest is { } number && number != merged)] : [];
+    /// <summary>
+    /// The command that asks the bot of a member of a merged lot to rebase its pull request, or null when it is not asked: the pull request cannot be read, is merged or is closed, its author has no command, or its bot has moved it
+    /// since the lot took it (it is another change now, and it is the bot's to keep it up to date).
+    /// </summary>
+    internal static string? CommandFor(LotMember member, PullRequestFacts? read, IReadOnlyDictionary<string, string> commands) =>
+        read is { Merged: false, Closed: false, Author: { } author } && string.Equals(read.HeadSha, member.HeadSha, StringComparison.Ordinal) && commands.TryGetValue(author, out var command) && !string.IsNullOrWhiteSpace(command) ? command : null;
 
     // What the runner is told of a merge that was tried: a review that a person must give is waited for, a refusal that is really a conflict goes back to staging, a check that has not reported yet is asked again
     private async Task<IResult> AnswerAsync(string id, string repository, int number, MergeResult merged, CancellationToken ct)
