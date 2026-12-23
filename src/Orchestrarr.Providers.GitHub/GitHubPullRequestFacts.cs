@@ -539,7 +539,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         var runs = new List<CheckRunRead>();
         for (var page = 1; page <= MaxPages; page++)
         {
-            using var document = await GetAsync($"repos/{repository}/commits/{sha}/check-runs?per_page=100&page={page}", cancellationToken);
+            var (document, refused) = await GetOrRefusedAsync($"repos/{repository}/commits/{sha}/check-runs?per_page=100&page={page}", cancellationToken);
+            using var read = document;
+            if (refused && page == 1)
+            {
+                // The forge refuses the check runs of a private repository to a personal token (it has no right to give for them): the jobs of the repository's own workflows are read instead (ADR 0114)
+                return await JobsAsCheckRunsAsync(repository, sha, cancellationToken);
+            }
             if (document is null || !document.RootElement.TryGetProperty("check_runs", out var list))
             {
                 return null;
@@ -556,6 +562,41 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             }
         }
         return null;
+    }
+
+    // The jobs of the workflow runs of a commit, read as its check runs are (a job of a workflow is a check run of the forge's own app, under the same name and number). A workflow run that is not over
+    // counts as one more run that is not over: its jobs may not all exist yet, and the ones that do would read as green. What another app reports on the commit is not read this way; null when it could not be read whole
+    private async Task<List<CheckRunRead>?> JobsAsCheckRunsAsync(string repository, string sha, CancellationToken cancellationToken)
+    {
+        using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&per_page=100", cancellationToken);
+        if (document is null || !document.RootElement.TryGetProperty(WorkflowRunsField, out var workflows) || workflows.GetArrayLength() >= 100)
+        {
+            return null;
+        }
+        var runs = new List<CheckRunRead>();
+        foreach (var workflow in workflows.EnumerateArray())
+        {
+            if (!workflow.TryGetProperty("id", out var number) || !number.TryGetInt64(out var id))
+            {
+                return null;
+            }
+            long? suite = workflow.TryGetProperty("check_suite_id", out var owner) && owner.TryGetInt64(out var suiteId) ? suiteId : null;
+            var over = workflow.TryGetProperty(StatusField, out var status) && status.GetString() == "completed";
+            var conclusion = over && workflow.TryGetProperty(ConclusionField, out var ended) ? ended.GetString() : null;
+            using var jobs = await GetAsync($"repos/{repository}/actions/runs/{id}/jobs?per_page=100", cancellationToken);
+            if (jobs is null || !jobs.RootElement.TryGetProperty("jobs", out var list) || list.GetArrayLength() >= 100)
+            {
+                return null;
+            }
+            runs.AddRange(list.EnumerateArray().Select(job => CheckRunRead.Of(job) with { Suite = suite }));
+            // A run that is not over is one more run of its own (its jobs may not all exist yet), and so is a run that ended badly with no job to say so (a workflow that could not start).
+            // A run that ended badly and has jobs is told by its jobs alone: a job the operator listed as ignored makes its run fail too. The stand-in has no name: no listed name takes it out
+            if (!over || (list.GetArrayLength() == 0 && !CheckRunRead.Green(conclusion) && conclusion != CancelledConclusion))
+            {
+                runs.Add(new CheckRunRead(null, over, false, suite));
+            }
+        }
+        return runs;
     }
 
     // What is judged of the check runs of a commit, and whether a workflow of the repository itself is not over
@@ -674,11 +715,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     // One check run as it was read: its name, whether it is over and green, and the suite it belongs to
     private sealed record CheckRunRead(string? Name, bool IsCompleted, bool IsGreen, long? Suite, bool IsCancelled = false, long? Id = null, string? App = null)
     {
+        public static bool Green(string? conclusion) => conclusion is "success" or "neutral" or "skipped";
+
         public static CheckRunRead Of(JsonElement run)
         {
             var completed = run.GetProperty(StatusField).GetString() == "completed";
             var conclusion = completed ? run.GetProperty(ConclusionField).GetString() : null;
-            var green = conclusion is "success" or "neutral" or "skipped";
+            var green = Green(conclusion);
             long? suite = run.TryGetProperty("check_suite", out var owner) && owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty("id", out var id) && id.TryGetInt64(out var number) ? number : null;
             long? runId = run.TryGetProperty("id", out var runNumber) && runNumber.TryGetInt64(out var numbered) ? numbered : null;
             string? app = run.TryGetProperty("app", out var by) && by.ValueKind == JsonValueKind.Object && by.TryGetProperty("slug", out var slug) ? slug.GetString() : null;
@@ -731,9 +774,17 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         return compared is not null && compared.RootElement.TryGetProperty("behind_by", out var behind) && behind.TryGetInt32(out var count) ? count : null;
     }
 
-    private async Task<JsonDocument?> GetAsync(string path, CancellationToken cancellationToken)
+    // A reading, which also says when the forge refused it to this key for want of a right (a 403 that says the resource is not accessible): that is not what is missing, what failed, or a limit of rate, which is a 403 too
+    private async Task<(JsonDocument? Document, bool Refused)> GetOrRefusedAsync(string path, CancellationToken cancellationToken)
     {
         using var response = await _http.GetAsync(new Uri(path, UriKind.Relative), cancellationToken);
-        return response.IsSuccessStatusCode ? await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken) : null;
+        if (response.IsSuccessStatusCode)
+        {
+            return (await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken), false);
+        }
+        return (null, response.StatusCode == System.Net.HttpStatusCode.Forbidden
+            && (await response.Content.ReadAsStringAsync(cancellationToken)).Contains("Resource not accessible", StringComparison.OrdinalIgnoreCase));
     }
+
+    private async Task<JsonDocument?> GetAsync(string path, CancellationToken cancellationToken) => (await GetOrRefusedAsync(path, cancellationToken)).Document;
 }
