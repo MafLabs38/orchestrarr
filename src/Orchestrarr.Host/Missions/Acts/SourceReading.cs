@@ -30,6 +30,7 @@ internal sealed class SourceReading(ActSupport support, WorkItemCatalog catalog,
 
     // What the table says of one problem: still there (with its present words), gone, or not known because the table is not whole. **Whole is judged on the repository of the problem**, not on the fleet: on a real
     // fleet some repository always has a list of pull requests cut short or unread, and no release could ever be said to have solved its problem. A lot is still there while one of its members is
+    //
     // **Settled** (ADR 0115): staging said it left something open, and every row still listed is a member with no pull request that counts fewer findings than when the lot was made. The source has caught up with
     // what was fixed and will go on reporting what was left: the answer is "reported" now as it would be when the time is up
     internal static MissionSourceResponse Judge(PlanEntry entry, WorkItemReport report, IReadOnlyList<ProblemRow> table, bool leftOpen = false)

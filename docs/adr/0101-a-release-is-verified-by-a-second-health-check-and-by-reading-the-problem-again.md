@@ -21,3 +21,5 @@ A release was called verified as soon as the new version ran in production and P
 - Two waits are added to the release world and shown on the Metrics screen (`smoke-wait`, `source-wait`), so that a slow source or a check that does not come is seen as such.
 - Not decided here: a threshold or an alarm on those waits; a route-level smoke test (declined by Q-06).
 - **Amended by [ADR 0111](0111-the-lot-is-the-whole-application.md) (2026-12-22)**: the source is "read whole" when it was read and the pull requests **of the repository of the problem** were, not those of every repository of the fleet; a lot is still reported while one of its members is.
+
+Amended for a lot by [ADR 0115](0115-a-source-that-reports-only-what-staging-left-open-is-not-waited-for.md): a source that is settled is not waited for.
