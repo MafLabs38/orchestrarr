@@ -32,7 +32,13 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
 
         // The same two steps as any release (what a grant of the release world reads): the release was merged, and it was verified. The digest is of what was said, as for any step
         var verified = state.State == MissionReleaseState.Verified;
-        List<string> evidence = [MissionEvidence.StepExit(MissionEvidence.DeployStep, 0, timedOut: false, Digest($"merged as {merge}")), MissionEvidence.StepExit(MissionEvidence.VerifyStep, verified ? 0 : 1, timedOut: false, Digest(state.Detail))];
+        List<string> evidence = [MissionEvidence.StepExit(MissionEvidence.DeployStep, 0, timedOut: false, Digest($"merged as {merge}"))];
+        if (state.State == MissionReleaseState.Failed)
+        {
+            // The release did not come to pass (its pipeline failed or published nothing): said before the verification, so that what goes back to staging is told that, not an application that does not answer (ADR 0116)
+            evidence.Add(MissionEvidence.StepExit(MissionEvidence.ReleasePipelineStep, 1, timedOut: false, Digest(state.Detail)));
+        }
+        evidence.Add(MissionEvidence.StepExit(MissionEvidence.VerifyStep, verified ? 0 : 1, timedOut: false, Digest(state.Detail)));
         // The problem is read again at its source once production runs the change: it says whether the element that was corrected is gone (ADR 0101). The controller judges what it says; nothing is decided here.
         MissionSourceResponse? source = verified ? await WaitForSourceAsync(mission, report, cancellationToken) : null;
         if (source is not null)

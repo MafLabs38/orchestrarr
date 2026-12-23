@@ -78,6 +78,9 @@ public static class MissionEvidence
 
     public const string VerifyStep = "verify";
 
+    /// <summary>The pipeline of the release branch, for a release that it makes (ADR 0098): it failed, or published no release, and nothing new was deployed (ADR 0116).</summary>
+    public const string ReleasePipelineStep = "release-pipeline";
+
     /// <summary>The step of a release that runs the command the repository declares to prove its deployment by its effect (<c>promote.verify</c>, CASE-18, ADR 0073): the evidence is <c>datacheck:exit=0:sha256=…</c>.</summary>
     public const string DataCheckStep = "datacheck";
 
@@ -145,7 +148,7 @@ public static class MissionEvidence
     public static string? ReleaseFailureOf(IEnumerable<string>? evidence) =>
         (evidence ?? []).Select(entry => entry.Split(":sha256=")[0]).FirstOrDefault(step => IsReleaseStep(step) && !step.EndsWith(":exit=0", StringComparison.Ordinal));
 
-    private static bool IsReleaseStep(string step) => step.StartsWith($"{DeployStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{VerifyStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{DataCheckStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{BackupStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{RestoreStep}:exit=", StringComparison.Ordinal);
+    private static bool IsReleaseStep(string step) => step.StartsWith($"{DeployStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{ReleasePipelineStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{VerifyStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{DataCheckStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{BackupStep}:exit=", StringComparison.Ordinal) || step.StartsWith($"{RestoreStep}:exit=", StringComparison.Ordinal);
 
     /// <summary>
     /// Whether the runner of a release says that the deployment and its verification passed, and that no step failed: what a grant of the release world needs, besides the facts. What the repository declares needs the runner's word too

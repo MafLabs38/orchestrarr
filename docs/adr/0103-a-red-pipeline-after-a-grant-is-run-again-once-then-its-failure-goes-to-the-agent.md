@@ -25,3 +25,5 @@ A developer would have done two things: press "re-run failed jobs" once, and if 
 - The remark is set before the conductor sends the mission back: a runner takes the next try as soon as it is sent back (seen on the first real case, where the remark came one second late).
 - The jobs run again with the secrets that the first run had: no new exposure.
 - A worker that asks at each try runs the pipeline again at each try until the send-backs of the mission are used up, then the problem goes to the maintainer as before: the cost of a wrong request is one pipeline per try.
+
+Extended by [ADR 0116](0116-a-pipeline-that-is-red-after-a-merge-is-run-again-once.md): a pipeline that is red after a merge is run again once before it is called a failure.
