@@ -30,6 +30,62 @@ public sealed class ImageCodeRowsTests
         row.Locations.Should().ContainSingle().Which.Should().Match<CodeLocation>(location => location.Repository == "example/infra" && location.Path == "k8s/n8n.yaml" && location.Line == 1);
     }
 
+    private static readonly RelevancePolicy Acting = RelevancePolicy.Default with { ActOnProblems = true };
+
+    private static IApplicationCatalog Described(string repository = "example/infra") =>
+        ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:{{repository}}", "kind": "own", "source": "{{repository}}" } ] }""");
+
+    // ADR 0117: an image that somebody else makes is solved where its version is written
+    [Fact]
+    public void An_image_whose_version_is_written_in_one_described_repository_is_a_problem_of_that_repository()
+    {
+        var item = ImageItem(Behind()) with { AppIds = ["n8n"] };
+
+        var row = DecisionTable.Build([item], Described(), [new ApplicationInfo("n8n", "n8n", null)], policy: Acting, infrastructure: Code("        image: n8nio/n8n:1.108.2\n")).Single();
+
+        row.GoesUpTo.Should().Be(Ceiling.Qualification, "merging and releasing such a repository is not built");
+        row.Why.Should().Be(CeilingReason.ImageMadeElsewhere);
+        row.CanStopBeforeProduction.Should().BeFalse();
+        row.Source.Should().Be("example/infra", "the repository is what the agent clones");
+        row.Application.Should().Be("n8n", "the application stays the one the image is");
+        row.ApplicationId.Should().Be("n8n");
+    }
+
+    [Fact]
+    public void An_image_under_a_tag_that_moves_is_tied_to_its_repository_the_same_way()
+    {
+        var floating = new Finding(FindingKind.FloatingImage, Severity.Info, 1, Image: new ImageUpdate("n8nio/n8n:latest", "1.108.2", null, ImageChange.None));
+
+        var row = DecisionTable.Build([ImageItem(floating)], Described(), [], policy: Acting, infrastructure: Code("image: n8nio/n8n:latest\n")).Single();
+
+        row.Kind.Should().Be(ProblemKind.FloatingImage);
+        row.Source.Should().Be("example/infra");
+        row.Why.Should().Be(CeilingReason.ImageMadeElsewhere);
+    }
+
+    [Fact]
+    public void A_row_that_stopped_for_a_reason_of_its_own_is_not_tied()
+    {
+        var unreadable = new RepositoryProblem("example/gone", "not found or no access");
+        var notRead = InfrastructureIndex.Build(new InfrastructureSnapshot(DateTimeOffset.UnixEpoch, [new InfrastructureFile("example/infra", "k8s/n8n.yaml", "kubernetes", "image: other:1\n")], [unreadable]));
+
+        var row = DecisionTable.Build([ImageItem(Behind())], Described(), [], policy: Acting, infrastructure: notRead).Single();
+
+        row.GoesUpTo.Should().Be(Ceiling.NoAction);
+        row.Why.Should().Be(CeilingReason.CodeNotFullyRead, "the code was not read whole: nothing says where the image is written");
+    }
+
+    [Fact]
+    public void An_image_written_in_several_repositories_or_in_one_that_is_not_described_or_on_a_host_that_does_not_act_stays_without_action()
+    {
+        var one = new InfrastructureFile("example/infra", "k8s/n8n.yaml", "kubernetes", "image: n8nio/n8n:1.108.2\n");
+        var two = InfrastructureIndex.Build(new InfrastructureSnapshot(DateTimeOffset.UnixEpoch, [one, one with { Repository = "example/other" }], []));
+
+        DecisionTable.Build([ImageItem(Behind())], Described(), [], policy: Acting, infrastructure: two).Single().Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Source == "n8n", "nothing says which repository to change");
+        DecisionTable.Build([ImageItem(Behind())], Described("example/elsewhere"), [], policy: Acting, infrastructure: Code("image: n8nio/n8n:1.108.2\n")).Single().GoesUpTo.Should().Be(Ceiling.NoAction, "the repository is not described");
+        DecisionTable.Build([ImageItem(Behind())], Described(), [], infrastructure: Code("image: n8nio/n8n:1.108.2\n")).Single().GoesUpTo.Should().Be(Ceiling.NoAction, "the host does not act on problems that have no pull request");
+    }
+
     [Fact]
     public void An_image_written_in_no_repository_of_the_scope_asks_for_the_description_to_be_completed()
     {

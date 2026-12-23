@@ -98,5 +98,6 @@ public sealed class MissionCeilingsTests
         MissionCeilings.Of(table, Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.NothingVerifies);
         MissionCeilings.Of(Row("o/other", ceiling: Ceiling.Qualification, why: CeilingReason.NothingVerifies), Granted, Declared).GoesUpTo.Should().Be(Ceiling.NoAction, "the grant can only lower it");
         MissionCeilings.Of(Row("o/watched", ceiling: Ceiling.Qualification, why: CeilingReason.NothingVerifies), Granted, Declared).Why.Should().Be(CeilingReason.NothingVerifies, "the reason the table gave is the one said");
+        MissionCeilings.Of(Row("o/shop", ceiling: Ceiling.Qualification, why: CeilingReason.ImageMadeElsewhere), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.ImageMadeElsewhere, "an image that somebody else makes is proved in staging and no grant raises it (ADR 0117)");
     }
 }

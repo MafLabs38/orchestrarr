@@ -92,6 +92,9 @@ public sealed class WorkedOnRowsTests
         var secret = Row("row-secret") with { Kind = ProblemKind.ExposedSecret, Application = "o/shop", Source = "o/shop" };
         var elsewhere = alert with { Id = "finding:repository:o/other:DependencyAlerts", Application = "o/other", Source = "o/other" };
         ProblemsEndpoints.MarkWorkedOn([same, alert, secret, elsewhere], services).Select(row => row.AgainWith).Should().Equal(lot.ProblemId, lot.ProblemId, null, null);
+        // An image that somebody else makes is a lot of its own in that repository (ADR 0117): the lot of the pull requests is not the one it goes with
+        var image = alert with { Id = "finding:image", Kind = ProblemKind.ImageUpdate, GoesUpTo = Ceiling.Qualification, Why = CeilingReason.ImageMadeElsewhere };
+        ProblemsEndpoints.MarkWorkedOn([same, image], services).Select(row => row.AgainWith).Should().Equal(lot.ProblemId, null);
     }
 
     [Fact]

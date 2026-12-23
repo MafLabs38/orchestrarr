@@ -35,6 +35,20 @@ public sealed class LotGroupingTests
     }
 
     [Fact]
+    public void The_images_that_somebody_else_makes_are_a_lot_of_their_own_and_hold_nothing_else_at_staging()
+    {
+        var first = Row("pr#1", 1, "a1");
+        var second = Row("pr#2", 2, "b2");
+        var database = Row("image:db", null, null, kind: ProblemKind.ImageUpdate, goesUpTo: Ceiling.Qualification) with { Why = CeilingReason.ImageMadeElsewhere };
+        var cache = database with { Id = "image:cache" };
+        var routed = new[] { first, database, second, cache }.Select(Chosen).ToList();
+
+        var (_, lots) = LotGrouping.Group(routed, Table(first, second, database, cache));
+
+        lots.Select(lot => lot.All.Select(row => row.Id)).Should().BeEquivalentTo([new[] { "pr#1", "pr#2" }, ["image:db", "image:cache"]]);
+    }
+
+    [Fact]
     public void One_pull_request_alone_is_not_a_lot()
     {
         var only = Row("pr#1", 1, "a1");

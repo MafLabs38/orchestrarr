@@ -368,6 +368,8 @@
   "WhyShortCodeNotFullyRead": "Code not fully read",
   "WhyMergeMayDeploy": "The description of the repository does not say that a merge into it does not deploy (promote: { mergeDeploys: false }): a GitOps controller may watch the branch, so Orchestrarr merges nothing there: the change is proved in staging only.",
   "WhyShortMergeMayDeploy": "A merge may deploy: proved in staging only",
+  "WhyImageMadeElsewhere": "Somebody else makes this image: its new version is written in the repository that names it and proved in staging (the image starts and answers). Merging that repository and checking the application afterwards is not built yet, so nothing goes further.",
+  "WhyShortImageMadeElsewhere": "Third-party image: proved in staging only",
   "History": "History",
   "HistoryTitle": "History",
   "NotificationCodeProblemTitle": "Repository not read: {repository}",

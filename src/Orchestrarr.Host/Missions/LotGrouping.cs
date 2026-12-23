@@ -12,7 +12,7 @@ internal sealed record LotGroup(ValidatedRow Primary, IReadOnlyList<ValidatedRow
 /// <summary>
 /// Which rows of a validation are done as one lot (ADR 0109, ADR 0111): **everything that makes one application evolve**, validated together on one repository: the pull requests of a dependency bot, as the maintainer saw them
 /// (the head he saw is the head of the row now), and the problems that have no pull request and that a change of the code solves (an alert on a dependency, an image that is behind or under a
-/// moving tag). A row alone, a row of another kind, and a pull request that has moved since it was shown keep the path they had. Pure: the same rows give the same lots.
+/// moving tag). The images that somebody else makes are a lot of their own in their repository (ADR 0117). A row alone, a row of another kind, and a pull request that has moved since it was shown keep the path they had. Pure: the same rows give the same lots.
 /// </summary>
 internal static class LotGrouping
 {
@@ -27,7 +27,7 @@ internal static class LotGrouping
     {
         ArgumentNullException.ThrowIfNull(routed);
         ArgumentNullException.ThrowIfNull(table);
-        var byRepository = routed.Where(chosen => Eligible(chosen, table)).GroupBy(chosen => RepositoryOf(table[chosen.Id!]), StringComparer.Ordinal).Where(group => group.Count() >= 2).ToList();
+        var byRepository = routed.Where(chosen => Eligible(chosen, table)).GroupBy(chosen => LotOf(table[chosen.Id!])).Where(group => group.Count() >= 2).ToList();
         var lots = byRepository.Select(group => new LotGroup(group.First(), [.. group.Skip(1).Take(MaxMembers - 1)])).ToList();
         var inLots = lots.SelectMany(lot => lot.All).Select(chosen => chosen.Id).ToHashSet(StringComparer.Ordinal);
         // A lot is planned in the place of its first row in the route; the rows it carries are no longer planned on their own
@@ -54,5 +54,7 @@ internal static class LotGrouping
     private static bool IsChangeWithNoPullRequest(ProblemRow row) =>
         row.Kind is ProblemKind.DependencyAlert or ProblemKind.ImageUpdate or ProblemKind.FloatingImage;
 
-    private static string RepositoryOf(ProblemRow row) => row.Source ?? row.Application;
+    // The rows of one repository are one lot, but the images that somebody else makes (ADR 0117) are a lot of their own: they stop at staging, and a lot goes as far as the lowest of its rows, so
+    // one of them would hold the whole evolution of the application there
+    private static (string Repository, bool ImagesMadeElsewhere) LotOf(ProblemRow row) => (row.Source ?? row.Application, row.Why == CeilingReason.ImageMadeElsewhere);
 }

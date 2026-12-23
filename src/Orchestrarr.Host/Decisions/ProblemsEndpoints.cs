@@ -172,12 +172,14 @@ internal static class ProblemsEndpoints
             }
         }
         var proven = ProvenRows(rows, runs, services, runIdOf);
-        // The lots that wait for the maintainer (escalated, or failed or put aside lately), by repository: the newest one of a repository is the one validated again
+        // The lots that wait for the maintainer (escalated, or failed or put aside lately), by what makes a lot (its repository, and whether it is the lot of the images that somebody else makes, ADR 0117):
+        // the newest one is the one validated again
+        var imageLots = rows.Where(row => row.Why == CeilingReason.ImageMadeElsewhere && lotOfRow.ContainsKey(row.Id)).Select(row => lotOfRow[row.Id].ProblemId).ToHashSet(StringComparer.Ordinal);
         var waitingLots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var run in runs.Where(run => run.Entry.IsLot && working.Contains(run.ProblemId) && run.State is Orchestrarr.Core.Missions.ProblemState.Escalated or Orchestrarr.Core.Missions.ProblemState.Failed or Orchestrarr.Core.Missions.ProblemState.SetAside
             && run.Entry.Repositories is [_, ..]).OrderByDescending(run => run.StartedAt))
         {
-            _ = waitingLots.TryAdd(run.Entry.Repositories[0], run.ProblemId);
+            _ = waitingLots.TryAdd(WaitingKey(run.Entry.Repositories[0], imageLots.Contains(run.ProblemId)), run.ProblemId);
         }
         return working.Count == 0 && done.Count == 0 && doneForItsPullRequests.Count == 0 && carried.Count == 0 && proven.Count == 0 ? rows : [.. rows.Select(row =>
         {
@@ -202,8 +204,11 @@ internal static class ProblemsEndpoints
         {
             return waitingLots.ContainsValue(carrier.ProblemId) ? carrier.ProblemId : null;
         }
-        return !row.InProgress && !row.RecentlyDone && Orchestrarr.Host.Missions.LotGrouping.CanBeMember(row) && waitingLots.TryGetValue(row.Source ?? row.Application, out var waiting) ? waiting : null;
+        return !row.InProgress && !row.RecentlyDone && Orchestrarr.Host.Missions.LotGrouping.CanBeMember(row) && waitingLots.TryGetValue(WaitingKey(row.Source ?? row.Application, row.Why == CeilingReason.ImageMadeElsewhere), out var waiting) ? waiting : null;
     }
+
+    // The same cut as the grouping: the images that somebody else makes are a lot of their own in their repository (a space is in no repository name)
+    private static string WaitingKey(string repository, bool imagesMadeElsewhere) => imagesMadeElsewhere ? repository + " images" : repository;
 
     // The rows that go to staging only (a merge may deploy, no grant beyond it, no pipeline to verify a merge) and were proved there, at the commit their pull request still has. The pull request of the run is compared too: the
     // identifier of a row of another source does not name one. The merge is the maintainer's, so the row is a decision taken, not one to take

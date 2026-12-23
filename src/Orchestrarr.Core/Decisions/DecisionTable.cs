@@ -46,6 +46,9 @@ public enum CeilingReason
 
     /// <summary>A pipeline that is created is merged and not released: there is nothing to deploy in a workflow.</summary>
     NothingToRelease,
+
+    /// <summary>The image is made by somebody else and the row is a problem of the repository where its version is written: the new version is proved in staging and goes no further, because merging and releasing such a repository is not built (ADR 0117).</summary>
+    ImageMadeElsewhere,
 }
 
 /// <summary>The kinds of problem the table shows (one row each).</summary>
@@ -146,6 +149,10 @@ public static class DecisionTable
             }
             MarkNothingVerifies(rows, before, item);
             NameApplication(rows, before, item, applicationNames ?? []);
+            if (policy.ActOnProblems)
+            {
+                TieImagesToTheirRepository(rows, before, item, applications);
+            }
             Warn(rows, before, infrastructure);
             NameNature(rows, before);
         }
@@ -292,6 +299,32 @@ public static class DecisionTable
             }
             var (ceiling, why, canStop) = CeilingOf(item, null, applications);
             rows[index] = rows[index] with { GoesUpTo = ceiling, Why = why, CanStopBeforeProduction = canStop, UpdateClass = null };
+        }
+    }
+
+    // An image that no repository of the fleet builds (an application that somebody else makes) is solved where its version is written (ADR 0117): when every place that was read is in one repository of the scope, and that
+    // repository is described, the row is a problem of that repository, as a row of its own would be. The application stays the one the image is; the repository is what the agent clones. An image written in
+    // several repositories, or in none that is described, stays without action: nothing says which one to change
+    private static void TieImagesToTheirRepository(List<ProblemRow> rows, int from, WorkItem item, IApplicationCatalog applications)
+    {
+        if (!string.IsNullOrEmpty(item.RepositoryFullName))
+        {
+            return;
+        }
+        for (var index = from; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            if (row.Kind is not (ProblemKind.ImageUpdate or ProblemKind.FloatingImage) || row.GoesUpTo != Ceiling.NoAction || row.Why != CeilingReason.NoActionDefined || row.Locations is not { Count: > 0 } places)
+            {
+                continue;
+            }
+            var repository = places[0].Repository;
+            if (places.Any(place => !string.Equals(place.Repository, repository, StringComparison.Ordinal)) || applications.Find($"repository:{repository}") is null)
+            {
+                continue;
+            }
+            // Proved in staging and no further: what merges such a repository and what verifies the application afterwards read the repository, not the image (ADR 0117 point 4)
+            rows[index] = row with { Source = repository, GoesUpTo = Ceiling.Qualification, Why = CeilingReason.ImageMadeElsewhere, CanStopBeforeProduction = false, UpdateClass = null };
         }
     }
 
