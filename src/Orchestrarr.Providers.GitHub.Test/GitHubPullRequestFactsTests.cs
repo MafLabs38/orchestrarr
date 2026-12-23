@@ -140,8 +140,8 @@ public sealed class GitHubPullRequestFactsTests
     [Fact]
     public async Task The_jobs_are_judged_as_check_runs_are_an_ignored_name_a_replaced_run_and_a_workflow_that_could_not_start()
     {
-        // A job the operator listed is not judged
-        ServePrivate(OneRun, (7, $$"""{ "jobs": [ {{GreenJob}}, { "id": 2, "name": "slow", "status": "completed", "conclusion": "failure" } ] }"""));
+        // A job the operator listed is not judged, and neither is the failure of its run, which the forge ends as failed with it
+        ServePrivate(OneRun.Replace("\"conclusion\": \"success\"", "\"conclusion\": \"failure\"", StringComparison.Ordinal), (7, $$"""{ "jobs": [ {{GreenJob}}, { "id": 2, "name": "slow", "status": "completed", "conclusion": "failure" } ] }"""));
         (await Facts("slow").ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Passing);
 
         // A job cancelled by a newer run of the same workflow: the newer one is the check

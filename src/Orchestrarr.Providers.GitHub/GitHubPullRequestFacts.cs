@@ -581,19 +581,20 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
                 return null;
             }
             long? suite = workflow.TryGetProperty("check_suite_id", out var owner) && owner.TryGetInt64(out var suiteId) ? suiteId : null;
-            // A run that is not over, or that ended badly (a workflow that could not start has no job to say so), is one more run of its own. It has no name: no name the operator listed takes it out
             var over = workflow.TryGetProperty(StatusField, out var status) && status.GetString() == "completed";
             var conclusion = over && workflow.TryGetProperty(ConclusionField, out var ended) ? ended.GetString() : null;
-            if (!over || conclusion is not ("success" or "neutral" or "skipped" or CancelledConclusion))
-            {
-                runs.Add(new CheckRunRead(null, over, false, suite));
-            }
             using var jobs = await GetAsync($"repos/{repository}/actions/runs/{id}/jobs?per_page=100", cancellationToken);
             if (jobs is null || !jobs.RootElement.TryGetProperty("jobs", out var list) || list.GetArrayLength() >= 100)
             {
                 return null;
             }
             runs.AddRange(list.EnumerateArray().Select(job => CheckRunRead.Of(job) with { Suite = suite }));
+            // A run that is not over is one more run of its own (its jobs may not all exist yet), and so is a run that ended badly with no job to say so (a workflow that could not start).
+            // A run that ended badly and has jobs is told by its jobs alone: a job the operator listed as ignored makes its run fail too. The stand-in has no name: no listed name takes it out
+            if (!over || (list.GetArrayLength() == 0 && !CheckRunRead.Green(conclusion) && conclusion != CancelledConclusion))
+            {
+                runs.Add(new CheckRunRead(null, over, false, suite));
+            }
         }
         return runs;
     }
@@ -714,11 +715,13 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     // One check run as it was read: its name, whether it is over and green, and the suite it belongs to
     private sealed record CheckRunRead(string? Name, bool IsCompleted, bool IsGreen, long? Suite, bool IsCancelled = false, long? Id = null, string? App = null)
     {
+        public static bool Green(string? conclusion) => conclusion is "success" or "neutral" or "skipped";
+
         public static CheckRunRead Of(JsonElement run)
         {
             var completed = run.GetProperty(StatusField).GetString() == "completed";
             var conclusion = completed ? run.GetProperty(ConclusionField).GetString() : null;
-            var green = conclusion is "success" or "neutral" or "skipped";
+            var green = Green(conclusion);
             long? suite = run.TryGetProperty("check_suite", out var owner) && owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty("id", out var id) && id.TryGetInt64(out var number) ? number : null;
             long? runId = run.TryGetProperty("id", out var runNumber) && runNumber.TryGetInt64(out var numbered) ? numbered : null;
             string? app = run.TryGetProperty("app", out var by) && by.ValueKind == JsonValueKind.Object && by.TryGetProperty("slug", out var slug) ? slug.GetString() : null;
