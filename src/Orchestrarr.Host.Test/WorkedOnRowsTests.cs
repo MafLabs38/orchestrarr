@@ -104,6 +104,26 @@ public sealed class WorkedOnRowsTests
     }
 
     [Fact]
+    public void A_member_with_no_pull_request_reads_in_progress_with_its_lot_and_comes_back_when_a_newer_read_still_reports_it()
+    {
+        // ADR 0111: no bot closes an alert, so the day of grace of the pull requests of a lot is not its own
+        static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc", ParsedChange = "vite 8.3.5 → 8.3.7" };
+        var alert = Row("alerts:o/shop") with { Kind = ProblemKind.DependencyAlert, Count = 3 };
+        LotMember[] members = [new LotMember("pr:o/shop#13", 13, "abc", "vite 8.3.5 → 8.3.7"), new LotMember("alerts:o/shop", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1)];
+        var working = new InMemoryProblemStore();
+        working.Save(Run("lot-1", ProblemState.InProgress) with { Entry = Entry("lot-1") with { Members = members } });
+        var done = new InMemoryProblemStore();
+        done.Save(Run("lot-1", ProblemState.Closed, endedAt: T0.AddMinutes(30)) with { Entry = Entry("lot-1") with { Members = members } });
+        using var atWork = new ServiceCollection().AddSingleton<IProblemStore>(working).BuildServiceProvider();
+        using var over = new ServiceCollection().AddSingleton<IProblemStore>(done).AddSingleton<TimeProvider>(new Microsoft.Extensions.Time.Testing.FakeTimeProvider(T0.AddHours(2))).BuildServiceProvider();
+
+        ProblemsEndpoints.MarkWorkedOn([alert], atWork).Single().InProgress.Should().BeTrue("the lot works on it");
+        var later = ProblemsEndpoints.MarkWorkedOn([Bot("pr:o/shop#13", 13), alert], over, fleetReadAt: T0.AddHours(1));
+        later.Select(row => (row.Id, row.RecentlyDone)).Should().Equal(("pr:o/shop#13", true), ("alerts:o/shop", false));
+        ProblemsEndpoints.MarkWorkedOn([alert], over, fleetReadAt: T0.AddMinutes(10)).Single().RecentlyDone.Should().BeTrue("the fleet was not read since the lot was done");
+    }
+
+    [Fact]
     public void A_pull_request_validated_again_on_its_own_after_a_lot_is_told_by_its_own_run()
     {
         static ProblemRow Bot(string id, int number) => Row(id) with { Kind = ProblemKind.DependencyUpdate, PullRequest = number, HeadSha = "abc", ParsedChange = "vite 8.3.5 → 8.3.7" };

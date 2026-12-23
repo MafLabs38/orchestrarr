@@ -36,18 +36,21 @@ internal sealed class SourceReading(ActSupport support, WorkItemCatalog catalog,
         var repository = entry.Repositories[0];
         bool IsOfTheRepository(string? name) => string.Equals(name, repository, StringComparison.OrdinalIgnoreCase);
         var rows = table.Where(row => IsOfTheRepository(row.Source ?? row.Application)).ToList();
-        if (!TableWholeness.IsRead(report) || TableWholeness.PullRequestsAreUnread(rows))
+        var items = report.Items.Where(item => IsOfTheRepository(item.RepositoryFullName)).ToList();
+        // A repository that the source does not show, or whose alerts could not be read while the problem is about them, says nothing of the problem: an alert that is not listed is not an alert that is gone
+        var aboutAlerts = entry.IsLot ? entry.Members.Any(member => member.Kind == nameof(ProblemKind.DependencyAlert)) : entry.ProblemClass == nameof(ProblemKind.DependencyAlert);
+        if (!TableWholeness.IsRead(report) || items.Count == 0 || TableWholeness.PullRequestsAreUnread(rows) || (aboutAlerts && rows.Any(row => row.Kind == ProblemKind.DependencyScanUnavailable)))
         {
             return unknown;
         }
         var still = entry.IsLot
-            ? [.. rows.Where(row => entry.Members.Any(member => member.RowId == row.Id && PlanEntryFactory.IsTheChangeOf(member, row)))]
+            ? [.. rows.Where(row => entry.Members.Any(member => member.PullRequest is null ? PlanEntryFactory.IsStillTheRowOf(member, row) : member.RowId == row.Id && PlanEntryFactory.IsTheChangeOf(member, row)))]
             : rows.Where(row => row.ProblemId == entry.ProblemId).ToList();
         if (still.Count > 0)
         {
             return new MissionSourceResponse(MissionSourceState.Reported, $"The source still reports the problem: {string.Join(" | ", still.Take(5).Select(row => row.Description))}");
         }
         // The problem may be a pull request, and a list of pull requests cut short or still being read does not say it is gone
-        return TableWholeness.PullRequestsAreWhole([.. report.Items.Where(item => IsOfTheRepository(item.RepositoryFullName))]) ? new MissionSourceResponse(MissionSourceState.Cleared, "The source no longer reports the problem.") : unknown;
+        return TableWholeness.PullRequestsAreWhole(items) ? new MissionSourceResponse(MissionSourceState.Cleared, "The source no longer reports the problem.") : unknown;
     }
 }

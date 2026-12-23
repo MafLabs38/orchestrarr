@@ -37,16 +37,22 @@ internal static class LotGrouping
     private static bool Eligible(ValidatedRow chosen, IReadOnlyDictionary<string, ProblemRow> table) =>
         chosen.Id is { } id && table.TryGetValue(id, out var row)
         && row.GoesUpTo != Ceiling.NoAction && (row.Source ?? row.Application) is { Length: > 0 }
-        && (IsBotPullRequestAsSeen(row, chosen) || IsChangeWithNoPullRequest(row));
+        && CanBeMember(row) && (row.PullRequest is null || IsAsSeen(row, chosen));
 
-    // The pull request of a dependency bot, at the head that the maintainer saw
-    private static bool IsBotPullRequestAsSeen(ProblemRow row, ValidatedRow chosen) =>
-        row.Kind == ProblemKind.DependencyUpdate && row.PullRequest is not null && !string.IsNullOrWhiteSpace(row.HeadSha) && string.Equals(row.HeadSha, chosen.HeadSha, StringComparison.Ordinal);
+    /// <summary>Whether a row is of the kinds that a lot carries (ADR 0111): the pull request of a dependency bot, or what makes the application evolve and has no pull request. The table reads the rows of a lot with the same rule.</summary>
+    public static bool CanBeMember(ProblemRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        return row.PullRequest is null ? IsChangeWithNoPullRequest(row) : row.Kind == ProblemKind.DependencyUpdate;
+    }
+
+    // A pull request is taken at the head that the maintainer saw
+    private static bool IsAsSeen(ProblemRow row, ValidatedRow chosen) => !string.IsNullOrWhiteSpace(row.HeadSha) && string.Equals(row.HeadSha, chosen.HeadSha, StringComparison.Ordinal);
 
     // What makes the application evolve and has no pull request (ADR 0111): what the free agent already solves alone, on a clone of the default branch. The other kinds are situations of their own (an exposed secret,
-    // a red pipeline, no pipeline, a backup that fails, a repository that sleeps) and keep their path
+    // a red pipeline, no pipeline, a backup that fails, a repository that sleeps) and keep their path, and an alert of the code scanning has no action defined yet
     private static bool IsChangeWithNoPullRequest(ProblemRow row) =>
-        row.PullRequest is null && row.Kind is ProblemKind.DependencyAlert or ProblemKind.CodeScanningAlert or ProblemKind.ImageUpdate or ProblemKind.FloatingImage;
+        row.Kind is ProblemKind.DependencyAlert or ProblemKind.ImageUpdate or ProblemKind.FloatingImage;
 
     private static string RepositoryOf(ProblemRow row) => row.Source ?? row.Application;
 }

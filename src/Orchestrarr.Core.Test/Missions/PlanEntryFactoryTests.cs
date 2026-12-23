@@ -76,7 +76,9 @@ public sealed class PlanEntryFactoryTests
 
         entry!.Members!.Select(member => member.Label).Should().Equal("#3", "item-1", "item-2");
         entry.Members![1].Should().Be(new LotMember("alerts:repository:example/shop", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1));
-        entry.Members[2].Description.Should().Be("a problem of kind ImageUpdate");
+        entry.Members[2].Description.Should().Be("a problem of kind ImageUpdate", "a description that is not a plain image reference is not repeated");
+        var named = PlanEntryFactory.FromLot([alerts, image with { Description = "nginx:1.25 → 1.27" }], "alice", Now, World.Release, new MissionBudget(20, 3, 50));
+        named!.Members![1].Description.Should().Be("image nginx:1.25 → 1.27", "two images of one repository are told apart");
         entry.Objective.Should().Contain("bring the pull requests #3").And.Contain("solve the 2 problem(s) that have no pull request").And.NotContain("token", "the text of the forge never reaches the objective");
     }
 

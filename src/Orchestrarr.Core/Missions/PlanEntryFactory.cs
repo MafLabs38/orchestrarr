@@ -18,8 +18,15 @@ public static partial class PlanEntryFactory
 
     private static string Described(ProblemRow row) => row.ParsedChange is { } change && PlainChange().IsMatch(change) ? change : "a change described by the forge";
 
-    // A member of a lot that has no pull request: the kind of its row and how many findings it counts, which the control plane states itself
+    // The description of an image row is the reference as the fleet reports it, and the version it could move to: stated only when it is plain characters
+    [GeneratedRegex(@"^[A-Za-z0-9@/._:\-]{1,200}(?: → [A-Za-z0-9.+_\-]{1,100})?\z", RegexOptions.CultureInvariant, 250)]
+    private static partial Regex PlainImage();
+
+    // A member of a lot that has no pull request: the image it is about (two images of one repository are two members, told apart by it), or the kind of its row and how many findings it counts, which the control plane states itself
     private static string DescribedWithNoPullRequest(ProblemRow row) =>
+        row.Kind is ProblemKind.ImageUpdate or ProblemKind.FloatingImage && PlainImage().IsMatch(row.Description) ? $"{ImageWord}{row.Description}" : Counted(row);
+
+    private static string Counted(ProblemRow row) =>
         row.Count is > 0 and var count ? string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{count} finding(s) of kind {row.Kind}") : $"a problem of kind {row.Kind}";
 
     /// <summary>Whether a member of a lot was made for the change that a row shows now: a pull request that its bot has rewritten for another version is another change. A row whose change was not parsed is described the same way for every change, and is taken for the one it was.</summary>
@@ -30,6 +37,38 @@ public static partial class PlanEntryFactory
         // A member that has no pull request is its row: the number of findings it counts may move while the lot works on it
         return member.PullRequest is null ? row.PullRequest is null : string.Equals(member.Description, Described(row), StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// Whether a row is the one that a member with no pull request was made for, when the table is read again later (ADR 0111). The identifier of an image row changes with the number of images that the repository
+    /// has behind (it names the image only when there are several), so an image is found again by its reference; a member whose image cannot be told is found by its kind, which errs on the side of "still reported".
+    /// </summary>
+    public static bool IsStillTheRowOf(LotMember member, ProblemRow row)
+    {
+        ArgumentNullException.ThrowIfNull(member);
+        ArgumentNullException.ThrowIfNull(row);
+        if (member.PullRequest is not null || row.PullRequest is not null || !string.Equals(member.Kind, row.Kind.ToString(), StringComparison.Ordinal))
+        {
+            return false;
+        }
+        if (string.Equals(member.RowId, row.Id, StringComparison.Ordinal))
+        {
+            return true;
+        }
+        if (row.Kind is not (ProblemKind.ImageUpdate or ProblemKind.FloatingImage))
+        {
+            return false;
+        }
+        var named = $":{member.Kind}:";
+        var at = member.RowId.IndexOf(named, StringComparison.Ordinal);
+        var described = member.Description.StartsWith(ImageWord, StringComparison.Ordinal) ? member.Description[ImageWord.Length..] : null;
+        var image = at >= 0 ? member.RowId[(at + named.Length)..] : ImageOf(described);
+        return image is null || string.Equals(image, ImageOf(row.Description), StringComparison.Ordinal);
+    }
+
+    private const string ImageWord = "image ";
+
+    // The reference of an image in the description of its row ("reference → version", or the reference alone)
+    private static string? ImageOf(string? description) => description?.Split(" → ")[0];
 
     /// <summary>The identifier of a problem: stable for a row (the same row is the same problem), plain text, short.</summary>
     public static string ProblemIdOf(string rowId)

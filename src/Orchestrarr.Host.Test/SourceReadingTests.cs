@@ -10,7 +10,9 @@ public sealed class SourceReadingTests
 {
     private static readonly DateTimeOffset Now = new(2026, 12, 17, 12, 0, 0, TimeSpan.Zero);
 
-    private static WorkItemReport Report(bool stale = false, SourceError? error = null, string kind = "portarr") => new(Now, kind, [], error, stale);
+    // The source shows the repository of the problem, its pull requests read whole
+    private static WorkItemReport Report(bool stale = false, SourceError? error = null, string kind = "portarr") =>
+        new(Now, kind, [new WorkItem("repository:example/shop", "example/shop", "example/shop", [], Severity.Info, [], [], new PullRequestsRead(PullRequestsStatus.Read, [], Truncated: false))], error, stale);
 
     private static ProblemRow Row(string id, ProblemKind kind = ProblemKind.FailingCi, string description = "The pipeline of shop is red") =>
         new(id, "w", "shop", kind, description, null, null, null, null, null, null, null, Ceiling.Production, CeilingReason.None, true, Source: "example/shop");
@@ -77,5 +79,28 @@ public sealed class SourceReadingTests
 
         SourceReading.Judge(lot, Report(), [Row("row-2", ProblemKind.ImageUpdate, "The image of shop is behind")]).Detail.Should().Contain("The image of shop is behind");
         SourceReading.Judge(lot, Report(), [Row("row-7")]).State.Should().Be(MissionSourceState.Cleared);
+    }
+
+    [Fact]
+    public void An_image_of_a_lot_is_found_again_by_its_reference_when_its_row_changed_identifier()
+    {
+        // Two images behind: each row names its image. Once one is done, the row of the other loses the name of the image in its identifier
+        var lot = Of("lot") with { Members = [new LotMember("finding:w:ImageUpdate:nginx:1.25", null, null, "image nginx:1.25 → 1.27", "ImageUpdate", 1), new LotMember("finding:w:ImageUpdate:redis:7.0", null, null, "image redis:7.0 → 7.4", "ImageUpdate", 2)] };
+
+        SourceReading.Judge(lot, Report(), [Row("finding:w:ImageUpdate", ProblemKind.ImageUpdate, "redis:7.0 → 7.4")]).State.Should().Be(MissionSourceState.Reported);
+        SourceReading.Judge(lot, Report(), [Row("finding:w:ImageUpdate", ProblemKind.ImageUpdate, "postgres:16 → 17")]).State.Should().Be(MissionSourceState.Cleared);
+    }
+
+    [Fact]
+    public void Alerts_that_could_not_be_read_or_a_repository_that_the_source_does_not_show_say_nothing_of_a_problem_about_alerts()
+    {
+        var lot = Of("lot") with { Members = [new LotMember("row-1", null, null, "3 finding(s) of kind DependencyAlert", "DependencyAlert", 1), new LotMember("pr", 12, "abc", "a 1 → 2")] };
+        var unread = new[] { Row("row-8", ProblemKind.DependencyScanUnavailable, "1") };
+
+        SourceReading.Judge(lot, Report(), unread).State.Should().Be(MissionSourceState.Unknown);
+        SourceReading.Judge(Of("row-2") with { ProblemClass = "DependencyAlert" }, Report(), unread).State.Should().Be(MissionSourceState.Unknown);
+        // A problem that is not about alerts is not held by them
+        SourceReading.Judge(Of("row-2"), Report(), unread).State.Should().Be(MissionSourceState.Cleared);
+        SourceReading.Judge(Of("row-2"), Report() with { Items = [] }, [Row("row-1")]).State.Should().Be(MissionSourceState.Unknown);
     }
 }

@@ -2,6 +2,7 @@ using AwesomeAssertions;
 using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Host.Missions;
+using NSubstitute;
 using Xunit;
 
 namespace Orchestrarr.Host.Test;
@@ -71,7 +72,7 @@ public sealed class LotGroupingTests
     [Fact]
     public void Everything_that_makes_one_application_evolve_is_one_lot_and_a_situation_of_its_own_stays_alone()
     {
-        // ADR 0111: pull requests, an alert on a dependency, a finding of the code scanning and an image, ticked together on one repository; an exposed secret is no evolution of the application
+        // ADR 0111: pull requests, an alert on a dependency and images, ticked together on one repository; an exposed secret is a situation of its own, and a finding of the code scanning has no action defined yet
         var first = Row("pr#1", 1, "a1");
         var second = Row("pr#2", 2, "b2");
         var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
@@ -83,8 +84,8 @@ public sealed class LotGroupingTests
 
         var (singles, lots) = LotGrouping.Group([.. all.Select(Chosen)], Table(all));
 
-        lots.Should().ContainSingle().Which.All.Select(row => row.Id).Should().Equal("pr#1", "alerts", "pr#2", "scan", "image", "floating");
-        singles.Select(row => row.Id).Should().Equal("pr#1", "secret");
+        lots.Should().ContainSingle().Which.All.Select(row => row.Id).Should().Equal("pr#1", "alerts", "pr#2", "image", "floating");
+        singles.Select(row => row.Id).Should().Equal("pr#1", "scan", "secret");
     }
 
     [Fact]
@@ -107,6 +108,24 @@ public sealed class LotGroupingTests
         var (_, lots) = LotGrouping.Group([Chosen(first), Chosen(none), Chosen(red)], Table(first, none, red));
 
         lots.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task The_lead_is_told_what_is_known_of_each_member_with_no_pull_request_and_a_framework_out_of_support_is_seen()
+    {
+        // ADR 0111: in a lot, an alert and an image are told as they are told alone
+        var first = Row("pr:example/shop#1", 1, "a1");
+        var alert = Row("alerts", null, null, kind: ProblemKind.DependencyAlert);
+        var image = Row("image", null, null, kind: ProblemKind.ImageUpdate) with { Environments = ["prod", "lab"] };
+        var (_, lots) = LotGrouping.Group([Chosen(first), Chosen(alert), Chosen(image)], Table(first, alert, image));
+        var entry = PlanEndpoints.LotEntryOf(lots.Single(), Table(first, alert, image), _ => null, "alice", DateTimeOffset.UnixEpoch, new Orchestrarr.Core.Missions.MissionBudget(30, 3, 50))!;
+        var findings = Substitute.For<Orchestrarr.Core.Missions.IDependencyFindings>();
+        findings.ReadAsync("example/shop", Arg.Any<CancellationToken>()).Returns([new Orchestrarr.Core.Missions.DependencyFinding("unsupported", "framework", "6", null, null, null, null)]);
+
+        var (facts, outOfSupport) = await PlanEndpoints.LotFactsAsync(entry, [first, alert, image], findings, TestContext.Current.CancellationToken);
+
+        outOfSupport.Should().BeTrue();
+        facts.Should().Contain(fact => fact.StartsWith("item-1: ", StringComparison.Ordinal) && fact.Contains("framework")).And.Contain("item-2: the image runs in several environments: prod, lab");
     }
 
     [Fact]
