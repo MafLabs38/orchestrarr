@@ -42,6 +42,23 @@ public sealed class RepairPublisherHandOverTests
     }
 
     [Fact]
+    public void The_bot_of_a_pull_request_that_a_merged_lot_carried_is_asked_only_when_the_pull_request_is_still_as_the_lot_took_it()
+    {
+        // Left alone they stay open, in conflict, and come back to the table although their change is merged. The request is a write on the forge: every guard is pinned
+        var member = new Orchestrarr.Core.Missions.LotMember("pr:o/s#12", 12, "abc", "a 1 → 2");
+        var commands = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["dependabot[bot]"] = "@dependabot rebase", ["silent[bot]"] = " " };
+        var open = new Orchestrarr.Core.Forge.PullRequestFacts("abc", "base", false, Orchestrarr.Core.Forge.ChecksState.Passing, [], PathsComplete: true, Author: "dependabot[bot]");
+
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open, commands).Should().Be("@dependabot rebase");
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open with { HeadSha = "moved" }, commands).Should().BeNull("its bot moved it: another change");
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open with { Merged = true }, commands).Should().BeNull();
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open with { Closed = true }, commands).Should().BeNull();
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open with { Author = "alice" }, commands).Should().BeNull("a person's pull request is never commented");
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, open with { Author = "silent[bot]" }, commands).Should().BeNull();
+        Orchestrarr.Host.Missions.Acts.MergeAct.CommandFor(member, null, commands).Should().BeNull();
+    }
+
+    [Fact]
     public void The_title_of_a_lot_says_a_dependency_update_for_pull_requests_only_and_maintenance_when_it_solves_something_else()
     {
         var bot = new Orchestrarr.Core.Missions.LotMember("pr:o/s#12", 12, "abc", "a 1 → 2");

@@ -56,6 +56,29 @@ public sealed class ControllerAgentTests
     }
 
     [Fact]
+    public void A_lot_is_told_to_the_controller_with_what_the_worker_kept_and_what_it_dropped_and_a_dropped_member_does_not_stop_it()
+    {
+        // Seen on the first mixed lot (2026-12-23): the pull request passed, the alert had no fixed version and was dropped with its reason, and the controller escalated the whole lot
+        var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
+        var input = Input();
+        var lot = input with
+        {
+            Dossier = input.Dossier with { OpenPoints = ["Lot kept: #222", "Lot dropped: item-1: no version is patched", "Left open: promzard"] },
+            // As the driver gives it: once the handover is accepted the problem holds the kept members only
+            Lot = [new LotMember("pr", 222, "abc", "a 1 → 2")],
+        };
+
+        var request = agent.Build(lot, "MARK");
+
+        var facts = request.UserPrompt[..request.UserPrompt.IndexOf("<<<DATA", StringComparison.Ordinal)];
+        facts.Should().Contain("this problem is a lot: 2 changes").And.Contain("Kept by the worker (in the change): #222.").And.Contain("Dropped by the worker (not in the change; each goes back to the maintainer's table with the worker's reason, which is in the data): item-1")
+            .And.NotContain("no version is patched", "the worker's reason stays in the data");
+        request.SystemPrompt.Should().Contain("A dropped member is never a reason to end or to escalate the lot");
+        agent.Build(input, "MARK").UserPrompt.Should().NotContain("this problem is a lot");
+        agent.Build(lot with { Mission = lot.Mission with { World = World.Git } }, "MARK").UserPrompt.Should().NotContain("this problem is a lot", "after staging the lot is what was kept");
+    }
+
+    [Fact]
     public void The_earlier_tries_of_the_problem_are_given_to_the_controller_as_data()
     {
         var agent = new ControllerAgent(new FakeGateway(string.Empty), "m", TimeSpan.FromMinutes(1));
