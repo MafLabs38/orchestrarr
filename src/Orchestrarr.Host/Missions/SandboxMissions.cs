@@ -359,6 +359,7 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<MergeAct>()
             .AddSingleton<DeployAct>()
             .AddSingleton<ReleaseAct>()
+            .AddSingleton<ReleaseForge>()
             .AddSingleton<ReleaseState>()
             .AddSingleton<SourceReading>()
             .AddSingleton<PushCredentialAct>()
@@ -387,7 +388,8 @@ internal static class SandboxMissionsExtensions
         {
             made = GitHubAppPushCredentials.Create(github, missions.SandboxAgentAppClientId, File.ReadAllText(missions.SandboxAgentAppKeyFile), TransportOf(provider).Handler(ForgeCallPriority.Act),
                 said: refusal => provider.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Missions.PushCredentials").LogWarning("{Refusal}", refusal),
-                releaseBranchOf: repository => provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>().Find($"repository:{repository}")?.ReleaseBranch);
+                releaseBranchOf: repository => provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>().Find($"repository:{repository}")?.ReleaseBranch,
+                mergeDoesNotDeploy: repository => provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>().Find($"repository:{repository}")?.MergeDoesNotDeploy == true);
         }
         else if (!string.IsNullOrWhiteSpace(missions.SandboxAgentTokenFile))
         {

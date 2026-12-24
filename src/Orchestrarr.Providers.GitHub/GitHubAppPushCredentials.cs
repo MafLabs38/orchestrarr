@@ -28,10 +28,12 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
 
     // The branch that a repository's description says deploys it (ADR 0098), when it has one: it is guarded as the default branch is, whatever its name
     private readonly Func<string, string?>? _releaseBranchOf;
+    private readonly Func<string, bool>? _mergeDoesNotDeploy;
 
-    private GitHubAppPushCredentials(HttpClient http, string clientId, RSA key, TimeProvider time, Action<string>? said, Func<string, string?>? releaseBranchOf)
+    private GitHubAppPushCredentials(HttpClient http, string clientId, RSA key, TimeProvider time, Action<string>? said, Func<string, string?>? releaseBranchOf, Func<string, bool>? mergeDoesNotDeploy)
     {
         _releaseBranchOf = releaseBranchOf;
+        _mergeDoesNotDeploy = mergeDoesNotDeploy;
         _http = http;
         _clientId = clientId;
         _key = key;
@@ -46,7 +48,7 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
     private static partial Regex ClientId();
 
     /// <summary>The App is named by its client id (or its numeric id) and its private key in PEM; the key is read once, here.</summary>
-    public static GitHubAppPushCredentials Create(GitHubOptions options, string clientId, string privateKeyPem, HttpMessageHandler? handler = null, TimeProvider? time = null, Action<string>? said = null, Func<string, string?>? releaseBranchOf = null)
+    public static GitHubAppPushCredentials Create(GitHubOptions options, string clientId, string privateKeyPem, HttpMessageHandler? handler = null, TimeProvider? time = null, Action<string>? said = null, Func<string, string?>? releaseBranchOf = null, Func<string, bool>? mergeDoesNotDeploy = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (string.IsNullOrWhiteSpace(clientId) || !ClientId().IsMatch(clientId))
@@ -67,7 +69,7 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("orchestrarr", "1"));
         http.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
-        return new GitHubAppPushCredentials(http, clientId, key, time ?? TimeProvider.System, said, releaseBranchOf);
+        return new GitHubAppPushCredentials(http, clientId, key, time ?? TimeProvider.System, said, releaseBranchOf, mergeDoesNotDeploy);
     }
 
     public async Task<PushCredential?> IssueAsync(string repositoryFullName, bool pipelines, CancellationToken cancellationToken)
@@ -94,10 +96,10 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
                 return Refused(repositoryFullName, "the forge made no token, or its answer is not one");
             }
             // What the forge granted is read back: a token that may do more than was asked (a workflow write that was not asked for, any permission beyond metadata) is not handed out
-            // A token that may write contents may merge a pull request through the API: it is handed out only where the forge keeps it from integrating anything (the default branch is updated by bypassing actors only). From here
+            // A token that may write contents may merge a pull request through the API: it is handed out only where the forge keeps it from integrating anything into a branch that deploys (ADR 0118). From here
             // the token is live: whatever goes wrong while it is checked, it is revoked before nothing is answered
             bool handedOut;
-            var why = "the token's permissions are not the ones asked for, or the default branch or main has no rules `update` and `deletion` (it could merge or delete)";
+            var why = "the token's permissions are not the ones asked for, or a branch a merge integrates into lacks the rules `update` and `deletion` (it could merge there or delete it; `pull_request` is enough on an integration branch whose merge does not deploy)";
             try
             {
                 // Read inside the guard too: a value of an unexpected kind is no permission, and the live token is revoked
@@ -128,7 +130,7 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
         return null;
     }
 
-    // The rules in force on the default branch, read with the credential itself: an `update` rule (only the actors that may bypass it update the branch) keeps it from merging
+    // The rules in force on the branches a merge integrates into, read with the credential itself
     private async Task<bool> IntegrationIsGuardedAsync(string repository, string token, CancellationToken cancellationToken)
     {
         using var described = await SendAsync(HttpMethod.Get, $"repos/{repository}", token, null, cancellationToken);
@@ -137,7 +139,10 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
             return false;
         }
         // The branches a merge can integrate into: the default branch, main and the release branch that the description declares (a production branch of any name), when they exist
-        var branches = new[] { branch, "main", _releaseBranchOf?.Invoke(repository) }.OfType<string>().Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        var release = _releaseBranchOf?.Invoke(repository);
+        var branches = new[] { branch, "main", release }.OfType<string>().Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        // An integration branch whose merge is declared not to deploy may take pull requests only (ADR 0118): every other one is a branch that deploys, or may be
+        var integrationOnly = branch != "main" && branch != release && _mergeDoesNotDeploy?.Invoke(repository) == true ? branch : null;
         foreach (var guarded in branches)
         {
             // Only a branch that the forge says does not exist is skipped: a read that failed for any other reason fails closed
@@ -150,9 +155,10 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
                 return false;
             }
             using var rules = await SendAsync(HttpMethod.Get, $"repos/{repository}/rules/branches/{Uri.EscapeDataString(guarded)}", token, null, cancellationToken);
-            // Updates and deletions are two rules of the forge: both must hold, or the token could merge into the branch or delete it
             var types = rules?.RootElement is { ValueKind: JsonValueKind.Array } list ? list.EnumerateArray().Select(rule => rule.TryGetProperty("type", out var type) ? type.GetString() : null).ToHashSet(StringComparer.Ordinal) : [];
-            if (!types.Contains("update") || !types.Contains("deletion"))
+            // `update` (only the actors that may bypass it update the branch) keeps the token from pushing to the branch and from merging into it; `pull_request` keeps it from pushing only
+            var keptOut = types.Contains("update") || guarded == integrationOnly && types.Contains("pull_request");
+            if (!keptOut || !types.Contains("deletion"))
             {
                 return false;
             }
