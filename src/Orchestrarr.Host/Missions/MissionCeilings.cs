@@ -43,17 +43,9 @@ internal static class MissionCeilings
         {
             return row;
         }
-        // An image that somebody else makes stops at staging, unless the repository that writes it says that its merge is its release (ADR 0119): the release world then merges the change and reads the application in
-        // production, so the row goes as far as the grant of its application does. The application must be known: it is what is read there. There is no stop before production: the merge is the release
-        if (row.Why == CeilingReason.ImageMadeElsewhere)
+        if (WhereTheMergeIsTheRelease(row, granted, applications.Find($"repository:{repository}")?.MergeIsTheRelease == true) is { } released)
         {
-            return row.ApplicationId is not null && granted >= World.Release && applications.Find($"repository:{repository}")?.MergeIsTheRelease == true ? row with { GoesUpTo = Ceiling.Production } : row;
-        }
-        // A pull request of such a repository (a bot's change of a version) takes the same way (the maintainer, 2026-12-24): staging starts the images it writes, the release world merges it only if it reads it as the
-        // change of versions of images that applications of the fleet run, with the power of each read then, and a pull request that is anything else is left to a person there. No stop before production either
-        if (row.PullRequest is not null && applications.Find($"repository:{repository}")?.MergeIsTheRelease == true)
-        {
-            return granted >= World.Release ? Ceilinged(row, Ceiling.Production, CeilingReason.None, false) : Ceilinged(row, Ceiling.Qualification, CeilingReason.NotGranted, false);
+            return released;
         }
         if (applications.Find($"repository:{repository}")?.MergeDoesNotDeploy != true)
         {
@@ -76,6 +68,28 @@ internal static class MissionCeilings
             return Ceilinged(row, Ceiling.MergeIntoDevelop, CeilingReason.NothingToRelease, false);
         }
         return granted >= World.Release ? Ceilinged(row, Ceiling.Production, CeilingReason.None, true) : Ceilinged(row, Ceiling.MergeIntoDevelop, CeilingReason.NotGranted, false);
+    }
+
+    // The rows that a repository whose merge is its release decides by itself (ADR 0119, ADR 0120); null for the others.
+    //
+    // An image that somebody else makes stops at staging, unless the repository that writes it says that its merge is its release: the release world then merges the change and reads the application in production, so
+    // the row goes as far as the grant of its application does. The application must be known: it is what is read there.
+    //
+    // A pull request of such a repository (a bot's change of a version) takes the same way (the maintainer, 2026-12-24): staging starts the images it writes, the release world merges it only if it reads it as the
+    // change of versions of images that applications of the fleet run, with the power of each read then, and a pull request that is anything else is left to a person there.
+    //
+    // There is no stop before production in either case: the merge is the release
+    private static ProblemRow? WhereTheMergeIsTheRelease(ProblemRow row, World granted, bool mergeIsTheRelease)
+    {
+        if (row.Why == CeilingReason.ImageMadeElsewhere)
+        {
+            return row.ApplicationId is not null && granted >= World.Release && mergeIsTheRelease ? row with { GoesUpTo = Ceiling.Production } : row;
+        }
+        if (row.PullRequest is null || !mergeIsTheRelease)
+        {
+            return null;
+        }
+        return granted >= World.Release ? Ceilinged(row, Ceiling.Production, CeilingReason.None, false) : Ceilinged(row, Ceiling.Qualification, CeilingReason.NotGranted, false);
     }
 
     private static ProblemRow Ceilinged(ProblemRow row, Ceiling ceiling, CeilingReason why, bool canStop) => row with { GoesUpTo = ceiling, Why = why, CanStopBeforeProduction = canStop };
