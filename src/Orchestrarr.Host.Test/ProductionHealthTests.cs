@@ -64,4 +64,23 @@ public sealed class ProductionHealthTests
         ProductionHealth.IsUnreadable(unknown).Should().BeTrue("an application that Portarr does not show is not known to be up");
         await production.DidNotReceive().ReadAsync("example/infra", Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task Where_a_deployer_applies_the_release_branch_the_applications_of_the_problem_are_read()
+    {
+        // ADR 0122: the repository describes applications that somebody else makes; none is named like it
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/stack", "kind": "own", "source": "example/stack", "promote": { "mergeDeploys": false, "release": "main", "deployStatus": "deploy/server-1" } } ] }""");
+        var production = Substitute.For<IProductionView>();
+        production.ReadAsync("indexer", Arg.Any<CancellationToken>()).Returns(new ProductionView("indexer", "Healthy", ["example/indexer:2"]));
+
+        var said = await new ProductionHealth(null, catalog, production).ReadAsync("example/stack", ["indexer"], Ct);
+
+        said.Should().Contain("indexer as Healthy in production");
+        production.ReadAsync("stack", Arg.Any<CancellationToken>()).Returns((ProductionView?)null);
+        (await new ProductionHealth(null, catalog, production).ReadAsync("example/stack", ["stack"], Ct)).Should().BeNull("a problem filed under the name of the repository, which Portarr does not show, names no application that runs");
+        ProductionHealth.IsUnreadable(await new ProductionHealth(null, catalog, production).ReadAsync("example/stack", ["ghost"], Ct)).Should().BeTrue("any other name that Portarr does not show is not known to be up");
+        production.ReadAsync("stack", Arg.Any<CancellationToken>()).Returns(new ProductionView("stack", "Degraded", ["example/stack:1"]));
+        (await new ProductionHealth(null, catalog, production).ReadAsync("example/stack", ["stack"], Ct)).Should().Contain("stack as Degraded", "an application that really runs under the name of the repository is read like any other");
+        await production.DidNotReceive().ReadAsync("example/stack", Arg.Any<CancellationToken>());
+    }
 }

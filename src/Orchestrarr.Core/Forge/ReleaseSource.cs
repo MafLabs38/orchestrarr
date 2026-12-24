@@ -24,6 +24,18 @@ public interface IReleaseSource
 
     /// <summary>The release of the repository that was published last, or null when there is none.</summary>
     Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken);
+
+    /// <summary>The newest status of <paramref name="context"/> on a commit, as the forge words it (<c>success</c>, <c>pending</c>, <c>failure</c> or <c>error</c>), or null when the commit has none or it cannot be read (ADR 0122).</summary>
+    Task<string?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken);
+}
+
+/// <summary>The words of a commit status on the wire.</summary>
+public static class CommitStatus
+{
+    public const string Success = "success";
+    public const string Pending = "pending";
+    public const string Failure = "failure";
+    public const string Error = "error";
 }
 
 /// <summary>Used when no forge is connected.</summary>
@@ -32,4 +44,6 @@ public sealed class NoReleaseSource : IReleaseSource
     public Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, CancellationToken cancellationToken) => Task.FromResult<ReleasePullRequest?>(null);
 
     public Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken) => Task.FromResult<PublishedRelease?>(null);
+
+    public Task<string?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 }

@@ -67,6 +67,31 @@ public sealed partial class GitHubReleaseSource : IReleaseSource
         return new ReleasePullRequest(n, kind, head, merged, mergeCommit);
     }
 
+    [GeneratedRegex("^[0-9a-f]{40}$", RegexOptions.None, 250)]
+    private static partial Regex CommitName();
+
+    public async Task<string?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken)
+    {
+        if (!RepositoryName().IsMatch(repositoryFullName) || !CommitName().IsMatch(commit))
+        {
+            return null;
+        }
+        // The forge lists the statuses of a commit newest first: the first one of the context is what its author says now
+        using var listed = await GetAsync($"repos/{repositoryFullName}/commits/{commit}/statuses?per_page=100", cancellationToken);
+        if (listed?.RootElement is not { ValueKind: JsonValueKind.Array } statuses)
+        {
+            return null;
+        }
+        foreach (var status in statuses.EnumerateArray())
+        {
+            if (status.TryGetProperty("context", out var named) && named.ValueKind == JsonValueKind.String && string.Equals(named.GetString(), context, StringComparison.Ordinal))
+            {
+                return status.TryGetProperty("state", out var state) && state.GetString() is CommitStatus.Success or CommitStatus.Pending or CommitStatus.Failure or CommitStatus.Error ? state.GetString() : null;
+            }
+        }
+        return null;
+    }
+
     public async Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken)
     {
         if (!RepositoryName().IsMatch(repositoryFullName))

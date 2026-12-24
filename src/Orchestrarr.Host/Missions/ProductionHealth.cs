@@ -5,7 +5,7 @@ namespace Orchestrarr.Host.Missions;
 
 /// <summary>
 /// The health of a released application, read by the control plane itself for the controller (never the worker's word): for a repository whose description names a release branch, what Portarr says of the application in production
-/// (ADR 0098); for a repository whose merge is its release, what Portarr says of each application of the problem (ADR 0119); for the others, what the test bed's own reader says, if there is one.
+/// (ADR 0098); for a repository whose merge is its release, what Portarr says of each application of the problem (ADR 0119), as for one whose release branch a deployer applies (ADR 0122); for the others, what the test bed's own reader says, if there is one.
 /// </summary>
 internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog applications, IProductionView production) : ISandboxHealth
 {
@@ -20,6 +20,11 @@ internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog 
     /// <summary>Whether a reading says that the application runs and is not healthy (yet): right after a deployment, what was released may still be starting, and when it is Portarr itself, it reads itself while it restarts.</summary>
     public static bool IsNotHealthy(string? health) => health?.StartsWith(Shows, StringComparison.Ordinal) == true && !health.Contains(" as Healthy in production", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Whether a problem is filed under the name of its repository (a problem about its pipeline or a tool of its own): where a deployer applies the release branch (ADR 0122), such a name is read in production
+    /// like any other, and only one that Portarr does not show is taken as no application that runs.</summary>
+    public static bool IsTheRepositoryItself(string repository, string applicationId) =>
+        string.Equals(applicationId, repository, StringComparison.Ordinal) || string.Equals(applicationId, repository[(repository.IndexOf('/', StringComparison.Ordinal) + 1)..], StringComparison.Ordinal);
+
     public async Task<string?> ReadAsync(string repository, IReadOnlyList<string> applicationIds, CancellationToken cancellationToken)
     {
         var description = applications.Find($"repository:{repository}");
@@ -30,16 +35,24 @@ internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog 
         // Released through its release branch, the application is the one that the repository builds; where the merge is the release (ADR 0119), the applications of the problem are what the repository deploys
         var healthy = new List<string>();
         var others = new List<string>();
-        foreach (var name in description.MergeIsTheRelease ? applicationIds : [repository])
+        foreach (var name in description.MergeIsTheRelease || description.DeployStatus is not null ? applicationIds : [repository])
         {
             if (await production.ReadAsync(name, cancellationToken) is not { } view)
             {
+                if (description.DeployStatus is not null && IsTheRepositoryItself(repository, name))
+                {
+                    continue;
+                }
                 return $"{Unreadable} {name}, so what runs in production is not known";
             }
             var running = view.Images.Count == 0 ? "no image it can see" : string.Join(", ", view.Images);
             (string.Equals(view.Status, "Healthy", StringComparison.OrdinalIgnoreCase) ? healthy : others).Add($"{Shows}{view.AppId} as {view.Status} in production, running {running}, read by the control plane");
         }
-        // One application that is not healthy is what the reading says: the ones that are healthy do not hide it
+        // One application that is not healthy is what the reading says: the ones that are healthy do not hide it. A problem about the repository itself, where a deployer applies it, has no application to read: no word
+        if (description.DeployStatus is not null && others.Count + healthy.Count == 0)
+        {
+            return null;
+        }
         return string.Join("; ", others.Count > 0 ? others : healthy);
     }
 }

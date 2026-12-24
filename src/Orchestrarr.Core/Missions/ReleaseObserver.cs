@@ -140,6 +140,58 @@ public static class ReleaseObserver
         return new MissionReleaseResponse(MissionReleaseState.Verified, $"The pull request #{number} of {repository} is merged, which is its release: {string.Join("; ", seen)}.", string.Join(", ", written.Select(change => change.To.Tag).Distinct(StringComparer.Ordinal)), oldestCheck);
     }
 
+    /// <summary>
+    /// Where a release stands when the release branch is applied by a deployer that says so with a commit status (ADR 0122): the pull request of the release is merged, the status <paramref name="context"/> on the commit of
+    /// the merge says that it was applied, and every application of the problem is healthy as Portarr says. No release is published and none is waited for. <paramref name="deployed"/>: the status as the forge words it, or
+    /// null when the commit has none yet. <paramref name="production"/>: what Portarr shows for each application of the problem (null: not readable now); empty when the problem is about none that runs.
+    /// </summary>
+    public static MissionReleaseResponse ObserveDeployed(string repository, ReleasePullRequest? pullRequest, ChecksState pipeline, string context, string? deployed, IReadOnlyList<KeyValuePair<string, ProductionView?>> production)
+    {
+        ArgumentNullException.ThrowIfNull(production);
+        if (pullRequest is not { State: ReleasePullRequest.Merged })
+        {
+            return pullRequest is { State: ReleasePullRequest.Closed }
+                ? new MissionReleaseResponse(MissionReleaseState.Failed, $"The pull request #{pullRequest.Number} of the release of {repository} was closed without being merged.", null)
+                : new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request of the release of {repository} is not merged yet.", null);
+        }
+        var number = pullRequest.Number;
+        if (pipeline == ChecksState.Failing)
+        {
+            return new MissionReleaseResponse(MissionReleaseState.Failed, $"The pipeline of the release branch of {repository} failed on the merge of #{number}.", null);
+        }
+        if (deployed is Forge.CommitStatus.Failure or Forge.CommitStatus.Error)
+        {
+            return new MissionReleaseResponse(MissionReleaseState.Failed, $"The merge of #{number} into the release branch of {repository} was not applied: its status {context} says {deployed}.", null);
+        }
+        if (deployed != Forge.CommitStatus.Success)
+        {
+            return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The merge of #{number} into the release branch of {repository} is not applied yet: its status {context} {(deployed is null ? "is not there" : $"says {deployed}")}.", null);
+        }
+        var applied = pullRequest.MergeCommit is { Length: >= 8 } merge ? merge[..8] : $"#{number}";
+        // A change that is about no application that runs (the pipeline of the repository, a tool of its own) has nothing to read in production: that the deployer applied its commit is what there is to see, said as it is
+        if (production.Count == 0)
+        {
+            return new MissionReleaseResponse(MissionReleaseState.Verified, $"The merge of #{number} into the release branch of {repository} is applied ({context} says success); the problem names no application that runs, so nothing else is read in production.", applied);
+        }
+        var seen = new List<string>();
+        var checks = new List<DateTimeOffset?>();
+        foreach (var (application, view) in production)
+        {
+            if (view is null)
+            {
+                return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The merge of #{number} into the release branch of {repository} is applied ({context}); what {application} runs in production cannot be read now.", null);
+            }
+            if (!IsHealthy(view))
+            {
+                return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The merge of #{number} into the release branch of {repository} is applied ({context}); {application} runs {Names(view.Images)}, but Portarr says {view.Status}{Checked(view)}.", null);
+            }
+            seen.Add($"{application} runs {Names(view.Images)} and Portarr says {view.Status}{Checked(view)}");
+            checks.Add(view.Check?.At);
+        }
+        DateTimeOffset? oldestCheck = checks.Contains(null) ? null : checks.Min();
+        return new MissionReleaseResponse(MissionReleaseState.Verified, $"The merge of #{number} into the release branch of {repository} is applied ({context} says success): {string.Join("; ", seen)}.", applied, oldestCheck);
+    }
+
     // Why an application does not run what the change writes yet, or null when it does and is healthy (or runs none of the images that changed: another application of the problem does). An image of the application
     // whose version changed must run at the version that is written: the tag, and the digest too when only the digest changed (the tag alone would say "verified" at once)
     private static string? NotThereYet(string application, ProductionView? view, IReadOnlyList<Infrastructure.ImageLineChange> written, List<Infrastructure.ImageLineChange> running)

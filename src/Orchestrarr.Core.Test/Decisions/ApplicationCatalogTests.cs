@@ -286,4 +286,24 @@ public sealed class ApplicationCatalogTests
 
         read.Should().Throw<InvalidOperationException>().WithMessage(message);
     }
+
+    [Fact]
+    public void A_release_branch_that_a_deployer_applies_names_the_status_by_which_it_says_so()
+    {
+        // ADR 0122
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/stack", "kind": "own", "source": "x", "promote": { "mergeDeploys": false, "release": "main", "deployStatus": " deploy/server-1 " } }, { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeDeploys": false, "release": "main" } } ] }""");
+
+        catalog.Find("repository:example/stack")!.DeployStatus.Should().Be("deploy/server-1");
+        catalog.Find("repository:example/a")!.DeployStatus.Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("""{ "mergeDeploys": false, "deployStatus": "deploy/server-1" }""", "*needs promote.release*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "deployStatus": "" }""", "*is the context of a commit status*")]
+    public void A_deploy_status_that_is_not_one_is_refused(string promote, string message)
+    {
+        var parse = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": {{promote}} } ] }""");
+
+        parse.Should().Throw<Exception>().WithMessage(message);
+    }
 }

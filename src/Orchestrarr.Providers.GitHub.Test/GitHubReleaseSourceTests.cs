@@ -92,6 +92,39 @@ public sealed class GitHubReleaseSourceTests
     }
 
     [Fact]
+    public async Task The_status_of_a_commit_is_the_newest_one_of_its_context()
+    {
+        var commit = new string('a', 40);
+        var handler = new Handler(_ => (HttpStatusCode.OK, """[ { "context": "ci/other", "state": "failure" }, { "context": "deploy/server-1", "state": "success" }, { "context": "deploy/server-1", "state": "pending" } ]"""));
+
+        (await Source(handler).CommitStatusAsync("example/shop", commit, "deploy/server-1", Ct)).Should().Be("success", "the forge lists the newest first");
+        (await Source(handler).CommitStatusAsync("example/shop", commit, "deploy/server-2", Ct)).Should().BeNull();
+        handler.Paths.Should().AllSatisfy(path => path.Should().Contain($"/repos/example/shop/commits/{commit}/statuses"));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, "{}")]
+    [InlineData(HttpStatusCode.OK, "{}")]
+    [InlineData(HttpStatusCode.OK, """[ { "context": "deploy/server-1", "state": "merged" } ]""")]
+    [InlineData(HttpStatusCode.OK, """[ { "context": "deploy/server-1" } ]""")]
+    public async Task A_status_that_cannot_be_read_is_none(HttpStatusCode status, string body)
+    {
+        (await Source(new Handler(_ => (status, body))).CommitStatusAsync("example/shop", new string('a', 40), "deploy/server-1", Ct)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData("example/shop/../x", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    [InlineData("example/shop", "main")]
+    [InlineData("example/shop", "aaaa/../../x")]
+    public async Task A_commit_that_is_not_a_commit_is_never_put_in_a_request(string repository, string commit)
+    {
+        var handler = new Handler(_ => (HttpStatusCode.OK, "[]"));
+
+        (await Source(handler).CommitStatusAsync(repository, commit, "deploy/server-1", Ct)).Should().BeNull();
+        handler.Paths.Should().BeEmpty();
+    }
+
+    [Fact]
     public void A_reader_needs_a_token()
     {
         var create = () => GitHubReleaseSource.Create(new GitHubOptions());

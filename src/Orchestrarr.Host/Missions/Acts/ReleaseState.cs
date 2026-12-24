@@ -32,11 +32,11 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
         {
             return Results.Ok(new MissionReleaseResponse(MissionReleaseState.Waiting, "the release cannot be followed now: its release branch, the accepted commit or the default branch is not known", null));
         }
-        return Results.Ok(await ByBranchAsync(target, releaseBranch, integration.Branch, commit, ct));
+        return Results.Ok(await ByBranchAsync(target, releaseBranch, integration.Branch, commit, description.DeployStatus, ct));
     }
 
     // Where a release through a release branch stands (ADR 0098): its pull request, the pipeline of the merge, what was published and what runs
-    private async Task<MissionReleaseResponse> ByBranchAsync(ActTarget target, string releaseBranch, string integrationBranch, string commit, CancellationToken ct)
+    private async Task<MissionReleaseResponse> ByBranchAsync(ActTarget target, string releaseBranch, string integrationBranch, string commit, string? deployStatus, CancellationToken ct)
     {
         var repository = target.Repository;
         var pullRequest = await forge.Releases.LatestPullRequestAsync(repository, releaseBranch, integrationBranch, ct);
@@ -52,12 +52,36 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
         {
             pipeline = ChecksState.Pending;
         }
+        if (deployStatus is not null)
+        {
+            return await ByDeployStatusAsync(target, pullRequest, pipeline, deployStatus, ct);
+        }
         var published = merged ? await forge.Releases.LatestReleaseAsync(repository, ct) : null;
         // A change of the pipeline or of the development dependencies only ships nothing: a release tool publishes no release for it, and what is left to see is that production is up
         var nothingPublished = merged && (published is null || published.PublishedAt < pullRequest!.MergedAt);
         var nothingShipped = nothingPublished ? await WhyNothingShipsAsync(repository, support.Effective(target), target.Entry.Brief, ct) : null;
         var running = published is not null || nothingShipped is not null ? await production.ReadAsync(repository, ct) : null;
         return ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running, nothingShipped);
+    }
+
+    // A release branch that a deployer applies and says so with a commit status (ADR 0122): no release is published; the status of the commit of the merge and the applications of the problem are what is read
+    private async Task<MissionReleaseResponse> ByDeployStatusAsync(ActTarget target, ReleasePullRequest? pullRequest, ChecksState pipeline, string context, CancellationToken ct)
+    {
+        var deployed = pullRequest is { State: ReleasePullRequest.Merged, MergeCommit: { Length: > 0 } applied } ? await forge.Releases.CommitStatusAsync(target.Repository, applied, context, ct) : null;
+        var views = new List<KeyValuePair<string, ProductionView?>>();
+        if (deployed == CommitStatus.Success)
+        {
+            foreach (var application in target.Entry.Applications())
+            {
+                var view = await production.ReadAsync(application, ct);
+                // A problem filed under the name of its repository, which Portarr does not show, is about no application that runs
+                if (view is not null || !ProductionHealth.IsTheRepositoryItself(target.Repository, application))
+                {
+                    views.Add(new(application, view));
+                }
+            }
+        }
+        return ReleaseObserver.ObserveDeployed(target.Repository, pullRequest, pipeline, context, deployed, views);
     }
 
     // The files of the change that the problem carried, as the forge says them: the pull request that counts after a repair, else the one the problem started from
