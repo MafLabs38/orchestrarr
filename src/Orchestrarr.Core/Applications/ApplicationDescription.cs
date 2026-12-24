@@ -23,6 +23,7 @@ namespace Orchestrarr.Core.Applications;
 /// <param name="ReleaseBranch">The branch whose merge deploys the application (<c>promote.release</c>, ADR 0098): a release is a pull request from the default branch into it, merged with a merge commit once the change is merged there. None: the description says nothing of a release by the forge.</param>
 /// <param name="Registries">The hosts, besides the registries of the ecosystems, that the dependencies of the repository may come from (<c>dependencies.registries</c>, ADR 0084): a private registry or a mirror. The maintainer's own list, never an agent's.</param>
 /// <param name="MergeIsTheRelease">The description declares that the merge of a change into the default branch of the repository is its release (<c>promote.mergeIsRelease: true</c>, ADR 0119): a repository that a GitOps controller deploys from. The Git world then merges nothing; the release world merges, and production is read for the applications whose images the repository writes.</param>
+/// <param name="DeployStatus">The context of the commit status by which a deployer says that it applied a commit of the release branch (<c>promote.deployStatus</c>, ADR 0122): a repository that publishes no release, whose release branch is applied by something that follows it. The release is then followed by that status and by what Portarr says of the applications of the problem.</param>
 /// <param name="WholeStackInStaging">The description of the repository declares that the application needs its whole stack in staging (<c>staging.requirement: full-stack</c>, FR-STG-1, ADR 0066): its compose file is brought up there for every proof.</param>
 public sealed record ApplicationDescription(
     string Id,
@@ -38,7 +39,8 @@ public sealed record ApplicationDescription(
     bool CheckByPort = false,
     IReadOnlyList<string>? Registries = null,
     string? ReleaseBranch = null,
-    bool MergeIsTheRelease = false)
+    bool MergeIsTheRelease = false,
+    string? DeployStatus = null)
 {
     /// <summary>The forge makes the release, with no machine of a lab: through the release branch (ADR 0098), or by the merge itself (ADR 0119).</summary>
     public bool ReleasedOnTheForge => ReleaseBranch is not null || MergeIsTheRelease;
@@ -152,7 +154,27 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             CheckByPortOf(raw),
             RegistriesOf(raw),
             ReleaseBranchOf(raw, mergeDeploys),
-            MergeIsTheReleaseOf(raw, mergeDeploys));
+            MergeIsTheReleaseOf(raw, mergeDeploys),
+            DeployStatusOf(raw));
+    }
+
+    // The status by which a deployer says that the release branch is applied (ADR 0122): one plain context, said with the release branch it is about
+    private static string? DeployStatusOf(RawApplication raw)
+    {
+        if (raw.Promote?.DeployStatus is not { } text)
+        {
+            return null;
+        }
+        if (raw.Promote.Release is null)
+        {
+            throw new InvalidOperationException($"The promote.deployStatus of '{raw.Id}' needs promote.release: it is the status of a commit of the release branch.");
+        }
+        var context = text.Trim();
+        if (context.Length is 0 or > 100 || !context.All(letter => char.IsAsciiLetterOrDigit(letter) || letter is '.' or '-' or '_' or '/'))
+        {
+            throw new InvalidOperationException($"The promote.deployStatus of '{raw.Id}' is the context of a commit status (letters, digits, dot, dash, underscore and slash, at most 100 characters).");
+        }
+        return context;
     }
 
     // The merge is the release (ADR 0119): said of a repository, and never together with a merge that does not deploy or with a release branch, which say the opposite
@@ -341,5 +363,5 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
 
     private sealed record RawStaging(string? Requirement);
 
-    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null, string? Backup = null, string? Restore = null, JsonElement? Check = null, string? Release = null, JsonElement? MergeIsRelease = null);
+    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null, string? Backup = null, string? Restore = null, JsonElement? Check = null, string? Release = null, JsonElement? MergeIsRelease = null, string? DeployStatus = null);
 }

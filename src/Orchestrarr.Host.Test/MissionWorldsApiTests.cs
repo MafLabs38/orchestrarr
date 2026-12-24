@@ -357,6 +357,11 @@ public sealed class MissionWorldsApiTests
         public Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, CancellationToken cancellationToken) => Task.FromResult(ReleasePull);
 
         public Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken) => Task.FromResult(Published);
+
+        /// <summary>What the deployer says of a commit, by context (ADR 0122): nothing until a test says so.</summary>
+        public Dictionary<string, string> Statuses { get; } = [];
+
+        public Task<string?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken) => Task.FromResult(Statuses.GetValueOrDefault($"{commit}:{context}"));
     }
 
     /// <summary>What Portarr shows of production: nothing until a test says what runs there.</summary>
@@ -1071,6 +1076,44 @@ public sealed class MissionWorldsApiTests
         again.GetProperty("commit").GetString().Should().Be(FakeForge.ReleaseMergeCommit);
         forge.ReleasesOpened.Should().HaveCount(1);
         forge.ReleasesMerged.Should().HaveCount(1);
+    }
+
+    [Fact]
+    public async Task A_release_that_a_deployer_applies_is_followed_by_its_status_on_the_merge_and_by_the_applications_of_the_problem()
+    {
+        // ADR 0122: nothing is published; the deployer says that it applied the commit of the merge, and Portarr says how the applications are
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        using var factory = new WorldsFactory(forge) { Catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false, "release": "production", "deployStatus": "deploy/server-1" } } ] }""") };
+        var entry = new PlanEntry("p-worlds", "browser", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        factory.Services.GetRequiredService<PreparedApprovals>().Prepare(entry, entry.Validation.By);
+        (await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct)).Ok.Should().BeTrue();
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        async Task<JsonElement> StateAsync() => await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+
+        (await StateAsync()).GetProperty("state").GetString().Should().Be("waiting", "the pull request of the release is not merged");
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).EnsureSuccessStatusCode();
+        factory.Production.View = new ProductionView("browser", "Healthy", ["example/browser:v2"]);
+
+        var unsaid = await StateAsync();
+        unsaid.GetProperty("state").GetString().Should().Be("waiting", "production looks healthy, but nobody said that this commit was applied");
+        unsaid.GetProperty("detail").GetString().Should().Contain("deploy/server-1 is not there");
+        forge.Statuses[$"{FakeForge.ReleaseMergeCommit}:other/context"] = "success";
+        forge.Statuses[$"{MergeCommit}:deploy/server-1"] = "success";
+        (await StateAsync()).GetProperty("state").GetString().Should().Be("waiting", "another context, or another commit, says nothing of this release");
+        forge.Statuses[$"{FakeForge.ReleaseMergeCommit}:deploy/server-1"] = "pending";
+        (await StateAsync()).GetProperty("detail").GetString().Should().Contain("says pending");
+        forge.Statuses[$"{FakeForge.ReleaseMergeCommit}:deploy/server-1"] = "failure";
+        (await StateAsync()).GetProperty("state").GetString().Should().Be("failed");
+
+        forge.Statuses[$"{FakeForge.ReleaseMergeCommit}:deploy/server-1"] = "success";
+        factory.Production.View = new ProductionView("browser", "Degraded", ["example/browser:v2"]);
+        (await StateAsync()).GetProperty("state").GetString().Should().Be("waiting", "applied, and not healthy yet");
+        factory.Production.View = new ProductionView("browser", "Healthy", ["example/browser:v2"]);
+        var verified = await StateAsync();
+        verified.GetProperty("state").GetString().Should().Be("verified", verified.ToString());
+        verified.GetProperty("version").GetString().Should().Be(FakeForge.ReleaseMergeCommit[..8]);
+        verified.GetProperty("detail").GetString().Should().Contain("browser runs example/browser:v2");
     }
 
     [Fact]

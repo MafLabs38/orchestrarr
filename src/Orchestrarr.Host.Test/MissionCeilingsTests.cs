@@ -15,6 +15,7 @@ public sealed class MissionCeilingsTests
           { "id": "repository:o/stack", "kind": "own", "source": "o/stack", "promote": { "mergeDeploys": false } },
           { "id": "repository:o/watched", "kind": "own", "source": "o/watched" },
           { "id": "repository:o/infra", "kind": "own", "source": "o/infra", "promote": { "mergeIsRelease": true } },
+          { "id": "repository:o/applied", "kind": "own", "source": "o/applied", "promote": { "mergeDeploys": false, "release": "main", "deployStatus": "deploy/server-1" } },
           { "id": "repository:o/staged", "kind": "own", "source": "o/staged", "promote": { "mergeDeploys": false } } ] }
         """);
 
@@ -23,7 +24,7 @@ public sealed class MissionCeilingsTests
         public World? MaxWorldFor(string applicationId) => worlds.TryGetValue(applicationId, out var world) ? world : null;
     }
 
-    private static readonly Grants Granted = new(new Dictionary<string, World>(StringComparer.Ordinal) { ["shop"] = World.Release, ["stack"] = World.Git, ["watched"] = World.Release, ["staged"] = World.Staging, ["browser"] = World.Release, ["player"] = World.Git, ["infra"] = World.Release });
+    private static readonly Grants Granted = new(new Dictionary<string, World>(StringComparer.Ordinal) { ["shop"] = World.Release, ["stack"] = World.Git, ["watched"] = World.Release, ["staged"] = World.Staging, ["browser"] = World.Release, ["player"] = World.Git, ["infra"] = World.Release, ["applied"] = World.Release });
 
     // A row as the table gives it before the missions say how far it goes: a proof only
     private static ProblemRow Row(string repository, ProblemKind kind = ProblemKind.DependencyUpdate, Ceiling ceiling = Ceiling.Qualification, CeilingReason why = CeilingReason.MissionsOff) =>
@@ -126,5 +127,19 @@ public sealed class MissionCeilingsTests
         MissionCeilings.Of(Image("o/infra", "player"), Granted, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "the grant of the application stops before the release world");
         MissionCeilings.Of(Image("o/infra", null), Granted, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "no application is known to read in production");
         MissionCeilings.Of(Image("o/shop", "browser"), Granted, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "the repository does not say that its merge is its release");
+    }
+
+    [Fact]
+    public void An_image_made_elsewhere_goes_to_production_where_a_deployer_applies_the_release_branch_and_says_so()
+    {
+        // ADR 0122: merged like any change of the repository, released by its release branch, read in production for its application
+        static ProblemRow Image(string repository, string? application) => Row(repository, ProblemKind.ImageUpdate, Ceiling.Qualification, CeilingReason.ImageMadeElsewhere) with { ApplicationId = application, Source = repository };
+
+        var applied = MissionCeilings.Of(Image("o/applied", "browser"), Granted, Declared);
+
+        applied.Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Production && row.Why == CeilingReason.ImageMadeElsewhere && row.CanStopBeforeProduction, "the merge is not the release here: the person may stop after it");
+        MissionCeilings.Of(Image("o/applied", "player"), Granted, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "the grant of the application stops before the release world");
+        MissionCeilings.Of(Image("o/applied", null), Granted, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "no application is known to read in production");
+        MissionCeilings.Of(Image("o/shop", "browser"), Granted, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "nothing says that the release branch of this repository is applied");
     }
 }

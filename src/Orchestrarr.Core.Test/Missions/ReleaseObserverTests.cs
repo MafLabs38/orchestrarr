@@ -237,4 +237,57 @@ public sealed class ReleaseObserverTests
         seen.State.Should().Be(MissionReleaseState.Waiting);
         seen.Detail.Should().Contain("example/player:1.5").And.Contain("no application of the problem is seen running it");
     }
+
+    private static MissionReleaseResponse Deployed(ReleasePullRequest? pull, string? status, ChecksState pipeline = ChecksState.Passing, params KeyValuePair<string, ProductionView?>[] production) =>
+        ReleaseObserver.ObserveDeployed("example/stack", pull, pipeline, "deploy/server-1", status, production);
+
+    private static KeyValuePair<string, ProductionView?> Shown(string application, string? status) => new(application, status is null ? null : new ProductionView(application, status, [$"example/{application}:2"]));
+
+    [Fact]
+    public void A_release_that_the_deployer_applied_is_verified_when_every_application_of_the_problem_is_healthy()
+    {
+        // ADR 0122
+        var seen = Deployed(Merged(), "success", ChecksState.Unknown, Shown("indexer", "Healthy"), Shown("player", "Healthy"));
+
+        seen.State.Should().Be(MissionReleaseState.Verified);
+        seen.Version.Should().Be(new string('b', 8), "nothing is published: what was applied is the commit of the merge");
+        seen.Detail.Should().Contain("deploy/server-1 says success").And.Contain("indexer runs example/indexer:2").And.Contain("player runs");
+    }
+
+    [Theory]
+    [InlineData(null, "is not there")]
+    [InlineData("pending", "says pending")]
+    public void A_release_that_the_deployer_has_not_applied_yet_waits_whatever_production_shows(string? status, string said)
+    {
+        var seen = Deployed(Merged(), status, ChecksState.Passing, Shown("indexer", "Healthy"));
+
+        seen.State.Should().Be(MissionReleaseState.Waiting);
+        seen.Detail.Should().Contain(said);
+    }
+
+    [Theory]
+    [InlineData("failure")]
+    [InlineData("error")]
+    public void A_release_that_the_deployer_could_not_apply_failed(string status)
+    {
+        Deployed(Merged(), status).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Failed && seen.Detail.Contains($"says {status}"));
+    }
+
+    [Fact]
+    public void An_applied_release_waits_for_each_application_and_one_about_no_application_is_what_the_deployer_said()
+    {
+        Deployed(Merged(), "success", ChecksState.Passing, Shown("indexer", "Healthy"), Shown("player", "Degraded")).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Waiting && seen.Detail.Contains("player") && seen.Detail.Contains("Degraded"));
+        Deployed(Merged(), "success", ChecksState.Passing, Shown("indexer", null)).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Waiting && seen.Detail.Contains("cannot be read now"));
+        Deployed(Merged(), "success").Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Verified && seen.Detail.Contains("names no application that runs"));
+        Deployed(Merged(), null).State.Should().Be(MissionReleaseState.Waiting, "with no application, the word of the deployer is all there is: nothing is verified without it");
+    }
+
+    [Fact]
+    public void A_release_by_a_deployer_follows_its_pull_request_and_the_pipeline_of_the_merge_first()
+    {
+        Deployed(null, "success").State.Should().Be(MissionReleaseState.Waiting);
+        Deployed(new ReleasePullRequest(9, ReleasePullRequest.Open, Head, null, null), "success").State.Should().Be(MissionReleaseState.Waiting);
+        Deployed(new ReleasePullRequest(9, ReleasePullRequest.Closed, Head, null, null), null).State.Should().Be(MissionReleaseState.Failed);
+        Deployed(Merged(), "success", ChecksState.Failing, Shown("indexer", "Healthy")).State.Should().Be(MissionReleaseState.Failed, "a red pipeline on the merge is a failed release, whatever was applied");
+    }
 }

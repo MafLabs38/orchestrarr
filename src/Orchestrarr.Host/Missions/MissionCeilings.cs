@@ -43,7 +43,7 @@ internal static class MissionCeilings
         {
             return row;
         }
-        if (WhereTheMergeIsTheRelease(row, granted, applications.Find($"repository:{repository}")?.MergeIsTheRelease == true) is { } released)
+        if (WhereTheMergeIsTheRelease(row, granted, applications.Find($"repository:{repository}")) is { } released)
         {
             return released;
         }
@@ -79,11 +79,23 @@ internal static class MissionCeilings
     // change of versions of images that applications of the fleet run, with the power of each read then, and a pull request that is anything else is left to a person there.
     //
     // There is no stop before production in either case: the merge is the release
-    private static ProblemRow? WhereTheMergeIsTheRelease(ProblemRow row, World granted, bool mergeIsTheRelease)
+    //
+    // Where the repository releases by a branch that a deployer applies and says so (promote.deployStatus, ADR 0122), an image that somebody else makes goes the way of any change of that repository: merged, released by
+    // the release branch, and read in production for its application. The person may stop it before production, as any release by a branch
+    private static ProblemRow? WhereTheMergeIsTheRelease(ProblemRow row, World granted, ApplicationDescription? description)
     {
+        var mergeIsTheRelease = description?.MergeIsTheRelease == true;
         if (row.Why == CeilingReason.ImageMadeElsewhere)
         {
-            return row.ApplicationId is not null && granted >= World.Release && mergeIsTheRelease ? row with { GoesUpTo = Ceiling.Production } : row;
+            if (row.ApplicationId is null || granted < World.Release)
+            {
+                return row;
+            }
+            if (mergeIsTheRelease)
+            {
+                return row with { GoesUpTo = Ceiling.Production };
+            }
+            return description is { ReleaseBranch: not null, DeployStatus: not null } ? row with { GoesUpTo = Ceiling.Production, CanStopBeforeProduction = true } : row;
         }
         if (row.PullRequest is null || !mergeIsTheRelease)
         {
