@@ -534,4 +534,22 @@ public sealed class GitAndReleaseWorldTests
         var none = () => { ready.DeployMachine = null; ready.Validate(); };
         none.Should().Throw<InvalidOperationException>().WithMessage("*DeployMachine*");
     }
+
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_the_git_world_hands_over_the_head_that_is_ready_and_waits_for_no_pipeline_of_a_merge()
+    {
+        // ADR 0119: the gateway merged nothing and says the pull request is ready at its head; the release world asks for the merge
+        var head = new string('c', 40);
+        var plane = Plane();
+        plane.MergeAsync("m1", Arg.Any<CancellationToken>()).Returns(new MissionActResponse(false, "the pipeline of the pull request is not over", [], Retry: true, null), new MissionActResponse(false, null, [], Retry: false, head, Held: true));
+
+        var dossier = await new GitWorld(plane, Options()).RunAsync(Mission("Git"), Quiet, Ct);
+
+        dossier.Commit.Should().Be(head, "the commit that the next world is about is the head that was proved, not a merge");
+        dossier.Claim.Should().Contain("the merge is the release").And.Contain("nothing was merged");
+        dossier.EvidenceDigests.Should().Equal("pipeline:passing");
+        dossier.OpenPoints.Should().BeEmpty();
+        await plane.DidNotReceive().PipelineAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
+    }
 }

@@ -39,9 +39,15 @@ internal static class MissionCeilings
             return Ceilinged(row, Ceiling.NoAction, CeilingReason.NotGranted, false);
         }
         // A repository that nothing verifies, an image that somebody else makes (ADR 0117): the table already said that the change is proved in staging and goes no further; the grant can only lower that
-        if (row.Why is CeilingReason.NothingVerifies or CeilingReason.ImageMadeElsewhere)
+        if (row.Why == CeilingReason.NothingVerifies)
         {
             return row;
+        }
+        // An image that somebody else makes stops at staging, unless the repository that writes it says that its merge is its release (ADR 0119): the release world then merges the change and reads the application in
+        // production, so the row goes as far as the grant of its application does. The application must be known: it is what is read there. There is no stop before production: the merge is the release
+        if (row.Why == CeilingReason.ImageMadeElsewhere)
+        {
+            return row.ApplicationId is not null && granted >= World.Release && applications.Find($"repository:{repository}")?.MergeIsTheRelease == true ? row with { GoesUpTo = Ceiling.Production } : row;
         }
         if (applications.Find($"repository:{repository}")?.MergeDoesNotDeploy != true)
         {

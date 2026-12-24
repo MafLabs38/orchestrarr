@@ -264,4 +264,26 @@ public sealed class ApplicationCatalogTests
 
         read.Should().Throw<InvalidOperationException>().WithMessage($"*{message}*");
     }
+
+
+    [Fact]
+    public void A_merge_that_is_the_release_is_read_from_the_repository_that_says_so()
+    {
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/infra", "kind": "own", "source": "x", "promote": { "mergeIsRelease": true } }, { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeIsRelease": "false" } }, { "id": "repository:example/b", "kind": "own", "source": "x", "promote": { "mergeDeploys": false, "release": "main" } } ] }""");
+
+        catalog.Find("repository:example/infra").Should().Match<ApplicationDescription>(infra => infra.MergeIsTheRelease && infra.ReleasedOnTheForge && !infra.MergeDoesNotDeploy && infra.ReleaseBranch == null);
+        catalog.Find("repository:example/a").Should().Match<ApplicationDescription>(plain => !plain.MergeIsTheRelease && !plain.ReleasedOnTheForge);
+        catalog.Find("repository:example/b").Should().Match<ApplicationDescription>(branch => !branch.MergeIsTheRelease && branch.ReleasedOnTheForge);
+    }
+
+    [Theory]
+    [InlineData("""{ "id": "browser", "kind": "thirdParty", "source": "x", "promote": { "mergeIsRelease": true } }""", "*is said of the repository whose merge deploys*")]
+    [InlineData("""{ "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeIsRelease": true, "mergeDeploys": false } }""", "*cannot be said with promote.mergeDeploys: false or with promote.release*")]
+    [InlineData("""{ "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeIsRelease": 1 } }""", "*is true or false*")]
+    public void A_merge_that_is_the_release_said_where_it_cannot_hold_stops_the_start(string application, string message)
+    {
+        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ {{application}} ] }""");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+    }
 }

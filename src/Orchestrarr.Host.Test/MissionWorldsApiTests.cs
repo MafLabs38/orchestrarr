@@ -5,6 +5,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using NSubstitute;
 using Orchestrarr.Core.Applications;
@@ -355,7 +356,10 @@ public sealed class MissionWorldsApiTests
     {
         public ProductionView? View { get; set; }
 
-        public Task<ProductionView?> ReadAsync(string repository, CancellationToken cancellationToken) => Task.FromResult(View);
+        /// <summary>What Portarr shows of the applications that a test names; the others are shown <see cref="View"/>.</summary>
+        public Dictionary<string, ProductionView?> Views { get; } = new(StringComparer.Ordinal);
+
+        public Task<ProductionView?> ReadAsync(string repository, CancellationToken cancellationToken) => Task.FromResult(Views.TryGetValue(repository, out var named) ? named : View);
     }
 
     /// <summary>Answers the decisions in turn, the last one for ever: a controller that sends a mission back once and then grants.</summary>
@@ -399,6 +403,12 @@ public sealed class MissionWorldsApiTests
         /// <summary>What Portarr shows of production.</summary>
         public FakeProduction Production { get; } = new();
 
+        /// <summary>The files of the repositories of the scope where the product reads the versions of the images (ADR 0028), when a test needs them: each is a Kubernetes manifest of <c>example/shop</c>.</summary>
+        public IReadOnlyDictionary<string, string>? Manifests { get; init; }
+
+        /// <summary>What <c>Missions:SandboxWorldLimits</c> lowers, by application.</summary>
+        public IReadOnlyDictionary<string, string>? WorldLimits { get; init; }
+
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
             base.ConfigureWebHost(builder);
@@ -411,6 +421,13 @@ public sealed class MissionWorldsApiTests
                 if (Clock is not null)
                 {
                     services.AddSingleton<TimeProvider>(Clock);
+                }
+                if (Manifests is not null)
+                {
+                    services.RemoveAll<Orchestrarr.Core.Infrastructure.DescriptionScope>();
+                    services.AddSingleton(new Orchestrarr.Core.Infrastructure.DescriptionScope([], [new Orchestrarr.Core.Infrastructure.RepositoryScope("example/shop", "kubernetes", ["apps/**/*.yaml"])]));
+                    services.RemoveAll<Orchestrarr.Core.Infrastructure.IInfrastructureSource>();
+                    services.AddSingleton<Orchestrarr.Core.Infrastructure.IInfrastructureSource>(new FakeCode(Manifests));
                 }
                 services.AddSingleton<IAgentGateway>(Controller);
                 services.AddSingleton<IPullRequestFacts>(forge);
@@ -429,6 +446,10 @@ public sealed class MissionWorldsApiTests
             builder.UseEnvironment("Development");
             builder.UseSetting("Missions:Sandbox", "true");
             builder.UseSetting("Missions:SandboxMaxWorld", "Release");
+            foreach (var (application, world) in WorldLimits ?? new Dictionary<string, string>())
+            {
+                builder.UseSetting($"Missions:SandboxWorldLimits:{application}", world);
+            }
             builder.UseSetting("Missions:ForbiddenPaths:0", ".github/**");
             builder.UseSetting("Missions:ForbiddenPaths:1", "infra/prod/**");
             builder.UseSetting("Missions:BotRebaseRecheckSeconds", "0");
@@ -444,6 +465,12 @@ public sealed class MissionWorldsApiTests
                 builder.UseSetting("Tasks:Runners:1:Token", OtherToken);
             }
         }
+    }
+
+    private sealed class FakeCode(IReadOnlyDictionary<string, string> manifests) : Orchestrarr.Core.Infrastructure.IInfrastructureSource
+    {
+        public Task<Orchestrarr.Core.Infrastructure.InfrastructureSnapshot> ReadAsync(IReadOnlyList<Orchestrarr.Core.Infrastructure.RepositoryScope> scope, CancellationToken cancellationToken) =>
+            Task.FromResult(new Orchestrarr.Core.Infrastructure.InfrastructureSnapshot(DateTimeOffset.UnixEpoch, [.. manifests.Select(file => new Orchestrarr.Core.Infrastructure.InfrastructureFile("example/shop", file.Key, "kubernetes", file.Value))], []));
     }
 
     /// <summary>The trail of the missions, which a test can switch off: every entry is then refused.</summary>
@@ -577,6 +604,184 @@ public sealed class MissionWorldsApiTests
 
         factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.Closed);
         factory.Services.GetRequiredService<IMissionStore>().ForProblem("p-worlds").Select(mission => mission.World).Should().Equal(World.Staging, World.Git, World.Release);
+    }
+
+    // --- a repository whose merge is its release (ADR 0119)
+
+    private static readonly ApplicationCatalog ReleasedByMerge = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeIsRelease": true } } ] }""");
+
+    private const string BrowserManifest = "apps/browser/deployment.yaml";
+
+    // A repository that a GitOps controller deploys from: the forge shows that a merge may deploy, the description says that the merge is the release, and the product read where the image of the browser is written
+    private static WorldsFactory DeployedFromItsBranch(FakeForge forge, IReadOnlyDictionary<string, string>? limits = null)
+    {
+        forge.ChangedPaths = [BrowserManifest];
+        forge.PullBehindBy = 0;
+        forge.ManifestAtHead = "containers:\n  - image: example/browser:v2\n";
+        return new WorldsFactory(forge)
+        {
+            Catalog = ReleasedByMerge,
+            Frames = new FixedFrames(new RepositoryFrame(true, false, ["no workflow was found (a GitOps controller may watch the branch)"])),
+            Manifests = new Dictionary<string, string> { [BrowserManifest] = "containers:\n  - image: example/browser:v1\n" },
+            WorldLimits = limits,
+        };
+    }
+
+    // The image of an application that somebody else makes, written in the repository: the problem names the application, and for a lot its members name theirs
+    private static async Task StartImageProblemAsync(WorldsFactory factory, params LotMember[] others)
+    {
+        (await factory.Services.GetRequiredService<Orchestrarr.Core.Infrastructure.InfrastructureCatalog>().GetAsync(refresh: true, Ct)).ReadAt.Should().NotBeNull("the code of the scope is read before the release asks where the images are written");
+        var entry = new PlanEntry("p-worlds", "browser", "ImageUpdate", "Move the image of the browser", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head, Members: others.Length == 0 ? null : others);
+        factory.Services.GetRequiredService<PreparedApprovals>().Prepare(entry, entry.Validation.By);
+        var started = await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
+        started.Ok.Should().BeTrue(started.Refusal);
+    }
+
+    // Staging proves the head; the Git world is told that the pull request is ready and hands over that head, with nothing merged; what comes back is the release mission, started
+    private static async Task<string> WalkToTheMergeThatReleasesAsync(WorldsFactory factory, HttpClient runner)
+    {
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        var held = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        held.GetProperty("held").GetBoolean().Should().BeTrue(held.ToString());
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/handover", new { claim = "ready", whatChangedAndWhy = "the merge is the release", evidenceDigests = new[] { "pipeline:passing" }, openPoints = Array.Empty<string>(), complex = false, commit = Head }, Ct)).EnsureSuccessStatusCode();
+        var release = await NextMissionAsync(factory, runner, "Release");
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/started", null, Ct)).EnsureSuccessStatusCode();
+        return release;
+    }
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_the_git_world_merges_nothing_and_the_release_world_merges_then_reads_production()
+    {
+        var forge = new FakeForge();
+        using var factory = DeployedFromItsBranch(forge);
+        await StartImageProblemAsync(factory);
+        using var runner = Runner(factory);
+
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        // The Git world: a pipeline that is not over is waited for, then the pull request is held, ready at its head. Nothing is merged
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        forge.HeadChecks = ChecksState.Pending;
+        var waiting = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        waiting.GetProperty("retry").GetBoolean().Should().BeTrue(waiting.ToString());
+        forge.HeadChecks = ChecksState.Passing;
+        var held = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        held.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        held.GetProperty("held").GetBoolean().Should().BeTrue(held.ToString());
+        held.GetProperty("commit").GetString().Should().Be(Head);
+        forge.Merged.Should().BeFalse("a merge that deploys is never made in the Git world");
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/handover", new { claim = "ready", whatChangedAndWhy = "the merge is the release", evidenceDigests = new[] { "pipeline:passing" }, openPoints = Array.Empty<string>(), complex = false, commit = Head }, Ct)).EnsureSuccessStatusCode();
+
+        // The release world: the gateway merges the head that the controller accepted, as the deployment it is, once
+        var release = await NextMissionAsync(factory, runner, "Release");
+        (await ClaimAsyncById(factory, release)).Should().Be(Head, "the release is offered the head that was proved and accepted");
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct)).GetProperty("state").GetString().Should().Be("waiting");
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        asked.GetProperty("allowed").GetBoolean().Should().BeTrue(asked.ToString());
+        asked.GetProperty("commit").GetString().Should().Be(MergeCommit);
+        forge.Merged.Should().BeTrue();
+        var again = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        again.GetProperty("allowed").GetBoolean().Should().BeTrue("a release that is found merged is reported, not made twice");
+
+        // Production is read for the application of the problem, by its own name, against what the merged file writes
+        factory.Production.Views["browser"] = new ProductionView("browser", "Healthy", ["example/browser:v1"]);
+        var before = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+        before.GetProperty("state").GetString().Should().Be("waiting");
+        before.GetProperty("detail").GetString().Should().Contain("browser still runs example/browser:v1");
+        factory.Production.Views["browser"] = new ProductionView("browser", "Healthy", ["example/browser:v2"]);
+        var after = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+        after.GetProperty("state").GetString().Should().Be("verified", after.ToString());
+        after.GetProperty("version").GetString().Should().Be("v2");
+
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{release}/handover", new { claim = "released and verified", whatChangedAndWhy = "merged", evidenceDigests = new[] { "deploy:exit=0:sha256=aa", "verify:exit=0:sha256=bb" }, openPoints = Array.Empty<string>(), complex = false, commit = Head }, Ct)).EnsureSuccessStatusCode();
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.Closed);
+        factory.Services.GetRequiredService<IMissionStore>().ForProblem("p-worlds").Select(mission => mission.World).Should().Equal(World.Staging, World.Git, World.Release);
+    }
+
+    [Theory]
+    [InlineData(2, MergeState.Unknown, ChecksState.Passing, true, false)]
+    [InlineData(0, MergeState.Conflicting, ChecksState.Passing, true, false)]
+    [InlineData(0, MergeState.Clean, ChecksState.Failing, false, false)]
+    [InlineData(null, MergeState.Clean, ChecksState.Passing, false, true)]
+    public async Task Where_the_merge_is_the_release_a_pull_request_that_is_not_ready_is_not_held(int? behind, MergeState state, ChecksState checks, bool backToStaging, bool askedAgain)
+    {
+        var forge = new FakeForge();
+        using var factory = DeployedFromItsBranch(forge);
+        await StartImageProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        forge.PullBehindBy = behind;
+        forge.PullMerge = state;
+        forge.HeadChecks = checks;
+
+        var answer = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        answer.GetProperty("held").GetBoolean().Should().BeFalse(answer.ToString());
+        answer.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        answer.GetProperty("conflict").GetBoolean().Should().Be(backToStaging, "a base that moved since staging proved the change sends it back there");
+        answer.GetProperty("retry").GetBoolean().Should().Be(askedAgain);
+        forge.Merged.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_a_change_beyond_the_files_of_the_images_is_not_merged()
+    {
+        var forge = new FakeForge();
+        using var factory = DeployedFromItsBranch(forge);
+        await StartImageProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheMergeThatReleasesAsync(factory, runner);
+        forge.ChangedPaths = [BrowserManifest, "apps/browser/ingress.yaml"];
+
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        asked.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        asked.GetProperty("retry").GetBoolean().Should().BeFalse();
+        asked.GetProperty("refusal").GetString().Should().Contain("apps/browser/ingress.yaml").And.Contain("a person merges it");
+        forge.Merged.Should().BeFalse("the merge would deploy more than the version that staging proved");
+    }
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_the_grant_of_every_application_of_a_lot_is_read_before_the_merge()
+    {
+        var forge = new FakeForge();
+        using var factory = DeployedFromItsBranch(forge, new Dictionary<string, string> { ["player"] = "Staging" });
+        await StartImageProblemAsync(factory, new LotMember("image:browser", null, null, "example/browser v1 → v2", "ImageUpdate", 1, "browser"), new LotMember("image:player", null, null, "example/player 1.4 → 1.5", "ImageUpdate", 2, "player"));
+        using var runner = Runner(factory);
+        var release = await WalkToTheMergeThatReleasesAsync(factory, runner);
+
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        asked.GetProperty("allowed").GetBoolean().Should().BeFalse(asked.ToString());
+        asked.GetProperty("refusal").GetString().Should().Contain("the grant of player does not reach the release world");
+        forge.Merged.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_a_base_that_moved_after_the_git_world_refuses_the_merge()
+    {
+        // The proof is asked for before the merge: the head is the commit that staging proved and the base has not moved since, or nothing is merged
+        var forge = new FakeForge();
+        using var factory = DeployedFromItsBranch(forge);
+        await StartImageProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheMergeThatReleasesAsync(factory, runner);
+        forge.PullBehindBy = 1;
+
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        asked.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        asked.GetProperty("failures").EnumerateArray().Select(failure => failure.GetString()).Should().Contain(nameof(PreconditionFailure.ArtifactNotProvedInStaging));
+        forge.Merged.Should().BeFalse();
     }
 
     private static readonly ApplicationCatalog ReleasedByBranch = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false, "release": "production" } } ] }""");

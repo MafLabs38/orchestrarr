@@ -32,6 +32,19 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         return proved is not null && string.Equals(proved[MissionEvidence.ArtifactTree.Length..], read.MergeTree, StringComparison.Ordinal);
     }
 
+    // Where the merge is the release (ADR 0119), the proof is asked for before the merge: the pull request is at the commit whose tree staging proved and its base has not moved since, so the merge makes that tree.
+    // Once it is merged, the tree that the merge made says it, as everywhere else
+    private bool? ProvedBeforeItsMerge(string problemId, PullRequestFacts read)
+    {
+        if (read.Merged)
+        {
+            return ArtifactProvedInStaging(problemId, read);
+        }
+        var staged = missions.ForProblem(problemId).Where(mission => mission.World == World.Staging).Select(mission => dossiers.Get(mission.Id)).LastOrDefault(dossier => dossier is not null);
+        return staged is { Commit: { } commit } && staged.EvidenceDigests.Any(digest => digest.StartsWith(MissionEvidence.ArtifactTree, StringComparison.Ordinal))
+            && string.Equals(commit, read.HeadSha, StringComparison.Ordinal) && read.BehindBy == 0;
+    }
+
     public async ValueTask<ObservedFacts> FactsAsync(FactsQuery query, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(query);
@@ -66,6 +79,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
                 // The dossier names the commit that the agent finished at, and that is the commit that the control plane audited
                 WorkerClaimMatchesFacts: query.Dossier?.Commit is { } stated && string.Equals(stated, branch.Sha, StringComparison.Ordinal),
                 MergeMayDeploy: mayDeploy,
+                MergeLeftToTheRelease: frames?.MergeIsTheRelease(entry.Repositories[0]) == true,
                 HeadCommit: branch.Sha,
                 ChangedPaths: branch.Paths,
                 Repository: entry.Repositories[0],
@@ -92,11 +106,13 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             // request the problem is not stored yet: the head that its plan entry names (the conductor's, never a worker's claim) is the change whose workflows are read
             var (mayDeploy, frame) = await FrameAsync(repositories, query.World, entry is null ? query.ChangeHead : read?.HeadSha, cancellationToken);
             return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WorkerClaimMatchesFacts: false,
-                MergeMayDeploy: mayDeploy, FrameReasons: frame.Reasons, FrameNotices: frame.Notices);
+                MergeMayDeploy: mayDeploy, FrameReasons: frame.Reasons, FrameNotices: frame.Notices, MergeLeftToTheRelease: repositories is [var only] && frames?.MergeIsTheRelease(only) == true);
         }
-        // Once the pull request is merged, what runs is the commit that the merge made on the base branch: the commit, the checks and the tree that the later worlds are about
-        var commit = read.Merged && read.MergeCommit is { } merged ? merged : read.HeadSha;
-        var checks = read.Merged ? read.MergeChecks : read.Checks;
+        // Once the pull request is merged, what runs is the commit that the merge made on the base branch: the commit, the checks and the tree that the later worlds are about. Where the merge is the release (ADR 0119), the
+        // merge is the deployment of the head that was proved and accepted: every world is about that head and its pipeline, before the merge and after it
+        var byMerge = frames?.MergeIsTheRelease(entry.Repositories[0]) == true;
+        var commit = read.Merged && !byMerge && read.MergeCommit is { } merged ? merged : read.HeadSha;
+        var checks = read.Merged && !byMerge ? read.MergeChecks : read.Checks;
         var (mergeMayDeploy, frameRead) = await FrameAsync(repositories, query.World, commit, cancellationToken);
         // A pull request proved as it is has no change of an agent to show: its lines are read on the forge in the world where the version is chosen, so that the controller judges what is written and not what a title says (ADR 0091)
         var lines = query.World == World.Staging && branches is not null && defaults is not null ? await LinesAsync(entry.Repositories[0], read.HeadSha, deadline.Token, cancellationToken) : null;
@@ -104,9 +120,10 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             BudgetAvailable: true,
             DiffIsClean: read.PathsComplete,
             CiGreenOnExactCommit: checks switch { ChecksState.Passing => true, ChecksState.Failing => false, _ => null },
-            ArtifactIsTheOneProvedInStaging: ArtifactProvedInStaging(query.ProblemId, read),
+            ArtifactIsTheOneProvedInStaging: byMerge ? ProvedBeforeItsMerge(query.ProblemId, read) : ArtifactProvedInStaging(query.ProblemId, read),
             WorkerClaimMatchesFacts: query.Dossier?.Commit is { } claimed && string.Equals(claimed, commit, StringComparison.Ordinal),
             MergeMayDeploy: mergeMayDeploy,
+            MergeLeftToTheRelease: byMerge,
             HeadCommit: commit,
             ChangedPaths: read.ChangedPaths,
             Repository: entry.Repositories[0],
@@ -114,7 +131,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             ChangeReading: lines,
             Merged: read.Merged,
             BaseWasRedBeforeMerge: read.Merged ? read.BaseWasRed : null,
-            Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], cancellationToken) : null,
+            Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], entry.Applications(), cancellationToken) : null,
             FrameReasons: frameRead.Reasons, FrameNotices: frameRead.Notices);
     }
 
@@ -226,14 +243,17 @@ internal sealed class GuardedForgeActs(IForgeActs inner, IReadOnlyList<string> a
 /// <summary>The health of a deployed application, read by the control plane itself (never the worker's word): a sentence for the controller, or null when it is not read.</summary>
 internal interface ISandboxHealth
 {
-    Task<string?> ReadAsync(string repository, CancellationToken cancellationToken);
+    /// <param name="repository">The repository of the problem.</param>
+    /// <param name="applicationIds">The applications of the problem: what is read where the repository only writes the images of applications that somebody else makes (ADR 0119).</param>
+    /// <param name="cancellationToken">Stops the reading.</param>
+    Task<string?> ReadAsync(string repository, IReadOnlyList<string> applicationIds, CancellationToken cancellationToken);
 }
 
 internal sealed class HttpSandboxHealth(string host, int basePort, IApplicationCatalog? applications = null) : ISandboxHealth
 {
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(5) };
 
-    public async Task<string?> ReadAsync(string repository, CancellationToken cancellationToken)
+    public async Task<string?> ReadAsync(string repository, IReadOnlyList<string> applicationIds, CancellationToken cancellationToken)
     {
         // An application that has no health route (a database) declares in the private description that its port is the check (CASE-12): the control plane then reads that the port accepts a connection, the same fact that the runner reads
         if (applications?.Find($"repository:{repository}")?.Declared?.CheckByPort == true)
@@ -358,6 +378,7 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<ActSupport>()
             .AddSingleton<MergeAct>()
             .AddSingleton<DeployAct>()
+            .AddSingleton<MergeRelease>()
             .AddSingleton<ReleaseAct>()
             .AddSingleton<ReleaseForge>()
             .AddSingleton<ReleaseState>()
@@ -388,8 +409,7 @@ internal static class SandboxMissionsExtensions
         {
             made = GitHubAppPushCredentials.Create(github, missions.SandboxAgentAppClientId, File.ReadAllText(missions.SandboxAgentAppKeyFile), TransportOf(provider).Handler(ForgeCallPriority.Act),
                 said: refusal => provider.GetRequiredService<ILoggerFactory>().CreateLogger("Orchestrarr.Missions.PushCredentials").LogWarning("{Refusal}", refusal),
-                releaseBranchOf: repository => provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>().Find($"repository:{repository}")?.ReleaseBranch,
-                mergeDoesNotDeploy: repository => provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>().Find($"repository:{repository}")?.MergeDoesNotDeploy == true);
+                described: repository => provider.GetRequiredService<Orchestrarr.Core.Applications.IApplicationCatalog>().Find($"repository:{repository}"));
         }
         else if (!string.IsNullOrWhiteSpace(missions.SandboxAgentTokenFile))
         {

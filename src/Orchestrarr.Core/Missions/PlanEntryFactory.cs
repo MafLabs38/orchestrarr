@@ -126,8 +126,8 @@ public static partial class PlanEntryFactory
         var application = rows[0].ApplicationId ?? repository[(repository.IndexOf('/', StringComparison.Ordinal) + 1)..];
         var items = 0;
         var members = rows.Select(row => row.PullRequest is { } number
-            ? new LotMember(row.Id, number, row.HeadSha, Described(row), row.Kind.ToString())
-            : new LotMember(row.Id, null, null, DescribedWithNoPullRequest(row), row.Kind.ToString(), ++items)).ToList();
+            ? new LotMember(row.Id, number, row.HeadSha, Described(row), row.Kind.ToString(), ApplicationId: row.ApplicationId)
+            : new LotMember(row.Id, null, null, DescribedWithNoPullRequest(row), row.Kind.ToString(), ++items, row.ApplicationId)).ToList();
         var pullRequests = members.Where(member => member.PullRequest is not null).Select(member => member.Label).ToList();
         const string Then = "then build it and run its tests and its image there. Merging and releasing are the work of the next worlds.";
         var bring = pullRequests.Count == 0 ? string.Empty : $"bring the pull requests {string.Join(", ", pullRequests)} into one branch, one commit for each, ";

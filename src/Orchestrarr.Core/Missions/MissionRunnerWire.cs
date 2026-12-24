@@ -17,9 +17,10 @@ public sealed record MissionStepRequest(string? Step, string? State, string? Out
 
 /// <summary>
 /// What the act gateway answers to a runner that asks for a merge or a deployment (ADR 0043): whether the act may be done, and for a merge that was done the commit that it made. A refusal says why, in the words of the checks;
-/// <c>Retry</c> says that only a pipeline that is not over yet stands in the way, so that asking again later may change the answer.
+/// <c>Retry</c> says that only a pipeline that is not over yet stands in the way, so that asking again later may change the answer. <c>Held</c>: the merge of this repository is its release (ADR 0119), so nothing was merged; the pull request
+/// is ready at <c>Commit</c>, its head, with its pipeline green, and the release world merges it.
 /// </summary>
-public sealed record MissionActResponse(bool Allowed, string? Refusal, IReadOnlyList<string> Failures, bool Retry, string? Commit, bool Conflict = false);
+public sealed record MissionActResponse(bool Allowed, string? Refusal, IReadOnlyList<string> Failures, bool Retry, string? Commit, bool Conflict = false, bool Held = false);
 
 /// <summary>The state of the pipeline on the commit that a mission works on, read by the control plane from the forge: <c>passing</c>, <c>failing</c>, <c>pending</c> or <c>unknown</c>.</summary>
 public sealed record MissionPipelineResponse(string State, string? Commit);

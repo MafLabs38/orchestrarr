@@ -488,7 +488,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
     // What a failure of the frame means, in words the maintainer reads (the facts source says what it read: the reasons of the repository's frame)
     private static string FrameRefusal(PreconditionFailure failure) => failure switch
     {
-        PreconditionFailure.MergeMayDeployUnderGitMandate => "a merge into it may deploy, which is the release world's act (merging it under a release mandate is not built)",
+        PreconditionFailure.MergeMayDeployUnderGitMandate => "a merge into it may deploy, which is the release world's act (the release world merges only where the description of the repository says promote.mergeIsRelease)",
         _ => failure.ToString(),
     };
 

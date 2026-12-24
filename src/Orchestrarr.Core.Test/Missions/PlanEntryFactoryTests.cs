@@ -178,4 +178,19 @@ public sealed class PlanEntryFactoryTests
 
         entry.Objective.Should().Be("Solve the problem of kind FailingCi of example/shop.");
     }
+
+
+    [Fact]
+    public void A_lot_of_images_that_one_repository_writes_names_every_application_they_are()
+    {
+        // ADR 0119: what is read in production after the merge is each application of the lot, not only the first
+        var browser = Row("image:browser", pullRequest: null, head: null) with { Kind = ProblemKind.ImageUpdate, ParsedChange = null, ApplicationId = "browser", Source = "example/shop" };
+        var player = Row("image:player", pullRequest: null, head: null) with { Kind = ProblemKind.ImageUpdate, ParsedChange = null, ApplicationId = "player", Source = "example/shop" };
+
+        var lot = PlanEntryFactory.FromLot([browser, player], "alice", Now, World.Release, new MissionBudget(20, 3, 50));
+        var alone = PlanEntryFactory.From(browser, "alice", Now, World.Release, new MissionBudget(20, 3, 50));
+
+        lot!.Applications().Should().Equal("browser", "player");
+        alone!.Applications().Should().Equal("browser");
+    }
 }

@@ -156,4 +156,60 @@ public sealed class ReleaseObserverTests
     {
         ReleaseObserver.TagOf(image).Should().Be(tag);
     }
+
+
+    // --- a release made by the merge itself (ADR 0119)
+
+    private static readonly Orchestrarr.Core.Infrastructure.ImageReference[] Written = [Orchestrarr.Core.Infrastructure.ImageReference.Parse("example/browser:v2@sha256:" + "1111111111111111111111111111111111111111111111111111111111111111")!];
+
+    private static KeyValuePair<string, ProductionView?> Of(string application, string status, params string[] images) => new(application, new ProductionView(application, status, images));
+
+    [Fact]
+    public void A_merge_that_is_the_release_is_verified_when_each_application_runs_what_the_merged_files_write_and_is_healthy()
+    {
+        var checkedAt = MergedAt.AddMinutes(3);
+        var browser = new KeyValuePair<string, ProductionView?>("browser", new ProductionView("browser", "Healthy", ["docker.io/example/browser:v2"], new ProductionCheck("Healthy", "HTTP 200 in 12 ms", checkedAt)));
+
+        var seen = ReleaseObserver.ObserveMerge("example/infra", 12, merged: true, closed: false, Written, [browser]);
+
+        seen.State.Should().Be(MissionReleaseState.Verified);
+        seen.Version.Should().Be("v2", "the tag that is written, whatever the digest beside it and the registry in front");
+        seen.CheckedAt.Should().Be(checkedAt);
+        seen.Detail.Should().Contain("browser runs docker.io/example/browser:v2").And.Contain("HTTP 200 in 12 ms");
+    }
+
+    [Fact]
+    public void A_merge_that_is_the_release_waits_for_every_application_of_the_problem()
+    {
+        Orchestrarr.Core.Infrastructure.ImageReference[] two = [.. Written, Orchestrarr.Core.Infrastructure.ImageReference.Parse("example/player:1.5")!];
+
+        ReleaseObserver.ObserveMerge("example/infra", 12, true, false, two, [Of("browser", "Healthy", "example/browser:v2"), Of("player", "Healthy", "example/player:1.4")])
+            .Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Waiting && seen.Detail.Contains("player still runs example/player:1.4"));
+        ReleaseObserver.ObserveMerge("example/infra", 12, true, false, two, [Of("browser", "Healthy", "example/browser:v2"), Of("player", "Healthy", "example/player:1.5")])
+            .Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Verified && seen.Version == "v2, 1.5" && seen.CheckedAt == null);
+    }
+
+    [Theory]
+    [InlineData("Healthy", "example/browser:v1", "still runs example/browser:v1")]
+    [InlineData("Degraded", "example/browser:v2", "Portarr says Degraded")]
+    [InlineData("Healthy", "example/other:v2", "none of which is an image that the change writes")]
+    public void A_merge_that_is_the_release_is_not_verified_while_production_does_not_run_it_healthy(string status, string image, string said)
+    {
+        var seen = ReleaseObserver.ObserveMerge("example/infra", 12, true, false, Written, [Of("browser", status, image)]);
+
+        seen.State.Should().Be(MissionReleaseState.Waiting);
+        seen.Detail.Should().Contain(said);
+        seen.Version.Should().BeNull();
+    }
+
+    [Fact]
+    public void A_merge_that_is_the_release_says_what_it_cannot_read_and_never_takes_it_for_a_release_that_runs()
+    {
+        ReleaseObserver.ObserveMerge("example/infra", 12, false, false, null, []).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Waiting && seen.Detail.Contains("not merged yet"));
+        ReleaseObserver.ObserveMerge("example/infra", 12, false, true, null, []).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Failed && seen.Detail.Contains("closed without being merged"));
+        ReleaseObserver.ObserveMerge("example/infra", 12, true, false, null, [Of("browser", "Healthy", "example/browser:v2")]).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Waiting && seen.Detail.Contains("cannot be read now"));
+        ReleaseObserver.ObserveMerge("example/infra", 12, true, false, [new("example/browser", null, "sha256:aa")], [Of("browser", "Healthy", "example/browser:v2")]).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Waiting && seen.Detail.Contains("no image with a tag"));
+        ReleaseObserver.ObserveMerge("example/infra", 12, true, false, Written, [new("browser", null)]).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Waiting && seen.Detail.Contains("what browser runs in production cannot be read now"));
+        ReleaseObserver.ObserveMerge("example/infra", 12, true, false, Written, []).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Waiting && seen.Detail.Contains("names no application"));
+    }
 }

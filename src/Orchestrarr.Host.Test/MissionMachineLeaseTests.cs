@@ -17,5 +17,6 @@ public sealed class MissionMachineLeaseTests
         MissionRunnerEndpoints.TakesMachine(World.Release, Described(null)).Should().BeTrue("a release that deploys on a deployment machine holds one");
         MissionRunnerEndpoints.TakesMachine(World.Release, null).Should().BeTrue("a repository with no description is not released through a branch");
         MissionRunnerEndpoints.TakesMachine(World.Git, Described("production")).Should().BeFalse("the Git world has no machine");
+        MissionRunnerEndpoints.TakesMachine(World.Release, new ApplicationDescription("repository:example/infra", "own", "example/infra", MergeIsTheRelease: true)).Should().BeFalse("a merge that is the release is made on the forge (ADR 0119)");
     }
 }

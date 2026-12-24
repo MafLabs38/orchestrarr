@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Forge;
 
 namespace Orchestrarr.Providers.GitHub;
@@ -26,14 +27,12 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
     // Why no credential was handed out, for the operator (never the token): a ruleset that is missing is not a forge that did not answer
     private readonly Action<string>? _said;
 
-    // The branch that a repository's description says deploys it (ADR 0098), when it has one: it is guarded as the default branch is, whatever its name
-    private readonly Func<string, string?>? _releaseBranchOf;
-    private readonly Func<string, bool>? _mergeDoesNotDeploy;
+    // What the description of a repository declares, when it has one: the branch that deploys it (ADR 0098), guarded as the default branch is whatever its name, and whether a merge into its default branch does not deploy (ADR 0118)
+    private readonly Func<string, ApplicationDescription?>? _described;
 
-    private GitHubAppPushCredentials(HttpClient http, string clientId, RSA key, TimeProvider time, Action<string>? said, Func<string, string?>? releaseBranchOf, Func<string, bool>? mergeDoesNotDeploy)
+    private GitHubAppPushCredentials(HttpClient http, string clientId, RSA key, TimeProvider time, Action<string>? said, Func<string, ApplicationDescription?>? described)
     {
-        _releaseBranchOf = releaseBranchOf;
-        _mergeDoesNotDeploy = mergeDoesNotDeploy;
+        _described = described;
         _http = http;
         _clientId = clientId;
         _key = key;
@@ -48,7 +47,7 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
     private static partial Regex ClientId();
 
     /// <summary>The App is named by its client id (or its numeric id) and its private key in PEM; the key is read once, here.</summary>
-    public static GitHubAppPushCredentials Create(GitHubOptions options, string clientId, string privateKeyPem, HttpMessageHandler? handler = null, TimeProvider? time = null, Action<string>? said = null, Func<string, string?>? releaseBranchOf = null, Func<string, bool>? mergeDoesNotDeploy = null)
+    public static GitHubAppPushCredentials Create(GitHubOptions options, string clientId, string privateKeyPem, HttpMessageHandler? handler = null, TimeProvider? time = null, Action<string>? said = null, Func<string, ApplicationDescription?>? described = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         if (string.IsNullOrWhiteSpace(clientId) || !ClientId().IsMatch(clientId))
@@ -69,7 +68,7 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
         http.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
         http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("orchestrarr", "1"));
         http.DefaultRequestHeaders.Add("X-GitHub-Api-Version", "2022-11-28");
-        return new GitHubAppPushCredentials(http, clientId, key, time ?? TimeProvider.System, said, releaseBranchOf, mergeDoesNotDeploy);
+        return new GitHubAppPushCredentials(http, clientId, key, time ?? TimeProvider.System, said, described);
     }
 
     public async Task<PushCredential?> IssueAsync(string repositoryFullName, bool pipelines, CancellationToken cancellationToken)
@@ -139,10 +138,11 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
             return false;
         }
         // The branches a merge can integrate into: the default branch, main and the release branch that the description declares (a production branch of any name), when they exist
-        var release = _releaseBranchOf?.Invoke(repository);
+        var declared = _described?.Invoke(repository);
+        var release = declared?.ReleaseBranch;
         var branches = new[] { branch, "main", release }.OfType<string>().Where(name => name.Length > 0).Distinct(StringComparer.Ordinal).ToList();
         // An integration branch whose merge is declared not to deploy may take pull requests only (ADR 0118): every other one is a branch that deploys, or may be
-        var integrationOnly = branch != "main" && branch != release && _mergeDoesNotDeploy?.Invoke(repository) == true ? branch : null;
+        var integrationOnly = branch != "main" && branch != release && declared?.MergeDoesNotDeploy == true ? branch : null;
         foreach (var guarded in branches)
         {
             // Only a branch that the forge says does not exist is skipped: a read that failed for any other reason fails closed
