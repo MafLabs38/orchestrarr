@@ -19,18 +19,25 @@ internal static class WrittenImages
     // The Terraform files of a repository of images are small: past this, the rest is not read
     private const int MaxTerraformBytes = 2_000_000;
 
-    /// <summary>Starts the images that <paramref name="range"/> (the two ends of a <c>git diff</c> in the clone of the machine) adds, keeps what was seen running as evidence, and returns what is said of it for the report (empty when the change writes no image).</summary>
-    public static async Task<string> StartAsync(Func<string, TimeSpan, Task<ShellResult>> onMachine, string range, TimeSpan timeout, List<string> evidence, Func<string, Task> report, TimeProvider? time = null)
+    /// <summary>Starts the images that the change from <paramref name="before"/> to <paramref name="after"/> (two commits in the clone of the machine) adds, keeps what was seen running as evidence, and returns what is said of it for the report (empty when the change writes no image).</summary>
+    public static async Task<string> StartAsync(Func<string, TimeSpan, Task<ShellResult>> onMachine, string before, string after, TimeSpan timeout, List<string> evidence, Func<string, Task> report, TimeProvider? time = null)
     {
-        var diff = await onMachine($"cd ~/work/repo && git diff -U0 {range}", TimeSpan.FromMinutes(2));
+        var diff = await onMachine($"cd ~/work/repo && git diff -U0 \"{before}\" \"{after}\"", TimeSpan.FromMinutes(2));
         var images = diff.ExitCode != 0 || diff.TimedOut ? [] : ImageOnlyChange.AddedIn(diff.Output).Where(image => image.IsPullable).Select(image => image.Written).ToList();
         // A version that lives in a Terraform variable is on no line with its image: those images are read in the files of the two ends, and the ones that only the change has are written by it (ADR 0121)
+        var unread = string.Empty;
         if (!diff.TimedOut && diff.ExitCode == 0 && diff.Output.Contains(".tf", StringComparison.Ordinal))
         {
-            var (before, after) = Ends(range);
-            var was = await TerraformAsync(onMachine, before);
-            var now = await TerraformAsync(onMachine, after);
-            images = [.. images.Concat(now.Except(was, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal)];
+            // An end that could not be read whole says nothing: with no "before", every image of "after" would be taken for one that the change writes
+            if (await TerraformAsync(onMachine, before) is { } was && await TerraformAsync(onMachine, after) is { } now)
+            {
+                images = [.. images.Concat(now.Except(was, StringComparer.Ordinal)).Distinct(StringComparer.Ordinal)];
+            }
+            else
+            {
+                unread = "; its Terraform files could not be read whole, so the images whose version a variable holds were not looked for";
+                await report("The Terraform files of the change could not be read whole: the images whose version a variable holds are not looked for");
+            }
         }
         // Said in the sentence below, so that an image that was not tried is not read as one that did not start
         var written = images.Count;
@@ -64,27 +71,39 @@ internal static class WrittenImages
         }
         if (images.Count == 0)
         {
-            return string.Empty;
+            return unread;
         }
-        return $"; of the {written} image(s) it writes, the runner tried {tried} and saw running: {(seen.Count == 0 ? "none" : string.Join(", ", seen))}";
+        return $"{unread}; of the {written} image(s) it writes, the runner tried {tried} and saw running: {(seen.Count == 0 ? "none" : string.Join(", ", seen))}";
     }
 
-    // The two ends of a range of git diff, as git reads them: "a b" compares a with b, "a...b" compares what a and b have in common with b
-    private static (string Before, string After) Ends(string range)
+    // The Terraform files of a commit, each line with its path, read as text; null when they could not be read whole (a failure, the bound reached), which is not "no image"
+    private static async Task<IReadOnlyList<string>?> TerraformAsync(Func<string, TimeSpan, Task<ShellResult>> onMachine, string commit)
     {
-        var dots = range.IndexOf("...", StringComparison.Ordinal);
-        if (dots > 0)
+        // git grep ends with 1 when no file matches (a commit with no Terraform file); pipefail makes the bound a failure, since head then closes the pipe before the end
+        var files = await onMachine($"cd ~/work/repo && set -o pipefail && c=$(git rev-parse --verify -q \"{commit}^{{commit}}\") && {{ git grep -I -e '' \"$c\" -- '*.tf' || [ $? = 1 ]; }} | head -c {MaxTerraformBytes}", TimeSpan.FromMinutes(2));
+        if (files.TimedOut || files.ExitCode != 0 || files.Output.Length >= MaxTerraformBytes)
         {
-            return ($"$(git merge-base {range[..dots]} {range[(dots + 3)..]})", range[(dots + 3)..]);
+            return null;
         }
-        var space = range.IndexOf(' ', StringComparison.Ordinal);
-        return space > 0 ? (range[..space], range[(space + 1)..]) : (range, "HEAD");
-    }
-
-    // The Terraform files of a commit, one after the other and bounded, read as text; nothing when they cannot be read
-    private static async Task<IReadOnlyList<string>> TerraformAsync(Func<string, TimeSpan, Task<ShellResult>> onMachine, string commit)
-    {
-        var files = await onMachine($"cd ~/work/repo && git grep -h -I -e '' \"{commit}\" -- '*.tf' | head -c {MaxTerraformBytes}", TimeSpan.FromMinutes(2));
-        return files.TimedOut ? [] : [.. TerraformVariableImages.Read(files.Output).Select(image => image.Written)];
+        // A variable is of its module: the files of one folder are read together, and never with those of another (two modules may name a variable alike)
+        var folders = new Dictionary<string, System.Text.StringBuilder>(StringComparer.Ordinal);
+        foreach (var line in files.Output.Split('\n'))
+        {
+            // "<commit>:<path>:<text>"
+            var path = line.IndexOf(':', StringComparison.Ordinal);
+            var text = path < 0 ? -1 : line.IndexOf(':', path + 1);
+            if (text < 0)
+            {
+                continue;
+            }
+            var file = line[(path + 1)..text];
+            var folder = file.LastIndexOf('/') is var slash and >= 0 ? file[..slash] : string.Empty;
+            if (!folders.TryGetValue(folder, out var content))
+            {
+                folders[folder] = content = new System.Text.StringBuilder();
+            }
+            content.Append(line, text + 1, line.Length - text - 1).Append('\n');
+        }
+        return [.. folders.Values.SelectMany(content => TerraformVariableImages.Read(content.ToString())).Select(image => image.Written).Distinct(StringComparer.Ordinal)];
     }
 }

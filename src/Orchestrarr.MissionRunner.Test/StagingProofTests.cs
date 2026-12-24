@@ -927,7 +927,7 @@ public sealed class StagingProofTests
         var shell = new ScriptedShell((_, arguments) =>
         {
             var script = arguments[^1];
-            if (script.Contains("git diff -U0 origin/HEAD...pr", StringComparison.Ordinal))
+            if (script.Contains("git diff -U0 \"$(git merge-base origin/HEAD pr)\" \"pr\"", StringComparison.Ordinal))
             {
                 return Ok(diff);
             }
@@ -965,38 +965,80 @@ public sealed class StagingProofTests
             return Task.FromResult(Ok(diff));
         }
 
-        var said = await WrittenImages.StartAsync(OnMachine, "a b", TimeSpan.FromMinutes(15), evidence, line => { lines.Add(line); return Task.CompletedTask; }, clock);
+        var said = await WrittenImages.StartAsync(OnMachine, "a", "b", TimeSpan.FromMinutes(15), evidence, line => { lines.Add(line); return Task.CompletedTask; }, clock);
 
         evidence.Should().Equal("image:started=example/browser:v2");
         lines.Should().Contain(line => line.Contains("example/player:1.5 and the images after it were not tried", StringComparison.Ordinal));
         said.Should().Contain("of the 2 image(s) it writes, the runner tried 1");
     }
 
+    // What `git grep` prints for the Terraform files of a commit: each line with the commit and its path
+    private static string TerraformOf(string commit, string browser, string folder = "terraform") =>
+        string.Join('\n', new[]
+        {
+            $"{folder}/main.tf:module \"browser\" {{", $"{folder}/main.tf:  image = \"example/browser\"", $"{folder}/main.tf:  tag   = var.image_tags.browser", $"{folder}/main.tf:}}",
+            $"{folder}/main.tf:module \"player\" {{", $"{folder}/main.tf:  image = \"example/player\"", $"{folder}/main.tf:  tag   = var.image_tags.player", $"{folder}/main.tf:}}",
+            $"{folder}/variables.tf:variable \"image_tags\" {{", $"{folder}/variables.tf:  default = {{", $"{folder}/variables.tf:    browser = \"{browser}\"", $"{folder}/variables.tf:    player  = \"1.5\"", $"{folder}/variables.tf:  }}", $"{folder}/variables.tf:}}",
+        }.Select(line => $"{commit}:{line}")) + "\n";
+
+    private const string TerraformDiff = "+++ b/terraform/variables.tf\n@@ -3 +3 @@\n+    browser = \"v2\"\n";
+
+    private static async Task<(List<string> Evidence, List<string> Scripts, string Said)> StartTerraformAsync(Func<string, ShellResult?> grep, string diff = TerraformDiff)
+    {
+        var evidence = new List<string>();
+        var scripts = new List<string>();
+        Task<ShellResult> OnMachine(string script, TimeSpan _)
+        {
+            scripts.Add(script);
+            if (script.Contains("docker run -d", StringComparison.Ordinal))
+            {
+                return Task.FromResult(Ok("IMAGE-STARTED\n"));
+            }
+            return Task.FromResult(script.Contains("git grep", StringComparison.Ordinal) ? grep(script) ?? Ok(string.Empty) : Ok(diff));
+        }
+
+        var said = await WrittenImages.StartAsync(OnMachine, "before", "after", TimeSpan.FromMinutes(15), evidence, _ => Task.CompletedTask);
+        return (evidence, scripts, said);
+    }
+
     [Fact]
     public async Task The_images_whose_version_a_Terraform_variable_holds_are_started_when_the_change_writes_them()
     {
-        const string main = "module \"browser\" {\n  image = \"example/browser\"\n  tag   = var.image_tags.browser\n}\nmodule \"player\" {\n  image = \"example/player\"\n  tag   = var.image_tags.player\n}\n";
-        static string Variables(string browser) => $"variable \"image_tags\" {{\n  default = {{\n    browser = \"{browser}\"\n    player  = \"1.5\"\n  }}\n}}\n";
-        var evidence = new List<string>();
-        var started = new List<string>();
-        Task<ShellResult> OnMachine(string script, TimeSpan _)
-        {
-            if (script.Contains("docker run -d", StringComparison.Ordinal))
-            {
-                started.Add(script);
-                return Task.FromResult(Ok("IMAGE-STARTED\n"));
-            }
-            if (script.Contains("git grep", StringComparison.Ordinal))
-            {
-                return Task.FromResult(Ok(main + Variables(script.Contains("\"before\"", StringComparison.Ordinal) ? "v1" : "v2")));
-            }
-            return Task.FromResult(Ok("+++ b/terraform/variables.tf\n@@ -3 +3 @@\n+    browser = \"v2\"\n"));
-        }
-
-        var said = await WrittenImages.StartAsync(OnMachine, "before after", TimeSpan.FromMinutes(15), evidence, _ => Task.CompletedTask);
+        var (evidence, scripts, said) = await StartTerraformAsync(script => Ok(script.Contains("before", StringComparison.Ordinal) ? TerraformOf("c1", "v1") : TerraformOf("c2", "v2")));
 
         evidence.Should().Equal(["image:started=example/browser:v2"], "the image that the change does not touch is not started again");
-        started.Should().ContainSingle().Which.Should().Contain("'example/browser:v2'");
+        scripts.Where(script => script.Contains("docker run -d", StringComparison.Ordinal)).Should().ContainSingle().Which.Should().Contain("'example/browser:v2'");
         said.Should().Contain("of the 1 image(s) it writes");
+    }
+
+    [Fact]
+    public async Task A_change_that_touches_no_Terraform_file_reads_none()
+    {
+        var (evidence, scripts, _) = await StartTerraformAsync(_ => Ok(TerraformOf("c2", "v2")), "+++ b/apps/a.yaml\n@@ -3 +3 @@\n+  - image: example/browser:v2\n");
+
+        scripts.Should().NotContain(script => script.Contains("git grep", StringComparison.Ordinal));
+        evidence.Should().Equal("image:started=example/browser:v2");
+    }
+
+    [Fact]
+    public async Task An_end_that_cannot_be_read_starts_no_image_of_Terraform_and_it_is_said()
+    {
+        // With no "before", every image of "after" would look written by the change
+        var (evidence, scripts, said) = await StartTerraformAsync(script => script.Contains("before", StringComparison.Ordinal) ? new ShellResult(128, "fatal: bad revision", false) : Ok(TerraformOf("c2", "v2")));
+
+        scripts.Should().NotContain(script => script.Contains("docker run -d", StringComparison.Ordinal));
+        evidence.Should().BeEmpty();
+        said.Should().Contain("could not be read whole");
+    }
+
+    [Fact]
+    public async Task A_variable_is_read_with_the_files_of_its_own_folder_only()
+    {
+        // Another module names its variable alike with another default: it does not change what the first folder writes
+        var (evidence, _, _) = await StartTerraformAsync(script => Ok(script.Contains("before", StringComparison.Ordinal)
+            ? TerraformOf("c1", "v1")
+            : TerraformOf("c2", "v2") + "c2:zz/modules/other/variables.tf:variable \"image_tags\" {\nc2:zz/modules/other/variables.tf:  default = {\nc2:zz/modules/other/variables.tf:    browser = \"v9\"\nc2:zz/modules/other/variables.tf:  }\nc2:zz/modules/other/variables.tf:}\n"));
+
+        evidence.Should().Equal("image:started=example/browser:v2");
     }
 }

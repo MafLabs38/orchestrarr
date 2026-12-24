@@ -299,7 +299,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
 
     // The images that the pushed commit writes are started by the runner itself (ADR 0119): what is said of it for the report
     private Task<string> StartWrittenImagesAsync(string machine, string head, string pushed, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken) =>
-        WrittenImages.StartAsync((script, timeout) => OnMachineAsync(machine, script, timeout, cancellationToken), $"{head} {pushed}", TimeSpan.FromMinutes(options.StepTimeoutMinutes), evidence, report);
+        WrittenImages.StartAsync((script, timeout) => OnMachineAsync(machine, script, timeout, cancellationToken), head, pushed, TimeSpan.FromMinutes(options.StepTimeoutMinutes), evidence, report);
 
     // The clone and the notes that a previous try left, made ready for the next one: the default branch is fetched (what it moved to is the agent's to rebase on), and what the try before produced for the
     // controller to read (the findings, the pipeline justification) is cleared, so that it is not read twice. What the first try found is the runner's own memory (the agent is root on the machine and could forge a file there).

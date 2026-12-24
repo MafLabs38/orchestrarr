@@ -12,7 +12,7 @@ A first lot on a repository of applications that somebody else makes, described 
 
 ## Decision
 
-1. **The runner also reads the Terraform files of the two ends of the change** (the commit before and the commit after), as text: an image is a name with a version that the default of a variable gives, written as `image` beside `tag = var.<name>[.<key>]` in the same block, or as `"<name>:${var.<name>[.<key>]}"`.
+1. **The runner also reads the Terraform files of the two ends of the change** (the commit before and the commit after), as text, folder by folder: an image is a name with a version that the default of a variable gives, written as `image` beside `tag = var.<name>[.<key>]` in the same block, or as `"<name>:${var.<name>[.<key>]}"`.
 2. **The images that only the end after has are the ones the change writes.** They are started like the others (alone, with no setting, seen still running, within the time of one step and the bound of images), and each one seen running is the same evidence.
 3. **Nothing is evaluated.** The files are never handed to Terraform; a version that no default gives, or that is not the grammar of a version, is not an image and nothing is started for it.
 4. **The control plane's strict reading does not change** (ADR 0119 point 3): a change of versions through a variable is not read there as a change of versions only, so such a repository does not take the way where the merge is the release. What merges and deploys it is another decision.
@@ -20,4 +20,5 @@ A first lot on a repository of applications that somebody else makes, described 
 ## Consequences
 
 - An image that needs a setting to stay up (a tunnel that wants its credentials, a tool that ends at once) is said "did not start and stay up alone", as before: it is a fact for the controller and the reader of the pull request, not a stop.
-- Other ways of writing a version apart from its image (a local value, a file of variables that is not committed) are not read: nothing is started for them, as today.
+- Other ways of writing a version apart from its image (a local value) are not read: nothing is started for them, as today. A file of variables (`terraform.tfvars`, `*.auto.tfvars`, committed or not) is not read either: where one replaces a default, what is started is the default, and the evidence names that image.
+- The files of one folder are read together and never with those of another: a variable is of its module. An end of the change that cannot be read whole (a failure, files past the bound) says nothing: no image of Terraform is started then, and the report says so.

@@ -81,4 +81,18 @@ public sealed class TerraformVariableImagesTests
 
         Read(odd).Should().BeEmpty();
     }
+
+    [Fact]
+    public void Files_with_Windows_line_ends_are_read_the_same()
+    {
+        Read((Main + "\n" + Variables).Replace("\n", "\r\n", StringComparison.Ordinal)).Should().BeEquivalentTo(Read(Main + "\n" + Variables));
+    }
+
+    [Fact]
+    public void A_default_that_is_itself_an_expression_gives_no_version()
+    {
+        const string computed = "variable \"proxy_tag\" {\n  default = \"${local.proxy}\"\n}\nresource \"docker_image\" \"proxy\" {\n  name = \"example/proxy:${var.proxy_tag}\"\n}\n";
+
+        Read(computed).Should().BeEmpty();
+    }
 }
