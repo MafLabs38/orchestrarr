@@ -28,10 +28,10 @@ public sealed class GitHubReleaseSourceTests
     {
         var handler = new Handler(_ => (HttpStatusCode.OK, """[ { "number": 9, "state": "closed", "merged_at": "2026-12-15T12:00:00Z", "merge_commit_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "head": { "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } ]"""));
 
-        var pull = await Source(handler).LatestPullRequestAsync("example/shop", "main", "develop", Ct);
+        var pull = await Source(handler).LatestPullRequestAsync("example/shop", "main", "develop", null, Ct);
 
         pull.Should().Be(new ReleasePullRequest(9, ReleasePullRequest.Merged, new string('a', 40), new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero), new string('b', 40)));
-        handler.Paths.Should().ContainSingle().Which.Should().Contain("base=main").And.Contain("head=example%3Adevelop").And.Contain("state=all");
+        handler.Paths.Should().ContainSingle().Which.Should().Contain("base=main").And.Contain("head=example%3Adevelop").And.Contain("state=all").And.Contain("per_page=1&");
     }
 
     [Theory]
@@ -42,7 +42,7 @@ public sealed class GitHubReleaseSourceTests
         var merged = mergedAt is null ? "null" : $"\"{mergedAt}\"";
         var handler = new Handler(_ => (HttpStatusCode.OK, $$"""[ { "number": 4, "state": "{{state}}", "merged_at": {{merged}}, "head": { "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } } ]"""));
 
-        var pull = await Source(handler).LatestPullRequestAsync("example/shop", "main", "develop", Ct);
+        var pull = await Source(handler).LatestPullRequestAsync("example/shop", "main", "develop", null, Ct);
 
         pull!.State.Should().Be(expected);
         pull.MergedAt.Should().BeNull();
@@ -56,7 +56,7 @@ public sealed class GitHubReleaseSourceTests
     [InlineData(HttpStatusCode.OK, """[ { "number": 4, "state": "open" } ]""")]
     public async Task No_pull_request_that_can_be_read_is_none(HttpStatusCode status, string body)
     {
-        (await Source(new Handler(_ => (status, body))).LatestPullRequestAsync("example/shop", "main", "develop", Ct)).Should().BeNull();
+        (await Source(new Handler(_ => (status, body))).LatestPullRequestAsync("example/shop", "main", "develop", null, Ct)).Should().BeNull();
     }
 
     [Theory]
@@ -67,7 +67,7 @@ public sealed class GitHubReleaseSourceTests
     {
         var handler = new Handler(_ => (HttpStatusCode.OK, "[]"));
 
-        (await Source(handler).LatestPullRequestAsync(repository, release, integration, Ct)).Should().BeNull();
+        (await Source(handler).LatestPullRequestAsync(repository, release, integration, null, Ct)).Should().BeNull();
         handler.Paths.Should().BeEmpty();
     }
 
@@ -89,6 +89,17 @@ public sealed class GitHubReleaseSourceTests
     public async Task A_repository_with_no_release_that_can_be_read_has_none(HttpStatusCode status, string body)
     {
         (await Source(new Handler(_ => (status, body))).LatestReleaseAsync("example/shop", Ct)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task The_release_of_a_commit_is_the_pull_request_at_that_commit_even_when_a_later_one_exists()
+    {
+        var mine = new string('a', 40);
+        var handler = new Handler(_ => (HttpStatusCode.OK, $$"""[ { "number": 22, "state": "closed", "merged_at": "2026-12-15T13:00:00Z", "merge_commit_sha": "{{new string('d', 40)}}", "head": { "sha": "{{new string('c', 40)}}" } }, { "number": 20, "state": "closed", "merged_at": "2026-12-15T12:00:00Z", "merge_commit_sha": "{{new string('b', 40)}}", "head": { "sha": "{{mine}}" } } ]"""));
+
+        (await Source(handler).LatestPullRequestAsync("example/shop", "main", "develop", mine, Ct))!.Number.Should().Be(20, "a later release of the same branches does not hide the one of this commit");
+        (await Source(handler).LatestPullRequestAsync("example/shop", "main", "develop", new string('e', 40), Ct))!.Number.Should().Be(22, "no pull request at that commit: the newest is what there is");
+        handler.Paths.Should().AllSatisfy(path => path.Should().Contain("per_page=30"));
     }
 
     [Fact]

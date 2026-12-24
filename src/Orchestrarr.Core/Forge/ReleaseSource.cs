@@ -19,8 +19,9 @@ public sealed record PublishedRelease(string Tag, DateTimeOffset PublishedAt);
 /// </summary>
 public interface IReleaseSource
 {
-    /// <summary>The newest pull request from <paramref name="integrationBranch"/> into <paramref name="releaseBranch"/>, open, merged or closed, or null when there is none.</summary>
-    Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, CancellationToken cancellationToken);
+    /// <summary>The pull request from <paramref name="integrationBranch"/> into <paramref name="releaseBranch"/>, open, merged or closed, or null when there is none: the newest one whose head is
+    /// <paramref name="ofCommit"/> when one of the recent ones is, else the newest. A later release of the same pair of branches (another problem's, or a person's) does not hide the one of a commit.</summary>
+    Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string? ofCommit, CancellationToken cancellationToken);
 
     /// <summary>The release of the repository that was published last, or null when there is none.</summary>
     Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken);
@@ -41,7 +42,7 @@ public static class CommitStatus
 /// <summary>Used when no forge is connected.</summary>
 public sealed class NoReleaseSource : IReleaseSource
 {
-    public Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, CancellationToken cancellationToken) => Task.FromResult<ReleasePullRequest?>(null);
+    public Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string? ofCommit, CancellationToken cancellationToken) => Task.FromResult<ReleasePullRequest?>(null);
 
     public Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken) => Task.FromResult<PublishedRelease?>(null);
 

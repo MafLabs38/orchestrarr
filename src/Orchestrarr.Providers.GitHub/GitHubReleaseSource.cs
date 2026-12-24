@@ -34,19 +34,27 @@ public sealed partial class GitHubReleaseSource : IReleaseSource
         return new GitHubReleaseSource(http);
     }
 
-    public async Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, CancellationToken cancellationToken)
+    // How many of the newest pull requests of a pair of branches are looked at to find the one of a commit
+    private const int Recent = 30;
+
+    public async Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string? ofCommit, CancellationToken cancellationToken)
     {
         if (!RepositoryName().IsMatch(repositoryFullName) || !BranchName.IsValid(releaseBranch) || !BranchName.IsValid(integrationBranch))
         {
             return null;
         }
         var owner = repositoryFullName[..repositoryFullName.IndexOf('/', StringComparison.Ordinal)];
-        using var list = await GetAsync($"repos/{repositoryFullName}/pulls?state=all&sort=created&direction=desc&per_page=1&base={Uri.EscapeDataString(releaseBranch)}&head={Uri.EscapeDataString($"{owner}:{integrationBranch}")}", cancellationToken);
+        using var list = await GetAsync($"repos/{repositoryFullName}/pulls?state=all&sort=created&direction=desc&per_page={(ofCommit is null ? 1 : Recent)}&base={Uri.EscapeDataString(releaseBranch)}&head={Uri.EscapeDataString($"{owner}:{integrationBranch}")}", cancellationToken);
         if (list?.RootElement is not { ValueKind: JsonValueKind.Array } pulls || pulls.GetArrayLength() == 0)
         {
             return null;
         }
-        var pull = pulls[0];
+        // The release of a commit is the newest pull request at that commit; a later one of the same branches does not hide it
+        var pull = pulls.EnumerateArray().FirstOrDefault(one => ofCommit is not null && one.TryGetProperty("head", out var at) && at.TryGetProperty("sha", out var its) && its.ValueKind == JsonValueKind.String && string.Equals(its.GetString(), ofCommit, StringComparison.Ordinal));
+        if (pull.ValueKind != JsonValueKind.Object)
+        {
+            pull = pulls[0];
+        }
         var merged = pull.TryGetProperty("merged_at", out var mergedAt) && mergedAt.ValueKind == JsonValueKind.String ? mergedAt.GetDateTimeOffset() : (DateTimeOffset?)null;
         var open = pull.TryGetProperty("state", out var state) && state.GetString() == "open";
         var head = pull.TryGetProperty("head", out var h) && h.TryGetProperty("sha", out var sha) ? sha.GetString() : null;

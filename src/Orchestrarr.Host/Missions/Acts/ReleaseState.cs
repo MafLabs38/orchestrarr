@@ -39,7 +39,7 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
     private async Task<MissionReleaseResponse> ByBranchAsync(ActTarget target, string releaseBranch, string integrationBranch, string commit, string? deployStatus, CancellationToken ct)
     {
         var repository = target.Repository;
-        var pullRequest = await forge.Releases.LatestPullRequestAsync(repository, releaseBranch, integrationBranch, ct);
+        var pullRequest = await forge.Releases.LatestPullRequestAsync(repository, releaseBranch, integrationBranch, commit, ct);
         // Only the release of the commit that was accepted is this mission's: another pull request of the same pair of branches is somebody else's
         if (pullRequest is not null && !string.Equals(pullRequest.HeadSha, commit, StringComparison.Ordinal))
         {
