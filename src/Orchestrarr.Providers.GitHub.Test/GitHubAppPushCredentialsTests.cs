@@ -15,7 +15,7 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
 
     public void Dispose() => _key.Dispose();
 
-    private sealed class Forge(string? granted, bool guarded = true, bool mainExists = true, bool mainGuarded = true, bool failRules = false, bool productionGuarded = false, string guardedBy = "update") : HttpMessageHandler
+    private sealed class Forge(string? granted, bool guarded = true, bool mainExists = true, bool mainGuarded = true, bool failRules = false, bool productionGuarded = false, string integrationRules = "update,deletion") : HttpMessageHandler
     {
         public List<(HttpMethod Method, string Path, string? Authorization, string Body)> Requests { get; } = [];
 
@@ -33,7 +33,7 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
                 "/repos/example/shop/installation" => """{ "id": 4242 }""",
                 "/app/installations/4242/access_tokens" when granted is not null => $$"""{ "token": "ghs_the_token", "expires_at": "2026-11-27T10:00:00Z", "permissions": {{granted}} }""",
                 "/repos/example/shop" => """{ "default_branch": "develop" }""",
-                "/repos/example/shop/rules/branches/develop" => guarded ? $$"""[ { "type": "{{guardedBy}}" }, { "type": "deletion" } ]""" : """[ { "type": "non_fast_forward" }, { "type": "deletion" } ]""",
+                "/repos/example/shop/rules/branches/develop" => guarded ? $"[ {string.Join(", ", integrationRules.Split(',').Select(type => $$"""{ "type": "{{type}}" }"""))} ]" : """[ { "type": "pull_request" }, { "type": "deletion" } ]""",
                 "/repos/example/shop/branches/main" when mainExists => """{ "name": "main" }""",
                 "/repos/example/shop/rules/branches/main" => mainGuarded ? """[ { "type": "update" }, { "type": "deletion" } ]""" : """[ { "type": "update" } ]""",
                 "/repos/example/shop/branches/production" => """{ "name": "production" }""",
@@ -45,7 +45,8 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
         }
     }
 
-    private GitHubAppPushCredentials Credentials(Forge forge) => GitHubAppPushCredentials.Create(new GitHubOptions(), "Iv23example", _key.ExportRSAPrivateKeyPem(), forge, _time);
+    private GitHubAppPushCredentials Credentials(Forge forge, bool mergeDoesNotDeploy = false) =>
+        GitHubAppPushCredentials.Create(new GitHubOptions(), "Iv23example", _key.ExportRSAPrivateKeyPem(), forge, _time, mergeDoesNotDeploy: _ => mergeDoesNotDeploy);
 
     [Fact]
     public async Task A_credential_is_asked_for_one_repository_with_the_permissions_of_the_operation_under_an_assertion_signed_by_the_app()
@@ -138,13 +139,33 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
         forge.Requests.Should().Contain(request => request.Method == HttpMethod.Delete && request.Path == "/installation/token" && request.Authorization == "ghs_the_token");
     }
 
-    // ADR 0118: a branch that takes pull requests only is guarded enough, so that an admin merges with the ordinary button
+    // ADR 0118: an integration branch whose merge is declared not to deploy may take pull requests only, so that its admin merges with the ordinary button
     [Fact]
-    public async Task A_credential_is_handed_out_where_the_branch_takes_pull_requests_only_and_cannot_be_deleted()
+    public async Task An_integration_branch_whose_merge_does_not_deploy_may_take_pull_requests_only()
     {
-        using var credentials = Credentials(new Forge("""{ "contents": "write" }""", guardedBy: "pull_request"));
+        using var credentials = Credentials(new Forge("""{ "contents": "write" }""", integrationRules: "pull_request,deletion"), mergeDoesNotDeploy: true);
 
         (await credentials.IssueAsync("example/shop", pipelines: false, Ct)).Should().NotBeNull();
+    }
+
+    [Theory]
+    [InlineData("pull_request,deletion", false, "its merge may deploy: only the update rule keeps the token from merging")]
+    [InlineData("pull_request", true, "the branch could be deleted")]
+    [InlineData("non_fast_forward,deletion", true, "the token could push to the branch")]
+    public async Task No_credential_is_handed_out_where_the_integration_branch_is_not_kept_from_the_token(string rules, bool mergeDoesNotDeploy, string because)
+    {
+        using var credentials = Credentials(new Forge("""{ "contents": "write" }""", integrationRules: rules), mergeDoesNotDeploy);
+
+        (await credentials.IssueAsync("example/shop", pipelines: false, Ct)).Should().BeNull(because);
+    }
+
+    [Fact]
+    public async Task The_branches_that_deploy_keep_the_update_rule_whatever_the_description_says()
+    {
+        // main has the update rule without the deletion rule in this forge: declaring that a merge does not deploy relaxes the integration branch only
+        using var credentials = Credentials(new Forge("""{ "contents": "write" }""", mainGuarded: false, integrationRules: "pull_request,deletion"), mergeDoesNotDeploy: true);
+
+        (await credentials.IssueAsync("example/shop", pipelines: false, Ct)).Should().BeNull();
     }
 
     [Fact]
