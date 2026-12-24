@@ -70,7 +70,7 @@ public sealed record RepositoryState(
     bool? HasPipeline = null,
     bool? BackupFailing = null);
 
-/// <summary>A running image compared with its registry.</summary>
+/// <summary>A running image compared with its registry. <c>RunByNoApplication</c>: the source shows a workload that runs it and that it ties to no application, so <c>AppIds</c> does not name everyone who runs it.</summary>
 public sealed record ImageState(
     string Reference,
     string? Current,
@@ -79,7 +79,8 @@ public sealed record ImageState(
     ImageChange Change,
     string? RepositoryFullName,
     IReadOnlyList<Placement> Placements,
-    IReadOnlyList<string>? AppIds = null);
+    IReadOnlyList<string>? AppIds = null,
+    bool RunByNoApplication = false);
 
 /// <summary>An application of the fleet as the source names it: what a person calls it, and the name of its icon (the source serves the picture).</summary>
 public sealed record ApplicationInfo(string Id, string Name, string? Icon);

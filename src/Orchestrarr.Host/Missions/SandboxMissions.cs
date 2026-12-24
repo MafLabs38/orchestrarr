@@ -15,10 +15,39 @@ namespace Orchestrarr.Host.Missions;
 /// with rulesets, so nothing is read or declared about tags and branches the agent could write (ADR 0063 point 7).
 /// </summary>
 internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pulls, IMissionStore missions, IDossierStore dossiers, ISandboxHealth? health = null, RepairRegistry? repairs = null, FrameReadings? frames = null,
-    TimeSpan? forgeDeadline = null, IBranchSource? branches = null, IDefaultBranchSource? defaults = null)
+    TimeSpan? forgeDeadline = null, IBranchSource? branches = null, IDefaultBranchSource? defaults = null, MergeReleaseReading? releases = null)
     : IFactsSource
 {
     private readonly TimeSpan _forgeDeadline = forgeDeadline ?? TimeSpan.FromSeconds(20);
+
+    // The health of what was released. Where the merge is the release, the applications are those of the release (ADR 0119, ADR 0120): the same reading as the gateway's, and when it cannot say who they are
+    // the health is said unreadable, never read for a name that runs nothing
+    private async Task<string?> HealthAsync(PlanEntry entry, PullRequestFacts read, bool byMerge, CancellationToken ct)
+    {
+        if (health is null)
+        {
+            return null;
+        }
+        if (!byMerge || releases is null)
+        {
+            return await health.ReadAsync(entry.Repositories[0], entry.Applications(), ct);
+        }
+        // Who the applications are is read on the forge and in the fleet, within the time of the forge: this is called while the lock of the problem is held, and a slow source must not hold its stop
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(_forgeDeadline);
+        IReadOnlyList<string> found = [];
+        try
+        {
+            found = (await releases.ApplicationsAsync(entry, entry.Repositories[0], read, deadline.Token))?.Ids ?? [];
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Not read in time: not known
+        }
+        return found.Count > 0
+            ? await health.ReadAsync(entry.Repositories[0], found, ct)
+            : $"{ProductionHealth.Unreadable} the applications of this change, so what runs in production is not known";
+    }
 
     // What was proved in staging is the result of the merge (the tree), and the release is the same tree: a merge made on a base that moved since is another artifact. Unknown until the pull request is merged.
     private bool? ArtifactProvedInStaging(string problemId, PullRequestFacts read)
@@ -127,7 +156,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             ChangeReading: lines,
             Merged: read.Merged,
             BaseWasRedBeforeMerge: read.Merged ? read.BaseWasRed : null,
-            Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], entry.Applications(), cancellationToken) : null,
+            Health: query.World == World.Release ? await HealthAsync(entry, read, byMerge, cancellationToken) : null,
             FrameReasons: frameRead.Reasons, FrameNotices: frameRead.Notices);
     }
 
@@ -374,6 +403,7 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<ActSupport>()
             .AddSingleton<MergeAct>()
             .AddSingleton<DeployAct>()
+            .AddSingleton<MergeReleaseReading>()
             .AddSingleton<MergeRelease>()
             .AddSingleton<ReleaseAct>()
             .AddSingleton<ReleaseForge>()

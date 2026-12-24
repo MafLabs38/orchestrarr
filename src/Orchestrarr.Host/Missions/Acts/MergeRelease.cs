@@ -10,7 +10,7 @@ namespace Orchestrarr.Host.Missions.Acts;
 /// as the change of the version of images that the applications of the problem run in production, each of which the runner of staging started by itself, and only when the grant of every application of the problem reaches
 /// the release world. Where the release stands is then read from the forge (the versions that the change wrote) and from Portarr (what each application runs), never from the worker's word.
 /// </summary>
-internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForgeActs acts, IProductionView production, IGrantSource grants, InfrastructureCatalog infrastructure)
+internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForgeActs acts, IProductionView production, IGrantSource grants, MergeReleaseReading reading)
 {
     public async Task<IResult> ActAsync(string id, ActTarget target, int number, CancellationToken ct)
     {
@@ -72,9 +72,21 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
         {
             return ReleaseObserver.ObserveMerge(repository, number, merged: false, read.Closed, null, []);
         }
-        var written = await ChangeAsync(repository, read, ct) is { Refusal: null } change ? change.Changes : null;
+        var written = await reading.ChangeAsync(repository, read, ct) is { Refusal: null } change ? change.Changes : null;
+        // The applications of a pull request of a bot are those that run the images it changed: not known while its lines or the fleet cannot be read
+        if (await reading.ApplicationsAsync(target.Entry, written ?? [], ct) is not { Ids: var applications })
+        {
+            return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is merged; who runs what it changed cannot be read now.", null);
+        }
+        if (applications.Count == 0)
+        {
+            // With its lines read, no application of the fleet runs what it changes (the gateway refuses such a merge, so it was made another way): there is nothing to read in production, said as it is
+            return new MissionReleaseResponse(MissionReleaseState.Waiting, written is null
+                ? $"The pull request #{number} of {repository} is merged; what it changed cannot be read now."
+                : $"The pull request #{number} of {repository} is merged; no application of the fleet runs the images it changes, so nothing can be read in production.", null);
+        }
         var running = new List<KeyValuePair<string, ProductionView?>>();
-        foreach (var application in target.Entry.Applications())
+        foreach (var application in applications)
         {
             running.Add(new(application, await production.ReadAsync(application, ct)));
         }
@@ -87,11 +99,11 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
     private async Task<(string Why, bool Retry)?> OutOfScopeAsync(ActTarget target, PullRequestFacts read, string commit, CancellationToken ct)
     {
         const string person = "its merge would deploy more than what was proved, and a person merges it";
-        if (ImageFilesOf(target.Repository) is not { } files)
+        if (reading.ImageFilesOf(target.Repository) is not { } files)
         {
             return ("the code of the repository has not been read yet, so the files where its images are written are not known", true);
         }
-        if (await ChangeAsync(target.Repository, read, ct) is not { } change)
+        if (await reading.ChangeAsync(target.Repository, read, ct) is not { } change)
         {
             return ("the lines of the change cannot be read on the forge now", true);
         }
@@ -103,7 +115,19 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
         {
             return ($"{elsewhere.Path} is not a file where the product read the version of an image: {person}", false);
         }
-        var applications = target.Entry.Applications();
+        if (await reading.ApplicationsAsync(target.Entry, change.Changes, ct) is not { } released)
+        {
+            return ("the source of the fleet cannot be read now, so the applications that run these images are not known", true);
+        }
+        var applications = released.Ids;
+        if (applications.Count == 0)
+        {
+            return ($"no application of the fleet runs {string.Join(", ", change.Changes.Select(line => line.From.Written).Distinct(StringComparer.Ordinal))}: {person}", false);
+        }
+        if (released.WhyAPersonMerges is { } left)
+        {
+            return (left, false);
+        }
         var running = new HashSet<string>(StringComparer.Ordinal);
         foreach (var application in applications)
         {
@@ -124,26 +148,5 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
         }
         var lacking = applications.Where(application => grants.MaxWorldFor(application) is not { } granted || granted < World.Release).ToList();
         return lacking.Count > 0 ? ($"the grant of {string.Join(", ", lacking)} does not reach the release world", false) : null;
-    }
-
-    // The files of the repository where the product read the version of an image (ADR 0028), or null when its code has not been read
-    private HashSet<string>? ImageFilesOf(string repository)
-    {
-        var report = infrastructure.Peek();
-        return report.ReadAt is null || report.Error is not null
-            ? null
-            : [.. report.Index.Locations.Where(location => string.Equals(location.Repository, repository, StringComparison.Ordinal)).Select(location => location.Path)];
-    }
-
-    // The change of the pull request, read on the forge as what its head changes since it parted from the commit of its base that the pull request records: that commit never holds the head, so the change reads
-    // the same once the pull request is merged, however it was merged (by this gateway or by a person). Null when the forge cannot be read now
-    private async Task<ImageOnlyChange?> ChangeAsync(string repository, PullRequestFacts read, CancellationToken ct)
-    {
-        if (read.BaseSha is not { Length: > 0 } since || await forge.Branches.CompareAsync(repository, since, read.HeadSha, ct) is not { } compared)
-        {
-            return null;
-        }
-        var kinds = infrastructure.Scope.Repositories.Where(scope => string.Equals(scope.Repository, repository, StringComparison.Ordinal)).Select(scope => scope.Kind).Distinct(StringComparer.Ordinal).ToList();
-        return ImageOnlyChange.Read(compared, kinds, repository);
     }
 }

@@ -916,4 +916,59 @@ public sealed class StagingProofTests
             Directory.Delete(folder, recursive: true);
         }
     }
+
+    // ADR 0119: a pull request (a bot's) that writes the version of an image of others is proved as an agent's change is
+    [Theory]
+    [InlineData("README.md\n")]
+    [InlineData("package.json\n")]
+    public async Task The_images_that_a_pull_request_writes_are_started_by_the_runner_and_only_one_seen_running_is_evidence(string files)
+    {
+        const string diff = "--- a/apps/a.yaml\n+++ b/apps/a.yaml\n@@ -3 +3 @@\n-  - image: example/browser:v1\n+  - image: example/browser:v2\n@@ -9 +9 @@\n-  - image: example/player:1.4\n+  - image: example/player:1.5\n";
+        var shell = new ScriptedShell((_, arguments) =>
+        {
+            var script = arguments[^1];
+            if (script.Contains("git diff -U0 origin/HEAD...pr", StringComparison.Ordinal))
+            {
+                return Ok(diff);
+            }
+            if (script.Contains("docker run -d", StringComparison.Ordinal))
+            {
+                return script.Contains("example/browser:v2", StringComparison.Ordinal) ? Ok("IMAGE-STARTED\n") : new ShellResult(1, "exec format error", TimedOut: false);
+            }
+            return Step(script, files, () => Ok("4 passing"));
+        });
+        var lines = new List<string>();
+
+        var dossier = await new StagingProof(shell, Options(lab: null)).RunAsync(Mission(), line => { lines.Add(line); return Task.CompletedTask; }, Ct);
+
+        dossier.Commit.Should().Be(Head);
+        dossier.EvidenceDigests.Should().Contain("image:started=example/browser:v2", "the runner saw it running");
+        dossier.EvidenceDigests.Should().NotContain(digest => digest.Contains("example/player", StringComparison.Ordinal), "an image that does not stay up is not proved");
+        lines.Should().Contain(line => line.Contains("example/player:1.5 did not start", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task The_images_that_a_change_writes_are_started_within_the_time_of_one_step_and_the_rest_is_said_untried()
+    {
+        const string diff = "+++ b/apps/a.yaml\n@@ -3 +3,2 @@\n+  - image: example/browser:v2\n+  - image: example/player:1.5\n";
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var evidence = new List<string>();
+        var lines = new List<string>();
+        Task<ShellResult> OnMachine(string script, TimeSpan _)
+        {
+            if (script.Contains("docker run -d", StringComparison.Ordinal))
+            {
+                // The first image takes the whole time of the step
+                clock.Advance(TimeSpan.FromMinutes(15));
+                return Task.FromResult(Ok("IMAGE-STARTED\n"));
+            }
+            return Task.FromResult(Ok(diff));
+        }
+
+        var said = await WrittenImages.StartAsync(OnMachine, "a b", TimeSpan.FromMinutes(15), evidence, line => { lines.Add(line); return Task.CompletedTask; }, clock);
+
+        evidence.Should().Equal("image:started=example/browser:v2");
+        lines.Should().Contain(line => line.Contains("example/player:1.5 and the images after it were not tried", StringComparison.Ordinal));
+        said.Should().Contain("of the 2 image(s) it writes, the runner tried 1");
+    }
 }

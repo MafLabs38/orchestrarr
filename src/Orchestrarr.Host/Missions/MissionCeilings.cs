@@ -49,6 +49,12 @@ internal static class MissionCeilings
         {
             return row.ApplicationId is not null && granted >= World.Release && applications.Find($"repository:{repository}")?.MergeIsTheRelease == true ? row with { GoesUpTo = Ceiling.Production } : row;
         }
+        // A pull request of such a repository (a bot's change of a version) takes the same way (the maintainer, 2026-12-24): staging starts the images it writes, the release world merges it only if it reads it as the
+        // change of versions of images that applications of the fleet run, with the power of each read then, and a pull request that is anything else is left to a person there. No stop before production either
+        if (row.PullRequest is not null && applications.Find($"repository:{repository}")?.MergeIsTheRelease == true)
+        {
+            return granted >= World.Release ? Ceilinged(row, Ceiling.Production, CeilingReason.None, false) : Ceilinged(row, Ceiling.Qualification, CeilingReason.NotGranted, false);
+        }
         if (applications.Find($"repository:{repository}")?.MergeDoesNotDeploy != true)
         {
             // What a merge would deploy is not merged, but the staging proves the change all the same (the maintainer, 2026-12-11). The rows whose point is the merge itself have nothing to prove there

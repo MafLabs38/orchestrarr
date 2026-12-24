@@ -32,7 +32,14 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
         {
             return Results.Ok(new MissionReleaseResponse(MissionReleaseState.Waiting, "the release cannot be followed now: its release branch, the accepted commit or the default branch is not known", null));
         }
-        var pullRequest = await forge.Releases.LatestPullRequestAsync(repository, releaseBranch, integration.Branch, ct);
+        return Results.Ok(await ByBranchAsync(target, releaseBranch, integration.Branch, commit, ct));
+    }
+
+    // Where a release through a release branch stands (ADR 0098): its pull request, the pipeline of the merge, what was published and what runs
+    private async Task<MissionReleaseResponse> ByBranchAsync(ActTarget target, string releaseBranch, string integrationBranch, string commit, CancellationToken ct)
+    {
+        var repository = target.Repository;
+        var pullRequest = await forge.Releases.LatestPullRequestAsync(repository, releaseBranch, integrationBranch, ct);
         // Only the release of the commit that was accepted is this mission's: another pull request of the same pair of branches is somebody else's
         if (pullRequest is not null && !string.Equals(pullRequest.HeadSha, commit, StringComparison.Ordinal))
         {
@@ -50,7 +57,7 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
         var nothingPublished = merged && (published is null || published.PublishedAt < pullRequest!.MergedAt);
         var nothingShipped = nothingPublished ? await WhyNothingShipsAsync(repository, support.Effective(target), target.Entry.Brief, ct) : null;
         var running = published is not null || nothingShipped is not null ? await production.ReadAsync(repository, ct) : null;
-        return Results.Ok(ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running, nothingShipped));
+        return ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running, nothingShipped);
     }
 
     // The files of the change that the problem carried, as the forge says them: the pull request that counts after a repair, else the one the problem started from

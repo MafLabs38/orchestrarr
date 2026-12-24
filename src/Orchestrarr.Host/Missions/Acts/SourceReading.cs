@@ -42,22 +42,36 @@ internal sealed class SourceReading(ActSupport support, WorkItemCatalog catalog,
         // The items of the problem: those of its repository, and the images that somebody else makes and that this repository writes (ADR 0117), which are items of their own, known by the application they are
         var applications = entry.Applications();
         var items = report.Items.Where(item => IsOfTheRepository(item.RepositoryFullName) || (item.RepositoryFullName is null && item.AppIds.Intersect(applications, StringComparer.Ordinal).Any())).ToList();
-        // A repository that the source does not show, or whose alerts could not be read while the problem is about them, says nothing of the problem: an alert that is not listed is not an alert that is gone
-        var aboutAlerts = entry.IsLot ? entry.Members.Any(member => member.Kind == nameof(ProblemKind.DependencyAlert)) : entry.ProblemClass == nameof(ProblemKind.DependencyAlert);
-        if (!TableWholeness.IsRead(report) || items.Count == 0 || TableWholeness.PullRequestsAreUnread(rows) || (aboutAlerts && rows.Any(row => row.Kind == ProblemKind.DependencyScanUnavailable)))
+        // A repository that the source does not show says nothing of the problem: an alert that is not listed is not an alert that is gone. A problem of images only is the exception: an image that is no longer
+        // behind is no longer an item, and the repository that writes it may be none either, so "nothing listed" in a source that was read is the answer that is waited for
+        if (!TableWholeness.IsRead(report) || (items.Count == 0 && !IsOfImagesOnly(entry)) || TableWholeness.PullRequestsAreUnread(rows) || AlertsAreUnread(entry, rows))
         {
             return unknown;
         }
-        var still = entry.IsLot
-            ? [.. rows.Where(row => entry.Members.Any(member => member.PullRequest is null ? PlanEntryFactory.IsStillTheRowOf(member, row) : member.RowId == row.Id && PlanEntryFactory.IsTheChangeOf(member, row)))]
-            : rows.Where(row => row.ProblemId == entry.ProblemId).ToList();
+        var still = StillListed(entry, rows);
         if (still.Count > 0)
         {
             var settled = leftOpen && entry.IsLot && still.TrueForAll(row => row.PullRequest is null && row.Count is { } now
                 && entry.Members.Any(member => PlanEntryFactory.IsStillTheRowOf(member, row) && PlanEntryFactory.CountOf(member) > now));
             return new MissionSourceResponse(MissionSourceState.Reported, $"The source still reports the problem: {string.Join(" | ", still.Take(5).Select(row => row.Description))}", settled);
         }
-        // The problem may be a pull request, and a list of pull requests cut short or still being read does not say it is gone
-        return TableWholeness.PullRequestsAreWhole(items) ? new MissionSourceResponse(MissionSourceState.Cleared, "The source no longer reports the problem.") : unknown;
+        // The problem may be a pull request, and a list of pull requests cut short or still being read does not say it is gone. An image has no such list: only the repositories are asked
+        return TableWholeness.PullRequestsAreWhole([.. items.Where(item => item.RepositoryFullName is not null)]) ? new MissionSourceResponse(MissionSourceState.Cleared, "The source no longer reports the problem.") : unknown;
     }
+
+    // The alerts of the repository could not be read while the problem is about them
+    private static bool AlertsAreUnread(PlanEntry entry, List<ProblemRow> rows) =>
+        KindsOf(entry).Contains(nameof(ProblemKind.DependencyAlert)) && rows.Exists(row => row.Kind == ProblemKind.DependencyScanUnavailable);
+
+    // Every part of the problem is an image that somebody else makes, changed by an agent: none is a pull request that the source lists
+    private static bool IsOfImagesOnly(PlanEntry entry) =>
+        entry.PullRequest is null && (entry.Members ?? []).All(member => member.PullRequest is null) && KindsOf(entry).All(kind => kind is nameof(ProblemKind.ImageUpdate) or nameof(ProblemKind.FloatingImage));
+
+    private static List<string?> KindsOf(PlanEntry entry) => entry.IsLot ? [.. entry.Members.Select(member => member.Kind)] : [entry.ProblemClass];
+
+    // The rows of the table that are still the problem: for a lot, those of its members
+    private static List<ProblemRow> StillListed(PlanEntry entry, List<ProblemRow> rows) =>
+        entry.IsLot
+            ? [.. rows.Where(row => entry.Members.Any(member => member.PullRequest is null ? PlanEntryFactory.IsStillTheRowOf(member, row) : member.RowId == row.Id && PlanEntryFactory.IsTheChangeOf(member, row)))]
+            : [.. rows.Where(row => row.ProblemId == entry.ProblemId)];
 }
