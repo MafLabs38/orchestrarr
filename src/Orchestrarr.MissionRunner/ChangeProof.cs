@@ -288,7 +288,9 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
         evidence.Add($"{MissionEvidence.ArtifactTree}{tree}");
         evidence.Add($"{MissionEvidence.Repair}{count}");
-        await report($"The pushed commit passes the steps of the repository ({count} file(s))");
+        // A repository that has something to build may write images of others too (ADR 0119): they are started all the same
+        var alsoStarted = await StartWrittenImagesAsync(machine, head, pushed, evidence, report, cancellationToken);
+        await report($"The pushed commit passes the steps of the repository ({count} file(s)){alsoStarted}");
         return new MissionHandOver(
             $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)} and the steps of the repository ({kind}) pass on it, on a staging machine that was restored to its reference and qualified before the job and then worked on by the agent.",
             $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The steps were run by the runner on that commit: {Last(build.Output)}{BeforeSaid(evidence)}. What the change is, the control plane reads on the forge. The agent said: {told}",
@@ -301,7 +303,13 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     private async Task<string> StartWrittenImagesAsync(string machine, string head, string pushed, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
     {
         var diff = await OnMachineAsync(machine, $"cd ~/work/repo && git diff -U0 {head} {pushed}", TimeSpan.FromMinutes(2), cancellationToken);
-        var images = diff.ExitCode != 0 || diff.TimedOut ? [] : ImageOnlyChange.AddedIn(diff.Output).Where(image => image.IsPullable).Select(image => image.Written).Take(MaxImagesStarted).ToList();
+        var images = diff.ExitCode != 0 || diff.TimedOut ? [] : ImageOnlyChange.AddedIn(diff.Output).Where(image => image.IsPullable).Select(image => image.Written).ToList();
+        if (images.Count > MaxImagesStarted)
+        {
+            // Said, so that an image that was not tried is not read as one that did not start
+            await report($"The change writes {images.Count} images: only the first {MaxImagesStarted} are started, the others are not tried");
+            images = [.. images.Take(MaxImagesStarted)];
+        }
         var seen = new List<string>();
         foreach (var image in images)
         {
@@ -326,7 +334,8 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         return $"; of the {images.Count} image(s) it writes, the runner started and saw running: {(seen.Count == 0 ? "none" : string.Join(", ", seen))}";
     }
 
-    private const int MaxImagesStarted = 5;
+    // A lot of one repository may write many images (ADR 0117): the bound is there for a change that would write hundreds
+    private const int MaxImagesStarted = 40;
 
     // Long enough for an image that fails at its start to have stopped
     private const int ImageStartSeconds = 20;

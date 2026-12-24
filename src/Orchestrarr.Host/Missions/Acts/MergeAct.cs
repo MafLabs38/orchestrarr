@@ -60,8 +60,8 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
         return await AnswerAsync(id, repository, number, merged, ct);
     }
 
-    // What the Git world is told where the merge is the release: the pull request is ready (at the head that was proved, up to date with its base, its pipeline green), or why it is not. A base that moved since staging
-    // proved the change makes the merge deploy something that was not proved: the change goes back to staging, as a conflict does (ADR 0083). Nothing is merged or authorised here: the release world asks for the merge
+    // What the Git world is told where the merge is the release: the pull request is ready (at the head that was proved, its pipeline green), or why it is not. Nothing is merged or authorised here: the release world
+    // asks for the merge
     private IResult Held(string id, string head, PullRequestFacts read)
     {
         if (!string.Equals(read.HeadSha, head, StringComparison.Ordinal))

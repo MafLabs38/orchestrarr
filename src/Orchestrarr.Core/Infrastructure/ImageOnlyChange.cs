@@ -58,7 +58,7 @@ public sealed record ImageOnlyChange(IReadOnlyList<ImageLineChange> Changes, str
     {
         var removed = new List<string>();
         var added = new List<string>();
-        foreach (var line in patch.Split('\n').Select(line => line.TrimEnd('\r')).Append("@@"))
+        foreach (var line in patch.Split('\n').Select(line => line.TrimEnd('\r')).Append(string.Empty))
         {
             if (line.StartsWith('-'))
             {
@@ -68,8 +68,9 @@ public sealed record ImageOnlyChange(IReadOnlyList<ImageLineChange> Changes, str
             {
                 added.Add(line[1..]);
             }
-            else if (line.StartsWith("@@", StringComparison.Ordinal))
+            else
             {
+                // A line that did not change, or the start of another hunk, closes the run: what was taken out before it is paired only with what was added right there, never with a line further down
                 if (removed.Count != added.Count)
                 {
                     return "a line is added or removed";

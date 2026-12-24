@@ -135,11 +135,11 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
             : [.. report.Index.Locations.Where(location => string.Equals(location.Repository, repository, StringComparison.Ordinal)).Select(location => location.Path)];
     }
 
-    // The change of the pull request against its base branch, read on the forge from where the two parted (so it reads the same once the pull request is merged), as a change of versions of images; null when
-    // the forge cannot be read now
+    // The change of the pull request, read on the forge as what its head changes since it parted from the commit of its base that the pull request records: that commit never holds the head, so the change reads
+    // the same once the pull request is merged, however it was merged (by this gateway or by a person). Null when the forge cannot be read now
     private async Task<ImageOnlyChange?> ChangeAsync(string repository, PullRequestFacts read, CancellationToken ct)
     {
-        if (read.BaseRef is not { Length: > 0 } onto || await forge.Branches.CompareAsync(repository, onto, read.HeadSha, ct) is not { } compared)
+        if (read.BaseSha is not { Length: > 0 } since || await forge.Branches.CompareAsync(repository, since, read.HeadSha, ct) is not { } compared)
         {
             return null;
         }

@@ -171,7 +171,7 @@ public sealed class MissionWorldsApiTests
         // What the head of the pull request changes, when a test tells it apart from what the agent's branch changes
         public BranchChange? PullRequestChange { get; set; }
 
-        public bool PullRequestUnreadable { get; init; }
+        public bool PullRequestUnreadable { get; set; }
 
         // The manifest of the change at its base and at its head, when a test gives it: null is a file that cannot be read
         public string? ManifestAtBase { get; set; }
@@ -762,6 +762,49 @@ public sealed class MissionWorldsApiTests
         asked.GetProperty("retry").GetBoolean().Should().BeFalse();
         asked.GetProperty("refusal").GetString().Should().Contain(why).And.Contain("a person merges it");
         forge.Merged.Should().BeFalse("the merge would deploy more than the version that staging proved");
+    }
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_a_file_where_the_product_read_no_image_or_a_change_that_cannot_be_read_is_not_merged()
+    {
+        var forge = new FakeForge();
+        using var factory = DeployedFromItsBranch(forge);
+        await StartImageProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheMergeThatReleasesAsync(factory, runner);
+        // A line that reads as a version, in a file that the product never read an image in
+        forge.PullRequestChange = new BranchChange("base", 0, 1, [new BranchFile("apps/other.yaml", "modified", 2, "@@ -2 +2 @@\n-  - image: example/browser:v1\n+  - image: example/browser:v2")], FilesComplete: true);
+
+        var elsewhere = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        elsewhere.GetProperty("retry").GetBoolean().Should().BeFalse();
+        elsewhere.GetProperty("refusal").GetString().Should().Contain("apps/other.yaml is not a file where the product read the version of an image");
+        // The forge does not give the lines now: asked again, never merged unread
+        forge.PullRequestUnreadable = true;
+        var unread = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        unread.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        unread.GetProperty("retry").GetBoolean().Should().BeTrue(unread.ToString());
+        forge.Merged.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_a_head_that_moved_since_staging_is_not_held()
+    {
+        var forge = new FakeForge();
+        using var factory = DeployedFromItsBranch(forge);
+        await StartImageProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}", BrowserStarted);
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        forge.BotHead = "0000000000000000000000000000000000000009";
+
+        var answer = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        answer.GetProperty("held").GetBoolean().Should().BeFalse(answer.ToString());
+        answer.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        forge.Merged.Should().BeFalse();
     }
 
     [Fact]

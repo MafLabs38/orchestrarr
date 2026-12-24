@@ -39,6 +39,7 @@ public sealed class ImageOnlyChangeTests
     [InlineData("@@ -1 +1 @@\n-image: example/browser:v1\n+image: other.example/example/browser:v2", "something else than the tag")]
     [InlineData("@@ -1 +1 @@\n-image: example/browser:v1\n+image: example/browser:v2 # {\"hostNetwork\": true}", "something else than the tag")]
     [InlineData("@@ -1 +1 @@\n-replicas: 1\n+replicas: 9", "something else than the tag")]
+    [InlineData("@@ -1,5 +1,5 @@\n-  - image: example/browser:v1\n   - name: sidecar\n+  - image: example/browser:v2\n     command: [sh]", "a line is added or removed")]
     [InlineData("@@ -1 +1 @@\n-image: example/browser:v1\n+image: example/browser", "something else than the tag")]
     [InlineData("@@ -1 +1 @@\n-  newTag: v1\n+  newTag: v2", "something else than the tag")]
     [InlineData("@@ -1 +1 @@\n-image: example/browser:v1\n+image: example/browser:v2\n@@ -9 +9 @@\n-  hostPID: false\n+  hostPID: true", "something else than the tag")]
