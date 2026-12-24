@@ -94,10 +94,10 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
                 return Refused(repositoryFullName, "the forge made no token, or its answer is not one");
             }
             // What the forge granted is read back: a token that may do more than was asked (a workflow write that was not asked for, any permission beyond metadata) is not handed out
-            // A token that may write contents may merge a pull request through the API: it is handed out only where the forge keeps it from integrating anything (the default branch is updated by bypassing actors only). From here
+            // A token that may write contents is handed out only where the forge keeps it from pushing to the branches a merge integrates into, and from deleting them (ADR 0118). From here
             // the token is live: whatever goes wrong while it is checked, it is revoked before nothing is answered
             bool handedOut;
-            var why = "the token's permissions are not the ones asked for, or the default branch or main has no rules `update` and `deletion` (it could merge or delete)";
+            var why = "the token's permissions are not the ones asked for, or the default branch or main lacks a rule `pull_request` or `update`, or the rule `deletion` (it could push there or delete it)";
             try
             {
                 // Read inside the guard too: a value of an unexpected kind is no permission, and the live token is revoked
@@ -128,7 +128,7 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
         return null;
     }
 
-    // The rules in force on the default branch, read with the credential itself: an `update` rule (only the actors that may bypass it update the branch) keeps it from merging
+    // The rules in force on the default branch, read with the credential itself: they keep it from pushing to the branch and from deleting it
     private async Task<bool> IntegrationIsGuardedAsync(string repository, string token, CancellationToken cancellationToken)
     {
         using var described = await SendAsync(HttpMethod.Get, $"repos/{repository}", token, null, cancellationToken);
@@ -150,9 +150,10 @@ public sealed partial class GitHubAppPushCredentials : IPushCredentials, IDispos
                 return false;
             }
             using var rules = await SendAsync(HttpMethod.Get, $"repos/{repository}/rules/branches/{Uri.EscapeDataString(guarded)}", token, null, cancellationToken);
-            // Updates and deletions are two rules of the forge: both must hold, or the token could merge into the branch or delete it
+            // The token must not push to the branch nor delete it: a rule that takes pull requests only (`pull_request`) or one that only bypassing actors pass (`update`), and `deletion`. With `pull_request` alone
+            // the token could still merge a pull request that somebody opened (it opens none itself): the maintainer accepted that, so that the forge does not make an admin bypass a rule at each merge (ADR 0118)
             var types = rules?.RootElement is { ValueKind: JsonValueKind.Array } list ? list.EnumerateArray().Select(rule => rule.TryGetProperty("type", out var type) ? type.GetString() : null).ToHashSet(StringComparer.Ordinal) : [];
-            if (!types.Contains("update") || !types.Contains("deletion"))
+            if (!(types.Contains("update") || types.Contains("pull_request")) || !types.Contains("deletion"))
             {
                 return false;
             }

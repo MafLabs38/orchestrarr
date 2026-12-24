@@ -359,6 +359,7 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<MergeAct>()
             .AddSingleton<DeployAct>()
             .AddSingleton<ReleaseAct>()
+            .AddSingleton<ReleaseForge>()
             .AddSingleton<ReleaseState>()
             .AddSingleton<SourceReading>()
             .AddSingleton<PushCredentialAct>()

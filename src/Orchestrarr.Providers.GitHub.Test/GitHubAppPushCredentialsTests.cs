@@ -15,7 +15,7 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
 
     public void Dispose() => _key.Dispose();
 
-    private sealed class Forge(string? granted, bool guarded = true, bool mainExists = true, bool mainGuarded = true, bool failRules = false, bool productionGuarded = false) : HttpMessageHandler
+    private sealed class Forge(string? granted, bool guarded = true, bool mainExists = true, bool mainGuarded = true, bool failRules = false, bool productionGuarded = false, string guardedBy = "update") : HttpMessageHandler
     {
         public List<(HttpMethod Method, string Path, string? Authorization, string Body)> Requests { get; } = [];
 
@@ -33,7 +33,7 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
                 "/repos/example/shop/installation" => """{ "id": 4242 }""",
                 "/app/installations/4242/access_tokens" when granted is not null => $$"""{ "token": "ghs_the_token", "expires_at": "2026-11-27T10:00:00Z", "permissions": {{granted}} }""",
                 "/repos/example/shop" => """{ "default_branch": "develop" }""",
-                "/repos/example/shop/rules/branches/develop" => guarded ? """[ { "type": "pull_request" }, { "type": "update" }, { "type": "deletion" } ]""" : """[ { "type": "pull_request" }, { "type": "deletion" } ]""",
+                "/repos/example/shop/rules/branches/develop" => guarded ? $$"""[ { "type": "{{guardedBy}}" }, { "type": "deletion" } ]""" : """[ { "type": "non_fast_forward" }, { "type": "deletion" } ]""",
                 "/repos/example/shop/branches/main" when mainExists => """{ "name": "main" }""",
                 "/repos/example/shop/rules/branches/main" => mainGuarded ? """[ { "type": "update" }, { "type": "deletion" } ]""" : """[ { "type": "update" } ]""",
                 "/repos/example/shop/branches/production" => """{ "name": "production" }""",
@@ -136,6 +136,15 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
             (await noMain.IssueAsync("example/shop", pipelines: false, Ct)).Should().NotBeNull("a repository with no main has only its default branch to guard");
         }
         forge.Requests.Should().Contain(request => request.Method == HttpMethod.Delete && request.Path == "/installation/token" && request.Authorization == "ghs_the_token");
+    }
+
+    // ADR 0118: a branch that takes pull requests only is guarded enough, so that an admin merges with the ordinary button
+    [Fact]
+    public async Task A_credential_is_handed_out_where_the_branch_takes_pull_requests_only_and_cannot_be_deleted()
+    {
+        using var credentials = Credentials(new Forge("""{ "contents": "write" }""", guardedBy: "pull_request"));
+
+        (await credentials.IssueAsync("example/shop", pipelines: false, Ct)).Should().NotBeNull();
     }
 
     [Fact]
