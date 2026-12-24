@@ -76,8 +76,11 @@ public sealed class ProductionHealthTests
         var said = await new ProductionHealth(null, catalog, production).ReadAsync("example/stack", ["indexer"], Ct);
 
         said.Should().Contain("indexer as Healthy in production");
-        (await new ProductionHealth(null, catalog, production).ReadAsync("example/stack", ["stack"], Ct)).Should().BeNull("a problem about the repository itself names no application that runs");
-        await production.DidNotReceive().ReadAsync("stack", Arg.Any<CancellationToken>());
+        production.ReadAsync("stack", Arg.Any<CancellationToken>()).Returns((ProductionView?)null);
+        (await new ProductionHealth(null, catalog, production).ReadAsync("example/stack", ["stack"], Ct)).Should().BeNull("a problem filed under the name of the repository, which Portarr does not show, names no application that runs");
+        ProductionHealth.IsUnreadable(await new ProductionHealth(null, catalog, production).ReadAsync("example/stack", ["ghost"], Ct)).Should().BeTrue("any other name that Portarr does not show is not known to be up");
+        production.ReadAsync("stack", Arg.Any<CancellationToken>()).Returns(new ProductionView("stack", "Degraded", ["example/stack:1"]));
+        (await new ProductionHealth(null, catalog, production).ReadAsync("example/stack", ["stack"], Ct)).Should().Contain("stack as Degraded", "an application that really runs under the name of the repository is read like any other");
         await production.DidNotReceive().ReadAsync("example/stack", Arg.Any<CancellationToken>());
     }
 }

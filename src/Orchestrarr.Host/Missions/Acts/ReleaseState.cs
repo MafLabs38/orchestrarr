@@ -71,9 +71,14 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
         var views = new List<KeyValuePair<string, ProductionView?>>();
         if (deployed == CommitStatus.Success)
         {
-            foreach (var application in ProductionHealth.ThatRun(target.Repository, target.Entry.Applications()))
+            foreach (var application in target.Entry.Applications())
             {
-                views.Add(new(application, await production.ReadAsync(application, ct)));
+                var view = await production.ReadAsync(application, ct);
+                // A problem filed under the name of its repository, which Portarr does not show, is about no application that runs
+                if (view is not null || !ProductionHealth.IsTheRepositoryItself(target.Repository, application))
+                {
+                    views.Add(new(application, view));
+                }
             }
         }
         return ReleaseObserver.ObserveDeployed(target.Repository, pullRequest, pipeline, context, deployed, views);

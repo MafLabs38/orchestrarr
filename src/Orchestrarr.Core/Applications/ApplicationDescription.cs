@@ -158,7 +158,7 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             DeployStatusOf(raw));
     }
 
-    // The status by which a deployer says that the release branch is applied (ADR 0122): one plain context, said with the release branch it is about
+    // The status by which a deployer says that the release branch is applied (ADR 0122): one context, said with the release branch it is about
     private static string? DeployStatusOf(RawApplication raw)
     {
         if (raw.Promote?.DeployStatus is not { } text)
@@ -170,9 +170,9 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             throw new InvalidOperationException($"The promote.deployStatus of '{raw.Id}' needs promote.release: it is the status of a commit of the release branch.");
         }
         var context = text.Trim();
-        if (context.Length is 0 or > 100 || !context.All(letter => char.IsAsciiLetterOrDigit(letter) || letter is '.' or '-' or '_' or '/'))
+        if (context.Length == 0)
         {
-            throw new InvalidOperationException($"The promote.deployStatus of '{raw.Id}' is the context of a commit status (letters, digits, dot, dash, underscore and slash, at most 100 characters).");
+            throw new InvalidOperationException($"The promote.deployStatus of '{raw.Id}' is the context of a commit status: it cannot be empty.");
         }
         return context;
     }

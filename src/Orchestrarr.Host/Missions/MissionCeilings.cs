@@ -95,7 +95,7 @@ internal static class MissionCeilings
             {
                 return row with { GoesUpTo = Ceiling.Production };
             }
-            return description is { ReleaseBranch: not null, DeployStatus: not null } ? row with { GoesUpTo = Ceiling.Production, CanStopBeforeProduction = true } : row;
+            return description?.DeployStatus is not null ? row with { GoesUpTo = Ceiling.Production, CanStopBeforeProduction = true } : row;
         }
         if (row.PullRequest is null || !mergeIsTheRelease)
         {

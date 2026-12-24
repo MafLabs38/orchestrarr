@@ -300,7 +300,6 @@ public sealed class ApplicationCatalogTests
     [Theory]
     [InlineData("""{ "mergeDeploys": false, "deployStatus": "deploy/server-1" }""", "*needs promote.release*")]
     [InlineData("""{ "mergeDeploys": false, "release": "main", "deployStatus": "" }""", "*is the context of a commit status*")]
-    [InlineData("""{ "mergeDeploys": false, "release": "main", "deployStatus": "deploy server?x=1" }""", "*is the context of a commit status*")]
     public void A_deploy_status_that_is_not_one_is_refused(string promote, string message)
     {
         var parse = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": {{promote}} } ] }""");

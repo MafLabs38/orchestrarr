@@ -1117,6 +1117,26 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_problem_filed_under_the_name_of_its_repository_is_verified_by_the_deployer_alone_only_when_no_application_runs_under_that_name()
+    {
+        // ADR 0122 §3: a problem about the pipeline of the repository has nothing to read in Portarr; an application that really runs under that name is read
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        using var factory = new WorldsFactory(forge) { Catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false, "release": "production", "deployStatus": "deploy/server-1" } } ] }""") };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).EnsureSuccessStatusCode();
+        forge.Statuses[$"{FakeForge.ReleaseMergeCommit}:deploy/server-1"] = "success";
+
+        var alone = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+        alone.GetProperty("state").GetString().Should().Be("verified", alone.ToString());
+        alone.GetProperty("detail").GetString().Should().Contain("names no application that runs");
+
+        factory.Production.View = new ProductionView("shop", "Degraded", ["registry.example/shop:1.2.3"]);
+        (await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct)).GetProperty("state").GetString().Should().Be("waiting", "Portarr shows an application under that name: it is read");
+    }
+
+    [Fact]
     public async Task A_release_is_followed_by_what_the_control_plane_reads_until_production_runs_the_published_version_healthy()
     {
         var forge = new FakeForge { DefaultHead = MergeCommit };
