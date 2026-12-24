@@ -354,7 +354,14 @@ public sealed class MissionWorldsApiTests
             return Task.FromResult(new MergeResult(true, ReleaseMergeCommit, null));
         }
 
-        public Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string? ofCommit, CancellationToken cancellationToken) => Task.FromResult(ReleasePull);
+        /// <summary>The commits whose release was asked for: the release of a problem is looked for at its accepted commit.</summary>
+        public List<string?> ReleasesReadOf { get; } = [];
+
+        public Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string? ofCommit, CancellationToken cancellationToken)
+        {
+            ReleasesReadOf.Add(ofCommit);
+            return Task.FromResult(ReleasePull);
+        }
 
         public Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken) => Task.FromResult(Published);
 
@@ -1076,6 +1083,12 @@ public sealed class MissionWorldsApiTests
         again.GetProperty("commit").GetString().Should().Be(FakeForge.ReleaseMergeCommit);
         forge.ReleasesOpened.Should().HaveCount(1);
         forge.ReleasesMerged.Should().HaveCount(1);
+
+        // The release is looked for at the accepted commit, by the act and by the reading of where it stands: a later release of the same branches does not hide it
+        forge.ReleasesReadOf.Should().NotBeEmpty().And.OnlyContain(commit => commit == MergeCommit);
+        forge.ReleasesReadOf.Clear();
+        _ = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+        forge.ReleasesReadOf.Should().Equal(MergeCommit);
     }
 
     [Fact]

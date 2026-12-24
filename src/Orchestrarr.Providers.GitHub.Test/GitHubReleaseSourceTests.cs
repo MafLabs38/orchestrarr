@@ -31,7 +31,7 @@ public sealed class GitHubReleaseSourceTests
         var pull = await Source(handler).LatestPullRequestAsync("example/shop", "main", "develop", null, Ct);
 
         pull.Should().Be(new ReleasePullRequest(9, ReleasePullRequest.Merged, new string('a', 40), new DateTimeOffset(2026, 12, 15, 12, 0, 0, TimeSpan.Zero), new string('b', 40)));
-        handler.Paths.Should().ContainSingle().Which.Should().Contain("base=main").And.Contain("head=example%3Adevelop").And.Contain("state=all");
+        handler.Paths.Should().ContainSingle().Which.Should().Contain("base=main").And.Contain("head=example%3Adevelop").And.Contain("state=all").And.Contain("per_page=1&");
     }
 
     [Theory]
