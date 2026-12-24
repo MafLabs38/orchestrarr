@@ -52,7 +52,7 @@ internal sealed class ReleaseAct(ActSupport support, IPullRequestFacts pulls, IA
         {
             return ActSupport.Declined("the default branch cannot be read now", retry: true);
         }
-        var existing = await releases.LatestPullRequestAsync(repository, releaseBranch, integration.Branch, ct);
+        var existing = await releases.LatestPullRequestAsync(repository, releaseBranch, integration.Branch, commit, ct);
         // A release that was merged at this commit is reported, not made twice (the answer of an earlier ask may have been lost)
         if (existing is { State: ReleasePullRequest.Merged } done && string.Equals(done.HeadSha, commit, StringComparison.Ordinal) && done.MergeCommit is { } already)
         {

@@ -354,7 +354,7 @@ public sealed class MissionWorldsApiTests
             return Task.FromResult(new MergeResult(true, ReleaseMergeCommit, null));
         }
 
-        public Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, CancellationToken cancellationToken) => Task.FromResult(ReleasePull);
+        public Task<ReleasePullRequest?> LatestPullRequestAsync(string repositoryFullName, string releaseBranch, string integrationBranch, string? ofCommit, CancellationToken cancellationToken) => Task.FromResult(ReleasePull);
 
         public Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken) => Task.FromResult(Published);
 
