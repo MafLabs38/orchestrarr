@@ -39,7 +39,9 @@ internal sealed class SourceReading(ActSupport support, WorkItemCatalog catalog,
         var repository = entry.Repositories[0];
         bool IsOfTheRepository(string? name) => string.Equals(name, repository, StringComparison.OrdinalIgnoreCase);
         var rows = table.Where(row => IsOfTheRepository(row.Source ?? row.Application)).ToList();
-        var items = report.Items.Where(item => IsOfTheRepository(item.RepositoryFullName)).ToList();
+        // The items of the problem: those of its repository, and the images that somebody else makes and that this repository writes (ADR 0117), which are items of their own, known by the application they are
+        var applications = entry.Applications();
+        var items = report.Items.Where(item => IsOfTheRepository(item.RepositoryFullName) || (item.RepositoryFullName is null && item.AppIds.Intersect(applications, StringComparer.Ordinal).Any())).ToList();
         // A repository that the source does not show, or whose alerts could not be read while the problem is about them, says nothing of the problem: an alert that is not listed is not an alert that is gone
         var aboutAlerts = entry.IsLot ? entry.Members.Any(member => member.Kind == nameof(ProblemKind.DependencyAlert)) : entry.ProblemClass == nameof(ProblemKind.DependencyAlert);
         if (!TableWholeness.IsRead(report) || items.Count == 0 || TableWholeness.PullRequestsAreUnread(rows) || (aboutAlerts && rows.Any(row => row.Kind == ProblemKind.DependencyScanUnavailable)))

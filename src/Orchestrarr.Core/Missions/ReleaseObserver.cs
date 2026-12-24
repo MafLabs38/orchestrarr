@@ -100,6 +100,76 @@ public static class ReleaseObserver
             : new MissionReleaseResponse(MissionReleaseState.Waiting, $"Release {published.Tag} of {repository} runs in production ({running[0]}) but Portarr says {production.Status}{Checked(production)}.", version);
     }
 
+    /// <summary>
+    /// Where a release made by the merge itself stands (ADR 0119): the pull request is merged into the branch that a GitOps controller deploys from, and every version that the change wrote is seen running by an application
+    /// of the problem, each of them healthy as Portarr says. <paramref name="written"/>: the versions that the change wrote, read from its lines, or null when they could not be read.
+    /// <paramref name="production"/>: what Portarr shows for each application of the problem (null: not readable now).
+    /// </summary>
+    public static MissionReleaseResponse ObserveMerge(string repository, int number, bool merged, bool closed, IReadOnlyList<Infrastructure.ImageLineChange>? written, IReadOnlyList<KeyValuePair<string, ProductionView?>> production)
+    {
+        ArgumentNullException.ThrowIfNull(production);
+        if (!merged)
+        {
+            return closed
+                ? new MissionReleaseResponse(MissionReleaseState.Failed, $"The pull request #{number} of {repository} was closed without being merged.", null)
+                : new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is not merged yet.", null);
+        }
+        if (written is not { Count: > 0 })
+        {
+            return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is merged; the versions it changed cannot be read now, so what production must run is not known.", null);
+        }
+        var seen = new List<string>();
+        var checks = new List<DateTimeOffset?>();
+        var running = new List<Infrastructure.ImageLineChange>();
+        foreach (var (application, view) in production)
+        {
+            if (NotThereYet(application, view, written, running) is { } waiting)
+            {
+                return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is merged; {waiting}.", null);
+            }
+            seen.Add($"{application} runs {Names(view!.Images)} and Portarr says {view.Status}{Checked(view)}");
+            checks.Add(view.Check?.At);
+        }
+        // Each version that the change wrote must be seen running by an application of the problem: one that none of them runs is not verified by reading the others
+        if (written.FirstOrDefault(change => !running.Contains(change)) is { } unseen)
+        {
+            return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is merged; it writes {unseen.To.Written} and no application of the problem is seen running it.", null);
+        }
+        // The smoke test waits for a check later than the oldest that was seen; an application that has no check leaves nothing to wait for
+        DateTimeOffset? oldestCheck = checks.Contains(null) ? null : checks.Min();
+        return new MissionReleaseResponse(MissionReleaseState.Verified, $"The pull request #{number} of {repository} is merged, which is its release: {string.Join("; ", seen)}.", string.Join(", ", written.Select(change => change.To.Tag).Distinct(StringComparer.Ordinal)), oldestCheck);
+    }
+
+    // Why an application does not run what the change writes yet, or null when it does and is healthy (or runs none of the images that changed: another application of the problem does). An image of the application
+    // whose version changed must run at the version that is written: the tag, and the digest too when only the digest changed (the tag alone would say "verified" at once)
+    private static string? NotThereYet(string application, ProductionView? view, IReadOnlyList<Infrastructure.ImageLineChange> written, List<Infrastructure.ImageLineChange> running)
+    {
+        if (view is null)
+        {
+            return $"what {application} runs in production cannot be read now";
+        }
+        var own = view.Images.Select(Infrastructure.ImageReference.Parse).OfType<Infrastructure.ImageReference>().ToList();
+        var late = false;
+        foreach (var change in written)
+        {
+            var mine = own.Where(image => image.Name == change.To.Name).ToList();
+            late |= mine.Exists(image => !Runs(image, change));
+            if (mine.Count > 0 && mine.TrueForAll(image => Runs(image, change)))
+            {
+                running.Add(change);
+            }
+        }
+        if (late)
+        {
+            return $"it writes {string.Join(", ", written.Select(change => change.To.Written).Distinct(StringComparer.Ordinal))} and {application} still runs {Names(view.Images)}";
+        }
+        return IsHealthy(view) ? null : $"{application} runs {Names(view.Images)}, but Portarr says {view.Status}{Checked(view)}";
+    }
+
+    private static bool Runs(Infrastructure.ImageReference image, Infrastructure.ImageLineChange change) =>
+        string.Equals(image.Tag, change.To.Tag, StringComparison.Ordinal)
+        && (!string.Equals(change.From.Tag, change.To.Tag, StringComparison.Ordinal) || change.To.Digest is null || string.Equals(image.Digest, change.To.Digest, StringComparison.Ordinal));
+
     // What Portarr's HTTP check on the address of the application saw, when it has one: the smoke test that production answers
     private static string Checked(ProductionView production) =>
         production.Check is { Reason: { Length: > 0 } reason } ? $" (its check on the address of the application: {reason})" : string.Empty;

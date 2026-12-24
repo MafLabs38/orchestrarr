@@ -98,6 +98,15 @@ public sealed class ChangeProofTests : IDisposable
         /// <summary>What the forge answers to the question where the branch is: nothing when the agent pushed none.</summary>
         public bool Pushes { get; set; } = true;
 
+        /// <summary>The files at the root of the pushed commit.</summary>
+        public string Listing { get; init; } = "package.json\npackage-lock.json\nserver.js\n";
+
+        /// <summary>The lines that the pushed commit changes.</summary>
+        public string Diff { get; init; } = string.Empty;
+
+        /// <summary>The image that starts and stays up when the runner starts it alone.</summary>
+        public string StaysUp { get; init; } = "example/browser:v2";
+
         public string? AgentOutput { get; set; }
         public int AgentExit { get; set; }
         public int BuildExit { get; set; }
@@ -248,7 +257,15 @@ public sealed class ChangeProofTests : IDisposable
             }
             if (script.Contains("ls -1", StringComparison.Ordinal))
             {
-                return new ShellResult(0, "package.json\npackage-lock.json\nserver.js\n", false);
+                return new ShellResult(0, Listing, false);
+            }
+            if (script.Contains("git diff -U0", StringComparison.Ordinal))
+            {
+                return new ShellResult(0, Diff, false);
+            }
+            if (script.Contains("docker run -d", StringComparison.Ordinal))
+            {
+                return script.Contains(StaysUp, StringComparison.Ordinal) ? new ShellResult(0, "IMAGE-STARTED\n", false) : new ShellResult(1, "exec format error", false);
             }
             if (script.Contains("docker run --rm --cap-drop", StringComparison.Ordinal) || script.Contains("npm ci", StringComparison.Ordinal))
             {
@@ -636,6 +653,19 @@ public sealed class ChangeProofTests : IDisposable
         noClone.EvidenceDigests.Should().Contain("before:kind=unknown", "what could not run is said, so that a change of recipe is seen against it");
         cloned.Scripts.Should().NotContain(script => script.Contains("cd ~/work/base &&", StringComparison.Ordinal));
         cloned.Scripts.Should().Contain(script => script.Contains("rm -rf ~/work/base", StringComparison.Ordinal), "a clone that failed half way is removed before the agent starts");
+    }
+
+    [Fact]
+    public async Task The_images_that_a_pushed_commit_writes_are_started_by_the_runner_itself_and_only_one_seen_running_is_evidence()
+    {
+        var diff = "--- a/apps/a.yaml\n+++ b/apps/a.yaml\n@@ -3 +3 @@\n-  - image: example/browser:v1\n+  - image: example/browser:v2\n@@ -9 +9,2 @@\n-  - image: example/player:1.4\n+  - image: example/player:1.5\n+  - image: \"example/x:1';reboot;'\"\n";
+
+        var (dossier, machine, lines) = await Run(new Machine { Listing = "apps\nREADME.md\n", Diff = diff });
+
+        dossier.EvidenceDigests.Should().Contain("build:none").And.Contain("image:started=example/browser:v2", "the runner saw it running, whatever the agent says");
+        dossier.EvidenceDigests.Should().NotContain(digest => digest.Contains("example/player", StringComparison.Ordinal), "an image that does not stay up is not proved");
+        machine.Scripts.Where(script => script.Contains("docker run -d", StringComparison.Ordinal)).Should().HaveCount(2).And.OnlyContain(script => !script.Contains("reboot", StringComparison.Ordinal), "a text that is not a reference is never handed to a shell");
+        lines.Should().Contain(line => line.Contains("example/player:1.5 did not start", StringComparison.Ordinal));
     }
 
     [Fact]

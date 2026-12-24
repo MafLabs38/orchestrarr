@@ -10,6 +10,9 @@ namespace Orchestrarr.Host.Missions;
 /// </summary>
 internal sealed class FrameReadings(IRepositoryFrames frames, IApplicationCatalog applications, Func<CodeView?>? code = null)
 {
+    /// <summary>Whether the description of the repository says that its merge is its release (<c>promote.mergeIsRelease</c>, ADR 0119): the Git world then merges nothing.</summary>
+    public bool MergeIsTheRelease(string repository) => applications.Find($"repository:{repository}")?.MergeIsTheRelease == true;
+
     public async Task<RepositoryFrame> ReadAsync(string repository, string? changeHead, CancellationToken cancellationToken)
     {
         var declared = applications.Find($"repository:{repository}");

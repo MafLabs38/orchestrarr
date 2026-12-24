@@ -121,4 +121,19 @@ public sealed class SourceReadingTests
         SourceReading.Judge(Of("row-2"), Report(), unread).State.Should().Be(MissionSourceState.Cleared);
         SourceReading.Judge(Of("row-2"), Report() with { Items = [] }, [Row("row-1")]).State.Should().Be(MissionSourceState.Unknown);
     }
+
+
+    [Fact]
+    public void An_image_that_the_repository_only_writes_is_read_as_the_item_of_its_application()
+    {
+        // ADR 0117, ADR 0119: the image is an item of its own, with no repository; the problem is of the repository that writes it. Without it the source would say nothing for ever
+        var image = new WorkItem("image:example/browser", "example/browser", null, ["browser"], Severity.Info, [], [], new PullRequestsRead(PullRequestsStatus.Read, [], Truncated: false));
+        var report = Report() with { Items = [image] };
+        var entry = Of("row-1") with { ApplicationId = "browser" };
+        var row = Row("row-1", ProblemKind.ImageUpdate, "example/browser v1 → v2") with { ApplicationId = "browser" };
+
+        SourceReading.Judge(entry, report, [row]).State.Should().Be(MissionSourceState.Reported);
+        SourceReading.Judge(entry, report, []).State.Should().Be(MissionSourceState.Cleared);
+        SourceReading.Judge(entry with { ApplicationId = "player" }, report, []).State.Should().Be(MissionSourceState.Unknown, "the image of another application says nothing of this problem");
+    }
 }

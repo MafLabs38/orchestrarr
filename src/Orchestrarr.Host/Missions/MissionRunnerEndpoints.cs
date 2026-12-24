@@ -455,9 +455,9 @@ internal static partial class MissionRunnerEndpoints
             AfterFault: rework && !resumed && mission.NotBefore is not null)));
     }
 
-    /// <summary>Whether a mission of this world works on a lab machine: the staging world does, the release world does unless the repository is released through its release branch (ADR 0098), which the forge does without a machine.</summary>
+    /// <summary>Whether a mission of this world works on a lab machine: the staging world does, the release world does unless the repository is released on the forge, through its release branch (ADR 0098) or by its merge (ADR 0119), which needs no machine.</summary>
     internal static bool TakesMachine(World world, ApplicationDescription? description) =>
-        world == World.Staging || (world == World.Release && description?.ReleaseBranch is null);
+        world == World.Staging || (world == World.Release && description?.ReleasedOnTheForge != true);
 
     // Sent back by the controller, or taken up again after a fault of the infrastructure (ADR 0110): both are another pass of the same mission
     private static bool IsSentBack(Mission candidate, IDossierStore dossiers) => candidate.State == MissionState.Running && candidate.Passes > 0 && dossiers.Get(candidate.Id) is not null;

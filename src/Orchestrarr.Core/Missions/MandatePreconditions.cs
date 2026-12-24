@@ -16,7 +16,8 @@ public sealed record PreconditionFacts(
     bool? ArtifactIsTheOneProvedInStaging,
     bool WorkerClaimMatchesFacts,
     LoopVerdict Loop,
-    bool? MergeMayDeploy = null);
+    bool? MergeMayDeploy = null,
+    bool MergeLeftToTheRelease = false);
 
 public enum PreconditionFailure
 {
@@ -31,7 +32,7 @@ public enum PreconditionFailure
     ClaimDoesNotMatchFacts,
     LoopLimitReached,
 
-    /// <summary>The merge of the Git world may deploy (or is not known not to): a merge that deploys is a release-world act, never performed under a Git-world mandate whatever the approval reaches; merging it under a release mandate is not built.</summary>
+    /// <summary>The merge of the Git world may deploy (or is not known not to): a merge that deploys is a release-world act, never performed under a Git-world mandate whatever the approval reaches. Not raised for a repository that declares that its merge is its release (ADR 0119): the Git world merges nothing there, and the release world merges.</summary>
     MergeMayDeployUnderGitMandate,
 
     /// <summary>The pipeline's result for the exact commit is not known (still running, or the source could not read it): added to <see cref="CiNotGreenOnExactCommit"/>, so that a result that is not there is told apart from a pipeline that failed.</summary>
@@ -78,9 +79,9 @@ public static class MandatePreconditions
         Add(failures, facts.World != World.Staging && facts.CiGreenOnExactCommit is null, PreconditionFailure.CiResultNotKnown);
         Add(failures, facts.World == World.Release && requiresStagingProof && facts.ArtifactIsTheOneProvedInStaging != true, PreconditionFailure.ArtifactNotProvedInStaging);
         Add(failures, !facts.WorkerClaimMatchesFacts, PreconditionFailure.ClaimDoesNotMatchFacts);
-        // A merge that may deploy is a release act (ADR 0035 point 7): refused under an approval that stops before the release world, unknown counts as deploying
+        // A merge that may deploy is a release act (ADR 0035 point 7): refused under a Git-world mandate, unknown counts as deploying. Where the merge is declared to be the release, the Git world does not merge (ADR 0119)
         var mayDeploy = facts.MergeMayDeploy != false;
-        Add(failures, facts.World == World.Git && mayDeploy, PreconditionFailure.MergeMayDeployUnderGitMandate);
+        Add(failures, facts.World == World.Git && mayDeploy && !facts.MergeLeftToTheRelease, PreconditionFailure.MergeMayDeployUnderGitMandate);
         return failures;
     }
 

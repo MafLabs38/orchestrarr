@@ -11,7 +11,7 @@ internal sealed record ReleaseForge(IPullRequestFacts Pulls, IReleaseSource Rele
 /// Where the release stands, read by the control plane itself from the forge and from Portarr, never from the worker's word: the pull request, the pipeline of the release branch on the merge, the release it published and what
 /// runs in production (ADR 0098).
 /// </summary>
-internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IApplicationCatalog applications, IProductionView production, PipelineReruns reruns)
+internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IApplicationCatalog applications, IProductionView production, PipelineReruns reruns, MergeRelease byMerge)
 {
     public async Task<IResult> ReadAsync(string id, string runner, CancellationToken ct)
     {
@@ -20,7 +20,15 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
             return Results.NotFound();
         }
         var repository = target.Repository;
-        if (applications.Find($"repository:{repository}")?.ReleaseBranch is not { } releaseBranch || support.Conductor.AcceptedCommit(id) is not { } commit || await forge.Defaults.ReadAsync(repository, ct) is not { } integration)
+        var description = applications.Find($"repository:{repository}");
+        // A repository whose merge is its release (ADR 0119): the pull request of the problem is the release, and production is read for the applications of the problem
+        if (description?.MergeIsTheRelease == true)
+        {
+            return Results.Ok(support.Effective(target) is var (number, _)
+                ? await byMerge.StateAsync(target, number, ct)
+                : new MissionReleaseResponse(MissionReleaseState.Waiting, "the release cannot be followed now: the pull request of the problem is not known", null));
+        }
+        if (description?.ReleaseBranch is not { } releaseBranch || support.Conductor.AcceptedCommit(id) is not { } commit || await forge.Defaults.ReadAsync(repository, ct) is not { } integration)
         {
             return Results.Ok(new MissionReleaseResponse(MissionReleaseState.Waiting, "the release cannot be followed now: its release branch, the accepted commit or the default branch is not known", null));
         }

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using Orchestrarr.Core.Infrastructure;
 using Orchestrarr.Core.Metrics;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Core.Traces;
@@ -267,7 +268,8 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             evidence.Add($"{MissionEvidence.AfterKind}none");
             evidence.Add($"{MissionEvidence.ArtifactTree}{tree}");
             evidence.Add($"{MissionEvidence.Repair}{count}");
-            await report($"The agent pushed {count} file(s); the repository has nothing that the runner builds, so its pipeline on the forge is the proof");
+            var started = await StartWrittenImagesAsync(machine, head, pushed, evidence, report, cancellationToken);
+            await report($"The agent pushed {count} file(s); the repository has nothing that the runner builds, so its pipeline on the forge is the proof{started}");
             return new MissionHandOver(
                 $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)}; the repository has nothing that the runner builds (no package.json, requirements.txt, Dockerfile or compose file), so what it changes is proved by its pipeline on the forge, which the Git world requires green on the exact head.",
                 $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. What the change is, the control plane reads on the forge. The agent said: {told}",
@@ -286,12 +288,54 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
         evidence.Add($"{MissionEvidence.ArtifactTree}{tree}");
         evidence.Add($"{MissionEvidence.Repair}{count}");
-        await report($"The pushed commit passes the steps of the repository ({count} file(s))");
+        // A repository that has something to build may write images of others too (ADR 0119): they are started all the same
+        var alsoStarted = await StartWrittenImagesAsync(machine, head, pushed, evidence, report, cancellationToken);
+        await report($"The pushed commit passes the steps of the repository ({count} file(s)){alsoStarted}");
         return new MissionHandOver(
             $"{mission.Repository}: a free agent pushed {agentBranch} at {Short(pushed)} and the steps of the repository ({kind}) pass on it, on a staging machine that was restored to its reference and qualified before the job and then worked on by the agent.",
             $"Made against {Short(head)} of {branch}; pushed to {agentBranch}. The steps were run by the runner on that commit: {Last(build.Output)}{BeforeSaid(evidence)}. What the change is, the control plane reads on the forge. The agent said: {told}",
             evidence, openPoints, Complex: false, ComplexReason: null, Commit: pushed, Branch: agentBranch, PipelineJustification: justification);
     }
+
+    // The images that the pushed commit writes (the added lines of its diff that a reader of the scope reads as an image with a tag) are started by the runner itself, each alone and with no setting, and seen still
+    // running after a moment (ADR 0119): "the image starts" is then the runner's evidence, not the agent's word. The text of a reference comes from a file that the agent wrote: only one that has the grammar of a
+    // reference is handed to docker, between quotes. An image that does not stay up alone is not proved, and the release that needs it is a person's. What is said of it for the report
+    private async Task<string> StartWrittenImagesAsync(string machine, string head, string pushed, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken)
+    {
+        var diff = await OnMachineAsync(machine, $"cd ~/work/repo && git diff -U0 {head} {pushed}", TimeSpan.FromMinutes(2), cancellationToken);
+        var images = diff.ExitCode != 0 || diff.TimedOut ? [] : ImageOnlyChange.AddedIn(diff.Output).Where(image => image.IsPullable).Select(image => image.Written).ToList();
+        // Said in the sentence below, so that an image that was not tried is not read as one that did not start
+        var written = images.Count;
+        images = [.. images.Take(MaxImagesStarted)];
+        var seen = new List<string>();
+        foreach (var image in images)
+        {
+            await report($"Starting {image} to see that it starts");
+            var run = await OnMachineAsync(machine,
+                $"docker pull -q '{image}' >/dev/null && c=$(docker run -d '{image}') && sleep {ImageStartSeconds} && running=$(docker inspect -f '{{{{.State.Running}}}}' \"$c\"); docker rm -f \"$c\" >/dev/null 2>&1; [ \"$running\" = true ] && echo IMAGE-STARTED",
+                TimeSpan.FromMinutes(options.StepTimeoutMinutes), cancellationToken);
+            if (run.ExitCode == 0 && !run.TimedOut && run.Output.Contains("IMAGE-STARTED", StringComparison.Ordinal))
+            {
+                evidence.Add($"{MissionEvidence.ImageStarted}{image}");
+                seen.Add(image);
+            }
+            else
+            {
+                await report($"{image} did not start and stay up alone: {Last(run.Output)}");
+            }
+        }
+        if (images.Count == 0)
+        {
+            return string.Empty;
+        }
+        return $"; of the {written} image(s) it writes, the runner tried {images.Count} and saw running: {(seen.Count == 0 ? "none" : string.Join(", ", seen))}";
+    }
+
+    // A lot of one repository may write many images (ADR 0117): the bound is there for a change that would write hundreds
+    private const int MaxImagesStarted = 40;
+
+    // Long enough for an image that fails at its start to have stopped
+    private const int ImageStartSeconds = 20;
 
     // The clone and the notes that a previous try left, made ready for the next one: the default branch is fetched (what it moved to is the agent's to rebase on), and what the try before produced for the
     // controller to read (the findings, the pipeline justification) is cleared, so that it is not read twice. What the first try found is the runner's own memory (the agent is root on the machine and could forge a file there).

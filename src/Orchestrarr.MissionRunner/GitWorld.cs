@@ -50,6 +50,14 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
             await report("The pull request conflicts with its base branch: it goes back to staging");
             return new MissionHandOver($"The pull request of {mission.Repository} conflicts with its base branch and was not merged.", "The act gateway read a conflict with the base branch on the forge: nothing was merged.", [MissionEvidence.RefusedConflict, "merge:refused"], [merge.Refusal ?? "conflict"], Complex: false, ComplexReason: null, Commit: null);
         }
+        // In a repository whose merge is its release (ADR 0119), nothing is merged here: the pull request is ready, and the release world asks for its merge. What goes on is the head, with its pipeline green
+        if (merge is { Held: true, Commit: { Length: > 0 } ready })
+        {
+            await report($"The pull request is ready at {Short(ready)}, its pipeline green; in this repository the merge is the release, which the release world makes");
+            return new MissionHandOver($"{Subject(mission, repairNumber)} is open at {Short(ready)} and its pipeline is green. In this repository the merge is the release: nothing was merged in the Git world.",
+                $"The control plane read the pull request on the forge: its head is {ready} and its pipeline is green. The description of the repository says that its merge is its release, so the act gateway merged nothing; the release world asks for the merge of this commit.",
+                [$"{MissionEvidence.Pipeline}{MissionPipelineState.Passing}"], [], Complex: false, ComplexReason: null, Commit: ready);
+        }
         if (!merge.Allowed || merge.Commit is not { Length: > 0 } commit)
         {
             var why = merge.Failures.Count > 0 ? string.Join(", ", merge.Failures) : merge.Refusal ?? "refused";
@@ -84,7 +92,7 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
             state == MissionPipelineState.Passing ? [] : [$"The pipeline of the integration branch on {commit} is {state}"], Complex: false, ComplexReason: null, Commit: commit);
     }
 
-    // The pull request that was merged: the one that the problem started from, or the one that carries its repair and replaces it
+    // The pull request of the mission: the one that the problem started from, or the one that carries its repair and replaces it
     private static string Subject(ClaimedMission mission, int? repairNumber) =>
         (repairNumber, mission.PullRequest) switch
         {

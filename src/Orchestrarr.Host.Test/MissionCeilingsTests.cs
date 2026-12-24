@@ -14,6 +14,7 @@ public sealed class MissionCeilingsTests
           { "id": "repository:o/shop", "kind": "own", "source": "o/shop", "promote": { "mergeDeploys": false } },
           { "id": "repository:o/stack", "kind": "own", "source": "o/stack", "promote": { "mergeDeploys": false } },
           { "id": "repository:o/watched", "kind": "own", "source": "o/watched" },
+          { "id": "repository:o/infra", "kind": "own", "source": "o/infra", "promote": { "mergeIsRelease": true } },
           { "id": "repository:o/staged", "kind": "own", "source": "o/staged", "promote": { "mergeDeploys": false } } ] }
         """);
 
@@ -22,7 +23,7 @@ public sealed class MissionCeilingsTests
         public World? MaxWorldFor(string applicationId) => worlds.TryGetValue(applicationId, out var world) ? world : null;
     }
 
-    private static readonly Grants Granted = new(new Dictionary<string, World>(StringComparer.Ordinal) { ["shop"] = World.Release, ["stack"] = World.Git, ["watched"] = World.Release, ["staged"] = World.Staging });
+    private static readonly Grants Granted = new(new Dictionary<string, World>(StringComparer.Ordinal) { ["shop"] = World.Release, ["stack"] = World.Git, ["watched"] = World.Release, ["staged"] = World.Staging, ["browser"] = World.Release, ["player"] = World.Git, ["infra"] = World.Release });
 
     // A row as the table gives it before the missions say how far it goes: a proof only
     private static ProblemRow Row(string repository, ProblemKind kind = ProblemKind.DependencyUpdate, Ceiling ceiling = Ceiling.Qualification, CeilingReason why = CeilingReason.MissionsOff) =>
@@ -99,5 +100,21 @@ public sealed class MissionCeilingsTests
         MissionCeilings.Of(Row("o/other", ceiling: Ceiling.Qualification, why: CeilingReason.NothingVerifies), Granted, Declared).GoesUpTo.Should().Be(Ceiling.NoAction, "the grant can only lower it");
         MissionCeilings.Of(Row("o/watched", ceiling: Ceiling.Qualification, why: CeilingReason.NothingVerifies), Granted, Declared).Why.Should().Be(CeilingReason.NothingVerifies, "the reason the table gave is the one said");
         MissionCeilings.Of(Row("o/shop", ceiling: Ceiling.Qualification, why: CeilingReason.ImageMadeElsewhere), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.ImageMadeElsewhere, "an image that somebody else makes is proved in staging and no grant raises it (ADR 0117)");
+    }
+
+
+    [Fact]
+    public void An_image_made_elsewhere_goes_to_production_only_where_its_repository_says_that_its_merge_is_its_release()
+    {
+        // ADR 0119: the release world merges the change and reads the application in production, so the row goes as far as the grant of that application
+        static ProblemRow Image(string repository, string? application) => Row(repository, ProblemKind.ImageUpdate, Ceiling.Qualification, CeilingReason.ImageMadeElsewhere) with { ApplicationId = application, Source = repository };
+
+        var released = MissionCeilings.Of(Image("o/infra", "browser"), Granted, Declared);
+
+        released.Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Production && row.Why == CeilingReason.ImageMadeElsewhere && !row.CanStopBeforeProduction, "the reason stays what marks the row as an image of its own lot, and there is no stop before production: the merge is the release");
+        PlanEndpoints.CeilingOf(new ValidatedRow(released.Id, null), released.GoesUpTo).Should().Be(World.Release);
+        MissionCeilings.Of(Image("o/infra", "player"), Granted, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "the grant of the application stops before the release world");
+        MissionCeilings.Of(Image("o/infra", null), Granted, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "no application is known to read in production");
+        MissionCeilings.Of(Image("o/shop", "browser"), Granted, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "the repository does not say that its merge is its release");
     }
 }

@@ -800,7 +800,7 @@ public sealed class MissionRunnerApiTests
 
     private sealed class FakeHealth : ISandboxHealth
     {
-        public Task<string?> ReadAsync(string repository, CancellationToken cancellationToken) => Task.FromResult<string?>($"GET {repository} answered 200");
+        public Task<string?> ReadAsync(string repository, IReadOnlyList<string> applicationIds, CancellationToken cancellationToken) => Task.FromResult<string?>($"GET {repository} answered 200");
     }
 
     [Fact]

@@ -14,7 +14,7 @@ public sealed class ProductionHealthTests
 
     private sealed class LabHealth : ISandboxHealth
     {
-        public Task<string?> ReadAsync(string repository, CancellationToken cancellationToken) => Task.FromResult<string?>(repository == "example/lab" ? "lab says fine" : null);
+        public Task<string?> ReadAsync(string repository, IReadOnlyList<string> applicationIds, CancellationToken cancellationToken) => Task.FromResult<string?>(repository == "example/lab" ? "lab says fine" : null);
     }
 
     [Fact]
@@ -25,8 +25,8 @@ public sealed class ProductionHealthTests
         production.ReadAsync("example/shop", Arg.Any<CancellationToken>()).Returns(new ProductionView("shop", "Healthy", ["registry.example/shop:1.2.3"]));
         var health = new ProductionHealth(lab, Catalog, production);
 
-        (await health.ReadAsync("example/shop", Ct)).Should().Contain("shop as Healthy").And.Contain("registry.example/shop:1.2.3").And.Contain("read by the control plane");
-        (await health.ReadAsync("example/lab", Ct)).Should().Be("lab says fine");
+        (await health.ReadAsync("example/shop", [], Ct)).Should().Contain("shop as Healthy").And.Contain("registry.example/shop:1.2.3").And.Contain("read by the control plane");
+        (await health.ReadAsync("example/lab", [], Ct)).Should().Be("lab says fine");
         await production.DidNotReceive().ReadAsync("example/lab", Arg.Any<CancellationToken>());
     }
 
@@ -36,9 +36,32 @@ public sealed class ProductionHealthTests
         var production = Substitute.For<IProductionView>();
         production.ReadAsync("example/shop", Arg.Any<CancellationToken>()).Returns((ProductionView?)null);
 
-        var said = await new ProductionHealth(null, Catalog, production).ReadAsync("example/shop", Ct);
+        var said = await new ProductionHealth(null, Catalog, production).ReadAsync("example/shop", [], Ct);
 
         said.Should().Contain("not known").And.NotContain("Healthy");
-        (await new ProductionHealth(null, Catalog, production).ReadAsync("example/lab", Ct)).Should().BeNull("no lab reader, no word");
+        (await new ProductionHealth(null, Catalog, production).ReadAsync("example/lab", [], Ct)).Should().BeNull("no lab reader, no word");
+    }
+
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_the_applications_of_the_problem_are_read_and_one_that_is_not_healthy_is_what_is_said()
+    {
+        // ADR 0119: the repository deploys applications that somebody else makes; none is named like it
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/infra", "kind": "own", "source": "example/infra", "promote": { "mergeIsRelease": true } } ] }""");
+        var production = Substitute.For<IProductionView>();
+        production.ReadAsync("browser", Arg.Any<CancellationToken>()).Returns(new ProductionView("browser", "Healthy", ["example/browser:v2"]));
+        production.ReadAsync("player", Arg.Any<CancellationToken>()).Returns(new ProductionView("player", "Degraded", ["example/player:1.5"]));
+        var health = new ProductionHealth(null, catalog, production);
+
+        var one = await health.ReadAsync("example/infra", ["browser"], Ct);
+        var both = await health.ReadAsync("example/infra", ["browser", "player"], Ct);
+        var unknown = await health.ReadAsync("example/infra", ["browser", "ghost"], Ct);
+
+        one.Should().Contain("browser as Healthy in production").And.Contain("example/browser:v2");
+        ProductionHealth.IsNotHealthy(one).Should().BeFalse();
+        both.Should().Contain("player as Degraded").And.NotContain("browser as Healthy", "the healthy one does not hide the other");
+        ProductionHealth.IsNotHealthy(both).Should().BeTrue();
+        ProductionHealth.IsUnreadable(unknown).Should().BeTrue("an application that Portarr does not show is not known to be up");
+        await production.DidNotReceive().ReadAsync("example/infra", Arg.Any<CancellationToken>());
     }
 }

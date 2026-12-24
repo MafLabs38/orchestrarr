@@ -8,8 +8,9 @@ namespace Orchestrarr.Host.Missions.Acts;
 /// The release of a repository whose merge into the default branch does not deploy and whose description names a release branch (ADR 0098): the gateway opens the pull request from the default branch into the release branch,
 /// **at the commit that the controller accepted**, and merges it with a merge commit once the conductor authorised the deployment of that commit with the power read now. The pipeline of the release branch then makes the
 /// release, and the runner waits for it, asking where it stands (<see cref="ReleaseState"/>). The same act is asked again after a lost answer: a release that is already merged is reported, not made twice.
+/// A repository whose merge is its release has no release branch: its release is the merge of the pull request of the problem (<see cref="MergeRelease"/>, ADR 0119).
 /// </summary>
-internal sealed class ReleaseAct(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IForgeActs forge)
+internal sealed class ReleaseAct(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IForgeActs forge, MergeRelease byMerge)
 {
     public async Task<IResult> RunAsync(string id, string runner, CancellationToken ct)
     {
@@ -18,9 +19,14 @@ internal sealed class ReleaseAct(ActSupport support, IPullRequestFacts pulls, IA
             return Results.NotFound();
         }
         var repository = target.Repository;
-        if (applications.Find($"repository:{repository}")?.ReleaseBranch is not { } releaseBranch)
+        var description = applications.Find($"repository:{repository}");
+        if (description?.MergeIsTheRelease == true)
         {
-            return ActSupport.Declined("the description of this repository names no release branch (promote.release)");
+            return await byMerge.ActAsync(id, target, number, ct);
+        }
+        if (description?.ReleaseBranch is not { } releaseBranch)
+        {
+            return ActSupport.Declined("the description of this repository names no release branch (promote.release) and does not say that its merge is its release (promote.mergeIsRelease)");
         }
         if (support.RepairIsOutstanding(target.ProblemId))
         {

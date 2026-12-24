@@ -25,7 +25,7 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
             return new MissionHandOver($"The release of {mission.Repository} was not made: {why}.", $"The act gateway did not release it: {why}.", ["release:refused"], [why], Complex: false, ComplexReason: null, Commit: null);
         }
 
-        await report($"Released: the pull request into the release branch is merged as {Short(merge)}. Waiting for the new version to run in production");
+        await report($"Released: the pull request that makes the release is merged as {Short(merge)}. Waiting for the new version to run in production");
         var state = await WaitForProductionAsync(mission, report, cancellationToken);
         state = await ConfirmSmokeAsync(mission, state, report, cancellationToken);
         await report(state.State == MissionReleaseState.Waiting ? $"Time is up: {state.Detail}" : state.Detail);
@@ -50,14 +50,14 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
         if (verified && state.Version is null)
         {
             // No release was due (the change is made of pipeline files only): what is verified is that production is up, and the words say so
-            return new MissionHandOver($"The change of {mission.Repository} ({Short(mission.Commit)}) is merged into the release branch as {Short(merge)}; it ships nothing and production is healthy: {state.Detail}{sourceSaid}",
-                $"Merged {mission.Commit}, the commit that the controller accepted for {mission.Repository}, into the release branch as {merge}. No release was due. The control plane read production on Portarr: {state.Detail} Nothing was rolled back.{sourceSaid}",
+            return new MissionHandOver($"The change of {mission.Repository} ({Short(mission.Commit)}) is merged for its release as {Short(merge)}; it ships nothing and production is healthy: {state.Detail}{sourceSaid}",
+                $"Merged {mission.Commit}, the commit that the controller accepted for {mission.Repository}, for its release as {merge}. No release was due. The control plane read production on Portarr: {state.Detail} Nothing was rolled back.{sourceSaid}",
                 evidence, open, Complex: false, ComplexReason: null, Commit: mission.Commit);
         }
         if (verified)
         {
-            return new MissionHandOver($"The change of {mission.Repository} is released ({Short(mission.Commit)} merged into the release branch as {Short(merge)}) and verified in production: {state.Detail}{sourceSaid}",
-                $"Released {mission.Commit}, the commit that the controller accepted for {mission.Repository}, by the pull request that the control plane merged into the release branch as {merge}. The control plane then read the release that the pipeline published and what Portarr shows in production: {state.Detail} Nothing was rolled back.{sourceSaid}",
+            return new MissionHandOver($"The change of {mission.Repository} is released ({Short(mission.Commit)} merged for its release as {Short(merge)}) and verified in production: {state.Detail}{sourceSaid}",
+                $"Released {mission.Commit}, the commit that the controller accepted for {mission.Repository}, by the pull request that the control plane merged for its release as {merge}. The control plane then read what the forge shows of the release and what Portarr shows in production: {state.Detail} Nothing was rolled back.{sourceSaid}",
                 evidence, open, Complex: false, ComplexReason: null, Commit: mission.Commit);
         }
         var claim = state.State == MissionReleaseState.Failed

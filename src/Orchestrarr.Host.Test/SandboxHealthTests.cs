@@ -32,7 +32,7 @@ public sealed class SandboxHealthTests
             context.Response.Close();
         }, Ct);
 
-        var said = await new HttpSandboxHealth("127.0.0.1", basePort).ReadAsync(Repository, Ct);
+        var said = await new HttpSandboxHealth("127.0.0.1", basePort).ReadAsync(Repository, [], Ct);
 
         await serving;
         said.Should().Contain("answered 200").And.Contain("read by the control plane");
@@ -43,7 +43,7 @@ public sealed class SandboxHealthTests
     {
         var port = FreePort();
 
-        var said = await new HttpSandboxHealth("127.0.0.1", port - DeploymentPort.Of("example/shop", 0)).ReadAsync("example/shop", Ct);
+        var said = await new HttpSandboxHealth("127.0.0.1", port - DeploymentPort.Of("example/shop", 0)).ReadAsync("example/shop", [], Ct);
 
         said.Should().Contain("did not answer");
     }
@@ -58,9 +58,9 @@ public sealed class SandboxHealthTests
         listener.Start();
         var health = new HttpSandboxHealth("127.0.0.1", basePort, new Catalog(Repository, checkByPort: true));
 
-        var accepted = await health.ReadAsync(Repository, Ct);
+        var accepted = await health.ReadAsync(Repository, [], Ct);
         listener.Stop();
-        var refused = await health.ReadAsync(Repository, Ct);
+        var refused = await health.ReadAsync(Repository, [], Ct);
 
         accepted.Should().Contain("accepted a connection").And.Contain("read by the control plane").And.NotContain("GET");
         refused.Should().Contain("did not accept a connection").And.Contain("read by the control plane");
@@ -71,7 +71,7 @@ public sealed class SandboxHealthTests
     {
         var port = FreePort();
 
-        var said = await new HttpSandboxHealth("127.0.0.1", port - DeploymentPort.Of("example/shop", 0), new Catalog("example/shop", checkByPort: false)).ReadAsync("example/shop", Ct);
+        var said = await new HttpSandboxHealth("127.0.0.1", port - DeploymentPort.Of("example/shop", 0), new Catalog("example/shop", checkByPort: false)).ReadAsync("example/shop", [], Ct);
 
         said.Should().Contain("GET").And.Contain("did not answer");
     }

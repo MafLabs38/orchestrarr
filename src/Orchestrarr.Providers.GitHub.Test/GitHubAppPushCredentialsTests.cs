@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Applications;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -47,7 +48,7 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
     }
 
     private GitHubAppPushCredentials Credentials(Forge forge, bool mergeDoesNotDeploy = false) =>
-        GitHubAppPushCredentials.Create(new GitHubOptions(), "Iv23example", _key.ExportRSAPrivateKeyPem(), forge, _time, mergeDoesNotDeploy: _ => mergeDoesNotDeploy);
+        GitHubAppPushCredentials.Create(new GitHubOptions(), "Iv23example", _key.ExportRSAPrivateKeyPem(), forge, _time, described: repository => new ApplicationDescription($"repository:{repository}", "own", repository, MergeDoesNotDeploy: mergeDoesNotDeploy));
 
     [Fact]
     public async Task A_credential_is_asked_for_one_repository_with_the_permissions_of_the_operation_under_an_assertion_signed_by_the_app()
@@ -172,7 +173,7 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
     [Fact]
     public async Task The_release_branch_that_the_description_declares_is_guarded_whatever_its_name()
     {
-        GitHubAppPushCredentials Declared(Forge forge) => GitHubAppPushCredentials.Create(new GitHubOptions(), "Iv23example", _key.ExportRSAPrivateKeyPem(), forge, _time, releaseBranchOf: repository => repository == "example/shop" ? "production" : null);
+        GitHubAppPushCredentials Declared(Forge forge) => GitHubAppPushCredentials.Create(new GitHubOptions(), "Iv23example", _key.ExportRSAPrivateKeyPem(), forge, _time, described: repository => repository == "example/shop" ? new ApplicationDescription($"repository:{repository}", "own", repository, MergeDoesNotDeploy: true, ReleaseBranch: "production") : null);
 
         using (var open = Declared(new Forge("""{ "contents": "write" }""")))
         {

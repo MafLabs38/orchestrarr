@@ -21,7 +21,7 @@ public sealed record Validation(string By);
 /// the commit he saw; a problem that has no pull request (an alert on a dependency, an image that is behind or under a moving tag) is named by its place among those of the lot
 /// (<paramref name="Item"/>, from 1). <paramref name="Description"/> is what the control plane read of the row, never the text of the forge.
 /// </summary>
-public sealed record LotMember(string RowId, int? PullRequest, string? HeadSha, string Description, string? Kind = null, int? Item = null)
+public sealed record LotMember(string RowId, int? PullRequest, string? HeadSha, string Description, string? Kind = null, int? Item = null, string? ApplicationId = null)
 {
     public const string ItemPrefix = "item-";
 
@@ -54,6 +54,14 @@ public sealed record PlanEntry(
     /// <summary>The problem is a lot (ADR 0109): several pull requests of one repository done as one change. It has no pull request of its own, so it follows the path of a problem with none: a free agent in staging, one branch, one pull request opened from it.</summary>
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Members))]
     public bool IsLot => Members is { Count: > 0 };
+
+    /// <summary>The applications that the problem is about: for a lot, those of the members it still has (the images that one repository writes may be several applications, ADR 0119; a member that staging
+    /// dropped no longer counts); its own when no member names one.</summary>
+    public IReadOnlyList<string> Applications()
+    {
+        var named = (Members ?? []).Select(member => member.ApplicationId).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        return named.Count > 0 ? named : [ApplicationId];
+    }
 }
 
 /// <summary>What the control plane keeps about one problem while it is worked on: its plan entry, the approval, the priority of the flow (<see cref="FlowPriority"/>: it changes while the problem runs, so it is not part of the entry that the approval covers), the highest world its powers reached when it started (a display: the power is read again at each crossing), whether its application has a staging, and how many times a merge of it turned the integration branch red and it was fixed forward (ADR 0055), and when it ended, however it ended (ADR 0056).</summary>
@@ -187,12 +195,12 @@ public interface IDossierStore
     IReadOnlyDictionary<string, Dossier> GetMany(IReadOnlyCollection<string> missionIds);
 }
 
-/// <summary>What the control plane fetched itself (FR-MAN-7; <c>ChangedPaths</c> are **the whole change from the merge base with the target branch to the head commit the source read, with both sides of a rename or a copy and every deleted path**, or null when they are not known: the conductor matches them against the frame of the mission, which holds the certificate's floor, so a source never decides what is forbidden): the diff and the CI status from the forge on the exact commit, the health from Portarr. A fact that is not known is null, and counts as failing.</summary>
+/// <summary>What the control plane fetched itself (FR-MAN-7; <c>ChangedPaths</c> are **the whole change from the merge base with the target branch to the head commit the source read, with both sides of a rename or a copy and every deleted path**, or null when they are not known: the conductor matches them against the frame of the mission, which holds the certificate's floor, so a source never decides what is forbidden): the diff and the CI status from the forge on the exact commit, the health from Portarr. A fact that is not known is null, and counts as failing. <c>MergeLeftToTheRelease</c>: the repository declares that its merge is its release (ADR 0119), so the Git world merges nothing and the commit that every world is about stays the head that was proved.</summary>
 public sealed record ObservedFacts(
     bool BudgetAvailable, bool? DiffIsClean, bool? CiGreenOnExactCommit, bool? ArtifactIsTheOneProvedInStaging, bool WorkerClaimMatchesFacts,
     bool? MergeMayDeploy = null, string? HeadCommit = null, IReadOnlyList<string>? ChangedPaths = null, string? Repository = null, string? BaseCommit = null,
     string? Health = null, string? ChangeReading = null, bool? Merged = null, bool? BaseWasRedBeforeMerge = null, IReadOnlyList<string>? FrameReasons = null,
-    IReadOnlyList<string>? FrameNotices = null, string? PullRequestReading = null);
+    IReadOnlyList<string>? FrameNotices = null, string? PullRequestReading = null, bool MergeLeftToTheRelease = false);
 
 /// <summary>
 /// The source of the facts. It says only what it observed: the plan, the stop, the loop and the staging are the conductor's own. **The commit it is given is the worker's claim, not the commit to look at**: the source reads

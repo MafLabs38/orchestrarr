@@ -91,6 +91,9 @@ public sealed class PreconditionsTests
 
         MandatePreconditions.Check(git with { MergeMayDeploy = true }, false).Should().Equal(PreconditionFailure.MergeMayDeployUnderGitMandate);
         MandatePreconditions.Check(git with { MergeMayDeploy = null }, false).Should().Equal(PreconditionFailure.MergeMayDeployUnderGitMandate);
+        // Where the merge is declared to be the release, the Git world merges nothing: a merge that deploys is not its act to refuse (ADR 0119)
+        MandatePreconditions.Check(git with { MergeMayDeploy = true, MergeLeftToTheRelease = true }, false).Should().BeEmpty();
+        MandatePreconditions.Check(git with { MergeMayDeploy = null, MergeLeftToTheRelease = true }, false).Should().BeEmpty();
         MandatePreconditions.Check(git with { MergeMayDeploy = false }, false).Should().BeEmpty("a merge that does not deploy is a Git act");
     }
 

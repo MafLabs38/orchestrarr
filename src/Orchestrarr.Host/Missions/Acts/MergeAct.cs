@@ -6,7 +6,7 @@ namespace Orchestrarr.Host.Missions.Acts;
 /// <summary>
 /// The merge of the pull request that a mission proved (ADR 0043): the control plane reads the facts itself, has the conductor authorise the merge on this exact head with the power read now, and merges with its own credential.
 /// </summary>
-internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IForgeActs forge, MissionsOptions settings, TimeProvider time)
+internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IForgeActs forge, MissionsOptions settings, TimeProvider time, Orchestrarr.Core.Applications.IApplicationCatalog applications)
 {
     public async Task<IResult> RunAsync(string id, string runner, CancellationToken ct)
     {
@@ -23,6 +23,11 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
         if (await pulls.ReadAsync(repository, number, ct) is not { } read)
         {
             return ActSupport.Declined("the pull request cannot be read now", retry: true);
+        }
+        // In a repository whose merge is its release, the Git world merges nothing (ADR 0119): the pull request is held, ready, for the release world
+        if (applications.Find($"repository:{repository}")?.MergeIsTheRelease == true)
+        {
+            return Held(id, head, read);
         }
         // A pull request that is found merged is reported, not merged twice, and what the control plane found is written down: it may have been this gateway's merge, whose answer did not reach the runner, or someone else's
         if (read.Merged)
@@ -53,6 +58,37 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
             await AskTheBotsOfTheLotAsync(id, target, ct);
         }
         return await AnswerAsync(id, repository, number, merged, ct);
+    }
+
+    // What the Git world is told where the merge is the release: the pull request is ready (at the head that was proved, its pipeline green), or why it is not. Nothing is merged or authorised here: the release world
+    // asks for the merge
+    private IResult Held(string id, string head, PullRequestFacts read)
+    {
+        if (!string.Equals(read.HeadSha, head, StringComparison.Ordinal))
+        {
+            return ActSupport.Declined("the pull request is not at the head that was proved");
+        }
+        if (read.Merged)
+        {
+            return Results.Ok(new MissionActResponse(false, null, [], Retry: false, head, Held: true));
+        }
+        if (read.Closed)
+        {
+            return ActSupport.Declined("the pull request was closed without being merged");
+        }
+        // A base that moved is not a reason to go back: the change is one of versions of images, which the release world checks line by line, and its merge adds those lines to what the base already runs (ADR 0119)
+        if (read.Merge is MergeState.Conflicting)
+        {
+            support.Say(id, "the pull request conflicts with its base: it goes back to staging");
+            support.Changed(id);
+            return Results.Ok(new MissionActResponse(false, "the pull request conflicts with its base", [], Retry: false, null, Conflict: true));
+        }
+        return read.Checks switch
+        {
+            ChecksState.Passing => Results.Ok(new MissionActResponse(false, null, [], Retry: false, head, Held: true)),
+            ChecksState.Failing => ActSupport.Declined("the pipeline of the pull request failed"),
+            _ => ActSupport.Declined("the pipeline of the pull request is not over", retry: true),
+        };
     }
 
     private async Task<IResult> FoundMergedAsync(string id, string repository, int number, string head, PullRequestFacts read, CancellationToken ct)

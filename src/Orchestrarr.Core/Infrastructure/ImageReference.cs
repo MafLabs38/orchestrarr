@@ -52,6 +52,18 @@ public sealed partial record ImageReference(string Name, string? Tag, string? Di
     [GeneratedRegex(@"^[A-Za-z0-9_][A-Za-z0-9_.-]*$", RegexOptions.None, 250)]
     private static partial Regex TagPattern();
 
+    /// <summary>The reference as one text (<c>name:tag@digest</c>), the same wherever it is compared or handed to a tool.</summary>
+    public string Written => $"{Name}{(Tag is null ? string.Empty : ":" + Tag)}{(Digest is null ? string.Empty : "@" + Digest)}";
+
+    /// <summary>Whether every part has the grammar of a reference and nothing else (no option, no quote, no space): the text comes from a file that an agent may have written, and it is handed to a tool.</summary>
+    public bool IsPullable => NamePattern().IsMatch(Name) && (Tag is null || IsTag(Tag)) && (Digest is null || DigestPattern().IsMatch(Digest));
+
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9._/:-]{0,254}$", RegexOptions.None, 250)]
+    private static partial Regex NamePattern();
+
+    [GeneratedRegex(@"^sha256:[a-f0-9]{64}$", RegexOptions.None, 250)]
+    private static partial Regex DigestPattern();
+
     /// <summary>No tag, <c>latest</c>, or only a digest: the version is not told.</summary>
     public bool IsFloating => Tag is null or "latest";
 }

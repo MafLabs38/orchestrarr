@@ -22,6 +22,7 @@ namespace Orchestrarr.Core.Applications;
 /// <param name="CheckByPort">The application has no web route to ask: it is alive when its port accepts a connection (<c>promote.check: tcp</c>, a database, CASE-12).</param>
 /// <param name="ReleaseBranch">The branch whose merge deploys the application (<c>promote.release</c>, ADR 0098): a release is a pull request from the default branch into it, merged with a merge commit once the change is merged there. None: the description says nothing of a release by the forge.</param>
 /// <param name="Registries">The hosts, besides the registries of the ecosystems, that the dependencies of the repository may come from (<c>dependencies.registries</c>, ADR 0084): a private registry or a mirror. The maintainer's own list, never an agent's.</param>
+/// <param name="MergeIsTheRelease">The description declares that the merge of a change into the default branch of the repository is its release (<c>promote.mergeIsRelease: true</c>, ADR 0119): a repository that a GitOps controller deploys from. The Git world then merges nothing; the release world merges, and production is read for the applications whose images the repository writes.</param>
 /// <param name="WholeStackInStaging">The description of the repository declares that the application needs its whole stack in staging (<c>staging.requirement: full-stack</c>, FR-STG-1, ADR 0066): its compose file is brought up there for every proof.</param>
 public sealed record ApplicationDescription(
     string Id,
@@ -36,8 +37,13 @@ public sealed record ApplicationDescription(
     string? RestoreCommand = null,
     bool CheckByPort = false,
     IReadOnlyList<string>? Registries = null,
-    string? ReleaseBranch = null)
+    string? ReleaseBranch = null,
+    bool MergeIsTheRelease = false)
 {
+    /// <summary>The forge makes the release, with no machine of a lab: through the release branch (ADR 0098), or by the merge itself (ADR 0119).</summary>
+    public bool ReleasedOnTheForge => ReleaseBranch is not null || MergeIsTheRelease;
+
+
     /// <summary>What the repository declares to be run around its deployment, or none.</summary>
     public DeclaredCommands? Declared => VerifyCommand is null && BackupCommand is null && !CheckByPort ? null : new DeclaredCommands(VerifyCommand, BackupCommand, RestoreCommand, CheckByPort);
 }
@@ -145,7 +151,27 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             restore,
             CheckByPortOf(raw),
             RegistriesOf(raw),
-            ReleaseBranchOf(raw, mergeDeploys));
+            ReleaseBranchOf(raw, mergeDeploys),
+            MergeIsTheReleaseOf(raw, mergeDeploys));
+    }
+
+    // The merge is the release (ADR 0119): said of a repository, and never together with a merge that does not deploy or with a release branch, which say the opposite
+    private static bool MergeIsTheReleaseOf(RawApplication raw, bool? mergeDeploys)
+    {
+        var declared = BooleanOf(raw.Promote?.MergeIsRelease, $"The mergeIsRelease of '{raw.Id}' is true or false.");
+        if (declared != true)
+        {
+            return false;
+        }
+        if (raw.Id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) != true)
+        {
+            throw new InvalidOperationException($"The promote.mergeIsRelease of '{raw.Id}' is said of the repository whose merge deploys: write it on 'repository:<owner>/<name>'.");
+        }
+        if (mergeDeploys == false || raw.Promote?.Release is not null)
+        {
+            throw new InvalidOperationException($"The promote.mergeIsRelease of '{raw.Id}' cannot be said with promote.mergeDeploys: false or with promote.release: the merge into the default branch either is the release or is not.");
+        }
+        return true;
     }
 
     // The branch that a release is merged into (ADR 0098): said of a repository whose merge into its default branch does not deploy (a release is what deploys it), one plain branch name that is not the default branch's own to guess
@@ -285,13 +311,15 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
     }
 
     // true or false, written as a boolean or as the text of one (a YAML description is read as text); anything else is a mistake said at the start
-    private static bool? MergeDeploysOf(RawApplication raw) => raw.Promote?.MergeDeploys switch
+    private static bool? MergeDeploysOf(RawApplication raw) => BooleanOf(raw.Promote?.MergeDeploys, $"The mergeDeploys of '{raw.Id}' is true or false.");
+
+    private static bool? BooleanOf(JsonElement? written, string mistake) => written switch
     {
         null or { ValueKind: JsonValueKind.Null } => null,
         { ValueKind: JsonValueKind.True } => true,
         { ValueKind: JsonValueKind.False } => false,
         { ValueKind: JsonValueKind.String } text when bool.TryParse(text.GetString(), out var value) => value,
-        _ => throw new InvalidOperationException($"The mergeDeploys of '{raw.Id}' is true or false."),
+        _ => throw new InvalidOperationException(mistake),
     };
 
     // The source is written as a name (a repository, an image) or as an object that says which: { repository: ... } or { image: ... }
@@ -313,5 +341,5 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
 
     private sealed record RawStaging(string? Requirement);
 
-    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null, string? Backup = null, string? Restore = null, JsonElement? Check = null, string? Release = null);
+    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null, string? Backup = null, string? Restore = null, JsonElement? Check = null, string? Release = null, JsonElement? MergeIsRelease = null);
 }
