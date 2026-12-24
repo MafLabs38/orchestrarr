@@ -181,7 +181,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
 
     // What the pull request adds since it parted from the default branch, in the clone where it was fetched as the branch pr
     private Task<string> StartWrittenImagesAsync(string machine, TimeSpan timeout, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken) =>
-        WrittenImages.StartAsync((script, limit) => OnMachineAsync(machine, script, limit, cancellationToken), "origin/HEAD...pr", timeout, evidence, report);
+        WrittenImages.StartAsync((script, limit) => OnMachineAsync(machine, script, limit, cancellationToken), "$(git merge-base origin/HEAD pr)", "pr", timeout, evidence, report);
 
     private enum BaseResult
     {
