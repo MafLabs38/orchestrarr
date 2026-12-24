@@ -377,7 +377,7 @@ The principle of the maintainer: **the frame is enforced by the environment, nev
 
 | Layer | What it enforces | Where |
 |---|---|---|
-| **The forge** | No push to a protected branch; code owners on the pipeline and quality files; the agent's identity cannot merge a change to a protected file; required checks | GitHub rulesets and code owners (infrastructure as code of the repositories) |
+| **The forge** | No push to a protected branch; code owners on the pipeline and quality files; the agent's identity cannot merge a change to a protected file into a branch that deploys (an integration branch whose merge does not deploy may take pull requests only: ADR 0118); required checks | GitHub rulesets and code owners (infrastructure as code of the repositories) |
 | **Credentials** | One repository, one world, short-lived, never visible to the agent beyond what the world needs; **no production secret in the agent's reach** | The runner and the control plane mint and hold them |
 | **Approval** | What the maintainer validated: the problem or rule, the repositories, the highest world, the budget, the expiry | The approval authority signs the certificate; the runner verifies it with every mandate |
 | **Mandate** | Which acts, which place, which budget, which expiry; signed | The control plane signs; the runner verifies |

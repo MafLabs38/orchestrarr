@@ -15,7 +15,7 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
 
     public void Dispose() => _key.Dispose();
 
-    private sealed class Forge(string? granted, bool guarded = true, bool mainExists = true, bool mainGuarded = true, bool failRules = false, bool productionGuarded = false, string integrationRules = "update,deletion") : HttpMessageHandler
+    private sealed class Forge(string? granted, bool guarded = true, bool mainExists = true, bool mainGuarded = true, bool failRules = false, bool productionGuarded = false, string integrationRules = "update,deletion", string? mainRules = null) : HttpMessageHandler
     {
         public List<(HttpMethod Method, string Path, string? Authorization, string Body)> Requests { get; } = [];
 
@@ -35,6 +35,7 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
                 "/repos/example/shop" => """{ "default_branch": "develop" }""",
                 "/repos/example/shop/rules/branches/develop" => guarded ? $"[ {string.Join(", ", integrationRules.Split(',').Select(type => $$"""{ "type": "{{type}}" }"""))} ]" : """[ { "type": "pull_request" }, { "type": "deletion" } ]""",
                 "/repos/example/shop/branches/main" when mainExists => """{ "name": "main" }""",
+                "/repos/example/shop/rules/branches/main" when mainRules is not null => $"[ {string.Join(", ", mainRules.Split(',').Select(type => $$"""{ "type": "{{type}}" }"""))} ]",
                 "/repos/example/shop/rules/branches/main" => mainGuarded ? """[ { "type": "update" }, { "type": "deletion" } ]""" : """[ { "type": "update" } ]""",
                 "/repos/example/shop/branches/production" => """{ "name": "production" }""",
                 "/repos/example/shop/rules/branches/production" => productionGuarded ? """[ { "type": "update" }, { "type": "deletion" } ]""" : """[ { "type": "deletion" } ]""",
@@ -162,8 +163,8 @@ public sealed class GitHubAppPushCredentialsTests : IDisposable
     [Fact]
     public async Task The_branches_that_deploy_keep_the_update_rule_whatever_the_description_says()
     {
-        // main has the update rule without the deletion rule in this forge: declaring that a merge does not deploy relaxes the integration branch only
-        using var credentials = Credentials(new Forge("""{ "contents": "write" }""", mainGuarded: false, integrationRules: "pull_request,deletion"), mergeDoesNotDeploy: true);
+        // main takes pull requests only and cannot be deleted: declaring that a merge does not deploy relaxes the integration branch, never main
+        using var credentials = Credentials(new Forge("""{ "contents": "write" }""", integrationRules: "pull_request,deletion", mainRules: "pull_request,deletion"), mergeDoesNotDeploy: true);
 
         (await credentials.IssueAsync("example/shop", pipelines: false, Ct)).Should().BeNull();
     }
