@@ -74,14 +74,16 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
         }
         var written = await reading.ChangeAsync(repository, read, ct) is { Refusal: null } change ? change.Changes : null;
         // The applications of a pull request of a bot are those that run the images it changed: not known while its lines or the fleet cannot be read
-        if (await reading.ApplicationsAsync(target.Entry, written ?? [], ct) is not { Ids: var applications } || (written is null && applications.Count == 0))
+        if (await reading.ApplicationsAsync(target.Entry, written ?? [], ct) is not { Ids: var applications })
         {
-            return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is merged; what it changed or who runs it cannot be read now.", null);
+            return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is merged; who runs what it changed cannot be read now.", null);
         }
-        // Merged (by a person: the gateway refuses it) although no application of the fleet runs what it changes: there is nothing to read in production, and it is said as it is
         if (applications.Count == 0)
         {
-            return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is merged; no application of the fleet runs the images it changes, so nothing can be read in production.", null);
+            // With its lines read, no application of the fleet runs what it changes (the gateway refuses such a merge, so it was made another way): there is nothing to read in production, said as it is
+            return new MissionReleaseResponse(MissionReleaseState.Waiting, written is null
+                ? $"The pull request #{number} of {repository} is merged; what it changed cannot be read now."
+                : $"The pull request #{number} of {repository} is merged; no application of the fleet runs the images it changes, so nothing can be read in production.", null);
         }
         var running = new List<KeyValuePair<string, ProductionView?>>();
         foreach (var application in applications)

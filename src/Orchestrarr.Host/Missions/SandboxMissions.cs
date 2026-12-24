@@ -32,7 +32,19 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         {
             return await health.ReadAsync(entry.Repositories[0], entry.Applications(), ct);
         }
-        return await releases.ApplicationsAsync(entry, entry.Repositories[0], read, ct) is { Ids: { Count: > 0 } found }
+        // Who the applications are is read on the forge and in the fleet, within the time of the forge: this is called while the lock of the problem is held, and a slow source must not hold its stop
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(_forgeDeadline);
+        IReadOnlyList<string> found = [];
+        try
+        {
+            found = (await releases.ApplicationsAsync(entry, entry.Repositories[0], read, deadline.Token))?.Ids ?? [];
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Not read in time: not known
+        }
+        return found.Count > 0
             ? await health.ReadAsync(entry.Repositories[0], found, ct)
             : $"{ProductionHealth.Unreadable} the applications of this change, so what runs in production is not known";
     }
