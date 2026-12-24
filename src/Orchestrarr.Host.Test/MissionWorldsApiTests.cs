@@ -173,6 +173,9 @@ public sealed class MissionWorldsApiTests
 
         public bool PullRequestUnreadable { get; set; }
 
+        // The change is seen only when it is compared with the base commit that the pull request records, as for a pull request that is merged
+        public bool OnlyFromItsBaseCommit { get; set; }
+
         // The manifest of the change at its base and at its head, when a test gives it: null is a file that cannot be read
         public string? ManifestAtBase { get; set; }
         public string? ManifestAtHead { get; set; }
@@ -199,6 +202,11 @@ public sealed class MissionWorldsApiTests
             if (headSha != Head)
             {
                 return Change;
+            }
+            // A pull request is compared with the commit of its base that it records ("base"), which never holds its head: against the branch, a merged pull request would show no change
+            if (OnlyFromItsBaseCommit && baseBranch != "base")
+            {
+                return new BranchChange("base", 0, 0, [], FilesComplete: true);
             }
             return PullRequestUnreadable ? null : PullRequestChange ?? Change;
         }
@@ -618,6 +626,7 @@ public sealed class MissionWorldsApiTests
         forge.ChangedPaths = [BrowserManifest];
         forge.PullBehindBy = 0;
         forge.PullRequestChange = Bump();
+        forge.OnlyFromItsBaseCommit = true;
         return new WorldsFactory(forge)
         {
             Catalog = ReleasedByMerge,

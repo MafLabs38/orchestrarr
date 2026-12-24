@@ -304,12 +304,9 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     {
         var diff = await OnMachineAsync(machine, $"cd ~/work/repo && git diff -U0 {head} {pushed}", TimeSpan.FromMinutes(2), cancellationToken);
         var images = diff.ExitCode != 0 || diff.TimedOut ? [] : ImageOnlyChange.AddedIn(diff.Output).Where(image => image.IsPullable).Select(image => image.Written).ToList();
-        if (images.Count > MaxImagesStarted)
-        {
-            // Said, so that an image that was not tried is not read as one that did not start
-            await report($"The change writes {images.Count} images: only the first {MaxImagesStarted} are started, the others are not tried");
-            images = [.. images.Take(MaxImagesStarted)];
-        }
+        // Said in the sentence below, so that an image that was not tried is not read as one that did not start
+        var written = images.Count;
+        images = [.. images.Take(MaxImagesStarted)];
         var seen = new List<string>();
         foreach (var image in images)
         {
@@ -331,7 +328,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         {
             return string.Empty;
         }
-        return $"; of the {images.Count} image(s) it writes, the runner started and saw running: {(seen.Count == 0 ? "none" : string.Join(", ", seen))}";
+        return $"; of the {written} image(s) it writes, the runner tried {images.Count} and saw running: {(seen.Count == 0 ? "none" : string.Join(", ", seen))}";
     }
 
     // A lot of one repository may write many images (ADR 0117): the bound is there for a change that would write hundreds

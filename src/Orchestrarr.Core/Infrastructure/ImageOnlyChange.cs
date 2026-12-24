@@ -44,12 +44,15 @@ public sealed record ImageOnlyChange(IReadOnlyList<ImageLineChange> Changes, str
         [
             .. diff.Split('\n')
                 .Where(line => line.StartsWith('+') && !line.StartsWith("+++", StringComparison.Ordinal))
-                .Select(line => OnLine(line[1..].TrimEnd('\r'), VersionParsers.Kinds, "repository", "file"))
+                .Select(line => OnLine(line[1..].TrimEnd('\r'), Deployed, "repository", "file"))
                 .OfType<ImageReference>()
                 .Where(image => image.Tag is not null)
                 .Distinct(),
         ];
     }
+
+    // The base image of a build is not an image that is deployed as it is: starting it alone says nothing
+    private static readonly string[] Deployed = [.. VersionParsers.Kinds.Where(kind => kind != "dockerfile")];
 
     private static ImageOnlyChange Refused(string why) => new([], why);
 
@@ -68,9 +71,9 @@ public sealed record ImageOnlyChange(IReadOnlyList<ImageLineChange> Changes, str
             {
                 added.Add(line[1..]);
             }
-            else
+            else if (!line.StartsWith('\\'))
             {
-                // A line that did not change, or the start of another hunk, closes the run: what was taken out before it is paired only with what was added right there, never with a line further down
+                // The forge's note that a file ends with no new line is not a line of the file. A line that did not change, or the start of another hunk, closes the run: what was taken out before it is paired only with what was added right there, never with a line further down
                 if (removed.Count != added.Count)
                 {
                     return "a line is added or removed";

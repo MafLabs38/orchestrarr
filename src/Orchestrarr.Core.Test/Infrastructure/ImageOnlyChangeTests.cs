@@ -23,6 +23,15 @@ public sealed class ImageOnlyChangeTests
     }
 
     [Fact]
+    public void The_last_line_of_a_file_that_ends_with_no_new_line_is_read_like_any_other()
+    {
+        var read = Read(Modified("@@ -3 +3 @@\n-image: example/browser:v1\n\\ No newline at end of file\n+image: example/browser:v2\n\\ No newline at end of file"));
+
+        read.Refusal.Should().BeNull();
+        read.Changes.Should().ContainSingle().Which.To.Tag.Should().Be("v2");
+    }
+
+    [Fact]
     public void A_digest_written_beside_the_tag_is_part_of_the_version()
     {
         var digest = "sha256:" + new string('a', 64);
@@ -59,7 +68,7 @@ public sealed class ImageOnlyChangeTests
     [Fact]
     public void The_images_a_diff_adds_are_read_for_the_runner_and_a_text_that_is_not_a_reference_is_never_pullable()
     {
-        var added = ImageOnlyChange.AddedIn("diff --git a/x.yaml b/x.yaml\n--- a/x.yaml\n+++ b/x.yaml\n@@ -1 +1,3 @@\n-image: example/browser:v1\n+image: example/browser:v2\n+image: \"example/x:1;reboot\"\n+image: example/untagged\n+other: line");
+        var added = ImageOnlyChange.AddedIn("diff --git a/x.yaml b/x.yaml\n--- a/x.yaml\n+++ b/x.yaml\n@@ -1 +1,3 @@\n-image: example/browser:v1\n+FROM example/base:9\n+image: example/browser:v2\n+image: \"example/x:1;reboot\"\n+image: example/untagged\n+other: line");
 
         added.Select(image => image.Written).Should().Equal("example/browser:v2", "example/x:1;reboot");
         added.Select(image => image.IsPullable).Should().Equal(true, false);
