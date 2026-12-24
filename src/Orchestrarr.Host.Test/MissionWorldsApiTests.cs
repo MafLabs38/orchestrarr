@@ -414,6 +414,9 @@ public sealed class MissionWorldsApiTests
         /// <summary>The files of the repositories of the scope where the product reads the versions of the images (ADR 0028), when a test needs them: each is a Kubernetes manifest of <c>example/shop</c>.</summary>
         public IReadOnlyDictionary<string, string>? Manifests { get; init; }
 
+        /// <summary>The images of the fleet and the applications that run them, as the source says them, when a test needs them.</summary>
+        public Orchestrarr.Core.Fleet.IFleetSource? Fleet { get; init; }
+
         /// <summary>What <c>Missions:SandboxWorldLimits</c> lowers, by application.</summary>
         public IReadOnlyDictionary<string, string>? WorldLimits { get; init; }
 
@@ -436,6 +439,10 @@ public sealed class MissionWorldsApiTests
                     services.AddSingleton(new Orchestrarr.Core.Infrastructure.DescriptionScope([], [new Orchestrarr.Core.Infrastructure.RepositoryScope("example/shop", "kubernetes", ["apps/**/*.yaml"])]));
                     services.RemoveAll<Orchestrarr.Core.Infrastructure.IInfrastructureSource>();
                     services.AddSingleton<Orchestrarr.Core.Infrastructure.IInfrastructureSource>(new FakeCode(Manifests));
+                }
+                if (Fleet is not null)
+                {
+                    services.AddSingleton(Fleet);
                 }
                 services.AddSingleton<IAgentGateway>(Controller);
                 services.AddSingleton<IPullRequestFacts>(forge);
@@ -621,7 +628,7 @@ public sealed class MissionWorldsApiTests
     private const string BrowserManifest = "apps/browser/deployment.yaml";
 
     // A repository that a GitOps controller deploys from: the forge shows that a merge may deploy, the description says that the merge is the release, and the product read where the image of the browser is written
-    private static WorldsFactory DeployedFromItsBranch(FakeForge forge, IReadOnlyDictionary<string, string>? limits = null)
+    private static WorldsFactory DeployedFromItsBranch(FakeForge forge, IReadOnlyDictionary<string, string>? limits = null, Orchestrarr.Core.Fleet.IFleetSource? fleet = null)
     {
         forge.ChangedPaths = [BrowserManifest];
         forge.PullBehindBy = 0;
@@ -633,6 +640,7 @@ public sealed class MissionWorldsApiTests
             Frames = new FixedFrames(new RepositoryFrame(true, false, ["no workflow was found (a GitOps controller may watch the branch)"])),
             Manifests = new Dictionary<string, string> { [BrowserManifest] = "containers:\n  - image: example/browser:v1\n" },
             WorldLimits = limits,
+            Fleet = fleet,
         };
     }
 
@@ -888,6 +896,86 @@ public sealed class MissionWorldsApiTests
         asked.GetProperty("allowed").GetBoolean().Should().BeFalse();
         asked.GetProperty("refusal").GetString().Should().Contain("not at the commit that the controller accepted");
         forge.Merged.Should().BeFalse();
+    }
+
+    // --- a pull request of a bot in such a repository (the maintainer, 2026-12-24): its applications are those that the fleet says run the images it changes
+
+    private sealed class RunningImages(params (string Reference, string Application)[] images) : Orchestrarr.Core.Fleet.IFleetSource
+    {
+        public bool Down { get; set; }
+
+        public string Kind => "portarr";
+
+        public bool Configured => true;
+
+        public Task<Orchestrarr.Core.Fleet.FleetSnapshot> ReadAsync(CancellationToken cancellationToken) => Down
+            ? throw new HttpRequestException("the source is down")
+            : Task.FromResult(new Orchestrarr.Core.Fleet.FleetSnapshot(DateTimeOffset.UtcNow, [],
+                [.. images.Select(image => new Orchestrarr.Core.Fleet.ImageState(image.Reference, null, null, Orchestrarr.Core.Fleet.ImageStatus.UpToDate, Orchestrarr.Core.Fleet.ImageChange.None, null, [], [image.Application]))]));
+    }
+
+    // The pull request of a bot: the problem is the pull request, in the name of its repository, and names no application
+    private static async Task StartBotPullRequestAsync(WorldsFactory factory)
+    {
+        (await factory.Services.GetRequiredService<Orchestrarr.Core.Infrastructure.InfrastructureCatalog>().GetAsync(refresh: true, Ct)).ReadAt.Should().NotBeNull();
+        var entry = new PlanEntry("p-worlds", "shop", "DependencyUpdate", "Bump example/browser from v1 to v2", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, 7, Head);
+        factory.Services.GetRequiredService<PreparedApprovals>().Prepare(entry, entry.Validation.By);
+        var started = await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
+        started.Ok.Should().BeTrue(started.Refusal);
+    }
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_a_pull_request_of_a_bot_is_merged_for_the_application_that_runs_the_image_and_production_is_read_for_it()
+    {
+        var forge = new FakeForge();
+        var fleet = new RunningImages(("example/browser:v1", "browser"), ("example/other:3", "other"));
+        using var factory = DeployedFromItsBranch(forge, fleet: fleet);
+        await StartBotPullRequestAsync(factory);
+        using var runner = Runner(factory);
+        // The fleet that cannot be read is asked again, never guessed (a reading is kept for a moment, so it is down from the start)
+        fleet.Down = true;
+        var release = await WalkToTheMergeThatReleasesAsync(factory, runner);
+        var unread = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        unread.GetProperty("retry").GetBoolean().Should().BeTrue(unread.ToString());
+        forge.Merged.Should().BeFalse();
+        fleet.Down = false;
+
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+        asked.GetProperty("allowed").GetBoolean().Should().BeTrue(asked.ToString());
+        forge.Merged.Should().BeTrue();
+        // Production is read for the application that runs the image, which the problem never named
+        var before = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+        before.GetProperty("detail").GetString().Should().Contain("browser still runs example/browser:v1");
+        factory.Production.Views["browser"] = new ProductionView("browser", "Healthy", ["example/browser:v2"]);
+        (await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct)).GetProperty("state").GetString().Should().Be("verified");
+    }
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_a_pull_request_of_a_bot_is_not_merged_beyond_the_grant_of_the_application_or_for_an_image_that_nobody_runs()
+    {
+        var forge = new FakeForge();
+        using var capped = DeployedFromItsBranch(forge, new Dictionary<string, string> { ["browser"] = "Staging" }, new RunningImages(("example/browser:v1", "browser")));
+        await StartBotPullRequestAsync(capped);
+        using var runner = Runner(capped);
+        var release = await WalkToTheMergeThatReleasesAsync(capped, runner);
+
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        asked.GetProperty("allowed").GetBoolean().Should().BeFalse(asked.ToString());
+        asked.GetProperty("refusal").GetString().Should().Contain("the grant of browser does not reach the release world");
+
+        var other = new FakeForge();
+        using var unknown = DeployedFromItsBranch(other, fleet: new RunningImages(("example/other:3", "other")));
+        await StartBotPullRequestAsync(unknown);
+        using var second = Runner(unknown);
+        var orphan = await WalkToTheMergeThatReleasesAsync(unknown, second);
+
+        var refused = await (await second.PostAsync($"/api/v1/runner/missions/{orphan}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        refused.GetProperty("retry").GetBoolean().Should().BeFalse();
+        refused.GetProperty("refusal").GetString().Should().Contain("no application of the fleet runs example/browser");
+        forge.Merged.Should().BeFalse();
+        other.Merged.Should().BeFalse();
     }
 
     private static readonly ApplicationCatalog ReleasedByBranch = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false, "release": "production" } } ] }""");

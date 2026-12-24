@@ -90,8 +90,10 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         {
             // A repository that holds nothing the runner builds (its pipelines, its scripts) is proved by its pipeline on the forge, which the Git world requires green on the exact head: said as it is (ADR 0055)
             evidence.Add(MissionEvidence.NoBuild);
+            // The images of others that the pull request writes are started by the runner, as those that an agent's change writes are (ADR 0119): a bot's change of a version is proved the same way
+            var started = await StartWrittenImagesAsync(machine, timeout, evidence, report, cancellationToken);
             return new MissionHandOver($"Pull request #{number} of {mission.Repository} was fetched and merged on its base at {Short(head)} on a staging machine; the repository has nothing that the runner builds (no package.json, requirements.txt, Dockerfile or compose file), so what it changes is proved by its pipeline on the forge, which the Git world requires green on the exact head.",
-                $"Fetched {mission.Repository}#{number} at {head}. Nothing to build here: the proof of this change is the pipeline of the pull request.",
+                $"Fetched {mission.Repository}#{number} at {head}. Nothing to build here: the proof of this change is the pipeline of the pull request{started}.",
                 evidence, [], Complex: false, null, head);
         }
 
@@ -151,7 +153,9 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         }
 
         var outcome = build.TimedOut ? "timed out" : $"exit {build.ExitCode}";
-        await report(passed ? "Build and tests passed" : $"Build or tests failed ({outcome})");
+        // A repository that has something to build may write images of others too (ADR 0119): they are started all the same, once the change passes
+        var alsoStarted = passed ? await StartWrittenImagesAsync(machine, timeout, evidence, report, cancellationToken) : string.Empty;
+        await report(passed ? $"Build and tests passed{alsoStarted}" : $"Build or tests failed ({outcome})");
         var asTheBase = baseRun.Result switch
         {
             BaseResult.Passed => ", as its unchanged base does",
@@ -174,6 +178,10 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         return new MissionHandOver(claim, $"Fetched at {head}; changes: {FirstLines(checkout.Output, 4)}. Output tail: {Excerpt(build.Output)}{(agentSaid is null ? string.Empty : $" A free agent worked on the staging machine before this last run, pushed nothing, and said: {agentSaid}")}", evidence,
             openPoints, Complex: false, ComplexReason: null, head, Findings: findings);
     }
+
+    // What the pull request adds since it parted from the default branch, in the clone where it was fetched as the branch pr
+    private Task<string> StartWrittenImagesAsync(string machine, TimeSpan timeout, List<string> evidence, Func<string, Task> report, CancellationToken cancellationToken) =>
+        WrittenImages.StartAsync((script, limit) => OnMachineAsync(machine, script, limit, cancellationToken), "origin/HEAD...pr", timeout, evidence, report);
 
     private enum BaseResult
     {

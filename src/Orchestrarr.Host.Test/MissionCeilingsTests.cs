@@ -53,6 +53,16 @@ public sealed class MissionCeilingsTests
     }
 
     [Fact]
+    public void A_pull_request_of_a_repository_whose_merge_is_its_release_goes_to_production_with_no_stop_and_its_other_rows_do_not()
+    {
+        // The maintainer, 2026-12-24: a bot's change of a version takes the same way as the agent's; what the pull request really is, the release world reads before it merges
+        MissionCeilings.Of(Row("o/infra") with { PullRequest = 4 }, Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Production && row.Why == CeilingReason.None && !row.CanStopBeforeProduction);
+        MissionCeilings.Of(Row("o/infra", ProblemKind.DependencyAlert), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.MergeMayDeploy);
+        var staged = new Grants(new Dictionary<string, World>(StringComparer.Ordinal) { ["infra"] = World.Git });
+        MissionCeilings.Of(Row("o/infra") with { PullRequest = 4 }, staged, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "a grant that stops before the release world leaves the pull request to its proof");
+    }
+
+    [Fact]
     public void A_row_the_conductor_would_refuse_is_not_offered_and_one_with_no_action_keeps_its_reason()
     {
         // ADR 0063: a merge that may deploy is not made, and every plan reaches the merge

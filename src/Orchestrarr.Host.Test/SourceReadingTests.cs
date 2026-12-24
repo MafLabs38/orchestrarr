@@ -91,6 +91,18 @@ public sealed class SourceReadingTests
         SourceReading.Judge(lot, Report(), [Row("finding:w:ImageUpdate", ProblemKind.ImageUpdate, "postgres:16 → 17")]).State.Should().Be(MissionSourceState.Cleared);
     }
 
+    [Fact]
+    public void A_problem_of_images_only_is_cleared_when_the_source_lists_nothing_of_it_any_more()
+    {
+        // The image is no longer behind, so it is no longer an item, and the repository that writes it is not one either: the source was read and says nothing, which is the answer
+        var nothing = new WorkItemReport(Now, "portarr", [], null, false);
+        var image = Of("row-1") with { ProblemClass = "ImageUpdate" };
+
+        SourceReading.Judge(image, nothing, []).State.Should().Be(MissionSourceState.Cleared);
+        SourceReading.Judge(Of("row-1"), nothing, []).State.Should().Be(MissionSourceState.Unknown, "a repository that the source does not show says nothing of another kind of problem");
+        SourceReading.Judge(image with { PullRequest = 3 }, nothing, []).State.Should().Be(MissionSourceState.Unknown, "a pull request is listed by the repository, which is not shown");
+    }
+
     // ADR 0115: staging left an alert open, and the source counts fewer alerts than before: waiting longer would say the same
     [Fact]
     public void What_staging_left_open_is_settled_once_the_source_counts_fewer_findings_and_never_otherwise()

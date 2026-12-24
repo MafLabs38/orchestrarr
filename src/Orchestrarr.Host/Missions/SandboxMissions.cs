@@ -15,10 +15,24 @@ namespace Orchestrarr.Host.Missions;
 /// with rulesets, so nothing is read or declared about tags and branches the agent could write (ADR 0063 point 7).
 /// </summary>
 internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pulls, IMissionStore missions, IDossierStore dossiers, ISandboxHealth? health = null, RepairRegistry? repairs = null, FrameReadings? frames = null,
-    TimeSpan? forgeDeadline = null, IBranchSource? branches = null, IDefaultBranchSource? defaults = null)
+    TimeSpan? forgeDeadline = null, IBranchSource? branches = null, IDefaultBranchSource? defaults = null, MergeReleaseReading? releases = null)
     : IFactsSource
 {
     private readonly TimeSpan _forgeDeadline = forgeDeadline ?? TimeSpan.FromSeconds(20);
+
+    // The applications whose health is read: where the merge is the release and the problem started from a pull request (a bot's), those that run the images it changes (ADR 0119); what cannot be read now leaves
+    // those that the plan entry names
+    private async Task<IReadOnlyList<string>> ApplicationsAsync(PlanEntry entry, PullRequestFacts read, bool byMerge, CancellationToken ct)
+    {
+        try
+        {
+            return byMerge && releases is not null && await releases.ApplicationsAsync(entry, entry.Repositories[0], read, ct) is { Count: > 0 } found ? found : entry.Applications();
+        }
+        catch (OperationCanceledException)
+        {
+            return entry.Applications();
+        }
+    }
 
     // What was proved in staging is the result of the merge (the tree), and the release is the same tree: a merge made on a base that moved since is another artifact. Unknown until the pull request is merged.
     private bool? ArtifactProvedInStaging(string problemId, PullRequestFacts read)
@@ -127,7 +141,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             ChangeReading: lines,
             Merged: read.Merged,
             BaseWasRedBeforeMerge: read.Merged ? read.BaseWasRed : null,
-            Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], entry.Applications(), cancellationToken) : null,
+            Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], await ApplicationsAsync(entry, read, byMerge, deadline.Token), cancellationToken) : null,
             FrameReasons: frameRead.Reasons, FrameNotices: frameRead.Notices);
     }
 
@@ -374,6 +388,7 @@ internal static class SandboxMissionsExtensions
             .AddSingleton<ActSupport>()
             .AddSingleton<MergeAct>()
             .AddSingleton<DeployAct>()
+            .AddSingleton<MergeReleaseReading>()
             .AddSingleton<MergeRelease>()
             .AddSingleton<ReleaseAct>()
             .AddSingleton<ReleaseForge>()
