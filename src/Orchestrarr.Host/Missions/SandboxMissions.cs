@@ -20,18 +20,21 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
 {
     private readonly TimeSpan _forgeDeadline = forgeDeadline ?? TimeSpan.FromSeconds(20);
 
-    // The applications whose health is read: where the merge is the release and the problem started from a pull request (a bot's), those that run the images it changes (ADR 0119); what cannot be read now leaves
-    // those that the plan entry names
-    private async Task<IReadOnlyList<string>> ApplicationsAsync(PlanEntry entry, PullRequestFacts read, bool byMerge, CancellationToken ct)
+    // The health of what was released. Where the merge is the release, the applications are those of the release (ADR 0119, ADR 0120): the same reading as the gateway's, and when it cannot say who they are
+    // the health is said unreadable, never read for a name that runs nothing
+    private async Task<string?> HealthAsync(PlanEntry entry, PullRequestFacts read, bool byMerge, CancellationToken ct)
     {
-        try
+        if (health is null)
         {
-            return byMerge && releases is not null && await releases.ApplicationsAsync(entry, entry.Repositories[0], read, ct) is { Ids: { Count: > 0 } found } ? found : entry.Applications();
+            return null;
         }
-        catch (OperationCanceledException)
+        if (!byMerge || releases is null)
         {
-            return entry.Applications();
+            return await health.ReadAsync(entry.Repositories[0], entry.Applications(), ct);
         }
+        return await releases.ApplicationsAsync(entry, entry.Repositories[0], read, ct) is { Ids: { Count: > 0 } found }
+            ? await health.ReadAsync(entry.Repositories[0], found, ct)
+            : $"{ProductionHealth.Unreadable} the applications of this change, so what runs in production is not known";
     }
 
     // What was proved in staging is the result of the merge (the tree), and the release is the same tree: a merge made on a base that moved since is another artifact. Unknown until the pull request is merged.
@@ -141,7 +144,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             ChangeReading: lines,
             Merged: read.Merged,
             BaseWasRedBeforeMerge: read.Merged ? read.BaseWasRed : null,
-            Health: query.World == World.Release && health is not null ? await health.ReadAsync(entry.Repositories[0], await ApplicationsAsync(entry, read, byMerge, deadline.Token), cancellationToken) : null,
+            Health: query.World == World.Release ? await HealthAsync(entry, read, byMerge, cancellationToken) : null,
             FrameReasons: frameRead.Reasons, FrameNotices: frameRead.Notices);
     }
 

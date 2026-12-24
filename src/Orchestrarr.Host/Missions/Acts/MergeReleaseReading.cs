@@ -64,9 +64,27 @@ internal sealed class MergeReleaseReading(IBranchSource branches, Infrastructure
             return null;
         }
         var moved = images.Where(image => ImageReference.Parse(image.Reference) is { } running && changes.Any(line => IsTheImageOf(line, running))).ToList();
-        return new ReleasedApplications(
-            [.. named.Concat(moved.SelectMany(image => image.AppIds ?? [])).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
-            moved.FirstOrDefault(image => image.RunByNoApplication)?.Reference);
+        IReadOnlyList<string> ids = [.. named.Concat(moved.SelectMany(image => image.AppIds ?? [])).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        return new ReleasedApplications(ids, WhyAPersonMerges(changes, moved));
+    }
+
+    // What the fleet shows that the gateway cannot answer for, said before the merge: a workload that runs the image and is tied to no application has no grant to read; and more applications running an image
+    // than the change has lines for it means that some of them are deployed from somewhere else, would never move to the new version, and the release would be read as failed although it is not
+    private static string? WhyAPersonMerges(IReadOnlyList<ImageLineChange> changes, List<ImageState> moved)
+    {
+        if (moved.FirstOrDefault(image => image.RunByNoApplication) is { } unlinked)
+        {
+            return $"the fleet shows {unlinked.Reference} run by a workload that it ties to no application, whose grant cannot be read: a person merges it";
+        }
+        foreach (var lines in changes.GroupBy(line => line.To.Name, StringComparer.Ordinal))
+        {
+            var runners = moved.Where(image => ImageReference.Parse(image.Reference)?.Name == lines.Key).SelectMany(image => image.AppIds ?? []).Distinct(StringComparer.Ordinal).ToList();
+            if (runners.Count > lines.Count())
+            {
+                return $"{runners.Count} applications run {lines.Key} at this version ({string.Join(", ", runners)}) and the pull request changes {lines.Count()} line(s) of it: some are deployed from elsewhere and would not move, so a person merges it";
+            }
+        }
+        return null;
     }
 
     private static bool IsTheImageOf(ImageLineChange line, ImageReference running) =>
@@ -109,6 +127,5 @@ internal sealed class MergeReleaseReading(IBranchSource branches, Infrastructure
     }
 }
 
-/// <summary>The applications that a release by its merge is about, and an image of the change that the fleet shows run by a workload tied to no application (null when there is none): the grant of that workload
-/// cannot be read, so the merge is a person's.</summary>
-internal sealed record ReleasedApplications(IReadOnlyList<string> Ids, string? RunByNoApplication);
+/// <summary>The applications that a release by its merge is about, and why the gateway leaves the merge to a person whatever their grants are (null when it does not).</summary>
+internal sealed record ReleasedApplications(IReadOnlyList<string> Ids, string? WhyAPersonMerges);

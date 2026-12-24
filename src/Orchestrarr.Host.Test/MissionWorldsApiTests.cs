@@ -997,6 +997,23 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task Where_the_merge_is_the_release_a_pull_request_of_a_bot_is_not_merged_when_more_applications_run_the_image_than_it_changes_lines()
+    {
+        // Two applications run the image at this version and one line changes: one of them is deployed from elsewhere and would never move, so the release would be read as failed. Said before the merge
+        var forge = new FakeForge();
+        using var factory = DeployedFromItsBranch(forge, fleet: new RunningImages(("example/browser:v1", "browser"), ("example/browser:v1", "kiosk")));
+        await StartBotPullRequestAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheMergeThatReleasesAsync(factory, runner);
+
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        asked.GetProperty("retry").GetBoolean().Should().BeFalse();
+        asked.GetProperty("refusal").GetString().Should().Contain("2 applications run example/browser at this version (browser, kiosk)");
+        forge.Merged.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task Where_the_merge_is_the_release_a_lot_that_holds_a_pull_request_of_a_bot_counts_the_applications_of_its_rows_and_those_that_run_what_the_pull_request_changes()
     {
         var forge = new FakeForge();

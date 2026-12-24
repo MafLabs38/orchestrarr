@@ -946,4 +946,29 @@ public sealed class StagingProofTests
         dossier.EvidenceDigests.Should().NotContain(digest => digest.Contains("example/player", StringComparison.Ordinal), "an image that does not stay up is not proved");
         lines.Should().Contain(line => line.Contains("example/player:1.5 did not start", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task The_images_that_a_change_writes_are_started_within_the_time_of_one_step_and_the_rest_is_said_untried()
+    {
+        const string diff = "+++ b/apps/a.yaml\n@@ -3 +3,2 @@\n+  - image: example/browser:v2\n+  - image: example/player:1.5\n";
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var evidence = new List<string>();
+        var lines = new List<string>();
+        Task<ShellResult> OnMachine(string script, TimeSpan _)
+        {
+            if (script.Contains("docker run -d", StringComparison.Ordinal))
+            {
+                // The first image takes the whole time of the step
+                clock.Advance(TimeSpan.FromMinutes(15));
+                return Task.FromResult(Ok("IMAGE-STARTED\n"));
+            }
+            return Task.FromResult(Ok(diff));
+        }
+
+        var said = await WrittenImages.StartAsync(OnMachine, "a b", TimeSpan.FromMinutes(15), evidence, line => { lines.Add(line); return Task.CompletedTask; }, clock);
+
+        evidence.Should().Equal("image:started=example/browser:v2");
+        lines.Should().Contain(line => line.Contains("example/player:1.5 and the images after it were not tried", StringComparison.Ordinal));
+        said.Should().Contain("of the 2 image(s) it writes, the runner tried 1");
+    }
 }

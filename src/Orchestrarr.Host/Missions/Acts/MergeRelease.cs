@@ -74,9 +74,14 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
         }
         var written = await reading.ChangeAsync(repository, read, ct) is { Refusal: null } change ? change.Changes : null;
         // The applications of a pull request of a bot are those that run the images it changed: not known while its lines or the fleet cannot be read
-        if (await reading.ApplicationsAsync(target.Entry, written ?? [], ct) is not { Ids: { Count: > 0 } applications })
+        if (await reading.ApplicationsAsync(target.Entry, written ?? [], ct) is not { Ids: var applications } || (written is null && applications.Count == 0))
         {
             return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is merged; what it changed or who runs it cannot be read now.", null);
+        }
+        // Merged (by a person: the gateway refuses it) although no application of the fleet runs what it changes: there is nothing to read in production, and it is said as it is
+        if (applications.Count == 0)
+        {
+            return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is merged; no application of the fleet runs the images it changes, so nothing can be read in production.", null);
         }
         var running = new List<KeyValuePair<string, ProductionView?>>();
         foreach (var application in applications)
@@ -117,9 +122,9 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
         {
             return ($"no application of the fleet runs {string.Join(", ", change.Changes.Select(line => line.From.Written).Distinct(StringComparer.Ordinal))}: {person}", false);
         }
-        if (released.RunByNoApplication is { } unlinked)
+        if (released.WhyAPersonMerges is { } left)
         {
-            return ($"the fleet shows {unlinked} run by a workload that it ties to no application, whose grant cannot be read: a person merges it", false);
+            return (left, false);
         }
         var running = new HashSet<string>(StringComparer.Ordinal);
         foreach (var application in applications)

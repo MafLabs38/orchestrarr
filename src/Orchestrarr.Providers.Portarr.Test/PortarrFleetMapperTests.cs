@@ -17,6 +17,17 @@ public sealed class PortarrFleetMapperTests
 
     private static ImageState Image(string body) => Map($$"""{ "images": [ { "reference": "app:1", {{body}} } ] }""").Images.Single();
 
+    [Theory]
+    [InlineData("""{ "environmentId": "e", "environmentName": "E", "name": "a", "appIds": ["shop"] }, { "environmentId": "e", "environmentName": "E", "name": "b" }""", true)]
+    [InlineData("""{ "environmentId": "e", "environmentName": "E", "name": "a", "appIds": ["shop"] }, { "environmentId": "e", "environmentName": "E", "name": "b", "appIds": [] }""", true)]
+    [InlineData("""{ "environmentId": "e", "environmentName": "E", "name": "a", "appIds": ["shop"] }, { "environmentId": "e", "environmentName": "E", "name": "b", "appIds": ["blog"] }""", false)]
+    [InlineData("", false)]
+    public void An_image_that_a_workload_tied_to_no_application_runs_says_so(string users, bool expected)
+    {
+        // What a release by its merge reads before it merges (ADR 0120): the applications named do not speak for a workload that has none
+        Image($$""" "users": [ {{users}} ] """).RunByNoApplication.Should().Be(expected);
+    }
+
     [Fact]
     public void The_alerts_of_each_scan_are_mapped_with_their_state()
     {

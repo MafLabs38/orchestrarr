@@ -17,7 +17,7 @@ internal static class WrittenImages
     private const int StartSeconds = 20;
 
     /// <summary>Starts the images that <paramref name="range"/> (the two ends of a <c>git diff</c> in the clone of the machine) adds, keeps what was seen running as evidence, and returns what is said of it for the report (empty when the change writes no image).</summary>
-    public static async Task<string> StartAsync(Func<string, TimeSpan, Task<ShellResult>> onMachine, string range, TimeSpan timeout, List<string> evidence, Func<string, Task> report)
+    public static async Task<string> StartAsync(Func<string, TimeSpan, Task<ShellResult>> onMachine, string range, TimeSpan timeout, List<string> evidence, Func<string, Task> report, TimeProvider? time = null)
     {
         var diff = await onMachine($"cd ~/work/repo && git diff -U0 {range}", TimeSpan.FromMinutes(2));
         var images = diff.ExitCode != 0 || diff.TimedOut ? [] : ImageOnlyChange.AddedIn(diff.Output).Where(image => image.IsPullable).Select(image => image.Written).ToList();
@@ -26,11 +26,12 @@ internal static class WrittenImages
         images = [.. images.Take(Max)];
         var seen = new List<string>();
         // The whole of it has the time of one step: a change that writes many slow images does not hold the machine for hours
-        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var clock = time ?? TimeProvider.System;
+        var since = clock.GetTimestamp();
         var tried = 0;
         foreach (var image in images)
         {
-            if (clock.Elapsed > timeout)
+            if (clock.GetElapsedTime(since) >= timeout)
             {
                 await report($"The time of the step is used up: {image} and the images after it were not tried");
                 break;
