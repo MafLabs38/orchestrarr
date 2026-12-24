@@ -971,4 +971,32 @@ public sealed class StagingProofTests
         lines.Should().Contain(line => line.Contains("example/player:1.5 and the images after it were not tried", StringComparison.Ordinal));
         said.Should().Contain("of the 2 image(s) it writes, the runner tried 1");
     }
+
+    [Fact]
+    public async Task The_images_whose_version_a_Terraform_variable_holds_are_started_when_the_change_writes_them()
+    {
+        const string main = "module \"browser\" {\n  image = \"example/browser\"\n  tag   = var.image_tags.browser\n}\nmodule \"player\" {\n  image = \"example/player\"\n  tag   = var.image_tags.player\n}\n";
+        static string Variables(string browser) => $"variable \"image_tags\" {{\n  default = {{\n    browser = \"{browser}\"\n    player  = \"1.5\"\n  }}\n}}\n";
+        var evidence = new List<string>();
+        var started = new List<string>();
+        Task<ShellResult> OnMachine(string script, TimeSpan _)
+        {
+            if (script.Contains("docker run -d", StringComparison.Ordinal))
+            {
+                started.Add(script);
+                return Task.FromResult(Ok("IMAGE-STARTED\n"));
+            }
+            if (script.Contains("git grep", StringComparison.Ordinal))
+            {
+                return Task.FromResult(Ok(main + Variables(script.Contains("\"before\"", StringComparison.Ordinal) ? "v1" : "v2")));
+            }
+            return Task.FromResult(Ok("+++ b/terraform/variables.tf\n@@ -3 +3 @@\n+    browser = \"v2\"\n"));
+        }
+
+        var said = await WrittenImages.StartAsync(OnMachine, "before after", TimeSpan.FromMinutes(15), evidence, _ => Task.CompletedTask);
+
+        evidence.Should().Equal(["image:started=example/browser:v2"], "the image that the change does not touch is not started again");
+        started.Should().ContainSingle().Which.Should().Contain("'example/browser:v2'");
+        said.Should().Contain("of the 1 image(s) it writes");
+    }
 }
