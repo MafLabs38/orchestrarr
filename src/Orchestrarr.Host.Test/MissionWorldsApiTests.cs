@@ -900,7 +900,7 @@ public sealed class MissionWorldsApiTests
 
     // --- a pull request of a bot in such a repository (the maintainer, 2026-12-24): its applications are those that the fleet says run the images it changes
 
-    private sealed class RunningImages(params (string Reference, string Application)[] images) : Orchestrarr.Core.Fleet.IFleetSource
+    private sealed class RunningImages(params (string Reference, string? Application)[] images) : Orchestrarr.Core.Fleet.IFleetSource
     {
         public bool Down { get; set; }
 
@@ -911,7 +911,7 @@ public sealed class MissionWorldsApiTests
         public Task<Orchestrarr.Core.Fleet.FleetSnapshot> ReadAsync(CancellationToken cancellationToken) => Down
             ? throw new HttpRequestException("the source is down")
             : Task.FromResult(new Orchestrarr.Core.Fleet.FleetSnapshot(DateTimeOffset.UtcNow, [],
-                [.. images.Select(image => new Orchestrarr.Core.Fleet.ImageState(image.Reference, null, null, Orchestrarr.Core.Fleet.ImageStatus.UpToDate, Orchestrarr.Core.Fleet.ImageChange.None, null, [], [image.Application]))]));
+                [.. images.Select(image => new Orchestrarr.Core.Fleet.ImageState(image.Reference, null, null, Orchestrarr.Core.Fleet.ImageStatus.UpToDate, Orchestrarr.Core.Fleet.ImageChange.None, null, [], image.Application is null ? [] : [image.Application], RunByNoApplication: image.Application is null))]));
     }
 
     // The pull request of a bot: the problem is the pull request, in the name of its repository, and names no application
@@ -928,8 +928,9 @@ public sealed class MissionWorldsApiTests
     public async Task Where_the_merge_is_the_release_a_pull_request_of_a_bot_is_merged_for_the_application_that_runs_the_image_and_production_is_read_for_it()
     {
         var forge = new FakeForge();
-        var fleet = new RunningImages(("example/browser:v1", "browser"), ("example/other:3", "other"));
-        using var factory = DeployedFromItsBranch(forge, fleet: fleet);
+        // Another application runs the same image at another version: another deployment, which this change does not move, so its grant (staging only) and its production are not asked for
+        var fleet = new RunningImages(("example/browser:v1", "browser"), ("example/browser:v0", "legacy"), ("example/other:3", "other"));
+        using var factory = DeployedFromItsBranch(forge, new Dictionary<string, string> { ["legacy"] = "Staging" }, fleet);
         await StartBotPullRequestAsync(factory);
         using var runner = Runner(factory);
         // The fleet that cannot be read is asked again, never guessed (a reading is kept for a moment, so it is down from the start)
@@ -973,9 +974,43 @@ public sealed class MissionWorldsApiTests
         var refused = await (await second.PostAsync($"/api/v1/runner/missions/{orphan}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
 
         refused.GetProperty("retry").GetBoolean().Should().BeFalse();
-        refused.GetProperty("refusal").GetString().Should().Contain("no application of the fleet runs example/browser");
+        refused.GetProperty("refusal").GetString().Should().Contain("no application of the fleet runs example/browser:v1");
         forge.Merged.Should().BeFalse();
         other.Merged.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_a_pull_request_of_a_bot_is_not_merged_when_a_workload_that_runs_the_image_is_tied_to_no_application()
+    {
+        // The grant of a workload that the fleet ties to no application cannot be read: the application beside it, which is granted, does not speak for it
+        var forge = new FakeForge();
+        using var factory = DeployedFromItsBranch(forge, fleet: new RunningImages(("example/browser:v1", "browser"), ("example/browser:v1", null)));
+        await StartBotPullRequestAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheMergeThatReleasesAsync(factory, runner);
+
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        asked.GetProperty("retry").GetBoolean().Should().BeFalse();
+        asked.GetProperty("refusal").GetString().Should().Contain("ties to no application");
+        forge.Merged.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Where_the_merge_is_the_release_a_lot_that_holds_a_pull_request_of_a_bot_counts_the_applications_of_its_rows_and_those_that_run_what_the_pull_request_changes()
+    {
+        var forge = new FakeForge();
+        // The pull request member carries the name of its repository as an application, as the table gives it: it is not an application that runs anything
+        using var factory = DeployedFromItsBranch(forge, new Dictionary<string, string> { ["player"] = "Staging" }, new RunningImages(("example/browser:v1", "browser")));
+        await StartImageProblemAsync(factory, new LotMember("pr:example/shop#7", 7, Head, "example/browser v1 → v2", "DependencyUpdate", null, "shop"), new LotMember("image:player", null, null, "example/player 1.4 → 1.5", "ImageUpdate", 1, "player"));
+        using var runner = Runner(factory);
+        var release = await WalkToTheMergeThatReleasesAsync(factory, runner);
+        factory.Production.Views["player"] = new ProductionView("player", "Healthy", ["example/browser:v1"]);
+
+        var asked = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        asked.GetProperty("refusal").GetString().Should().Contain("the grant of player does not reach the release world", "the row of an image names its application, and the pull request adds the one that runs its image; the repository is neither");
+        forge.Merged.Should().BeFalse();
     }
 
     private static readonly ApplicationCatalog ReleasedByBranch = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false, "release": "production" } } ] }""");

@@ -84,7 +84,8 @@ internal static class PortarrFleetMapper
             Change: MapChange(image.Change),
             RepositoryFullName: image.RepositoryFullName,
             Placements: [.. (image.Users ?? []).Select(u => new Placement(u.EnvironmentId, u.EnvironmentName, u.Namespace, u.Name))],
-            AppIds: [.. (image.Users ?? []).SelectMany(u => u.AppIds ?? []).Distinct(StringComparer.Ordinal)]);
+            AppIds: [.. (image.Users ?? []).SelectMany(u => u.AppIds ?? []).Distinct(StringComparer.Ordinal)],
+            RunByNoApplication: (image.Users ?? []).Any(u => u.AppIds is not { Count: > 0 }));
     }
 
     private static ImageStatus MapStatus(string? status)

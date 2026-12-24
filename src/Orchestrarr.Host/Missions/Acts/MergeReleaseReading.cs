@@ -40,39 +40,45 @@ internal sealed class MergeReleaseReading(IBranchSource branches, Infrastructure
         return ImageOnlyChange.Read(compared, kinds, repository);
     }
 
-    /// <summary>The applications that the release is about; null when they cannot be known now (the forge or the fleet cannot be read), empty when a pull request changes images that no application of the fleet runs.</summary>
-    public async Task<IReadOnlyList<string>?> ApplicationsAsync(PlanEntry entry, string repository, PullRequestFacts read, CancellationToken ct)
+    /// <summary>The applications that the release is about; null when they cannot be known now (the forge or the fleet cannot be read).</summary>
+    public async Task<ReleasedApplications?> ApplicationsAsync(PlanEntry entry, string repository, PullRequestFacts read, CancellationToken ct)
     {
         if (!IsMoreThanRowsOfImages(entry))
         {
-            return Named(entry);
+            return new ReleasedApplications(Named(entry), null);
         }
         return await ChangeAsync(repository, read, ct) is { } change ? await ApplicationsAsync(entry, change.Changes, ct) : null;
     }
 
-    /// <summary>The same, for a change that was already read.</summary>
-    public async Task<IReadOnlyList<string>?> ApplicationsAsync(PlanEntry entry, IReadOnlyList<ImageLineChange> changes, CancellationToken ct)
+    /// <summary>The same, for a change that was already read. An application runs an image of the change when the fleet shows it at the version that the change leaves or at the one it writes: another
+    /// version of the same image is another deployment, which this change does not move.</summary>
+    public async Task<ReleasedApplications?> ApplicationsAsync(PlanEntry entry, IReadOnlyList<ImageLineChange> changes, CancellationToken ct)
     {
         var named = Named(entry);
         if (!IsMoreThanRowsOfImages(entry))
         {
-            return named;
+            return new ReleasedApplications(named, null);
         }
         if (await ImagesAsync(ct) is not { } images)
         {
             return null;
         }
-        var changed = changes.Select(line => line.To.Name).ToHashSet(StringComparer.Ordinal);
-        var running = images.Where(image => ImageReference.Parse(image.Reference) is { } reference && changed.Contains(reference.Name)).SelectMany(image => image.AppIds ?? []);
-        return [.. named.Concat(running).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        var moved = images.Where(image => ImageReference.Parse(image.Reference) is { } running && changes.Any(line => IsTheImageOf(line, running))).ToList();
+        return new ReleasedApplications(
+            [.. named.Concat(moved.SelectMany(image => image.AppIds ?? [])).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+            moved.FirstOrDefault(image => image.RunByNoApplication)?.Reference);
     }
+
+    private static bool IsTheImageOf(ImageLineChange line, ImageReference running) =>
+        string.Equals(running.Name, line.To.Name, StringComparison.Ordinal)
+        && (string.Equals(running.Tag, line.From.Tag, StringComparison.Ordinal) || string.Equals(running.Tag, line.To.Tag, StringComparison.Ordinal));
 
     // The applications that the plan entry names: those of the rows of images (a row of an image is the row of the application that runs it); a pull request names none
     private static IReadOnlyList<string> Named(PlanEntry entry)
     {
         if (entry.IsLot)
         {
-            return [.. entry.Members.Select(member => member.ApplicationId).OfType<string>().Distinct(StringComparer.Ordinal)];
+            return [.. entry.Members.Where(member => member.PullRequest is null).Select(member => member.ApplicationId).OfType<string>().Distinct(StringComparer.Ordinal)];
         }
         return IsOfAnImage(entry.ProblemClass) ? [entry.ApplicationId] : [];
     }
@@ -102,3 +108,7 @@ internal sealed class MergeReleaseReading(IBranchSource branches, Infrastructure
         }
     }
 }
+
+/// <summary>The applications that a release by its merge is about, and an image of the change that the fleet shows run by a workload tied to no application (null when there is none): the grant of that workload
+/// cannot be read, so the merge is a person's.</summary>
+internal sealed record ReleasedApplications(IReadOnlyList<string> Ids, string? RunByNoApplication);

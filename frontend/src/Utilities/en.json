@@ -366,7 +366,7 @@
   "CodeEnvironment": "environment {environment}",
   "WhyCodeNotFullyRead": "A repository of the description could not be read: the image may be written there, so it is not said to be written nowhere.",
   "WhyShortCodeNotFullyRead": "Code not fully read",
-  "WhyMergeMayDeploy": "The description of the repository does not say that a merge into it does not deploy (promote: { mergeDeploys: false }): a GitOps controller may watch the branch, so Orchestrarr merges nothing there: the change is proved in staging only.",
+  "WhyMergeMayDeploy": "The description of the repository does not say that a merge into it does not deploy (promote: { mergeDeploys: false }): a GitOps controller may watch the branch, so Orchestrarr merges nothing there: the change is proved in staging only. Where the merge is declared to be the release (promote.mergeIsRelease), only changes of versions of images go further.",
   "WhyShortMergeMayDeploy": "A merge may deploy: proved in staging only",
   "WhyImageMadeElsewhere": "Somebody else makes this image: its new version is written in the repository that names it and proved in staging (the image starts and answers). It goes further only where that repository says that its merge is its release (promote.mergeIsRelease): Orchestrarr then merges the change and checks in production that the application runs the new version, healthy.",
   "WhyShortImageMadeElsewhere": "Third-party image: changed where its version is written",

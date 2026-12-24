@@ -51,9 +51,9 @@ internal static class MissionCeilings
         }
         // A pull request of such a repository (a bot's change of a version) takes the same way (the maintainer, 2026-12-24): staging starts the images it writes, the release world merges it only if it reads it as the
         // change of versions of images that applications of the fleet run, with the power of each read then, and a pull request that is anything else is left to a person there. No stop before production either
-        if (row.PullRequest is not null && granted >= World.Release && applications.Find($"repository:{repository}")?.MergeIsTheRelease == true)
+        if (row.PullRequest is not null && applications.Find($"repository:{repository}")?.MergeIsTheRelease == true)
         {
-            return Ceilinged(row, Ceiling.Production, CeilingReason.None, false);
+            return granted >= World.Release ? Ceilinged(row, Ceiling.Production, CeilingReason.None, false) : Ceilinged(row, Ceiling.Qualification, CeilingReason.NotGranted, false);
         }
         if (applications.Find($"repository:{repository}")?.MergeDoesNotDeploy != true)
         {

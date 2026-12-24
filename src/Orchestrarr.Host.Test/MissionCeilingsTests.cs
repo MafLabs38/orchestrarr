@@ -59,7 +59,7 @@ public sealed class MissionCeilingsTests
         MissionCeilings.Of(Row("o/infra") with { PullRequest = 4 }, Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Production && row.Why == CeilingReason.None && !row.CanStopBeforeProduction);
         MissionCeilings.Of(Row("o/infra", ProblemKind.DependencyAlert), Granted, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.MergeMayDeploy);
         var staged = new Grants(new Dictionary<string, World>(StringComparer.Ordinal) { ["infra"] = World.Git });
-        MissionCeilings.Of(Row("o/infra") with { PullRequest = 4 }, staged, Declared).GoesUpTo.Should().Be(Ceiling.Qualification, "a grant that stops before the release world leaves the pull request to its proof");
+        MissionCeilings.Of(Row("o/infra") with { PullRequest = 4 }, staged, Declared).Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.Qualification && row.Why == CeilingReason.NotGranted, "a grant that stops before the release world leaves the pull request to its proof, and says that the grant is why");
     }
 
     [Fact]

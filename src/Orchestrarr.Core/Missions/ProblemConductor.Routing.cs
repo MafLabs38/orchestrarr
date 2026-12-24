@@ -39,7 +39,7 @@ public sealed partial class ProblemConductor
             && (controllerJudgedFailed || (failures.Count > 0 && failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit)));
         (bool Holds, Route Route, string Why)[] rules =
         [
-            (release && Has(PreconditionFailure.ArtifactNotProvedInStaging), Route.Escalate, "the artifact that runs is not the one proved in staging: a person decides"),
+            (release && Has(PreconditionFailure.ArtifactNotProvedInStaging), Route.Escalate, "the artifact that runs is not the one proved in staging (where the merge is the release: the runner of staging saw none of its images start for this commit): a person decides"),
             (Has(PreconditionFailure.KillSwitchEngaged), Route.Stop, "the global stop is engaged"),
             // The frame of the repository fails since the problem was admitted: the agent cannot change it, so a person decides (ADR 0063), never a send-back that would only use up the loop
             (failures.Any(IsFrameFailure), Route.Escalate, "the frame of the repository does not admit the merge, or could not be read (the merge may deploy, a branch the product pushes could reach a write credential, tags, the agent's identity): a person decides"),

@@ -74,7 +74,7 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
         }
         var written = await reading.ChangeAsync(repository, read, ct) is { Refusal: null } change ? change.Changes : null;
         // The applications of a pull request of a bot are those that run the images it changed: not known while its lines or the fleet cannot be read
-        if (await reading.ApplicationsAsync(target.Entry, written ?? [], ct) is not { Count: > 0 } applications)
+        if (await reading.ApplicationsAsync(target.Entry, written ?? [], ct) is not { Ids: { Count: > 0 } applications })
         {
             return new MissionReleaseResponse(MissionReleaseState.Waiting, $"The pull request #{number} of {repository} is merged; what it changed or who runs it cannot be read now.", null);
         }
@@ -108,13 +108,18 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
         {
             return ($"{elsewhere.Path} is not a file where the product read the version of an image: {person}", false);
         }
-        if (await reading.ApplicationsAsync(target.Entry, change.Changes, ct) is not { } applications)
+        if (await reading.ApplicationsAsync(target.Entry, change.Changes, ct) is not { } released)
         {
             return ("the source of the fleet cannot be read now, so the applications that run these images are not known", true);
         }
+        var applications = released.Ids;
         if (applications.Count == 0)
         {
-            return ($"no application of the fleet runs {string.Join(", ", change.Changes.Select(line => line.To.Name).Distinct(StringComparer.Ordinal))}: {person}", false);
+            return ($"no application of the fleet runs {string.Join(", ", change.Changes.Select(line => line.From.Written).Distinct(StringComparer.Ordinal))}: {person}", false);
+        }
+        if (released.RunByNoApplication is { } unlinked)
+        {
+            return ($"the fleet shows {unlinked} run by a workload that it ties to no application, whose grant cannot be read: a person merges it", false);
         }
         var running = new HashSet<string>(StringComparer.Ordinal);
         foreach (var application in applications)

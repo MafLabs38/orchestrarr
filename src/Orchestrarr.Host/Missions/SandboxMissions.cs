@@ -26,7 +26,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
     {
         try
         {
-            return byMerge && releases is not null && await releases.ApplicationsAsync(entry, entry.Repositories[0], read, ct) is { Count: > 0 } found ? found : entry.Applications();
+            return byMerge && releases is not null && await releases.ApplicationsAsync(entry, entry.Repositories[0], read, ct) is { Ids: { Count: > 0 } found } ? found : entry.Applications();
         }
         catch (OperationCanceledException)
         {

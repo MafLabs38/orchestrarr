@@ -25,8 +25,17 @@ internal static class WrittenImages
         var written = images.Count;
         images = [.. images.Take(Max)];
         var seen = new List<string>();
+        // The whole of it has the time of one step: a change that writes many slow images does not hold the machine for hours
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var tried = 0;
         foreach (var image in images)
         {
+            if (clock.Elapsed > timeout)
+            {
+                await report($"The time of the step is used up: {image} and the images after it were not tried");
+                break;
+            }
+            tried++;
             await report($"Starting {image} to see that it starts");
             var run = await onMachine(
                 $"docker pull -q '{image}' >/dev/null && c=$(docker run -d '{image}') && sleep {StartSeconds} && running=$(docker inspect -f '{{{{.State.Running}}}}' \"$c\"); docker rm -f \"$c\" >/dev/null 2>&1; [ \"$running\" = true ] && echo IMAGE-STARTED",
@@ -45,6 +54,6 @@ internal static class WrittenImages
         {
             return string.Empty;
         }
-        return $"; of the {written} image(s) it writes, the runner tried {images.Count} and saw running: {(seen.Count == 0 ? "none" : string.Join(", ", seen))}";
+        return $"; of the {written} image(s) it writes, the runner tried {tried} and saw running: {(seen.Count == 0 ? "none" : string.Join(", ", seen))}";
     }
 }
