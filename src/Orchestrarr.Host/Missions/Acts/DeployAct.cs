@@ -4,7 +4,7 @@ using Orchestrarr.Core.Missions;
 namespace Orchestrarr.Host.Missions.Acts;
 
 /// <summary>The permission to deploy what the controller accepted (ADR 0043): the conductor authorises it on that exact commit with the power read now, and the runner, which deploys, is told the commit.</summary>
-internal sealed class DeployAct(ActSupport support, IPullRequestFacts pulls)
+internal sealed class DeployAct(ActSupport support, IPullRequestFacts pulls, Orchestrarr.Core.Applications.IApplicationCatalog applications)
 {
     public async Task<IResult> RunAsync(string id, string runner, CancellationToken ct)
     {
@@ -17,6 +17,11 @@ internal sealed class DeployAct(ActSupport support, IPullRequestFacts pulls)
             return ActSupport.Declined("the repair of this problem is not in a pull request");
         }
         var repository = target.Repository;
+        // Where the merge is the release (ADR 0119), nothing is deployed by a runner: the permission is not given, so a release cannot be said made with its pull request never merged
+        if (applications.Find($"repository:{repository}")?.MergeIsTheRelease == true)
+        {
+            return ActSupport.Declined("in this repository the merge is the release: the release world merges, no runner deploys");
+        }
         if (support.Conductor.AcceptedCommit(id) is not { } commit || await pulls.ReadAsync(repository, number, ct) is not { } read)
         {
             return ActSupport.Declined("no commit was accepted for this release, or the pull request cannot be read now");

@@ -76,17 +76,18 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
         {
             return ActSupport.Declined("the pull request was closed without being merged");
         }
-        if (read.Merge is MergeState.Conflicting or MergeState.Behind || read.BehindBy is > 0)
+        // A base that moved is not a reason to go back: the change is one of versions of images, which the release world checks line by line, and its merge adds those lines to what the base already runs (ADR 0119)
+        if (read.Merge is MergeState.Conflicting)
         {
-            support.Say(id, "the base branch moved since the change was proved in staging: it goes back to staging");
+            support.Say(id, "the pull request conflicts with its base: it goes back to staging");
             support.Changed(id);
-            return Results.Ok(new MissionActResponse(false, "the base branch moved since the change was proved in staging: its merge would not deploy what was proved", [], Retry: false, null, Conflict: true));
+            return Results.Ok(new MissionActResponse(false, "the pull request conflicts with its base", [], Retry: false, null, Conflict: true));
         }
         return read.Checks switch
         {
-            ChecksState.Passing when read.BehindBy == 0 => Results.Ok(new MissionActResponse(false, null, [], Retry: false, head, Held: true)),
+            ChecksState.Passing => Results.Ok(new MissionActResponse(false, null, [], Retry: false, head, Held: true)),
             ChecksState.Failing => ActSupport.Declined("the pipeline of the pull request failed"),
-            _ => ActSupport.Declined("the pipeline of the pull request is not over, or how far the pull request is behind its base is not known yet", retry: true),
+            _ => ActSupport.Declined("the pipeline of the pull request is not over", retry: true),
         };
     }
 

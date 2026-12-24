@@ -55,8 +55,13 @@ public sealed record PlanEntry(
     [System.Diagnostics.CodeAnalysis.MemberNotNullWhen(true, nameof(Members))]
     public bool IsLot => Members is { Count: > 0 };
 
-    /// <summary>The applications that the problem is about: its own, and for a lot those of its members too (the images that one repository writes may be several applications, ADR 0119).</summary>
-    public IReadOnlyList<string> Applications() => [.. (Members ?? []).Select(member => member.ApplicationId).OfType<string>().Prepend(ApplicationId).Distinct(StringComparer.Ordinal)];
+    /// <summary>The applications that the problem is about: for a lot, those of the members it still has (the images that one repository writes may be several applications, ADR 0119; a member that staging
+    /// dropped no longer counts); its own when no member names one.</summary>
+    public IReadOnlyList<string> Applications()
+    {
+        var named = (Members ?? []).Select(member => member.ApplicationId).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
+        return named.Count > 0 ? named : [ApplicationId];
+    }
 }
 
 /// <summary>What the control plane keeps about one problem while it is worked on: its plan entry, the approval, the priority of the flow (<see cref="FlowPriority"/>: it changes while the problem runs, so it is not part of the entry that the approval covers), the highest world its powers reached when it started (a display: the power is read again at each crossing), whether its application has a staging, and how many times a merge of it turned the integration branch red and it was fixed forward (ADR 0055), and when it ended, however it ended (ADR 0056).</summary>

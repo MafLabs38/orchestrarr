@@ -52,6 +52,9 @@ public static class MissionEvidence
     /// <summary>Written by a proof in staging of a repository that has nothing to build or run (only pipelines, for example): what was proved is said by its pipeline alone (ADR 0055).</summary>
     public const string NoBuild = "build:none";
 
+    /// <summary>An image that the change writes, which the runner pulled and started on the staging machine and saw still running after a moment (ADR 0119): the reference follows, as <see cref="Infrastructure.ImageReference.Written"/> gives it.</summary>
+    public const string ImageStarted = "image:started=";
+
     /// <summary>Written by a staging proof that was repaired, with the number of files: what tells the control plane that a repair was made, whatever it still holds of it.</summary>
     public const string Repair = "repair:files=";
 

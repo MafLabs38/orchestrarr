@@ -32,17 +32,13 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         return proved is not null && string.Equals(proved[MissionEvidence.ArtifactTree.Length..], read.MergeTree, StringComparison.Ordinal);
     }
 
-    // Where the merge is the release (ADR 0119), the proof is asked for before the merge: the pull request is at the commit whose tree staging proved and its base has not moved since, so the merge makes that tree.
-    // Once it is merged, the tree that the merge made says it, as everywhere else
+    // Where the merge is the release (ADR 0119), the change is one of versions of images and its proof is that the runner of staging started them, for the very commit that the pull request is at. The tree of the merge
+    // is not compared: the base of such a repository moves at every release of another application, and the merge adds only the lines of the versions, which the release world reads one by one before it merges
     private bool? ProvedBeforeItsMerge(string problemId, PullRequestFacts read)
     {
-        if (read.Merged)
-        {
-            return ArtifactProvedInStaging(problemId, read);
-        }
         var staged = missions.ForProblem(problemId).Where(mission => mission.World == World.Staging).Select(mission => dossiers.Get(mission.Id)).LastOrDefault(dossier => dossier is not null);
-        return staged is { Commit: { } commit } && staged.EvidenceDigests.Any(digest => digest.StartsWith(MissionEvidence.ArtifactTree, StringComparison.Ordinal))
-            && string.Equals(commit, read.HeadSha, StringComparison.Ordinal) && read.BehindBy == 0;
+        return staged is { Commit: { } commit } && string.Equals(commit, read.HeadSha, StringComparison.Ordinal)
+            && staged.EvidenceDigests.Any(digest => digest.StartsWith(MissionEvidence.ImageStarted, StringComparison.Ordinal));
     }
 
     public async ValueTask<ObservedFacts> FactsAsync(FactsQuery query, CancellationToken cancellationToken)

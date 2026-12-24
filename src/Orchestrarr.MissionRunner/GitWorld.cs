@@ -55,7 +55,7 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
         {
             await report($"The pull request is ready at {Short(ready)}, its pipeline green; in this repository the merge is the release, which the release world makes");
             return new MissionHandOver($"{Subject(mission, repairNumber)} is open at {Short(ready)}, up to date with its base branch, and its pipeline is green. In this repository the merge is the release: nothing was merged in the Git world.",
-                $"The control plane read the pull request on the forge: its head is {ready}, it is not behind its base branch and its pipeline is green. The description of the repository says that its merge is its release, so the act gateway merged nothing; the release world asks for the merge of this commit.",
+                $"The control plane read the pull request on the forge: its head is {ready} and its pipeline is green. The description of the repository says that its merge is its release, so the act gateway merged nothing; the release world asks for the merge of this commit.",
                 [$"{MissionEvidence.Pipeline}{MissionPipelineState.Passing}"], [], Complex: false, ComplexReason: null, Commit: ready);
         }
         if (!merge.Allowed || merge.Commit is not { Length: > 0 } commit)

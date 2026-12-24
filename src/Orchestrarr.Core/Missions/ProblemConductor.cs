@@ -744,15 +744,23 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
 
     // Each world is told its own part of the problem, and only that: a controller or a worker that reads "merge it and verify the release" in the Git world
     // asks it for what the release world produces. A pull request is named by its number and repository (trusted values); another problem is quoted whole.
-    private static string ObjectiveOf(World world, PlanEntry entry) => StatedFor(world, entry);
+    private string ObjectiveOf(World world, PlanEntry entry) =>
+        StatedFor(world, entry, entry.Repositories.Count > 0 && services.Applications.Find($"repository:{entry.Repositories[0]}")?.MergeIsTheRelease == true);
 
-    private static string StatedFor(World world, PlanEntry entry)
+    private static string StatedFor(World world, PlanEntry entry, bool mergeIsTheRelease)
     {
         if (world == World.Staging)
         {
             return entry.Objective;
         }
         var change = entry.PullRequest is { } number && entry.Repositories.Count == 1 ? Text($"pull request #{number} of {entry.Repositories[0]}") : Text($"\"{entry.Objective}\"");
+        if (mergeIsTheRelease)
+        {
+            // Where the merge is the release (ADR 0119), the Git world must not be asked for a merge, nor the release world for a change that is already merged
+            return world == World.Git
+                ? Text($"The change of {change} is in a pull request that is open, with its pipeline green on the head that staging proved. In this repository the merge is the release: nothing is merged and nothing is released at this stage.")
+                : Text($"The pull request of the change of {change} is merged, which in this repository is its release, and production runs the versions it writes and is verified healthy.");
+        }
         return world == World.Git
             ? Text($"The change of {change} is merged into the integration branch with every pipeline green. If it had to be repaired in staging, the pull request that replaces it is the one merged. Nothing is released at this stage.")
             : Text($"The change of {change}, or of the pull request that replaced it after a repair, runs in production and is verified: its health check answers with a success.");

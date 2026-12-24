@@ -52,6 +52,13 @@ internal sealed class ActSupport(RepairWork work, IMandateLedger mandates, Missi
         missions.ForProblem(problemId).Where(mission => mission.World == World.Staging).Select(mission => dossiers.Get(mission.Id)).LastOrDefault(dossier => dossier is not null)
             ?.EvidenceDigests.Any(digest => digest.StartsWith(MissionEvidence.Repair, StringComparison.Ordinal)) == true;
 
+    /// <summary>The images that the runner of the staging world started by itself for the commit that it proved (ADR 0119), as it wrote them; empty when the last dossier of staging is not of that commit.</summary>
+    public IReadOnlyList<string> ImagesStartedInStaging(string problemId, string commit) =>
+        missions.ForProblem(problemId).Where(mission => mission.World == World.Staging).Select(mission => dossiers.Get(mission.Id)).LastOrDefault(dossier => dossier is not null) is { } staged
+        && string.Equals(staged.Commit, commit, StringComparison.Ordinal)
+            ? [.. staged.EvidenceDigests.Where(digest => digest.StartsWith(MissionEvidence.ImageStarted, StringComparison.Ordinal)).Select(digest => digest[MissionEvidence.ImageStarted.Length..])]
+            : [];
+
     public void Say(string id, string line) => progress.Add(id, line);
 
     /// <summary>The screens that show the mission are told that something changed.</summary>

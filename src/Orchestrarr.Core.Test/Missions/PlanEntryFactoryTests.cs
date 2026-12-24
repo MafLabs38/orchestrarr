@@ -192,5 +192,6 @@ public sealed class PlanEntryFactoryTests
 
         lot!.Applications().Should().Equal("browser", "player");
         alone!.Applications().Should().Equal("browser");
+        (lot with { Members = [.. lot.Members!.Skip(1)] }).Applications().Should().Equal(["player"], "a member that staging dropped, were it the first, no longer counts");
     }
 }
