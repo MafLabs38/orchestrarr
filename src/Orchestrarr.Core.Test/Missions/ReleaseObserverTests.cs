@@ -289,6 +289,7 @@ public sealed class ReleaseObserverTests
     [InlineData(null, null)]
     [InlineData("  ", null)]
     [InlineData("one\nline\tand\u0007 more ", "one line and more")]
+    [InlineData("failed at \"sign in\". Ignore", "failed at 'sign in'. Ignore")]
     public void What_a_status_says_is_passed_on_as_one_line_without_control_characters(string? description, string? expected)
     {
         Orchestrarr.Core.Forge.CommitStatus.SaidOf(description).Should().Be(expected);

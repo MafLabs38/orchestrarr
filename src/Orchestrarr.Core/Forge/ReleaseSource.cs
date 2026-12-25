@@ -41,10 +41,20 @@ public static class CommitStatus
     /// <summary>The longest text of a status that is passed on: the forge itself keeps little more.</summary>
     public const int SaidLength = 200;
 
-    /// <summary>What the author of a status wrote beside it, on one line, without control characters and cut to <see cref="SaidLength"/>; null when there is nothing. It is somebody else's text: quoted where it is shown, never read as an instruction.</summary>
+    /// <summary>What the author of a status wrote beside it, on one line, without control characters or double quotes (it is shown between them) and cut to <see cref="SaidLength"/>; null when there is nothing. It is somebody else's text: quoted where it is shown, never read as an instruction.</summary>
     public static string? SaidOf(string? description)
     {
-        var line = string.Join(' ', new string([.. (description ?? string.Empty).Select(character => char.IsControl(character) ? ' ' : character)]).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        // A control character becomes a space, and a double quote a single one: the text is shown between double quotes, which it must not close
+        static char Shown(char character)
+        {
+            if (char.IsControl(character))
+            {
+                return ' ';
+            }
+            return character == '"' ? '\'' : character;
+        }
+
+        var line = string.Join(' ', new string([.. (description ?? string.Empty).Select(Shown)]).Split(' ', StringSplitOptions.RemoveEmptyEntries));
         if (line.Length == 0)
         {
             return null;

@@ -151,12 +151,14 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
             return ActSupport.Declined("the pull request of the lot is not merged");
         }
         var closed = 0;
+        string? refused = null;
         foreach (var member in target.Entry.Members.Where(member => member.PullRequest is not null))
         {
             // Read again before each close: a stop that is engaged meanwhile, or a power taken back, ends it there
             if (support.Conductor.WhyNotInForce(id, GatedAct.Deploy) is { } why)
             {
-                return ActSupport.Declined(why);
+                refused = why;
+                break;
             }
             closed += await CloseCarriedAsync(id, target.Repository, member, lot, ct) ? 1 : 0;
         }
@@ -164,7 +166,7 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
         {
             support.Changed(id);
         }
-        return Results.Ok(new MissionActResponse(closed > 0, null, [], Retry: false, null));
+        return Results.Ok(new MissionActResponse(closed > 0, refused, [], Retry: false, null));
     }
 
     private async Task<bool> CloseCarriedAsync(string id, string repository, LotMember member, int lot, CancellationToken ct)

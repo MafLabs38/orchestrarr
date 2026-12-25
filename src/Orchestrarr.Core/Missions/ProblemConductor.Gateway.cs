@@ -150,13 +150,13 @@ public sealed partial class ProblemConductor
         public bool OnARepository => Act is GatedAct.OpenPullRequest or GatedAct.PushBranch || Changes;
     }
 
-    // The mission has a mandate in force, the mandate lists the act and has not expired, no stop is engaged and the powers of the problem still reach this world. Returns the mission and its problem, or why not.
     /// <summary>
     /// Why the mandate of a mission does not hold for an act now (no mandate, expired, the act not listed, the global stop engaged, the power of the problem no longer reaching its world), or null when it holds. For an act
     /// that follows one already authorised and needs no reading of the facts again (ADR 0123): what is read is the power, now.
     /// </summary>
     public string? WhyNotInForce(string missionId, GatedAct act) => InForce(missionId, act).Refusal;
 
+    // The mission has a mandate in force, the mandate lists the act and has not expired, no stop is engaged and the powers of the problem still reach this world. Returns the mission and its problem, or why not.
     private (Mission? Mission, ProblemRun? Run, string? Refusal) InForce(string missionId, GatedAct act)
     {
         if (missions.Get(missionId) is not { State: MissionState.Mandated or MissionState.Running } mission || mission.MandateId is not { } mandateId

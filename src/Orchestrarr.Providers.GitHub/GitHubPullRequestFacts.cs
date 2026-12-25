@@ -513,7 +513,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         (await ReadChecksAsync(repository, sha, required, cancellationToken, ownWorkflowsOnly)).State;
 
     // The state of the checks of a commit, whether every run that ended and is not green was cancelled, and the runs that were judged
-    // None: the list was read whole, it is empty and no workflow of the repository is unfinished on the commit (ADR 0123), which a list that could not be read never says
+    // None: the list was read whole, it is empty and no run of a workflow is unfinished on the commit (ADR 0123), which a list or runs that could not be read never say
     private async Task<(ChecksState State, bool OnlyCancelled, IReadOnlyList<CheckRunRead> Runs, bool None)> ReadChecksAsync(string repository, string sha, IReadOnlyList<string> required, CancellationToken cancellationToken, bool ownWorkflowsOnly)
     {
         // A green that was read only in part is not a green: unknown counts as failing for whoever asks
@@ -522,9 +522,11 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             return (ChecksState.Unknown, false, [], false);
         }
         var (judged, unfinished) = await JudgedAsync(repository, sha, required, runs, ownWorkflowsOnly, cancellationToken);
+        // A run of a workflow that waits (for a concurrency group, for its first job) has no check yet: it is read, only when the list is empty, before "none" is said
+        var none = runs.Count == 0 && !unfinished && await NoWorkflowRunIsUnfinishedAsync(repository, sha, cancellationToken) == true;
         if (judged.Count == 0 && required.Count == 0)
         {
-            return (unfinished ? ChecksState.Pending : ChecksState.Unknown, false, [], runs.Count == 0 && !unfinished);
+            return (unfinished ? ChecksState.Pending : ChecksState.Unknown, false, [], none);
         }
         if (judged.Any(run => run.IsCompleted && !run.IsGreen))
         {
@@ -533,7 +535,18 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         // A required check that has not appeared yet is a pipeline that is not over
         var present = judged.Select(run => run.Name).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         // A workflow of the repository that is not over is a pipeline that is not over: a run still in the queue has no job yet, and a job that waits for others (needs) does not exist yet, so the checks alone would call it green
-        return (unfinished || judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing, false, judged, runs.Count == 0 && !unfinished);
+        return (unfinished || judged.Any(run => !run.IsCompleted) || required.Any(context => !present.Contains(context)) ? ChecksState.Pending : ChecksState.Passing, false, judged, none);
+    }
+
+    // Whether every run of a workflow on the commit is over (there may be none), whatever started it; null when the runs cannot be read, which says nothing
+    private async Task<bool?> NoWorkflowRunIsUnfinishedAsync(string repository, string sha, CancellationToken cancellationToken)
+    {
+        using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&per_page=100", cancellationToken);
+        if (document is null || !document.RootElement.TryGetProperty(WorkflowRunsField, out var list) || list.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+        return list.EnumerateArray().All(run => run.TryGetProperty(StatusField, out var status) && status.ValueKind == JsonValueKind.String && status.GetString() == "completed");
     }
 
     // Every check run of a commit, page by page; null when they could not be read whole
