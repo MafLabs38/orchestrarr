@@ -46,7 +46,7 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
         {
             support.Say(id, $"the merge is not allowed now: {ActSupport.Describe(authorisation)}");
             support.Changed(id);
-            return ActSupport.Refused(authorisation, ActSupport.WaitingForPipeline(authorisation, read.Checks));
+            return ActSupport.Refused(authorisation, ActSupport.WaitingForPipeline(authorisation, read.Checks), read.Checks);
         }
         var merged = await forge.MergePullRequestAsync(repository, number, head, ct);
         support.Say(id, merged.Merged ? $"merged pull request #{number} into the integration branch ({ActSupport.Short(merged.Commit)})" : $"the forge refused the merge: {merged.Error}");
@@ -131,6 +131,42 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
             // A comment on the forge is an act: it is written down like the merge
             await support.RecordOrSayAsync(id, GatedAct.MergePullRequest, asked ? $"{target.Repository}#{number}: the bot was asked to rebase it, its change being merged with the lot" : $"{target.Repository}#{number}: the forge did not take the request to rebase it", "the audit trail could not be written after the request to the bot", ct);
         }
+    }
+
+    /// <summary>
+    /// Once the lot is released, the pull requests of a bot that it carried and that are still open are closed by the gateway (ADR 0123). The bot was asked to rebase them when the lot was merged and closes them itself when
+    /// it answers; one that does not answer (seen for hours on a private repository) left them open, and the source went on reporting a problem that production no longer had. A developer closes them: their change is
+    /// released, so a bot that then ignores that version loses nothing. Asked by the runner of the release world; what is closed is decided here, on what the forge says: the pull request of the lot is merged, and the
+    /// member is still open, its bot's, at the head the lot took (the rule of the request to rebase).
+    /// </summary>
+    public async Task<IResult> CloseCarriedAsync(string id, string runner, CancellationToken ct)
+    {
+        if (support.Open(id, runner) is not { Mission.World: World.Release, Entry.IsLot: true } target)
+        {
+            return Results.NotFound();
+        }
+        if (support.Effective(target) is not var (lot, _) || await pulls.ReadAsync(target.Repository, lot, ct) is not { Merged: true })
+        {
+            return ActSupport.Declined("the pull request of the lot is not merged");
+        }
+        var closed = 0;
+        foreach (var member in target.Entry.Members.Where(member => member.PullRequest is not null))
+        {
+            var number = member.PullRequest!.Value;
+            if (CommandFor(member, await pulls.ReadAsync(target.Repository, number, ct), settings.BotRebaseCommands) is null)
+            {
+                continue;
+            }
+            var done = await forge.ClosePullRequestAsync(target.Repository, number, $"The change of this pull request was merged with #{lot} and is released. Its bot did not close it, so it is closed here.", ct);
+            closed += done ? 1 : 0;
+            support.Say(id, done ? $"closed pull request #{number} of the bot, whose change is released with #{lot}" : $"pull request #{number} of the bot could not be closed");
+            await support.RecordOrSayAsync(id, GatedAct.MergePullRequest, done ? $"{target.Repository}#{number} closed, its change being released with #{lot}" : $"{target.Repository}#{number} could not be closed (its change is released with #{lot})", "the audit trail could not be written after the close", ct);
+        }
+        if (closed > 0)
+        {
+            support.Changed(id);
+        }
+        return Results.Ok(new MissionActResponse(closed > 0, null, [], Retry: false, null));
     }
 
     /// <summary>

@@ -234,6 +234,11 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             live.Publish(LiveTopics.Missions, mission.Id);
             return;
         }
+        if (mission.World == World.Git && dossier.Commit is null && dossier.EvidenceDigests.Contains(MissionEvidence.PipelineNeverStarted))
+        {
+            await EscalateNeverStartedAsync(mission, cancellationToken);
+            return;
+        }
         if (_waitingGrants.TryGetValue(mission.Id, out var waiting))
         {
             // The pipeline is read again for a grant that waits: it may have ended red, or the head may have moved (ADR 0103)
@@ -365,6 +370,19 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
 
     private ValueTask<ObservedFacts> FactsOfAsync(Mission mission, Dossier dossier, CancellationToken cancellationToken) =>
         facts.FactsAsync(new FactsQuery(mission.ProblemId, mission.Id, mission.World, mission.Frame, dossier, dossier.Commit), cancellationToken);
+
+    // No pipeline started on the pull request (ADR 0123): the controller is not asked whether to wait again, a person is told why at once
+    private async Task EscalateNeverStartedAsync(Mission mission, CancellationToken cancellationToken)
+    {
+        progress.Add(mission.Id, "no pipeline started on the pull request: nothing was merged, and a person decides");
+        var escalated = await conductor.PipelineNeverStartedAsync(mission.Id, cancellationToken);
+        progress.Add(mission.Id, escalated.Ok || escalated.Moved ? $"the conductor escalated it: {escalated.Mission?.World} {escalated.Mission?.State}" : $"the conductor refused: {escalated.Refusal}");
+        if (escalated.Ok || escalated.Moved)
+        {
+            _askedAt.Remove(mission.Id);
+        }
+        live.Publish(LiveTopics.Missions, mission.Id);
+    }
 
     private async Task EndRefusedAsync(Mission mission, string refusal, CancellationToken cancellationToken)
     {

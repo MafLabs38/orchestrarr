@@ -246,14 +246,22 @@ public sealed class MissionWorldsApiTests
         public string BaseRef { get; set; } = "main";
 
         public Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
-            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ChangedPaths ?? ["package.json"], PathsComplete: PathsAreComplete, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMergeReadings.TryDequeue(out var reading) ? reading : PullMerge, Closed: Closed.Contains(number), BehindBy: PullBehindBy, CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
+            LeftOpen.Contains(number)
+                ? Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Head, "base", false, ChecksState.Passing, ["package.json"], PathsComplete: true, Author: Author, Closed: Closed.Contains(number)))
+                : ReadOneAsync(number);
 
         public Task<DefaultBranchHead?> ReadAsync(string repositoryFullName, CancellationToken cancellationToken) =>
             Task.FromResult<DefaultBranchHead?>(DefaultReadable ? new DefaultBranchHead("main", DefaultHead) : null);
 
+        private Task<PullRequestFacts?> ReadOneAsync(int number) =>
+            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ChangedPaths ?? ["package.json"], PathsComplete: PathsAreComplete, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMergeReadings.TryDequeue(out var reading) ? reading : PullMerge, Closed: Closed.Contains(number), BehindBy: PullBehindBy, CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
+
         public List<(string Branch, string Parent)> Opened { get; } = [];
 
         public List<int> Closed { get; } = [];
+
+        /// <summary>Pull requests that stay open whatever is merged: those of a bot that a lot carried (ADR 0123).</summary>
+        public HashSet<int> LeftOpen { get; } = [];
 
         /// <summary>The pull request that carries a repair, once opened: the merge and the reads are about it.</summary>
         public const int RepairNumber = 42;
@@ -368,7 +376,11 @@ public sealed class MissionWorldsApiTests
         /// <summary>What the deployer says of a commit, by context (ADR 0122): nothing until a test says so.</summary>
         public Dictionary<string, string> Statuses { get; } = [];
 
-        public Task<string?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken) => Task.FromResult(Statuses.GetValueOrDefault($"{commit}:{context}"));
+        /// <summary>What the deployer wrote beside its status, by the same key.</summary>
+        public Dictionary<string, string> StatusWords { get; } = [];
+
+        public Task<CommitStatusRead?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken) =>
+            Task.FromResult(Statuses.GetValueOrDefault($"{commit}:{context}") is { } state ? new CommitStatusRead(state, StatusWords.GetValueOrDefault($"{commit}:{context}")) : null);
     }
 
     /// <summary>What Portarr shows of production: nothing until a test says what runs there.</summary>
@@ -1117,7 +1129,10 @@ public sealed class MissionWorldsApiTests
         forge.Statuses[$"{FakeForge.ReleaseMergeCommit}:deploy/server-1"] = "pending";
         (await StateAsync()).GetProperty("detail").GetString().Should().Contain("says pending");
         forge.Statuses[$"{FakeForge.ReleaseMergeCommit}:deploy/server-1"] = "failure";
-        (await StateAsync()).GetProperty("state").GetString().Should().Be("failed");
+        forge.StatusWords[$"{FakeForge.ReleaseMergeCommit}:deploy/server-1"] = "failed at task sign-in";
+        var failed = await StateAsync();
+        failed.GetProperty("state").GetString().Should().Be("failed");
+        failed.GetProperty("detail").GetString().Should().Contain("The deployer wrote: \"failed at task sign-in\"", "the next work is told where to look (ADR 0123)");
 
         forge.Statuses[$"{FakeForge.ReleaseMergeCommit}:deploy/server-1"] = "success";
         factory.Production.View = new ProductionView("browser", "Degraded", ["example/browser:v2"]);
@@ -2313,6 +2328,67 @@ public sealed class MissionWorldsApiTests
 
         factory.Services.GetRequiredService<MissionProgress>().Lines(git).Should().NotContain(line => line.Contains("the runner refused before building", StringComparison.Ordinal));
         factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.InProgress);
+    }
+
+    [Fact]
+    public async Task The_pull_requests_of_a_bot_that_a_released_lot_carried_and_their_bot_left_open_are_closed_by_the_gateway()
+    {
+        // ADR 0123
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge, "grant");
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        var problems = factory.Services.GetRequiredService<IProblemStore>();
+        var run = problems.Get("p-worlds")!;
+        LotMember[] members = [new("pr:example/shop#13", 13, Head, "bump a"), new("pr:example/shop#14", 14, "moved-since", "bump b"), new("alert:1", null, null, "an alert")];
+        forge.LeftOpen.UnionWith([13, 14]);
+        forge.Author = "dependabot[bot]";
+
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/close-carried", null, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound, "only a lot carries pull requests of a bot");
+        problems.Save(run with { Entry = run.Entry with { Members = members } });
+        forge.Merged = false;
+        (await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/close-carried", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("refusal").GetString().Should().Contain("not merged");
+        forge.Closed.Should().BeEmpty("nothing is closed while the change of the lot is not merged");
+        forge.Merged = true;
+
+        var closed = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/close-carried", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        closed.GetProperty("allowed").GetBoolean().Should().BeTrue();
+        forge.Closed.Should().Equal([13], "the one its bot moved since the lot took it is another change, and stays");
+        factory.Services.GetRequiredService<MissionProgress>().Lines(release).Should().Contain(line => line.Contains("closed pull request #13 of the bot", StringComparison.Ordinal));
+        (await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/close-carried", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("allowed").GetBoolean().Should().BeFalse("it is closed once");
+    }
+
+    [Fact]
+    public async Task A_pull_request_on_which_no_pipeline_started_is_said_by_the_gateway_and_goes_to_a_person_without_another_wait()
+    {
+        // ADR 0123
+        var forge = new FakeForge();
+        using var factory = new WorldsFactory(forge, "grant");
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        forge.HeadChecks = ChecksState.Pending;
+        (await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("noPipeline").GetBoolean().Should().BeFalse("a check that runs is a pipeline that started");
+        forge.HeadChecks = ChecksState.Unknown;
+
+        var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        merge.GetProperty("retry").GetBoolean().Should().BeTrue();
+        merge.GetProperty("noPipeline").GetBoolean().Should().BeTrue("the forge shows no check on the head");
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/handover", new { claim = "no pipeline", whatChangedAndWhy = "not merged", evidenceDigests = new[] { MissionEvidence.PipelineNeverStarted }, openPoints = Array.Empty<string>(), complex = false, commit = (string?)null }, Ct)).EnsureSuccessStatusCode();
+
+        await driver.PassAsync(Ct);
+
+        forge.Merged.Should().BeFalse("nothing was merged");
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.Escalated);
+        factory.Services.GetRequiredService<IMissionStore>().Get(git)!.EndReason.Should().Contain("no pipeline started on the pull request");
     }
 
     [Fact]

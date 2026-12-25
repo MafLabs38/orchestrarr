@@ -117,9 +117,16 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
         await using var waiting = await StepReport.BeginAsync(StepNames.SourceWait);
         var said = false;
         var unknown = 0;
+        var asked = false;
         while (true)
         {
             var source = await controlPlane.SourceAsync(mission.MissionId, cancellationToken);
+            // What is still reported may be the pull requests of a bot that the lot carried and that their bot left open: the gateway is asked once to close them, and the source is read again (ADR 0123)
+            if (!asked && source is { State: MissionSourceState.Reported, Settled: false })
+            {
+                asked = true;
+                await controlPlane.CloseCarriedAsync(mission.MissionId, cancellationToken);
+            }
             // A source that cannot be read whole says nothing: that may pass (pull requests still being read, one failed read) or last (no source), so it is asked a few times, then the controller is told so
             unknown = source.State == MissionSourceState.Unknown ? unknown + 1 : 0;
             // Settled: what is still reported is what staging left open, and waiting would not change the answer (ADR 0115)

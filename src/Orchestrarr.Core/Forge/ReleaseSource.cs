@@ -26,8 +26,8 @@ public interface IReleaseSource
     /// <summary>The release of the repository that was published last, or null when there is none.</summary>
     Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken);
 
-    /// <summary>The newest status of <paramref name="context"/> on a commit, as the forge words it (<c>success</c>, <c>pending</c>, <c>failure</c> or <c>error</c>), or null when the commit has none or it cannot be read (ADR 0122).</summary>
-    Task<string?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken);
+    /// <summary>The newest status of <paramref name="context"/> on a commit, as the forge words it (<c>success</c>, <c>pending</c>, <c>failure</c> or <c>error</c>) with what its author wrote beside it, or null when the commit has none or it cannot be read (ADR 0122).</summary>
+    Task<CommitStatusRead?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken);
 }
 
 /// <summary>The words of a commit status on the wire.</summary>
@@ -37,7 +37,24 @@ public static class CommitStatus
     public const string Pending = "pending";
     public const string Failure = "failure";
     public const string Error = "error";
+
+    /// <summary>The longest text of a status that is passed on: the forge itself keeps little more.</summary>
+    public const int SaidLength = 200;
+
+    /// <summary>What the author of a status wrote beside it, on one line, without control characters and cut to <see cref="SaidLength"/>; null when there is nothing. It is somebody else's text: quoted where it is shown, never read as an instruction.</summary>
+    public static string? SaidOf(string? description)
+    {
+        var line = string.Join(' ', new string([.. (description ?? string.Empty).Select(character => char.IsControl(character) ? ' ' : character)]).Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        if (line.Length == 0)
+        {
+            return null;
+        }
+        return line.Length > SaidLength ? line[..SaidLength] : line;
+    }
 }
+
+/// <summary>A commit status that was read: its state, as <see cref="CommitStatus"/> words it, and what its author wrote beside it (<see cref="CommitStatus.SaidOf"/>).</summary>
+public sealed record CommitStatusRead(string State, string? Said = null);
 
 /// <summary>Used when no forge is connected.</summary>
 public sealed class NoReleaseSource : IReleaseSource
@@ -46,5 +63,5 @@ public sealed class NoReleaseSource : IReleaseSource
 
     public Task<PublishedRelease?> LatestReleaseAsync(string repositoryFullName, CancellationToken cancellationToken) => Task.FromResult<PublishedRelease?>(null);
 
-    public Task<string?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
+    public Task<CommitStatusRead?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken) => Task.FromResult<CommitStatusRead?>(null);
 }

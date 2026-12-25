@@ -456,6 +456,16 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
                 ? ConductResult.Fail("only a mission that handed over can be escalated for a pipeline that gave no result")
                 : await EscalateAsync(run, mission, $"the pipeline of the change gave no result in {(int)waited.TotalMinutes} minutes: a person decides"), cancellationToken);
 
+    /// <summary>
+    /// The Git world said that no pipeline started on the pull request (ADR 0123): the forge showed no check at all on its head. Nothing was merged and no work in staging mends it, so a person decides, and the trail says why.
+    /// A claim of the runner: a wrong one costs a question to a person, never a merge.
+    /// </summary>
+    public async Task<ConductResult> PipelineNeverStartedAsync(string missionId, CancellationToken cancellationToken) =>
+        await OnMissionAsync(missionId, async mission =>
+            mission.World != World.Git || mission.State != MissionState.HandingOver || problems.Get(mission.ProblemId) is not { } run
+                ? ConductResult.Fail("only a mission of the Git world that handed over can be escalated for a pipeline that never started")
+                : await EscalateAsync(run, mission, "no pipeline started on the pull request (the forge shows no check on its head): its repository runs none for this change, or nothing took its jobs; nothing was merged, a person decides"), cancellationToken);
+
     // The mission is accepted and the problem is closed: the mandate is revoked, the problem says how far it went
     private async Task<ConductResult> CloseAsync(ProblemRun run, Mission mission, bool complex, string? problemNote, string acceptedDetail, string? closedDetail)
     {

@@ -140,12 +140,15 @@ public static class ReleaseObserver
         return new MissionReleaseResponse(MissionReleaseState.Verified, $"The pull request #{number} of {repository} is merged, which is its release: {string.Join("; ", seen)}.", string.Join(", ", written.Select(change => change.To.Tag).Distinct(StringComparer.Ordinal)), oldestCheck);
     }
 
+    // What the deployer wrote beside its status is what tells the next work where to look (ADR 0123): its words, quoted as data
+    private static string WrittenBy(Forge.CommitStatusRead? status) => status?.Said is { } words ? $" The deployer wrote: \"{words}\"." : string.Empty;
+
     /// <summary>
     /// Where a release stands when the release branch is applied by a deployer that says so with a commit status (ADR 0122): the pull request of the release is merged, the status <paramref name="context"/> on the commit of
-    /// the merge says that it was applied, and every application of the problem is healthy as Portarr says. No release is published and none is waited for. <paramref name="deployed"/>: the status as the forge words it, or
+    /// the merge says that it was applied, and every application of the problem is healthy as Portarr says. No release is published and none is waited for. <paramref name="status"/>: the status as the forge words it with what its author wrote beside it, or
     /// null when the commit has none yet. <paramref name="production"/>: what Portarr shows for each application of the problem (null: not readable now); empty when the problem is about none that runs.
     /// </summary>
-    public static MissionReleaseResponse ObserveDeployed(string repository, ReleasePullRequest? pullRequest, ChecksState pipeline, string context, string? deployed, IReadOnlyList<KeyValuePair<string, ProductionView?>> production)
+    public static MissionReleaseResponse ObserveDeployed(string repository, ReleasePullRequest? pullRequest, ChecksState pipeline, string context, Forge.CommitStatusRead? status, IReadOnlyList<KeyValuePair<string, ProductionView?>> production)
     {
         ArgumentNullException.ThrowIfNull(production);
         if (pullRequest is not { State: ReleasePullRequest.Merged })
@@ -159,9 +162,10 @@ public static class ReleaseObserver
         {
             return new MissionReleaseResponse(MissionReleaseState.Failed, $"The pipeline of the release branch of {repository} failed on the merge of #{number}.", null);
         }
+        var deployed = status?.State;
         if (deployed is Forge.CommitStatus.Failure or Forge.CommitStatus.Error)
         {
-            return new MissionReleaseResponse(MissionReleaseState.Failed, $"The merge of #{number} into the release branch of {repository} was not applied: its status {context} says {deployed}.", null);
+            return new MissionReleaseResponse(MissionReleaseState.Failed, $"The merge of #{number} into the release branch of {repository} was not applied: its status {context} says {deployed}.{WrittenBy(status)}", null);
         }
         if (deployed != Forge.CommitStatus.Success)
         {

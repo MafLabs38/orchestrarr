@@ -1522,6 +1522,25 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_pull_request_on_which_no_pipeline_started_goes_to_a_person_with_that_reason_from_the_git_world_only()
+    {
+        // ADR 0123
+        var (conductor, git) = await GitHandedOver();
+
+        var result = await conductor.PipelineNeverStartedAsync(git.Mission!.Id, Ct);
+
+        result.Ok.Should().BeTrue();
+        _problems.Get(git.Mission.ProblemId)!.State.Should().Be(ProblemState.Escalated);
+        _missions.Get(git.Mission.Id)!.EndReason.Should().Contain("no pipeline started on the pull request").And.Contain("nothing was merged");
+
+        var other = Conductor();
+        var staging = (await StartStaged(other)).Mission!;
+        await other.StartedAsync(staging.Id, Ct);
+        await other.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
+        (await other.PipelineNeverStartedAsync(staging.Id, Ct)).Ok.Should().BeFalse("only the Git world waits for the pipeline of a pull request");
+    }
+
+    [Fact]
     public async Task A_grant_with_a_failure_that_is_not_the_pipeline_is_never_waited_for()
     {
         var conductor = Conductor();

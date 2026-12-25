@@ -25,30 +25,19 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
             await report(mission.PullRequest is { } replaced ? $"Opened pull request #{opened.Number} for the repair of #{replaced}" : $"Opened pull request #{opened.Number} for the change that solves the problem");
             repairNumber = opened.Number;
         }
-        var deadline = DateTimeOffset.UtcNow.AddMinutes(options.PipelineWaitMinutes);
-        MissionActResponse merge;
-        await using (var waiting = await StepReport.BeginAsync(StepNames.PipelineWait))
-        {
-            while (true)
-            {
-                merge = await controlPlane.MergeAsync(mission.MissionId, cancellationToken);
-                if (merge.Allowed || !merge.Retry || DateTimeOffset.UtcNow >= deadline)
-                {
-                    break;
-                }
-                await report("Waiting for the pipeline of the pull request before the merge");
-                await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
-            }
-            if (merge.Allowed)
-            {
-                waiting.Done();
-            }
-        }
+        var (merge, neverStarted) = await MergeWhenThePipelineAllowsAsync(mission, report, cancellationToken);
         if (merge.Conflict)
         {
             // The control plane read the conflict on the forge: a conflict is for staging to resolve, and the marker only asks for that (ADR 0083)
             await report("The pull request conflicts with its base branch: it goes back to staging");
             return new MissionHandOver($"The pull request of {mission.Repository} conflicts with its base branch and was not merged.", "The act gateway read a conflict with the base branch on the forge: nothing was merged.", [MissionEvidence.RefusedConflict, "merge:refused"], [merge.Refusal ?? "conflict"], Complex: false, ComplexReason: null, Commit: null);
+        }
+        if (neverStarted)
+        {
+            var said = $"No pipeline started on the pull request of {mission.Repository} in {options.PipelineStartMinutes} minutes: the forge shows no check on its head.";
+            await report("No pipeline started on the pull request: waiting longer changes nothing");
+            return new MissionHandOver($"{said} Nothing was merged.", $"{said} The repository runs no pipeline for this change (a workflow that only starts for some paths, for example), or nothing took its jobs. The act gateway merged nothing.",
+                [MissionEvidence.PipelineNeverStarted, "merge:refused"], [said], Complex: false, ComplexReason: null, Commit: null);
         }
         // In a repository whose merge is its release (ADR 0119), nothing is merged here: the pull request is ready, and the release world asks for its merge. What goes on is the head, with its pipeline green
         if (merge is { Held: true, Commit: { Length: > 0 } ready })
@@ -66,7 +55,7 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
 
         await report($"Merged. Waiting for the pipeline of the integration branch on {Short(commit)}");
         // The pipeline of the integration branch has its own time: the wait before the merge does not eat it
-        deadline = DateTimeOffset.UtcNow.AddMinutes(options.PipelineWaitMinutes);
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(options.PipelineWaitMinutes);
         string state;
         await using (var waiting = await StepReport.BeginAsync(StepNames.PipelineWait))
         {
@@ -90,6 +79,33 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
             : $"{Subject(mission, repairNumber)} is merged into the integration branch as {Short(commit)}, but the pipeline of that commit is {state}.";
         return new MissionHandOver(claim, $"The pull request is merged as {commit} (by the act gateway of the control plane, or already merged on the forge); pipeline of the integration branch: {state}.", [$"{MissionEvidence.MergeCommit}{commit}", $"{MissionEvidence.Pipeline}{state}"],
             state == MissionPipelineState.Passing ? [] : [$"The pipeline of the integration branch on {commit} is {state}"], Complex: false, ComplexReason: null, Commit: commit);
+    }
+
+    // The merge, asked again while only a pipeline that is not over stands in the way. A pipeline that has not started is not a pipeline that runs: it is given its own, short time to show a first check (ADR 0123)
+    private async Task<(MissionActResponse Merge, bool NeverStarted)> MergeWhenThePipelineAllowsAsync(ClaimedMission mission, Func<string, Task> report, CancellationToken cancellationToken)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(options.PipelineWaitMinutes);
+        DateTimeOffset? nothingSince = null;
+        await using var waiting = await StepReport.BeginAsync(StepNames.PipelineWait);
+        while (true)
+        {
+            var merge = await controlPlane.MergeAsync(mission.MissionId, cancellationToken);
+            if (merge.Allowed)
+            {
+                waiting.Done();
+            }
+            if (merge.Allowed || !merge.Retry || DateTimeOffset.UtcNow >= deadline)
+            {
+                return (merge, false);
+            }
+            nothingSince = merge.NoPipeline ? nothingSince ?? DateTimeOffset.UtcNow : null;
+            if (nothingSince is { } since && DateTimeOffset.UtcNow - since >= TimeSpan.FromMinutes(options.PipelineStartMinutes))
+            {
+                return (merge, true);
+            }
+            await report("Waiting for the pipeline of the pull request before the merge");
+            await Task.Delay(TimeSpan.FromSeconds(options.PipelineAskSeconds), cancellationToken);
+        }
     }
 
     // The pull request of the mission: the one that the problem started from, or the one that carries its repair and replaces it

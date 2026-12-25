@@ -14,6 +14,8 @@ internal static class MissionActEndpoints
     public static void MapMissionActRoutes(this RouteGroupBuilder group, Func<HttpContext, string> runnerName)
     {
         group.MapPost("/missions/{id}/acts/merge", (string id, HttpContext context, MergeAct act, CancellationToken ct) => act.RunAsync(id, runnerName(context), ct));
+        // The pull requests of a bot that a released lot carried and that their bot left open (ADR 0123)
+        group.MapPost("/missions/{id}/acts/close-carried", (string id, HttpContext context, MergeAct act, CancellationToken ct) => act.CloseCarriedAsync(id, runnerName(context), ct));
 
         group.MapPost("/missions/{id}/branch-check", (string id, BranchCheckRequest request, HttpContext context, MissionReadings readings, CancellationToken ct) =>
             readings.BranchCheckAsync(id, runnerName(context), request, entry => MissionRunnerEndpoints.RegistriesOf(context, entry), ct));

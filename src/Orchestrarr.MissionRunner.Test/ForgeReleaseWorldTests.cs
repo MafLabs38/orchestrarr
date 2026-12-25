@@ -275,6 +275,7 @@ public sealed class ForgeReleaseWorldTests
         dossier.EvidenceDigests.Should().Contain("source:cleared");
         dossier.OpenPoints.Should().BeEmpty();
         await plane.Received(3).SourceAsync("m1", Arg.Any<CancellationToken>());
+        await plane.Received(1).CloseCarriedAsync("m1", Arg.Any<CancellationToken>());
     }
 
     [Fact]

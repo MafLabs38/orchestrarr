@@ -123,6 +123,38 @@ public sealed class GitAndReleaseWorldTests
     }
 
     [Fact]
+    public async Task A_pull_request_on_which_no_pipeline_starts_is_not_waited_for_as_long_as_a_pipeline_that_runs()
+    {
+        // ADR 0123: no check at all on the head for the time a pipeline is given to start
+        var plane = Plane();
+        var nothing = new MissionActResponse(false, "a check of the code failed", ["CiNotGreenOnExactCommit", "CiResultNotKnown"], Retry: true, null, NoPipeline: true);
+        plane.MergeAsync("m1", Arg.Any<CancellationToken>()).Returns(nothing);
+        var options = Options();
+        options.PipelineStartMinutes = 0;
+
+        var dossier = await new GitWorld(plane, options).RunAsync(Mission("Git"), Quiet, Ct);
+
+        dossier.EvidenceDigests.Should().Contain(MissionEvidence.PipelineNeverStarted);
+        dossier.Commit.Should().BeNull("nothing was merged");
+        dossier.Claim.Should().Contain("No pipeline started").And.Contain("Nothing was merged");
+        await plane.Received(1).MergeAsync("m1", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_pipeline_that_shows_a_check_after_a_moment_with_none_is_waited_for_like_any_other()
+    {
+        var plane = Plane();
+        var nothing = new MissionActResponse(false, "a check of the code failed", ["CiResultNotKnown"], Retry: true, null, NoPipeline: true);
+        plane.MergeAsync("m1", Arg.Any<CancellationToken>()).Returns(nothing, Waiting(), Merged());
+        plane.PipelineAsync("m1", Arg.Any<CancellationToken>()).Returns(Pipeline("passing"));
+
+        var dossier = await new GitWorld(plane, Options()).RunAsync(Mission("Git"), Quiet, Ct);
+
+        dossier.EvidenceDigests.Should().NotContain(MissionEvidence.PipelineNeverStarted);
+        dossier.Commit.Should().Be(Merge);
+    }
+
+    [Fact]
     public async Task A_conflict_that_the_gateway_read_is_handed_over_with_the_marker_that_sends_the_problem_back_to_staging_and_nothing_is_waited_for()
     {
         var plane = Plane();
