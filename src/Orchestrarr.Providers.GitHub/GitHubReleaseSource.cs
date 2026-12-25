@@ -50,29 +50,28 @@ public sealed partial class GitHubReleaseSource : IReleaseSource
             return null;
         }
         // The release of a commit is the newest pull request at that commit; a later one of the same branches does not hide it
-        var pull = pulls.EnumerateArray().FirstOrDefault(one => ofCommit is not null && one.TryGetProperty("head", out var at) && at.TryGetProperty("sha", out var its) && its.ValueKind == JsonValueKind.String && string.Equals(its.GetString(), ofCommit, StringComparison.Ordinal));
-        if (pull.ValueKind != JsonValueKind.Object)
-        {
-            pull = pulls[0];
-        }
-        var merged = pull.TryGetProperty("merged_at", out var mergedAt) && mergedAt.ValueKind == JsonValueKind.String ? mergedAt.GetDateTimeOffset() : (DateTimeOffset?)null;
-        var open = pull.TryGetProperty("state", out var state) && state.GetString() == "open";
-        var head = pull.TryGetProperty("head", out var h) && h.TryGetProperty("sha", out var sha) ? sha.GetString() : null;
+        var pull = pulls.EnumerateArray().FirstOrDefault(one => ofCommit is not null && string.Equals(HeadOf(one), ofCommit, StringComparison.Ordinal));
+        return PullRequestOf(pull.ValueKind == JsonValueKind.Object ? pull : pulls[0]);
+    }
+
+    private static string? HeadOf(JsonElement pull) =>
+        pull.TryGetProperty("head", out var head) && head.TryGetProperty("sha", out var sha) && sha.ValueKind == JsonValueKind.String ? sha.GetString() : null;
+
+    // One pull request as the forge lists it; null when it has no number or no head
+    private static ReleasePullRequest? PullRequestOf(JsonElement pull)
+    {
+        var head = HeadOf(pull);
         if (!pull.TryGetProperty("number", out var number) || !number.TryGetInt32(out var n) || string.IsNullOrEmpty(head))
         {
             return null;
         }
-        var mergeCommit = merged is not null && pull.TryGetProperty("merge_commit_sha", out var commit) ? commit.GetString() : null;
-        var kind = ReleasePullRequest.Closed;
+        var merged = pull.TryGetProperty("merged_at", out var mergedAt) && mergedAt.ValueKind == JsonValueKind.String ? mergedAt.GetDateTimeOffset() : (DateTimeOffset?)null;
         if (merged is not null)
         {
-            kind = ReleasePullRequest.Merged;
+            return new ReleasePullRequest(n, ReleasePullRequest.Merged, head, merged, pull.TryGetProperty("merge_commit_sha", out var commit) ? commit.GetString() : null);
         }
-        else if (open)
-        {
-            kind = ReleasePullRequest.Open;
-        }
-        return new ReleasePullRequest(n, kind, head, merged, mergeCommit);
+        var open = pull.TryGetProperty("state", out var state) && state.GetString() == "open";
+        return new ReleasePullRequest(n, open ? ReleasePullRequest.Open : ReleasePullRequest.Closed, head, null, null);
     }
 
     [GeneratedRegex("^[0-9a-f]{40}$", RegexOptions.None, 250)]

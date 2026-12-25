@@ -33,26 +33,32 @@ internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog 
             return lab is null ? null : await lab.ReadAsync(repository, applicationIds, cancellationToken);
         }
         // Released through its release branch, the application is the one that the repository builds; where the merge is the release (ADR 0119), the applications of the problem are what the repository deploys
+        var deployer = description.DeployStatus is not null;
         var healthy = new List<string>();
         var others = new List<string>();
-        foreach (var name in description.MergeIsTheRelease || description.DeployStatus is not null ? applicationIds : [repository])
+        foreach (var name in description.MergeIsTheRelease || deployer ? applicationIds : [repository])
         {
-            if (await production.ReadAsync(name, cancellationToken) is not { } view)
+            var view = await production.ReadAsync(name, cancellationToken);
+            // A problem about the repository itself, where a deployer applies it, has no application to read
+            if (view is null && !(deployer && IsTheRepositoryItself(repository, name)))
             {
-                if (description.DeployStatus is not null && IsTheRepositoryItself(repository, name))
-                {
-                    continue;
-                }
                 return $"{Unreadable} {name}, so what runs in production is not known";
             }
-            var running = view.Images.Count == 0 ? "no image it can see" : string.Join(", ", view.Images);
-            (string.Equals(view.Status, "Healthy", StringComparison.OrdinalIgnoreCase) ? healthy : others).Add($"{Shows}{view.AppId} as {view.Status} in production, running {running}, read by the control plane");
+            Sort(view, healthy, others);
         }
-        // One application that is not healthy is what the reading says: the ones that are healthy do not hide it. A problem about the repository itself, where a deployer applies it, has no application to read: no word
-        if (description.DeployStatus is not null && others.Count + healthy.Count == 0)
-        {
-            return null;
-        }
-        return string.Join("; ", others.Count > 0 ? others : healthy);
+        // One application that is not healthy is what the reading says: the ones that are healthy do not hide it. Where a deployer applies the repository and no application was read, no word
+        var read = others.Count > 0 ? others : healthy;
+        return deployer && read.Count == 0 ? null : string.Join("; ", read);
     }
+
+    private static void Sort(ProductionView? view, List<string> healthy, List<string> others)
+    {
+        if (view is not null)
+        {
+            (string.Equals(view.Status, "Healthy", StringComparison.OrdinalIgnoreCase) ? healthy : others).Add(Said(view));
+        }
+    }
+
+    private static string Said(ProductionView view) =>
+        $"{Shows}{view.AppId} as {view.Status} in production, running {(view.Images.Count == 0 ? "no image it can see" : string.Join(", ", view.Images))}, read by the control plane";
 }
