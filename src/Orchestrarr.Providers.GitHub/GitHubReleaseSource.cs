@@ -78,7 +78,15 @@ public sealed partial class GitHubReleaseSource : IReleaseSource
     [GeneratedRegex("^[0-9a-f]{40}$", RegexOptions.None, 250)]
     private static partial Regex CommitName();
 
-    public async Task<string?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken)
+    // One status as the forge lists it: a state that is one of the four words, and what its author wrote beside it
+    private static CommitStatusRead? StatusOf(JsonElement status)
+    {
+        static string? Text(JsonElement status, string name) => status.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+        return Text(status, "state") is CommitStatus.Success or CommitStatus.Pending or CommitStatus.Failure or CommitStatus.Error ? new CommitStatusRead(Text(status, "state")!, CommitStatus.SaidOf(Text(status, "description"))) : null;
+    }
+
+    public async Task<CommitStatusRead?> CommitStatusAsync(string repositoryFullName, string commit, string context, CancellationToken cancellationToken)
     {
         if (!RepositoryName().IsMatch(repositoryFullName) || !CommitName().IsMatch(commit))
         {
@@ -94,7 +102,7 @@ public sealed partial class GitHubReleaseSource : IReleaseSource
         {
             if (status.TryGetProperty("context", out var named) && named.ValueKind == JsonValueKind.String && string.Equals(named.GetString(), context, StringComparison.Ordinal))
             {
-                return status.TryGetProperty("state", out var state) && state.GetString() is CommitStatus.Success or CommitStatus.Pending or CommitStatus.Failure or CommitStatus.Error ? state.GetString() : null;
+                return StatusOf(status);
             }
         }
         return null;

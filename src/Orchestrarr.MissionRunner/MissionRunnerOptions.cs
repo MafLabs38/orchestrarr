@@ -85,6 +85,9 @@ public sealed partial class MissionRunnerOptions
 
     public int PipelineAskSeconds { get; set; } = 15;
 
+    /// <summary>How long the Git world waits for a first check to show on the head of the pull request before it says that no pipeline started (ADR 0123). A runner that is busy shows its job queued, which is a check.</summary>
+    public int PipelineStartMinutes { get; set; } = 15;
+
     // The control plane takes a mission nobody called about for ten minutes for dropped (and a machine-less one has no other sign of life): asking less often than this would look like that
     public const int MaxPipelineAskSeconds = 300;
 
@@ -137,9 +140,9 @@ public sealed partial class MissionRunnerOptions
         {
             throw new InvalidOperationException($"MissionRunner:GitLanes must be 1 to {MaxGitLanes}.");
         }
-        if (PipelineAskSeconds is < 1 or > MaxPipelineAskSeconds || PipelineWaitMinutes < 1 || StepTimeoutMinutes < 1 || StackWaitSeconds < 10 || StackWaitSeconds >= StepTimeoutMinutes * 60 || !DeploymentPort.IsValidBase(DeployPortBase))
+        if (PipelineAskSeconds is < 1 or > MaxPipelineAskSeconds || PipelineWaitMinutes < 1 || PipelineStartMinutes < 1 || StepTimeoutMinutes < 1 || StackWaitSeconds < 10 || StackWaitSeconds >= StepTimeoutMinutes * 60 || !DeploymentPort.IsValidBase(DeployPortBase))
         {
-            throw new InvalidOperationException("MissionRunner: PipelineAskSeconds must be 1 to 300, PipelineWaitMinutes and StepTimeoutMinutes at least 1, StackWaitSeconds at least 10 and below the step's timeout, and DeployPortBase must leave room for 100 ports below 65535.");
+            throw new InvalidOperationException("MissionRunner: PipelineAskSeconds must be 1 to 300, PipelineWaitMinutes, PipelineStartMinutes and StepTimeoutMinutes at least 1, StackWaitSeconds at least 10 and below the step's timeout, and DeployPortBase must leave room for 100 ports below 65535.");
         }
         if (IsolationCanaries.Concat(RequiredRoutes).FirstOrDefault(address => !MachineAddressShape().IsMatch(address)) is { } wrong)
         {

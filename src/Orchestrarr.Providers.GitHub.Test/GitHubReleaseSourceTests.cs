@@ -106,9 +106,9 @@ public sealed class GitHubReleaseSourceTests
     public async Task The_status_of_a_commit_is_the_newest_one_of_its_context()
     {
         var commit = new string('a', 40);
-        var handler = new Handler(_ => (HttpStatusCode.OK, """[ { "context": "ci/other", "state": "failure" }, { "context": "deploy/server-1", "state": "success" }, { "context": "deploy/server-1", "state": "pending" } ]"""));
+        var handler = new Handler(_ => (HttpStatusCode.OK, """[ { "context": "ci/other", "state": "failure" }, { "context": "deploy/server-1", "state": "success", "description": "applied\nby the deployer" }, { "context": "deploy/server-1", "state": "pending" } ]"""));
 
-        (await Source(handler).CommitStatusAsync("example/shop", commit, "deploy/server-1", Ct)).Should().Be("success", "the forge lists the newest first");
+        (await Source(handler).CommitStatusAsync("example/shop", commit, "deploy/server-1", Ct)).Should().Be(new CommitStatusRead("success", "applied by the deployer"), "the forge lists the newest first, and what its author wrote comes with it");
         (await Source(handler).CommitStatusAsync("example/shop", commit, "deploy/server-2", Ct)).Should().BeNull();
         handler.Paths.Should().AllSatisfy(path => path.Should().Contain($"/repos/example/shop/commits/{commit}/statuses"));
     }

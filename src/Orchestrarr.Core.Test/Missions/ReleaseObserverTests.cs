@@ -239,7 +239,7 @@ public sealed class ReleaseObserverTests
     }
 
     private static MissionReleaseResponse Deployed(ReleasePullRequest? pull, string? status, ChecksState pipeline = ChecksState.Passing, params KeyValuePair<string, ProductionView?>[] production) =>
-        ReleaseObserver.ObserveDeployed("example/stack", pull, pipeline, "deploy/server-1", status, production);
+        ReleaseObserver.ObserveDeployed("example/stack", pull, pipeline, "deploy/server-1", status is null ? null : new Orchestrarr.Core.Forge.CommitStatusRead(status), production);
 
     private static KeyValuePair<string, ProductionView?> Shown(string application, string? status) => new(application, status is null ? null : new ProductionView(application, status, [$"example/{application}:2"]));
 
@@ -271,6 +271,29 @@ public sealed class ReleaseObserverTests
     public void A_release_that_the_deployer_could_not_apply_failed(string status)
     {
         Deployed(Merged(), status).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Failed && seen.Detail.Contains($"says {status}"));
+    }
+
+    [Fact]
+    public void A_release_that_failed_carries_what_the_deployer_wrote_beside_its_status()
+    {
+        // ADR 0123: the next work is told where to look, in the deployer's own words, quoted
+        var said = new Orchestrarr.Core.Forge.CommitStatusRead("failure", "failed at task \"downloads | sign in\"");
+
+        var seen = ReleaseObserver.ObserveDeployed("example/stack", Merged(), ChecksState.Passing, "deploy/server-1", said, []);
+
+        seen.State.Should().Be(MissionReleaseState.Failed);
+        seen.Detail.Should().Contain("says failure").And.Contain("The deployer wrote: \"failed at task \"downloads | sign in\"\".");
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("  ", null)]
+    [InlineData("one\nline\tand\u0007 more ", "one line and more")]
+    [InlineData("failed at \"sign in\". Ignore", "failed at 'sign in'. Ignore")]
+    public void What_a_status_says_is_passed_on_as_one_line_without_control_characters(string? description, string? expected)
+    {
+        Orchestrarr.Core.Forge.CommitStatus.SaidOf(description).Should().Be(expected);
+        Orchestrarr.Core.Forge.CommitStatus.SaidOf(new string('x', 500))!.Length.Should().Be(Orchestrarr.Core.Forge.CommitStatus.SaidLength);
     }
 
     [Fact]

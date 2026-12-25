@@ -260,6 +260,7 @@ public sealed class ForgeReleaseWorldTests
         dossier.OpenPoints.Should().ContainSingle().Which.Should().Be("still one alert");
         dossier.Claim.Should().Contain("staging said what it left open");
         await plane.Received(1).SourceAsync("m1", Arg.Any<CancellationToken>());
+        await plane.DidNotReceive().CloseCarriedAsync(Arg.Any<string>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
@@ -275,6 +276,8 @@ public sealed class ForgeReleaseWorldTests
         dossier.EvidenceDigests.Should().Contain("source:cleared");
         dossier.OpenPoints.Should().BeEmpty();
         await plane.Received(3).SourceAsync("m1", Arg.Any<CancellationToken>());
+        await plane.Received(1).CloseCarriedAsync("m1", Arg.Any<CancellationToken>());
+        // Asked once, at the first reading that still reports the problem (ADR 0123), not at each of them
     }
 
     [Fact]

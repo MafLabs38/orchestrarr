@@ -69,7 +69,7 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
     {
         var deployed = pullRequest is { State: ReleasePullRequest.Merged, MergeCommit: { Length: > 0 } applied } ? await forge.Releases.CommitStatusAsync(target.Repository, applied, context, ct) : null;
         var views = new List<KeyValuePair<string, ProductionView?>>();
-        if (deployed == CommitStatus.Success)
+        if (deployed?.State == CommitStatus.Success)
         {
             foreach (var application in target.Entry.Applications())
             {

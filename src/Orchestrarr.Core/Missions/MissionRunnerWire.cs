@@ -18,9 +18,9 @@ public sealed record MissionStepRequest(string? Step, string? State, string? Out
 /// <summary>
 /// What the act gateway answers to a runner that asks for a merge or a deployment (ADR 0043): whether the act may be done, and for a merge that was done the commit that it made. A refusal says why, in the words of the checks;
 /// <c>Retry</c> says that only a pipeline that is not over yet stands in the way, so that asking again later may change the answer. <c>Held</c>: the merge of this repository is its release (ADR 0119), so nothing was merged; the pull request
-/// is ready at <c>Commit</c>, its head, with its pipeline green, and the release world merges it.
+/// is ready at <c>Commit</c>, its head, with its pipeline green, and the release world merges it. <c>NoPipeline</c>: with <c>Retry</c>, the forge shows no check at all on the head (none started yet, or none ever will: ADR 0123).
 /// </summary>
-public sealed record MissionActResponse(bool Allowed, string? Refusal, IReadOnlyList<string> Failures, bool Retry, string? Commit, bool Conflict = false, bool Held = false);
+public sealed record MissionActResponse(bool Allowed, string? Refusal, IReadOnlyList<string> Failures, bool Retry, string? Commit, bool Conflict = false, bool Held = false, bool NoPipeline = false);
 
 /// <summary>The state of the pipeline on the commit that a mission works on, read by the control plane from the forge: <c>passing</c>, <c>failing</c>, <c>pending</c> or <c>unknown</c>.</summary>
 public sealed record MissionPipelineResponse(string State, string? Commit);
@@ -76,6 +76,12 @@ public static class MissionEvidence
     public const string RefusedConflict = Refused + "conflict";
 
     public const string RefusedMoved = Refused + "moved";
+
+    /// <summary>
+    /// Written by the Git world when it stopped waiting before the merge because the forge showed no check at all on the head of the pull request for the time a pipeline is given to start (ADR 0123): nothing was merged, and
+    /// waiting longer mends nothing. A claim of the runner: what the control plane does with it is to ask a person, with the reason said.
+    /// </summary>
+    public const string PipelineNeverStarted = Pipeline + "never-started";
 
     /// <summary>The step of a release that deploys, and the one that verifies it: what the runner of the release writes, and the control plane reads, as <c>step:exit=N:sha256=…</c>.</summary>
     public const string DeployStep = "deploy";

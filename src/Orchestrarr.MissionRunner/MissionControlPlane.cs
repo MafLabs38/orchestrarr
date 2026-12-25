@@ -60,6 +60,9 @@ public interface IMissionControlPlane
     /// <summary>Whether the source of the problem still reports it, read again by the control plane (ADR 0101). A control plane that cannot be reached says nothing: unknown.</summary>
     Task<MissionSourceResponse> SourceAsync(string missionId, CancellationToken cancellationToken);
 
+    /// <summary>Asks the gateway to close the pull requests of a bot that the released lot carried and that are still open (ADR 0123). What is closed is the control plane's to decide; an answer that does not come changes nothing.</summary>
+    Task CloseCarriedAsync(string missionId, CancellationToken cancellationToken);
+
     /// <summary>Asks the act gateway to open the pull request that carries the repair of the staging world, if there is one: it makes the branch and the commit itself. <c>Opened</c> false with no refusal: there was nothing to open.</summary>
     Task<MissionPullRequestResponse> OpenPullRequestAsync(string missionId, CancellationToken cancellationToken);
 
@@ -208,6 +211,18 @@ public sealed class MissionControlPlane : IMissionControlPlane, IPushCredentialS
     public Task<MissionActResponse> DeployAsync(string missionId, CancellationToken cancellationToken) => PostActAsync(missionId, "deploy", cancellationToken);
 
     public Task<MissionActResponse> ReleaseAsync(string missionId, CancellationToken cancellationToken) => PostActAsync(missionId, "release", cancellationToken);
+
+    public async Task CloseCarriedAsync(string missionId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var response = await _http.PostAsync($"/api/v1/runner/missions/{Uri.EscapeDataString(missionId)}/acts/close-carried", content: null, cancellationToken);
+        }
+        catch (Exception e) when (e is HttpRequestException or TaskCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            // Nothing is lost: the source is read again, and says what is still open
+        }
+    }
 
     public async Task<MissionSourceResponse> SourceAsync(string missionId, CancellationToken cancellationToken)
     {
