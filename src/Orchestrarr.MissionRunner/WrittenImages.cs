@@ -55,18 +55,10 @@ internal static class WrittenImages
                 break;
             }
             tried++;
-            await report($"Starting {image} to see that it starts");
-            var run = await onMachine(
-                $"docker pull -q '{image}' >/dev/null && c=$(docker run -d '{image}') && sleep {StartSeconds} && running=$(docker inspect -f '{{{{.State.Running}}}}' \"$c\"); docker rm -f \"$c\" >/dev/null 2>&1; [ \"$running\" = true ] && echo IMAGE-STARTED",
-                timeout);
-            if (run.ExitCode == 0 && !run.TimedOut && run.Output.Contains("IMAGE-STARTED", StringComparison.Ordinal))
+            if (await StartsAsync(onMachine, image, timeout, report))
             {
                 evidence.Add($"{MissionEvidence.ImageStarted}{image}");
                 seen.Add(image);
-            }
-            else
-            {
-                await report($"{image} did not start and stay up alone: {run.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault()}");
             }
         }
         if (images.Count == 0)
@@ -74,6 +66,21 @@ internal static class WrittenImages
             return unread;
         }
         return $"{unread}; of the {written} image(s) it writes, the runner tried {tried} and saw running: {(seen.Count == 0 ? "none" : string.Join(", ", seen))}";
+    }
+
+    // Whether one image starts and stays up alone on the machine; what it wrote last is reported when it does not
+    private static async Task<bool> StartsAsync(Func<string, TimeSpan, Task<ShellResult>> onMachine, string image, TimeSpan timeout, Func<string, Task> report)
+    {
+        await report($"Starting {image} to see that it starts");
+        var run = await onMachine(
+            $"docker pull -q '{image}' >/dev/null && c=$(docker run -d '{image}') && sleep {StartSeconds} && running=$(docker inspect -f '{{{{.State.Running}}}}' \"$c\"); docker rm -f \"$c\" >/dev/null 2>&1; [ \"$running\" = true ] && echo IMAGE-STARTED",
+            timeout);
+        if (run.ExitCode == 0 && !run.TimedOut && run.Output.Contains("IMAGE-STARTED", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        await report($"{image} did not start and stay up alone: {run.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault()}");
+        return false;
     }
 
     // The Terraform files of a commit, each line with its path, read as text; null when they could not be read whole (a failure, the bound reached), which is not "no image"
