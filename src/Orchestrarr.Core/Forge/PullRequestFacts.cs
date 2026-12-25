@@ -24,8 +24,11 @@ public sealed record PullRequestFacts(
     int? BehindBy = null,
     IReadOnlyList<string>? CommitAuthors = null,
     string? HeadPushedBy = null,
-    bool? BaseWasRed = null)
+    bool? BaseWasRed = null,
+    bool NoChecks = false)
 {
+    // NoChecks: the checks of the head were read whole and there is none, running or over (ADR 0123). False when they could not be read: "none" is only said of a list that was read
+
     /// <summary>Whether the pull request targets the default branch of its repository: the only base that staging proves a merge onto. Unknown counts as not.</summary>
     public bool TargetsDefaultBranch => BaseRef is not null && string.Equals(BaseRef, DefaultBranch, StringComparison.Ordinal);
 }

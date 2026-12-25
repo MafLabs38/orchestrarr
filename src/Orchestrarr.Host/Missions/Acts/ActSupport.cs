@@ -76,11 +76,11 @@ internal sealed class ActSupport(RepairWork work, IMandateLedger mandates, Missi
         }
     }
 
-    public static IResult Declined(string why, bool retry = false) => Results.Ok(new MissionActResponse(false, why, [], Retry: retry, null));
+    public static IResult Declined(string why, bool retry = false, bool noChecks = false) => Results.Ok(new MissionActResponse(false, why, [], Retry: retry, null, NoPipeline: retry && noChecks));
 
     /// <summary>What the conductor refused, as the runner is told it.</summary>
-    public static IResult Refused(ActAuthorisation authorisation, bool retry, ChecksState checks = ChecksState.Pending) =>
-        Results.Ok(new MissionActResponse(false, authorisation.Refusal, [.. authorisation.Failures.Select(failure => failure.ToString())], retry, null, NoPipeline: retry && checks == ChecksState.Unknown));
+    public static IResult Refused(ActAuthorisation authorisation, bool retry, bool noChecks = false) =>
+        Results.Ok(new MissionActResponse(false, authorisation.Refusal, [.. authorisation.Failures.Select(failure => failure.ToString())], retry, null, NoPipeline: retry && noChecks));
 
     /// <summary>Only a pipeline that is not over yet is worth asking again about: a red one, or any other check that failed, is final. A pull request that was just opened has the checks of its push and none yet of the pull
     /// request: the forge reads green while the result that counts is not known. Only a red pipeline is a reason not to wait (ADR 0055).</summary>

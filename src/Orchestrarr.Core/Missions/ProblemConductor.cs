@@ -464,7 +464,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         await OnMissionAsync(missionId, async mission =>
             mission.World != World.Git || mission.State != MissionState.HandingOver || problems.Get(mission.ProblemId) is not { } run
                 ? ConductResult.Fail("only a mission of the Git world that handed over can be escalated for a pipeline that never started")
-                : await EscalateAsync(run, mission, "no pipeline started on the pull request (the forge shows no check on its head): its repository runs none for this change, or nothing took its jobs; nothing was merged, a person decides"), cancellationToken);
+                : await EscalateAsync(run, mission, "the Git world reports that no pipeline started on the pull request (no check on its head) and that it merged nothing: the repository runs none for this change, or nothing took its jobs; a person decides"), cancellationToken);
 
     // The mission is accepted and the problem is closed: the mandate is revoked, the problem says how far it went
     private async Task<ConductResult> CloseAsync(ProblemRun run, Mission mission, bool complex, string? problemNote, string acceptedDetail, string? closedDetail)

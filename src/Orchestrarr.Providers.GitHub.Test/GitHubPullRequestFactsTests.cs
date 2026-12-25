@@ -58,6 +58,18 @@ public sealed class GitHubPullRequestFactsTests
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData("""{ "check_runs": [] }""", true)]
+    [InlineData("""{ "check_runs": [ { "status": "queued", "conclusion": null } ] }""", false)]
+    [InlineData("""{ "total_count": 3, "check_runs": [ { "status": "completed", "conclusion": "success" } ] }""", false)]
+    public async Task No_check_at_all_is_only_said_of_a_list_that_was_read_whole_and_is_empty(string runs, bool none)
+    {
+        // ADR 0123
+        Serve(runs);
+
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.NoChecks.Should().Be(none);
+    }
+
     private const string Refused = "refused";
     private const string RateLimited = "rate limited";
     private const string OneRun = """{ "workflow_runs": [ { "id": 7, "status": "completed", "conclusion": "success", "check_suite_id": 70, "name": "CI", "path": ".github/workflows/ci.yml" } ] }""";

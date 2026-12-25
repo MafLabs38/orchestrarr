@@ -1531,7 +1531,7 @@ public sealed class ProblemConductorTests
 
         result.Ok.Should().BeTrue();
         _problems.Get(git.Mission.ProblemId)!.State.Should().Be(ProblemState.Escalated);
-        _missions.Get(git.Mission.Id)!.EndReason.Should().Contain("no pipeline started on the pull request").And.Contain("nothing was merged");
+        _missions.Get(git.Mission.Id)!.EndReason.Should().Contain("reports that no pipeline started on the pull request").And.Contain("merged nothing");
 
         var other = Conductor();
         var staging = (await StartStaged(other)).Mission!;

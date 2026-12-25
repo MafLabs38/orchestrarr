@@ -254,7 +254,7 @@ public sealed class MissionWorldsApiTests
             Task.FromResult<DefaultBranchHead?>(DefaultReadable ? new DefaultBranchHead("main", DefaultHead) : null);
 
         private Task<PullRequestFacts?> ReadOneAsync(int number) =>
-            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ChangedPaths ?? ["package.json"], PathsComplete: PathsAreComplete, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMergeReadings.TryDequeue(out var reading) ? reading : PullMerge, Closed: Closed.Contains(number), BehindBy: PullBehindBy, CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author));
+            Task.FromResult<PullRequestFacts?>(new PullRequestFacts(Opened.Count > 0 && number == RepairNumber ? PullHead : BotHead ?? Head, "base", false, Opened.Count > 0 && number == RepairNumber ? ChecksState.Passing : HeadChecks, ChangedPaths ?? ["package.json"], PathsComplete: PathsAreComplete, Merged, Merged ? MergeCommit : null, Merged ? TreeOfTheMerge : null, Merged ? MergeChecks : ChecksState.Unknown, BaseRef: BaseRef, DefaultBranch: "main", Author: Author, Merge: PullMergeReadings.TryDequeue(out var reading) ? reading : PullMerge, Closed: Closed.Contains(number), BehindBy: PullBehindBy, CommitAuthors: CommitAuthors ?? (Author is null ? null : [Author]), HeadPushedBy: Pusher ?? Author, NoChecks: NoChecks));
 
         public List<(string Branch, string Parent)> Opened { get; } = [];
 
@@ -262,6 +262,9 @@ public sealed class MissionWorldsApiTests
 
         /// <summary>Pull requests that stay open whatever is merged: those of a bot that a lot carried (ADR 0123).</summary>
         public HashSet<int> LeftOpen { get; } = [];
+
+        /// <summary>The forge was read whole and shows no check at all on the head (ADR 0123).</summary>
+        public bool NoChecks { get; set; }
 
         /// <summary>The pull request that carries a repair, once opened: the merge and the reads are about it.</summary>
         public const int RepairNumber = 42;
@@ -717,6 +720,11 @@ public sealed class MissionWorldsApiTests
         forge.HeadChecks = ChecksState.Pending;
         var waiting = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
         waiting.GetProperty("retry").GetBoolean().Should().BeTrue(waiting.ToString());
+        waiting.GetProperty("noPipeline").GetBoolean().Should().BeFalse();
+        // A pull request with no check at all is said so here too, where the merge is the release (ADR 0123)
+        forge.NoChecks = true;
+        (await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("noPipeline").GetBoolean().Should().BeTrue();
+        forge.NoChecks = false;
         forge.HeadChecks = ChecksState.Passing;
         // The base of such a repository moves at every release of another application: that is no reason to go back to staging
         forge.PullBehindBy = 2;
@@ -2356,8 +2364,17 @@ public sealed class MissionWorldsApiTests
 
         closed.GetProperty("allowed").GetBoolean().Should().BeTrue();
         forge.Closed.Should().Equal([13], "the one its bot moved since the lot took it is another change, and stays");
+
         factory.Services.GetRequiredService<MissionProgress>().Lines(release).Should().Contain(line => line.Contains("closed pull request #13 of the bot", StringComparison.Ordinal));
         (await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/close-carried", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("allowed").GetBoolean().Should().BeFalse("it is closed once");
+        factory.Services.GetRequiredService<Orchestrarr.Core.Approvals.IAuditLog>().Page(200).Select(row => $"{row.Entry.Event} {row.Entry.Detail}").Should().Contain(line => line.StartsWith(MissionAuditEvents.ActIntended, StringComparison.Ordinal) && line.Contains("close example/shop#13", StringComparison.Ordinal), "the close is written down before it is tried");
+
+        // The power is read now: nothing is closed while the global stop is engaged
+        forge.Closed.Clear();
+        _ = await factory.Services.GetRequiredService<IKillSwitchControl>().ChangeAsync(true, new AuditEntry(DateTimeOffset.UtcNow, AuditEvents.KillSwitchEngaged, "alice", null, null), Ct);
+        var stopped = await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/close-carried", null, Ct);
+        forge.Closed.Should().BeEmpty();
+        (stopped.StatusCode == HttpStatusCode.NotFound || !(await stopped.Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("allowed").GetBoolean()).Should().BeTrue("the stop ends the mission, or the act is declined");
     }
 
     [Fact]
@@ -2376,6 +2393,8 @@ public sealed class MissionWorldsApiTests
         forge.HeadChecks = ChecksState.Pending;
         (await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("noPipeline").GetBoolean().Should().BeFalse("a check that runs is a pipeline that started");
         forge.HeadChecks = ChecksState.Unknown;
+        (await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct)).GetProperty("noPipeline").GetBoolean().Should().BeFalse("checks that could not be read are not checks that do not exist");
+        forge.NoChecks = true;
 
         var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
 
@@ -2388,7 +2407,7 @@ public sealed class MissionWorldsApiTests
 
         forge.Merged.Should().BeFalse("nothing was merged");
         factory.Services.GetRequiredService<IProblemStore>().Get("p-worlds")!.State.Should().Be(ProblemState.Escalated);
-        factory.Services.GetRequiredService<IMissionStore>().Get(git)!.EndReason.Should().Contain("no pipeline started on the pull request");
+        factory.Services.GetRequiredService<IMissionStore>().Get(git)!.EndReason.Should().Contain("reports that no pipeline started on the pull request");
     }
 
     [Fact]
