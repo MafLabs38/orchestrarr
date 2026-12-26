@@ -644,28 +644,35 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             unfinishedSuites = own.Unfinished;
         }
         var unfinished = unfinishedSuites.Any(suite => !WaitsOnlyForIgnored(runs, suite));
-        // A run cancelled by a later run of the same check (a newer run of its workflow on the same commit) was replaced, as the forge shows it on the pull request: only among what is judged, so that a run left out never hides one
-        if (judged.Any(run => run.IsCancelled) && await WorkflowsBySuiteAsync(repository, sha, cancellationToken) is { Count: > 0 } workflows)
+        // A run that did not end green and has a later run of the same check (a newer run of its workflow on the same commit) was replaced, as the forge shows it on the pull request: only among what is judged, so that a run left out never hides one
+        if (judged.Any(run => run is { IsCompleted: true, IsGreen: false }) && await WorkflowsBySuiteAsync(repository, sha, cancellationToken) is { Count: > 0 } workflows)
         {
             judged = Replaced(judged, workflows);
         }
         return (judged, unfinished);
     }
 
-    // Only a cancelled run is ever dropped, and only when a later run (the forge numbers them in order) is the same check: the same name, the same app and the same workflow (read from the suites of both runs).
+    // A run that ended and is not green is dropped only when a later run (the forge numbers them in order) is the same check: the same name, the same app and the same workflow (read from the suites of both runs).
+    // A cancelled run is replaced by any such run. A run that failed is replaced only by a run that the same event started (the same pipeline, run again on the same commit: a second pull request on that
+    // commit, a pipeline whose runner was lost and that ran again): a job that only a push runs is never hidden by its skipped twin of a pull request. The later run is judged in its place, green, red or not over.
     // A run whose workflow is not known is never dropped: a failure is never hidden by a job of the same name in another workflow
-    private static List<CheckRunRead> Replaced(List<CheckRunRead> runs, Dictionary<long, string> workflows)
+    private static List<CheckRunRead> Replaced(List<CheckRunRead> runs, Dictionary<long, WorkflowOfSuite> workflows)
     {
-        string? WorkflowOf(CheckRunRead run) => run.Suite is { } suite && workflows.TryGetValue(suite, out var path) ? path : null;
-        return [.. runs.Where(run => !(run is { IsCancelled: true, Name: { } name, Id: { } id } && WorkflowOf(run) is { } workflow
-            && runs.Any(later => later.Id > id && string.Equals(later.Name, name, StringComparison.Ordinal) && string.Equals(later.App, run.App, StringComparison.Ordinal)
-                && string.Equals(WorkflowOf(later), workflow, StringComparison.Ordinal))))];
+        WorkflowOfSuite? WorkflowOf(CheckRunRead run) => run.Suite is { } suite && workflows.TryGetValue(suite, out var workflow) ? workflow : null;
+        bool Replaces(CheckRunRead later, CheckRunRead run, WorkflowOfSuite workflow) =>
+            later.Id > run.Id && string.Equals(later.Name, run.Name, StringComparison.Ordinal) && string.Equals(later.App, run.App, StringComparison.Ordinal)
+            && WorkflowOf(later) is { } other && string.Equals(other.Path, workflow.Path, StringComparison.Ordinal)
+            && (run.IsCancelled || (workflow.Event is { } started && string.Equals(other.Event, started, StringComparison.Ordinal)));
+        return [.. runs.Where(run => !(run is { IsCompleted: true, IsGreen: false, Name: not null, Id: not null } && WorkflowOf(run) is { } workflow && runs.Any(later => Replaces(later, run, workflow))))];
     }
 
-    // The workflow file of each check suite of a commit (its workflow runs); empty when they cannot be read, and then nothing is replaced
-    private async Task<Dictionary<long, string>> WorkflowsBySuiteAsync(string repository, string sha, CancellationToken cancellationToken)
+    // The workflow file of a check suite and the event that started its run
+    private sealed record WorkflowOfSuite(string Path, string? Event);
+
+    // The workflow file of each check suite of a commit (its workflow runs), and the event that started it; empty when they cannot be read, and then nothing is replaced
+    private async Task<Dictionary<long, WorkflowOfSuite>> WorkflowsBySuiteAsync(string repository, string sha, CancellationToken cancellationToken)
     {
-        var workflows = new Dictionary<long, string>();
+        var workflows = new Dictionary<long, WorkflowOfSuite>();
         using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&per_page=100", cancellationToken);
         if (document is null || !document.RootElement.TryGetProperty(WorkflowRunsField, out var list))
         {
@@ -675,7 +682,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         {
             if (run.TryGetProperty("path", out var path) && path.GetString() is { Length: > 0 } file && run.TryGetProperty(SuiteField, out var suite) && suite.TryGetInt64(out var id))
             {
-                workflows[id] = file;
+                workflows[id] = new WorkflowOfSuite(file, run.TryGetProperty("event", out var trigger) && trigger.ValueKind == JsonValueKind.String ? trigger.GetString() : null);
             }
         }
         return workflows;

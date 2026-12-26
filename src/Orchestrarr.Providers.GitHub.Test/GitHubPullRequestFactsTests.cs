@@ -169,6 +169,17 @@ public sealed class GitHubPullRequestFactsTests
             (8, """{ "jobs": [ { "id": 2, "name": "lint", "status": "completed", "conclusion": "success" } ] }"""));
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Passing);
 
+        // A pipeline whose runner was lost and that a second pull request on the same commit runs again: the later run is the check, waited for, then green
+        const string Lost = """{ "id": 7, "status": "completed", "conclusion": "failure", "check_suite_id": 70, "path": ".github/workflows/ci.yml", "event": "pull_request" }""";
+        ServePrivate($$"""{ "workflow_runs": [ {{Lost}}, { "id": 8, "status": "in_progress", "conclusion": null, "check_suite_id": 80, "path": ".github/workflows/ci.yml", "event": "pull_request" } ] }""",
+            (7, """{ "jobs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "failure" } ] }"""),
+            (8, """{ "jobs": [ { "id": 2, "name": "build", "status": "in_progress", "conclusion": null } ] }"""));
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Pending);
+        ServePrivate($$"""{ "workflow_runs": [ {{Lost}}, { "id": 8, "status": "completed", "conclusion": "success", "check_suite_id": 80, "path": ".github/workflows/ci.yml", "event": "pull_request" } ] }""",
+            (7, """{ "jobs": [ { "id": 1, "name": "build", "status": "completed", "conclusion": "failure" } ] }"""),
+            (8, """{ "jobs": [ { "id": 2, "name": "build", "status": "completed", "conclusion": "success" } ] }"""));
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(ChecksState.Passing);
+
         // A workflow that ended badly with no job (its file no longer parses) is red, beside another that passed
         ServePrivate("""{ "workflow_runs": [ { "id": 7, "status": "completed", "conclusion": "success", "check_suite_id": 70 }, { "id": 8, "status": "completed", "conclusion": "startup_failure", "check_suite_id": 80 } ] }""",
             (7, $$"""{ "jobs": [ {{GreenJob}} ] }"""), (8, """{ "jobs": [] }"""));
@@ -279,8 +290,16 @@ public sealed class GitHubPullRequestFactsTests
     [InlineData("""{ "check_runs": [ { "id": 1, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "ai-review (token)", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Passing)]
     // A job of the same name in another workflow does not replace it
     [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 3 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
-    // Only a cancelled run is replaced: a failure stays red
-    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // A run that failed and was run again by the same event (the same pipeline on the same commit, as when its runner was lost): the later run is the check, green...
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Passing)]
+    // ...red...
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "completed", "conclusion": "failure" } ] }""", ChecksState.Failing)]
+    // ...or not over yet
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "in_progress", "conclusion": null } ] }""", ChecksState.Pending)]
+    // A run that failed is not replaced by a run that another event started: a job that only a push runs is not hidden by its twin of a pull request
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 4 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
+    // A run that failed is not replaced by a job of the same name in another workflow
+    [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "failure" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 3 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
     // The number decides, not the order of the list: a cancelled run after the green one is not replaced
     [InlineData("""{ "check_runs": [ { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "completed", "conclusion": "cancelled" }, { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
     // The name is matched as the forge writes it
@@ -291,7 +310,7 @@ public sealed class GitHubPullRequestFactsTests
     [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 9 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 9 }, "status": "completed", "conclusion": "success" } ] }""", ChecksState.Failing)]
     // A later run still going is waited for
     [InlineData("""{ "check_runs": [ { "id": 1, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 1 }, "status": "completed", "conclusion": "cancelled" }, { "id": 2, "name": "build", "app": { "slug": "github-actions" }, "check_suite": { "id": 2 }, "status": "in_progress", "conclusion": null } ] }""", ChecksState.Pending)]
-    public async Task A_cancelled_run_is_replaced_only_by_a_later_run_of_the_same_check_in_the_same_workflow(string runs, ChecksState expected)
+    public async Task A_run_that_is_not_green_is_replaced_only_by_a_later_run_of_the_same_check_in_the_same_workflow(string runs, ChecksState expected)
     {
         Serve(runs);
         _routes["/repos/example/app/actions/runs"] = Workflows;
@@ -299,8 +318,8 @@ public sealed class GitHubPullRequestFactsTests
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.Checks.Should().Be(expected);
     }
 
-    // Suites 1 and 2 are two runs of the same workflow, suite 3 another workflow
-    private const string Workflows = """{ "workflow_runs": [ { "path": ".github/workflows/ai-review.yml", "check_suite_id": 1, "event": "pull_request" }, { "path": ".github/workflows/ai-review.yml", "check_suite_id": 2, "event": "pull_request" }, { "path": ".github/workflows/release.yml", "check_suite_id": 3, "event": "pull_request" } ] }""";
+    // Suites 1 and 2 are two runs of the same workflow by the same event, suite 3 another workflow, suite 4 the same workflow started by another event
+    private const string Workflows = """{ "workflow_runs": [ { "path": ".github/workflows/ai-review.yml", "check_suite_id": 1, "event": "pull_request" }, { "path": ".github/workflows/ai-review.yml", "check_suite_id": 2, "event": "pull_request" }, { "path": ".github/workflows/release.yml", "check_suite_id": 3, "event": "pull_request" }, { "path": ".github/workflows/ai-review.yml", "check_suite_id": 4, "event": "push" } ] }""";
 
     [Fact]
     public async Task A_required_check_cancelled_then_run_again_green_on_the_same_commit_passes()
