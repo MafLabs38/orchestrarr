@@ -28,6 +28,9 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
     private readonly Dictionary<string, (ControllerDecision Decision, DateTimeOffset Since)> _waitingGrants = new(StringComparer.Ordinal);
     // The releases whose production Portarr could not be read, and since when: the controller is not asked on what is not known while the time allowed runs (ADR 0104)
     private readonly Dictionary<string, DateTimeOffset> _productionUnread = new(StringComparer.Ordinal);
+
+    // Since when a red pipeline whose failure cannot be read yet is waited for, by mission (ADR 0124)
+    private readonly Dictionary<string, DateTimeOffset> _redUnread = new(StringComparer.Ordinal);
     private static readonly TimeSpan NudgedRetry = TimeSpan.FromSeconds(10);
 
     /// <summary>
@@ -77,10 +80,11 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         // What is kept of a mission goes when it no longer waits
         _controllerFailed.IntersectWith(waiting.Select(mission => mission.Id));
         var stillWaiting = waiting.Select(mission => mission.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var gone in _waitingGrants.Keys.Concat(_productionUnread.Keys).Where(id => !stillWaiting.Contains(id)).ToList())
+        foreach (var gone in _waitingGrants.Keys.Concat(_productionUnread.Keys).Concat(_redUnread.Keys).Where(id => !stillWaiting.Contains(id)).ToList())
         {
             _waitingGrants.Remove(gone);
             _productionUnread.Remove(gone);
+            _redUnread.Remove(gone);
         }
         foreach (var mission in waiting)
         {
@@ -246,6 +250,10 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             return;
         }
         var observed = await FactsOfAsync(mission, dossier, cancellationToken);
+        if (await PassedBackOnRedPipelineAsync(mission, observed, cancellationToken))
+        {
+            return;
+        }
         // Portarr could not be read: what runs in production is not known, which is not a release that failed (the application released may be Portarr itself, restarting). A developer looks again in a minute: the controller is
         // asked again at the next asking, and judges on what is not known only once the time allowed has run out (ADR 0104)
         // The same holds for an application that Portarr shows not healthy right after its deployment: it may still be starting, and Portarr released reads itself while it restarts. It is read again for the same time allowed,
@@ -293,6 +301,50 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         }
         progress.Add(mission.Id, $"the controller decided: {decision.Kind} ({string.Join(" | ", decision.Reasons)})");
         await ApplyAsync(mission, decision, null, cancellationToken, observed, asked);
+    }
+
+    // A pull request whose pipeline ended red before the merge is the Git world's to pass on, like a conflict: it holds no tool to change code, and sent back where it is it only asks for the same merge again until its
+    // attempts are used up. The problem goes back to staging, where the free agent mends the change, told what the pipeline said (ADR 0124). The conductor reads the facts again itself: when it does not find the
+    // pipeline red before the merge, nothing moves (false) and the controller judges as before
+    private async Task<bool> PassedBackOnRedPipelineAsync(Mission mission, ObservedFacts observed, CancellationToken cancellationToken)
+    {
+        if (mission.World != World.Git || observed is not { CiGreenOnExactCommit: false, Merged: not true, Repository: { } repository, HeadCommit: { } head })
+        {
+            return false;
+        }
+        var said = services.GetService<PipelineReruns>() is { } reader ? await reader.SaidAsync(repository, head, cancellationToken) : null;
+        // One job that failed makes the pipeline red while its other jobs still run, and what failed is listed only once the pipeline is over: it is waited for, for the time allowed to a pipeline, so that the
+        // problem does not go back with nothing to mend it by
+        if (said is null && services.GetService<PipelineReruns>() is not null && WaitsForWhatFailed(mission))
+        {
+            return true;
+        }
+        var back = await conductor.BackToStagingOnRedPipelineAsync(mission.Id, said, cancellationToken);
+        _redUnread.Remove(mission.Id);
+        if (back.Mission is null)
+        {
+            return false;
+        }
+        progress.Add(mission.Id, $"{back.Refusal ?? "the pipeline of the pull request is red before the merge"} ({back.Mission.World} {back.Mission.State})");
+        _askedAt.Remove(mission.Id);
+        live.Publish(LiveTopics.Missions, mission.Id);
+        return true;
+    }
+
+    // True while what failed in a red pipeline cannot be read yet and the time allowed to a pipeline is not over
+    private bool WaitsForWhatFailed(Mission mission)
+    {
+        var since = _redUnread.TryGetValue(mission.Id, out var first) ? first : time.GetUtcNow();
+        if (time.GetUtcNow() - since >= TimeSpan.FromMinutes(options.PipelineWaitMinutes))
+        {
+            return false;
+        }
+        if (_redUnread.TryAdd(mission.Id, since))
+        {
+            progress.Add(mission.Id, "the pipeline of the pull request is red and what failed cannot be read yet (it may still run): it is read again in a moment, before the problem goes back to staging");
+        }
+        live.Publish(LiveTopics.Missions, mission.Id);
+        return true;
     }
 
     // The decision is applied by the conductor, which makes its own checks first. A grant that only waits for the pipeline of the change is kept, with the moment it began to wait, and applied again without asking the

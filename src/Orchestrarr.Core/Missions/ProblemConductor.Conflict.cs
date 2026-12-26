@@ -44,7 +44,65 @@ public sealed partial class ProblemConductor
     }
 
     /// <summary>
-    /// What a return to the staging world has in common, whatever sends the problem back (a conflict, a fix forward): the mission ends, its credentials are revoked and told, the audit trail says why, and what the host kept of the
+    /// Takes a mission of the Git world that handed over a pull request whose pipeline ended red **before the merge** back to the staging world, with the same problem, the same approval and the same budgets (ADR 0124). The Git
+    /// world holds no tool to change code: sent back where it is, it can only ask for the same merge again, and its attempts are used up in a moment with nothing mended. **The code does it, not the controller**, on the
+    /// facts that the conductor reads itself (the pipeline of the exact head is red, its result is known, nothing is merged), and it can only move the work to a world with less power. <paramref name="said"/> is what the
+    /// control plane read of the pipeline (the jobs that failed, the first lines of their logs, scrubbed and fenced by the one that read them): it goes to the trail, from which the next try of the free agent is told what to mend. Bounded by the loop, like any return to staging.
+    /// </summary>
+    public async Task<ConductResult> BackToStagingOnRedPipelineAsync(string missionId, string? said, CancellationToken cancellationToken)
+    {
+        return await OnMissionAsync(missionId, async mission =>
+        {
+            if (mission.State != MissionState.HandingOver || mission.World != World.Git)
+            {
+                return ConductResult.Fail("only a mission of the Git world that handed over can go back to staging on a red pipeline");
+            }
+            return problems.Get(mission.ProblemId) is { } run
+                ? await MendInStagingAsync(mission, run, said, cancellationToken)
+                : ConductResult.Fail("the problem of this mission is unknown");
+        }, cancellationToken);
+    }
+
+    private async Task<ConductResult> MendInStagingAsync(Mission mission, ProblemRun run, string? said, CancellationToken cancellationToken)
+    {
+        if (await RedBeforeMergeAsync(mission, run, cancellationToken) is not { } failures)
+        {
+            return ConductResult.Fail("the pipeline of the pull request is not red before the merge, as the conductor reads it: nothing goes back to staging on it");
+        }
+        // An application with no staging world has no agent to mend the change: a person decides, with the reason (the pull request stays open, nothing is lost)
+        if (!run.UsesStaging)
+        {
+            return Moved(await EscalateAsync(run, mission, "the pipeline of the pull request is red before the merge and the application has no staging world to mend it in: a person decides"), "the pipeline is red: a person decides", failures);
+        }
+        // The power is read again here, as at every crossing
+        if (HighestNow(run.Entry, run.Approval) is not { } highest || highest < World.Git)
+        {
+            return await EndAsync(run, mission, MissionEvent.EndedByController, "the powers of the problem no longer reach the Git world, or the grant was withdrawn");
+        }
+        const string Why = "the pipeline of the pull request is red before the merge: the problem goes back to staging to mend it";
+        // The quote comes last: what a detail of the trail cannot keep is cut from it, never from the sentence
+        var told = string.IsNullOrWhiteSpace(said) ? string.Empty : $". The pipeline, {said}";
+        var (ended, refusal) = await EndToReturnToStagingAsync(mission, run, Why, MissionAuditEvents.MissionEnded, Text($"the pipeline of the pull request is red before the merge: back to staging to mend it{told}"));
+        if (ended is null)
+        {
+            return ConductResult.Fail(refusal ?? "refused");
+        }
+        var opened = await OpenAsync(run with { CurrentWorld = World.Staging }, World.Staging, MandateSource.Controller);
+        return opened.Ok ? Moved(opened, Why, failures) : new ConductResult(false, opened.Refusal, opened.Failures, ended, null);
+    }
+
+    // The facts of a red pipeline before the merge, read by the conductor itself from the control plane's own source: the pipeline of the exact head is red, its result is known, and nothing is merged. Null otherwise
+    private async Task<List<PreconditionFailure>?> RedBeforeMergeAsync(Mission mission, ProblemRun run, CancellationToken cancellationToken)
+    {
+        var dossier = dossiers.Get(mission.Id);
+        var (failures, observed) = await CheckObservedAsync(run, new FactsCheck(mission.World, mission.Frame, mission.Id, dossier, HasPreviousDossier: dossier is not null, Commit: dossier?.Commit, Issuing: false,
+            new FactsScope(CompareAccepted: false, AcceptedCommit: null)), cancellationToken);
+        var red = failures.Contains(PreconditionFailure.CiNotGreenOnExactCommit) && !failures.Contains(PreconditionFailure.CiResultNotKnown);
+        return red && observed.Merged != true ? failures : null;
+    }
+
+    /// <summary>
+    /// What a return to the staging world has in common, whatever sends the problem back (a conflict, a red pipeline before the merge, a fix forward): the mission ends, its credentials are revoked and told, the audit trail says why, and what the host kept of the
     /// earlier change is dropped, since the next mandate starts from the pull request or the branch as they are now.
     /// </summary>
     private async Task<(Mission? Ended, string? Refusal)> EndToReturnToStagingAsync(Mission mission, ProblemRun run, string reason, string auditEvent, string auditText)
