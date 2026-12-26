@@ -657,7 +657,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     // A run that ended and is not green is dropped only when a later run (the forge numbers them in order) is the same check: the same name, the same app and the same workflow (read from the suites of both runs).
     // A cancelled run is replaced by any such run. A run that failed is replaced only by the same pipeline run again on the same commit (a second pull request on that commit, a pipeline whose runner was lost):
     // another run of the workflow (never a job of the same name in the same run), started by the same event (never by hand) from the repository itself, whose job ran or is running (a skipped or cancelled job says
-    // nothing about the failure). The later run is judged in its place, green, red or not over; its suite is given back, so that its whole pipeline is waited for.
+    // nothing about the failure), and once only: a check that failed twice on the commit stays red. The later run is judged in its place, green, red or not over; its suite is given back, so that its whole pipeline is waited for.
     // A run whose workflow is not known is never dropped: a failure is never hidden by a job of the same name in another workflow
     private static (List<CheckRunRead> Judged, HashSet<long> Again) Replaced(List<CheckRunRead> runs, Dictionary<long, WorkflowOfSuite> workflows, string repository)
     {
@@ -682,6 +682,12 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             if (run.IsCancelled)
             {
                 return runs.Any(later => SameCheck(later, run, workflow, out _));
+            }
+            // Once: a check that failed twice on the commit stays red, whatever a third run says (a pipeline is not run again until it passes)
+            if (runs.Any(other => !ReferenceEquals(other, run) && other is { IsCompleted: true, IsGreen: false, IsCancelled: false } && string.Equals(other.Name, run.Name, StringComparison.Ordinal)
+                && string.Equals(other.App, run.App, StringComparison.Ordinal) && WorkflowOf(other) is { } same && string.Equals(same.Path, workflow.Path, StringComparison.Ordinal)))
+            {
+                return false;
             }
             var replacing = runs.Where(later => RunAgain(later, run, workflow)).ToList();
             again.UnionWith(replacing.Select(later => later.Suite!.Value));
