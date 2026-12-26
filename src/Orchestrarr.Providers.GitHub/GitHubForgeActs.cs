@@ -433,33 +433,88 @@ public sealed partial class GitHubForgeActs : IForgeActs
     private static async Task<string> ExcerptOfAsync(Stream stream, CancellationToken cancellationToken)
     {
         using var reader = new StreamReader(new BoundedStream(stream, LogBytes));
-        var kept = new Queue<string>();
-        while (await reader.ReadLineAsync(cancellationToken) is { } whole)
+        var lines = new FailureLines();
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
-            var line = whole.Length > LineChars ? whole[..LineChars] : whole;
-            if (!FailureLine().IsMatch(line))
-            {
-                continue;
-            }
-            kept.Enqueue(line.Length > ExcerptChars ? line[..ExcerptChars] : line);
-            if (kept.Count > ExcerptLines)
-            {
-                kept.Dequeue();
-            }
+            lines.Add(line);
         }
-        return Excerpt(string.Join('\n', kept));
+        return lines.Text();
     }
 
-    /// <summary>The last lines of a log that speak of a failure, without their time stamps, bounded: what a developer reads first.</summary>
+    /// <summary>The last lines of a log that speak of a failure, with the few lines just above the mark of an error (the cause is often said there, in no word of failure), without their time stamps, bounded: what a developer reads first.</summary>
     internal static string Excerpt(string log)
     {
-        var lines = log.Split('\n').Select(line => LogTimestamp().Replace(line.TrimEnd('\r'), string.Empty)).Where(line => FailureLine().IsMatch(line)).Distinct().TakeLast(ExcerptLines).ToList();
-        var text = string.Join('\n', lines);
-        if (text.Length == 0)
+        var lines = new FailureLines();
+        foreach (var line in log.Split('\n'))
         {
-            return "the log of the job says no more than that it failed";
+            lines.Add(line);
         }
-        return text.Length > ExcerptChars ? text[^ExcerptChars..] : text;
+        return lines.Text();
+    }
+
+    // How many lines just above the mark of an error are kept with it
+    private const int LinesAboveAnError = 3;
+
+    // What the runner of the forge writes in front of the line that ends a failed step
+    private const string ErrorMark = "##[error]";
+
+    private sealed class FailureLines
+    {
+        private readonly Queue<string> _kept = new();
+
+        private readonly Queue<string> _above = new();
+
+        public void Add(string whole)
+        {
+            var cut = whole.Length > LineChars ? whole[..LineChars] : whole;
+            var line = LogTimestamp().Replace(cut.TrimEnd('\r'), string.Empty);
+            if (FailureLine().IsMatch(line))
+            {
+                if (line.Contains(ErrorMark, StringComparison.Ordinal))
+                {
+                    foreach (var above in _above)
+                    {
+                        Keep(above);
+                    }
+                }
+                _above.Clear();
+                Keep(line);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                return;
+            }
+            _above.Enqueue(line);
+            if (_above.Count > LinesAboveAnError)
+            {
+                _above.Dequeue();
+            }
+        }
+
+        public string Text()
+        {
+            var text = string.Join('\n', _kept);
+            if (text.Length == 0)
+            {
+                return "the log of the job says no more than that it failed";
+            }
+            return text.Length > ExcerptChars ? text[^ExcerptChars..] : text;
+        }
+
+        private void Keep(string line)
+        {
+            var bounded = line.Length > ExcerptChars ? line[..ExcerptChars] : line;
+            if (_kept.Contains(bounded))
+            {
+                return;
+            }
+            _kept.Enqueue(bounded);
+            if (_kept.Count > ExcerptLines)
+            {
+                _kept.Dequeue();
+            }
+        }
     }
 
     private const int OpenAttempts = 3;

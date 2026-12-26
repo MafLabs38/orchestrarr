@@ -593,6 +593,25 @@ public sealed class GitHubForgeActsTests
         GitHubForgeActs.Excerpt("all good").Should().Contain("no more than that it failed");
     }
 
+    [Fact]
+    public void An_excerpt_keeps_the_lines_just_above_the_mark_of_an_error_where_the_cause_is_said_in_no_word_of_failure()
+    {
+        var log = string.Join('\n',
+            "2026-01-01T10:00:00.0000000Z   fail-on-cache-miss: false",
+            "2026-01-01T10:00:01.0000000Z Resolving dependencies...",
+            "2026-01-01T10:00:02.0000000Z Got dependencies!",
+            "2026-01-01T10:00:03.0000000Z 77 packages have newer versions.",
+            "2026-01-01T10:00:04.0000000Z ",
+            "2026-01-01T10:00:05.0000000Z [!] No toolkit found. Try setting the TOOLKIT_HOME environment variable.",
+            "2026-01-01T10:00:06.0000000Z ##[error]Process completed with exit code 1.",
+            "2026-01-01T10:00:07.0000000Z Post job cleanup.");
+
+        var excerpt = GitHubForgeActs.Excerpt(log);
+
+        excerpt.Should().EndWith("[!] No toolkit found. Try setting the TOOLKIT_HOME environment variable.\n##[error]Process completed with exit code 1.");
+        excerpt.Should().Contain("77 packages").And.NotContain("Resolving dependencies").And.NotContain("Post job cleanup").And.NotContain("2026-01-01");
+    }
+
     private sealed class Queued : HttpMessageHandler
     {
         private readonly Dictionary<string, Queue<(HttpStatusCode Status, string Body)>> _answers = [];
