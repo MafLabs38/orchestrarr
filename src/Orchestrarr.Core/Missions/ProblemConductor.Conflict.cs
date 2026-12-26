@@ -47,7 +47,7 @@ public sealed partial class ProblemConductor
     /// Takes a mission of the Git world that handed over a pull request whose pipeline ended red **before the merge** back to the staging world, with the same problem, the same approval and the same budgets (ADR 0124). The Git
     /// world holds no tool to change code: sent back where it is, it can only ask for the same merge again, and its attempts are used up in a moment with nothing mended. **The code does it, not the controller**, on the
     /// facts that the conductor reads itself (the pipeline of the exact head is red, its result is known, nothing is merged), and it can only move the work to a world with less power. <paramref name="said"/> is what the
-    /// control plane read of the pipeline (the jobs that failed, the lines of their logs): it goes to the trail, from which the next try of the free agent is told what to mend. Bounded by the loop, like any return to staging.
+    /// control plane read of the pipeline (the jobs that failed, the first lines of their logs, scrubbed and fenced by the one that read them): it goes to the trail, from which the next try of the free agent is told what to mend. Bounded by the loop, like any return to staging.
     /// </summary>
     public async Task<ConductResult> BackToStagingOnRedPipelineAsync(string missionId, string? said, CancellationToken cancellationToken)
     {
@@ -80,8 +80,9 @@ public sealed partial class ProblemConductor
             return await EndAsync(run, mission, MissionEvent.EndedByController, "the powers of the problem no longer reach the Git world, or the grant was withdrawn");
         }
         const string Why = "the pipeline of the pull request is red before the merge: the problem goes back to staging to mend it";
-        var told = string.IsNullOrWhiteSpace(said) ? string.Empty : $" ({Traces.FileTraceLog.Scrub(said)})";
-        var (ended, refusal) = await EndToReturnToStagingAsync(mission, run, Why, MissionAuditEvents.MissionEnded, Text($"the pipeline of the pull request is red before the merge{told}: back to staging to mend it"));
+        // The quote comes last: what a detail of the trail cannot keep is cut from it, never from the sentence
+        var told = string.IsNullOrWhiteSpace(said) ? string.Empty : $". The pipeline, {said}";
+        var (ended, refusal) = await EndToReturnToStagingAsync(mission, run, Why, MissionAuditEvents.MissionEnded, Text($"the pipeline of the pull request is red before the merge: back to staging to mend it{told}"));
         if (ended is null)
         {
             return ConductResult.Fail(refusal ?? "refused");

@@ -782,7 +782,7 @@ public sealed class ProblemConductorTests
         _mandates.IsRevoked(git.Mandate!.Id).Should().BeTrue();
         _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress, "the problem goes on");
         _problems.Get("problem-1")!.CurrentWorld.Should().Be(World.Staging);
-        _audit.Events.Should().Contain(entry => entry.StartsWith(MissionAuditEvents.MissionEnded, StringComparison.Ordinal) && entry.Contains("failed jobs: analyze", StringComparison.Ordinal) && entry.Contains("back to staging to mend it", StringComparison.Ordinal));
+        _audit.Events.Should().Contain(entry => entry.StartsWith(MissionAuditEvents.MissionEnded, StringComparison.Ordinal) && entry.Contains("back to staging to mend it. The pipeline, failed jobs: analyze", StringComparison.Ordinal));
         _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ControllerDecided, StringComparison.Ordinal) && entry.Contains(git.Mission.Id, StringComparison.Ordinal), "the code passed it on, not the controller");
     }
 
