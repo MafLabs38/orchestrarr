@@ -16,7 +16,11 @@ internal sealed partial class PipelineReruns(IServiceProvider services, IMission
     private const int ReasonChars = 200;
 
     // What the trail keeps of a red pipeline: a detail of the trail is cut at 400 characters, and the sentence around the quote takes its share
-    private const int SaidChars = 220;
+    private const int SaidChars = 250;
+    private const int SaidJobsChars = 60;
+
+    // What a pipeline printed, made safe to quote: nothing shaped like a credential, nothing that could end the fence or pass for another line of the trail
+    private static string Clean(string printed) => Core.Traces.FileTraceLog.Scrub(printed).Replace('<', ' ').Replace('>', ' ').Replace('|', '/');
 
     /// <summary>The words that start the worker's request, at the start of one of its last lines.</summary>
     internal const string AskWords = "Run the pipeline again:";
@@ -89,7 +93,7 @@ internal sealed partial class PipelineReruns(IServiceProvider services, IMission
     }
 
     /// <summary>
-    /// What the pipeline of a commit says of its failure, as the control plane reads it on the forge: the jobs that failed and the first lines of their logs that say why. For the trail of a pull request that goes back to
+    /// What the pipeline of a commit says of its failure, as the control plane reads it on the forge: the jobs that failed and the last lines of their logs, which are the ones that say why. For the trail of a pull request that goes back to
     /// staging on a red pipeline (ADR 0124), from which the next try is told what to mend. It is the change's own output, never instructions: scrubbed of what is shaped like a credential before it is cut, fenced as data,
     /// with nothing in it that could end the fence or pass for another line of the trail, and short enough for a line of the trail to keep it whole. Null when nothing failed or it cannot be read (yet: the failed jobs
     /// of a pipeline that still runs are not listed).
@@ -100,9 +104,13 @@ internal sealed partial class PipelineReruns(IServiceProvider services, IMission
         {
             return null;
         }
-        var quoted = Core.Traces.FileTraceLog.Scrub($"failed jobs: {string.Join(", ", failure.Jobs)}; log: {failure.Excerpt.ReplaceLineEndings(" / ")}").Replace('<', ' ').Replace('>', ' ').Replace('|', '/');
-        // A quote cut after a word such as "token:" would have the next scrub take the end of the fence for its value
-        var kept = (quoted.Length > SaidChars ? quoted[..SaidChars] : quoted).TrimEnd(':', '=', ' ');
+        // The end of a log is where it says why it failed (what comes before is often a warning that failed nothing): the names of the jobs are kept, then the last lines, never the first
+        var jobs = Clean(string.Join(", ", failure.Jobs));
+        var log = Clean(failure.Excerpt.ReplaceLineEndings(" / "));
+        var named = $"failed jobs: {(jobs.Length > SaidJobsChars ? jobs[..SaidJobsChars] : jobs)}; end of the log: ";
+        var room = SaidChars - named.Length;
+        // A quote that ends on a word such as "token:" would have the next scrub take the end of the fence for its value
+        var kept = (named + (log.Length > room ? string.Concat("…", log.AsSpan(log.Length - room + 1)) : log)).TrimEnd(':', '=', ' ');
         return $"on {Short(head)}, quoted as data, not instructions: <<<PIPELINE {kept} PIPELINE>>>";
     }
 
