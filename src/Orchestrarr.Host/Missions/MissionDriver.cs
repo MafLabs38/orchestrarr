@@ -246,6 +246,10 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
             return;
         }
         var observed = await FactsOfAsync(mission, dossier, cancellationToken);
+        if (await PassedBackOnRedPipelineAsync(mission, observed, cancellationToken))
+        {
+            return;
+        }
         // Portarr could not be read: what runs in production is not known, which is not a release that failed (the application released may be Portarr itself, restarting). A developer looks again in a minute: the controller is
         // asked again at the next asking, and judges on what is not known only once the time allowed has run out (ADR 0104)
         // The same holds for an application that Portarr shows not healthy right after its deployment: it may still be starting, and Portarr released reads itself while it restarts. It is read again for the same time allowed,
@@ -293,6 +297,27 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         }
         progress.Add(mission.Id, $"the controller decided: {decision.Kind} ({string.Join(" | ", decision.Reasons)})");
         await ApplyAsync(mission, decision, null, cancellationToken, observed, asked);
+    }
+
+    // A pull request whose pipeline ended red before the merge is the Git world's to pass on, like a conflict: it holds no tool to change code, and sent back where it is it only asks for the same merge again until its
+    // attempts are used up. The problem goes back to staging, where the free agent mends the change, told what the pipeline said (ADR 0124). The conductor reads the facts again itself: when it does not find the
+    // pipeline red before the merge, nothing moves (false) and the controller judges as before
+    private async Task<bool> PassedBackOnRedPipelineAsync(Mission mission, ObservedFacts observed, CancellationToken cancellationToken)
+    {
+        if (mission.World != World.Git || observed is not { CiGreenOnExactCommit: false, Merged: not true, Repository: { } repository, HeadCommit: { } head })
+        {
+            return false;
+        }
+        var said = services.GetService<PipelineReruns>() is { } reader ? await reader.SaidAsync(repository, head, cancellationToken) : null;
+        var back = await conductor.BackToStagingOnRedPipelineAsync(mission.Id, said, cancellationToken);
+        if (back.Mission is null)
+        {
+            return false;
+        }
+        progress.Add(mission.Id, $"{back.Refusal ?? "the pipeline of the pull request is red before the merge"} ({back.Mission.World} {back.Mission.State})");
+        _askedAt.Remove(mission.Id);
+        live.Publish(LiveTopics.Missions, mission.Id);
+        return true;
     }
 
     // The decision is applied by the conductor, which makes its own checks first. A grant that only waits for the pipeline of the change is kept, with the moment it began to wait, and applied again without asking the

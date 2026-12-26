@@ -768,6 +768,71 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_pipeline_red_before_the_merge_goes_back_to_staging_with_the_same_problem_and_the_trail_says_what_failed()
+    {
+        var (conductor, git) = await GitHandedOver();
+        _facts.CiGreen = false;
+
+        var result = await conductor.BackToStagingOnRedPipelineAsync(git.Mission!.Id, "failed jobs: analyze", Ct);
+
+        result.Ok.Should().BeFalse("the Git mission ended: the answer says what moved");
+        result.Mission!.World.Should().Be(World.Staging);
+        result.Mission.State.Should().Be(MissionState.Mandated);
+        _missions.Get(git.Mission.Id)!.State.Should().Be(MissionState.Ended);
+        _mandates.IsRevoked(git.Mandate!.Id).Should().BeTrue();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress, "the problem goes on");
+        _problems.Get("problem-1")!.CurrentWorld.Should().Be(World.Staging);
+        _audit.Events.Should().Contain(entry => entry.StartsWith(MissionAuditEvents.MissionEnded, StringComparison.Ordinal) && entry.Contains("failed jobs: analyze", StringComparison.Ordinal) && entry.Contains("back to staging to mend it", StringComparison.Ordinal));
+        _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ControllerDecided, StringComparison.Ordinal) && entry.Contains(git.Mission.Id, StringComparison.Ordinal), "the code passed it on, not the controller");
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(null, false)]
+    [InlineData(false, true)]
+    public async Task Nothing_goes_back_on_a_pipeline_that_is_green_not_over_or_of_a_change_already_merged(bool? ciGreen, bool merged)
+    {
+        var (conductor, git) = await GitHandedOver();
+        _facts.CiGreen = ciGreen;
+        _facts.Merged = merged;
+
+        var result = await conductor.BackToStagingOnRedPipelineAsync(git.Mission!.Id, null, Ct);
+
+        result.Ok.Should().BeFalse();
+        result.Mission.Should().BeNull("the conductor reads the facts itself: nothing moves on a claim");
+        _missions.Get(git.Mission.Id)!.State.Should().Be(MissionState.HandingOver);
+    }
+
+    [Fact]
+    public async Task A_pipeline_red_before_the_merge_in_an_application_with_no_staging_is_a_persons_to_decide()
+    {
+        var (conductor, git) = await GitHandedOver(Entry() with { Plan = Plan(World.Git, World.Release) }, StagingDeclaration.DeclaredNoStaging);
+        _facts.CiGreen = false;
+
+        var result = await conductor.BackToStagingOnRedPipelineAsync(git.Mission!.Id, null, Ct);
+
+        result.Mission!.State.Should().Be(MissionState.Ended);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated);
+        _problems.Get("problem-1")!.Note.Should().Contain("no staging world");
+    }
+
+    [Fact]
+    public async Task A_pipeline_that_stays_red_try_after_try_is_stopped_by_the_bound_of_the_loop()
+    {
+        var conductor = Conductor(ConductorOptions.Default with { Loop = LoopPolicy.Default with { MaxMandatesPerProblem = 2 } });
+        var staging = await StartStaged(conductor);
+        var git = await Through(conductor, staging);
+        await conductor.StartedAsync(git.Mission!.Id, Ct);
+        await conductor.HandOverAsync(git.Mission.Id, DossierFor(git.Mission.Id), Ct);
+        _facts.CiGreen = false;
+
+        var result = await conductor.BackToStagingOnRedPipelineAsync(git.Mission.Id, null, Ct);
+
+        result.Ok.Should().BeFalse();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Escalated, "a loop that has had its mandates is a person's to look at, not an endless round of red pipelines");
+    }
+
+    [Fact]
     public async Task A_conflict_goes_back_only_from_a_mission_of_the_git_world_that_handed_over()
     {
         var conductor = Conductor();
