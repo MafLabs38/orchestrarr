@@ -644,28 +644,74 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             unfinishedSuites = own.Unfinished;
         }
         var unfinished = unfinishedSuites.Any(suite => !WaitsOnlyForIgnored(runs, suite));
-        // A run cancelled by a later run of the same check (a newer run of its workflow on the same commit) was replaced, as the forge shows it on the pull request: only among what is judged, so that a run left out never hides one
-        if (judged.Any(run => run.IsCancelled) && await WorkflowsBySuiteAsync(repository, sha, cancellationToken) is { Count: > 0 } workflows)
+        // A run that did not end green and has a later run of the same check (a newer run of its workflow on the same commit) was replaced, as the forge shows it on the pull request: only among what is judged, so that a run left out never hides one
+        if (judged.Any(run => run is { IsCompleted: true, IsGreen: false }) && await WorkflowsBySuiteAsync(repository, sha, cancellationToken) is { Count: > 0 } workflows)
         {
-            judged = Replaced(judged, workflows);
+            (judged, var again) = Replaced(judged, workflows, repository);
+            // The pipeline that replaced a failure is waited for whole: its jobs may not all exist yet, and the ones of the first run that were skipped behind the failure would read as green
+            unfinished = unfinished || again.Any(suite => !workflows[suite].Over);
         }
         return (judged, unfinished);
     }
 
-    // Only a cancelled run is ever dropped, and only when a later run (the forge numbers them in order) is the same check: the same name, the same app and the same workflow (read from the suites of both runs).
+    // A run that ended and is not green is dropped only when a later run (the forge numbers them in order) is the same check: the same name, the same app and the same workflow (read from the suites of both runs).
+    // A cancelled run is replaced by any such run. A run that failed is replaced only by the same pipeline run again on the same commit (a second pull request on that commit, a pipeline whose runner was lost):
+    // another run of the workflow (never a job of the same name in the same run), started by the same event (never by hand) from the repository itself, whose job ran or is running (a skipped or cancelled job says
+    // nothing about the failure), and once only: a check that failed twice on the commit stays red. The later run is judged in its place, green, red or not over; its suite is given back, so that its whole pipeline is waited for.
     // A run whose workflow is not known is never dropped: a failure is never hidden by a job of the same name in another workflow
-    private static List<CheckRunRead> Replaced(List<CheckRunRead> runs, Dictionary<long, string> workflows)
+    private static (List<CheckRunRead> Judged, HashSet<long> Again) Replaced(List<CheckRunRead> runs, Dictionary<long, WorkflowOfSuite> workflows, string repository)
     {
-        string? WorkflowOf(CheckRunRead run) => run.Suite is { } suite && workflows.TryGetValue(suite, out var path) ? path : null;
-        return [.. runs.Where(run => !(run is { IsCancelled: true, Name: { } name, Id: { } id } && WorkflowOf(run) is { } workflow
-            && runs.Any(later => later.Id > id && string.Equals(later.Name, name, StringComparison.Ordinal) && string.Equals(later.App, run.App, StringComparison.Ordinal)
-                && string.Equals(WorkflowOf(later), workflow, StringComparison.Ordinal))))];
+        var again = new HashSet<long>();
+        WorkflowOfSuite? WorkflowOf(CheckRunRead run) => run.Suite is { } suite && workflows.TryGetValue(suite, out var workflow) ? workflow : null;
+        bool SameCheck(CheckRunRead later, CheckRunRead run, WorkflowOfSuite workflow, out WorkflowOfSuite? other)
+        {
+            other = WorkflowOf(later);
+            return later.Id > run.Id && string.Equals(later.Name, run.Name, StringComparison.Ordinal) && string.Equals(later.App, run.App, StringComparison.Ordinal)
+                && other is not null && string.Equals(other.Path, workflow.Path, StringComparison.Ordinal);
+        }
+        bool RunAgain(CheckRunRead later, CheckRunRead run, WorkflowOfSuite workflow) =>
+            SameCheck(later, run, workflow, out var other) && later.Suite != run.Suite && later is { IsCancelled: false, IsSkipped: false }
+            && workflow.Event is { } started && started != "workflow_dispatch" && string.Equals(other!.Event, started, StringComparison.Ordinal)
+            && string.Equals(workflow.Repository, repository, StringComparison.OrdinalIgnoreCase) && string.Equals(other.Repository, repository, StringComparison.OrdinalIgnoreCase) && SameTarget(workflow, other);
+        bool IsReplaced(CheckRunRead run)
+        {
+            if (run is not { IsCompleted: true, IsGreen: false, Name: not null, Id: not null } || WorkflowOf(run) is not { } workflow)
+            {
+                return false;
+            }
+            if (run.IsCancelled)
+            {
+                return runs.Any(later => SameCheck(later, run, workflow, out _));
+            }
+            // Once: a check that failed twice on the commit stays red, whatever a third run says (a pipeline is not run again until it passes)
+            if (runs.Any(other => !ReferenceEquals(other, run) && other is { IsCompleted: true, IsGreen: false, IsCancelled: false } && string.Equals(other.Name, run.Name, StringComparison.Ordinal)
+                && string.Equals(other.App, run.App, StringComparison.Ordinal) && WorkflowOf(other) is { } same && string.Equals(same.Path, workflow.Path, StringComparison.Ordinal)))
+            {
+                return false;
+            }
+            var replacing = runs.Where(later => RunAgain(later, run, workflow)).ToList();
+            again.UnionWith(replacing.Select(later => later.Suite!.Value));
+            return replacing.Count > 0;
+        }
+        List<CheckRunRead> judged = [.. runs.Where(run => !IsReplaced(run))];
+        return (judged, again);
     }
 
-    // The workflow file of each check suite of a commit (its workflow runs); empty when they cannot be read, and then nothing is replaced
-    private async Task<Dictionary<long, string>> WorkflowsBySuiteAsync(string repository, string sha, CancellationToken cancellationToken)
+    // The same pipeline is the pipeline of the same branch: two pushes of one commit to two branches are two pipelines (a step that only the release branch runs). The runs of a pull request are told by
+    // their base instead (their branch is the one the change comes from, and a second pull request on the commit has another): a run whose pull requests go towards two bases, or two runs whose bases
+    // are known and differ, are not one pipeline
+    private static bool SameTarget(WorkflowOfSuite run, WorkflowOfSuite later) =>
+        run.Event is "pull_request" or "pull_request_target"
+            ? run.Bases.Count <= 1 && later.Bases.Count <= 1 && (run.Bases.Count == 0 || later.Bases.Count == 0 || string.Equals(run.Bases[0], later.Bases[0], StringComparison.Ordinal))
+            : run.Branch is { } branch && string.Equals(later.Branch, branch, StringComparison.Ordinal);
+
+    // The workflow file of a check suite, the event that started its run, the repository and the branch it ran from, the bases of its pull requests when the forge says them, and whether the run is over
+    private sealed record WorkflowOfSuite(string Path, string? Event, string? Repository, bool Over, string? Branch, IReadOnlyList<string> Bases);
+
+    // The workflow of each check suite of a commit (its workflow runs); empty when they cannot be read, and then nothing is replaced
+    private async Task<Dictionary<long, WorkflowOfSuite>> WorkflowsBySuiteAsync(string repository, string sha, CancellationToken cancellationToken)
     {
-        var workflows = new Dictionary<long, string>();
+        var workflows = new Dictionary<long, WorkflowOfSuite>();
         using var document = await GetAsync($"repos/{repository}/actions/runs?head_sha={sha}&per_page=100", cancellationToken);
         if (document is null || !document.RootElement.TryGetProperty(WorkflowRunsField, out var list))
         {
@@ -675,11 +721,23 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         {
             if (run.TryGetProperty("path", out var path) && path.GetString() is { Length: > 0 } file && run.TryGetProperty(SuiteField, out var suite) && suite.TryGetInt64(out var id))
             {
-                workflows[id] = file;
+                workflows[id] = new WorkflowOfSuite(file, Text(run, "event"), run.TryGetProperty("head_repository", out var head) && head.ValueKind == JsonValueKind.Object ? Text(head, "full_name") : null,
+                    Text(run, StatusField) == CompletedStatus, Text(run, "head_branch"), BasesOf(run));
             }
         }
         return workflows;
     }
+
+    // A field of text of what the forge answered, or nothing
+    private static string? Text(JsonElement element, string field) =>
+        element.TryGetProperty(field, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    // The base branches of the pull requests of a workflow run, each once, as the forge lists them (it may list none)
+    private static List<string> BasesOf(JsonElement run) =>
+        run.TryGetProperty("pull_requests", out var pulls) && pulls.ValueKind == JsonValueKind.Array
+            ? [.. pulls.EnumerateArray().Select(pull => pull.TryGetProperty("base", out var target) && target.ValueKind == JsonValueKind.Object && target.TryGetProperty("ref", out var name) ? name.GetString() : null)
+                .OfType<string>().Distinct(StringComparer.Ordinal)]
+            : [];
 
     // The check suites of a commit that the repository's own workflows made for the branch itself (`.github/workflows/`, on the repository itself); null when they cannot be read (then nothing is left out).
     // A run of another pull request whose head is that commit (the release pull request opened from the integration branch) is that pull request's pipeline, not the branch's: a slow job of it (a mutation test of an
@@ -740,7 +798,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     }
 
     // One check run as it was read: its name, whether it is over and green, and the suite it belongs to
-    private sealed record CheckRunRead(string? Name, bool IsCompleted, bool IsGreen, long? Suite, bool IsCancelled = false, long? Id = null, string? App = null)
+    private sealed record CheckRunRead(string? Name, bool IsCompleted, bool IsGreen, long? Suite, bool IsCancelled = false, long? Id = null, string? App = null, bool IsSkipped = false)
     {
         public static bool Green(string? conclusion) => conclusion is "success" or "neutral" or "skipped";
 
@@ -752,7 +810,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
             long? suite = run.TryGetProperty("check_suite", out var owner) && owner.ValueKind == JsonValueKind.Object && owner.TryGetProperty("id", out var id) && id.TryGetInt64(out var number) ? number : null;
             long? runId = run.TryGetProperty("id", out var runNumber) && runNumber.TryGetInt64(out var numbered) ? numbered : null;
             string? app = run.TryGetProperty("app", out var by) && by.ValueKind == JsonValueKind.Object && by.TryGetProperty("slug", out var slug) ? slug.GetString() : null;
-            return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite, conclusion == CancelledConclusion, runId, app);
+            return new CheckRunRead(run.TryGetProperty("name", out var name) ? name.GetString() : null, completed, green, suite, conclusion == CancelledConclusion, runId, app, conclusion is "skipped" or "neutral");
         }
     }
 
