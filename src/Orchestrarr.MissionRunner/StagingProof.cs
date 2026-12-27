@@ -164,10 +164,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         };
         var byAgent = agentSaid is null ? string.Empty : ", then worked on by a free agent that left its services up";
         var openPoints = new List<string>();
-        if (build.Output.Contains(StartProvesNothing, StringComparison.Ordinal))
-        {
-            openPoints.Add(StartProvesNothing);
-        }
+        NoteStart(build.Output, openPoints);
         if (!passed)
         {
             openPoints.Add(Excerpt(build.Output));
@@ -305,7 +302,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     /// check, and none stopped on an error a few seconds later; it is brought down with its volumes whatever happens. A stack that asks for what the staging does not give (<see cref="StackPolicy"/>) is not started and fails
     /// the step. A compose file that is not declared so is only read (<c>config -q</c>), as before.
     /// </summary>
-    internal static (string Kind, string? Command) Recipe(IReadOnlySet<string> files, bool wholeStack = false, int stackWaitSeconds = MissionRunnerOptions.DefaultStackWaitSeconds)
+    internal static (string Kind, string? Command) Recipe(IReadOnlySet<string> files, bool wholeStack = false, int stackWaitSeconds = MissionRunnerOptions.DefaultStackWaitSeconds, string defaultBranch = "git archive origin/HEAD")
     {
         var compose = new[] { "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml" }.FirstOrDefault(files.Contains);
         string? tests = null;
@@ -329,7 +326,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             return tests is null ? ("compose", stack) : ($"{kind}+compose", $"{tests} && {stack}");
         }
         // The image is built before the tests run: they write into the clone (node_modules), which a build would then copy in. A whole stack builds its own images
-        var image = files.Contains("Dockerfile") ? Image(stackWaitSeconds) : null;
+        var image = files.Contains("Dockerfile") ? Image(stackWaitSeconds, defaultBranch) : null;
         var read = compose is null ? null : $"docker compose -f {compose} config -q";
         return (image, tests, read) switch
         {
@@ -374,7 +371,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     // The image of the root Dockerfile, built; an image that declares a health check is started and must become healthy, in place of the interval and the retries it declares (the base and the change are built under a name of
     // their own, and the machine is put back after the work). Without a health check nothing says that it can run alone, so it is built only, and the dossier says it. An image that does not become healthy alone while the
     // default branch's does not either (it needs a setting or a database that the machine does not give) says nothing of the change: it is judged by its build, and the dossier says it
-    private static string Image(int waitSeconds)
+    private static string Image(int waitSeconds, string defaultBranch)
     {
         var looks = Math.Max(1, waitSeconds / HealthLookSeconds);
         const string Declared = "docker image inspect -f '{{if .Config.Healthcheck}}declared{{end}}'";
@@ -386,8 +383,17 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             + "case \"$state\" in 'healthy running=true') rc=0; break;; unhealthy*|*running=false) break;; esac; done; docker logs --tail 15 \"$1\" 2>&1 || true; fi; "
             + "docker rm -f -v \"$1\" >/dev/null 2>&1 || true; echo \"image health check: $state\"; return $rc; }; "
             + "starts \"$tag\" && exit 0; "
-            + $"if [ \"$(basename \"$PWD\")\" != base ]; then git archive origin/HEAD | docker build -t \"$tag-default\" - >/dev/null || exit 1; [ \"$({Declared} \"$tag-default\")\" = declared ] || exit 1; starts \"$tag-default\" && exit 1; fi; "
+            + $"if [ \"$(basename \"$PWD\")\" != base ]; then {defaultBranch} | docker build -t \"$tag-default\" - >/dev/null || exit 1; [ \"$({Declared} \"$tag-default\")\" = declared ] || exit 1; starts \"$tag-default\" && exit 1; fi; "
             + $"echo '{StartProvesNothing}'; exit 0)";
+    }
+
+    // A start that proves nothing is said to the controller and on the pull request
+    internal static void NoteStart(string output, List<string> openPoints)
+    {
+        if (output.Contains(StartProvesNothing, StringComparison.Ordinal))
+        {
+            openPoints.Add(StartProvesNothing);
+        }
     }
 
     /// <summary>What the image step says when neither the change nor the default branch becomes healthy alone.</summary>

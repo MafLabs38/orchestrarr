@@ -85,6 +85,16 @@ public sealed class StagingProofTests
     }
 
     [Fact]
+    public async Task A_pull_request_whose_start_proves_nothing_is_handed_over_with_that_said()
+    {
+        var shell = new ScriptedShell((file, arguments) => file != "ssh" ? Ok() : Step(arguments[^1], "Dockerfile\n", () => Ok(StagingProof.StartProvesNothing)));
+
+        var dossier = await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.OpenPoints.Should().Equal(StagingProof.StartProvesNothing);
+    }
+
+    [Fact]
     public async Task A_pull_request_that_builds_and_passes_is_handed_over_with_its_commit_and_the_proof_does_not_restore_the_machine_itself()
     {
         var shell = Machine("package.json\npackage-lock.json\n");

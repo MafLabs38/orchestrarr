@@ -248,7 +248,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         // The steps of the repository are run on that commit, in a clean tree: the evidence is of what was pushed, not of what the agent left lying around
         await report($"The agent pushed {agentBranch} ({Short(pushed)}); running the steps of the repository on it");
         // The branch is brought from the forge into a folder of its own, made new, and the tree takes it from there: a credential (a private repository, ADR 0113) never goes into a command run in the tree the agent had
-        var brought = await ReadForgeAsync(mission, machine, $"rm -rf ~/work/pushed && git init -q --bare ~/work/pushed && git -C ~/work/pushed fetch -q {Address(mission)} refs/heads/{agentBranch}:refs/heads/{agentBranch}", quick, cancellationToken);
+        var brought = await ReadForgeAsync(mission, machine, $"rm -rf ~/work/pushed && git init -q --bare ~/work/pushed && git -C ~/work/pushed fetch -q {Address(mission)} refs/heads/{agentBranch}:refs/heads/{agentBranch} HEAD:{DefaultAsTheForgeHasIt}", quick, cancellationToken);
         var checkout = brought.ExitCode != 0 || brought.TimedOut ? brought : await OnMachineAsync(machine, $"cd ~/work/repo && git fetch -q ~/work/pushed {agentBranch} && git reset -q --hard {pushed} && git clean -fdxq && echo \"TREE $(git rev-parse {pushed}^{{tree}})\" && echo \"FILES $(git diff --name-only {head} {pushed} | wc -l)\"", quick, cancellationToken);
         var tree = TreeLine().Match(checkout.Output) is { Success: true } treeFound ? treeFound.Groups[1].Value : null;
         // What the pushed commit proves replaces what the merge result proved before the agent worked
@@ -259,7 +259,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             return Unfinished(mission, $"The pushed commit could not be fetched back on the machine: {Last(checkout.Output)}", evidence, head);
         }
         var listing = await OnMachineAsync(machine, "cd ~/work/repo && ls -1", quick, cancellationToken);
-        var (kind, command) = StagingProof.Recipe(listing.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal), mission.WholeStack, options.StackWaitSeconds);
+        var (kind, command) = StagingProof.Recipe(listing.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal), mission.WholeStack, options.StackWaitSeconds, $"git --git-dir=\"$HOME/work/pushed\" archive {DefaultAsTheForgeHasIt}");
         if (command is null)
         {
             // A repository that holds nothing the runner builds (its pipelines, its scripts) is proved by its pipeline on the forge, which the Git world requires green on the exact head (ADR 0055)
@@ -286,10 +286,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             await report($"The steps of the repository do not pass on the pushed commit ({outcome})");
             return Unfinished(mission, $"The pushed commit does NOT pass the steps of the repository ({kind}): {outcome}. Output tail: {StagingProof.Excerpt(build.Output)}", evidence, head);
         }
-        if (build.Output.Contains(StagingProof.StartProvesNothing, StringComparison.Ordinal))
-        {
-            openPoints.Add(StagingProof.StartProvesNothing);
-        }
+        StagingProof.NoteStart(build.Output, openPoints);
         evidence.Add($"{MissionEvidence.ArtifactTree}{tree}");
         evidence.Add($"{MissionEvidence.Repair}{count}");
         // A repository that has something to build may write images of others too (ADR 0119): they are started all the same
@@ -373,6 +370,9 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     private sealed record BeforeRun(string? Steps, string? Failure);
 
     // Where the clone is: the commit and the branch it was made at, and the branch the agent pushes to
+    // The default branch as the forge holds it, fetched by the runner beside the pushed branch: what an image is compared with is never read in the clone that the agent worked in
+    private const string DefaultAsTheForgeHasIt = "refs/reference/default";
+
     private sealed record Checkout(string Head, string Branch, string AgentBranch);
 
     // The try that is being told: whether it goes on from a previous one, and the minutes it has
