@@ -599,11 +599,38 @@ public sealed class StagingProofTests
         try
         {
             var repository = Directory.CreateDirectory(Path.Join(folder, "repo")).FullName;
-            var stubs = $"docker() {{ case \"$1\" in build) echo \"tag:$3\"; return {buildExit};; image) echo '{declared}';; inspect) echo '{state}';; esac; }}; sleep() {{ :; }}; ";
+            // The default branch starts: a change that does not is its own failure
+            var stubs = $"docker() {{ case \"$1\" in build) echo \"tag:$3\"; return {buildExit};; image) echo '{declared}';; inspect) case \"$4\" in *-default) echo 'healthy running=true';; *) echo '{state}';; esac;; esac; }}; sleep() {{ :; }}; git() {{ :; }}; ";
 
             var output = Run("bash", [], $"cd '{repository}'; {stubs}{StagingProof.Recipe(new HashSet<string> { "Dockerfile" }).Command}\necho \"exit=$?\"\n");
 
             output.Should().Contain(said).And.EndWith($"exit={exit}");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("repo", "declared", "unhealthy running=true", 0, 0)]
+    [InlineData("repo", "declared", "healthy running=true", 0, 1)]
+    [InlineData("repo", "", "unhealthy running=true", 0, 1)]
+    [InlineData("repo", "declared", "unhealthy running=true", 1, 1)]
+    [InlineData("base", "declared", "healthy running=true", 0, 0)]
+    public void A_start_that_the_default_branch_does_not_manage_either_is_not_held_against_the_change(string clone, string defaultDeclares, string defaultState, int defaultBuildExit, int exit)
+    {
+        var folder = Directory.CreateTempSubdirectory("image-proof-").FullName;
+        try
+        {
+            var repository = Directory.CreateDirectory(Path.Join(folder, clone)).FullName;
+            var stubs = $"docker() {{ case \"$1\" in build) case \"$3\" in *-default) return {defaultBuildExit};; esac;; image) case \"$5\" in *-default) echo '{defaultDeclares}';; *) echo declared;; esac;; "
+                + $"inspect) case \"$4\" in *-default) echo '{defaultState}';; *) echo 'unhealthy running=true';; esac;; esac; }}; sleep() {{ :; }}; git() {{ :; }}; ";
+
+            var output = Run("bash", [], $"cd '{repository}'; {stubs}{StagingProof.Recipe(new HashSet<string> { "Dockerfile" }).Command}\necho \"exit=$?\"\n");
+
+            output.Should().EndWith($"exit={exit}");
+            output.Contains(StagingProof.StartProvesNothing, StringComparison.Ordinal).Should().Be(exit == 0, "a pass without a healthy start is said");
         }
         finally
         {

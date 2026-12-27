@@ -20,6 +20,6 @@ A whole stack declared by the description builds its own images and is not built
 
 ## Consequences
 
-- An application whose health check needs a database or a setting fails alone, base and change alike: it is declared `full-stack`, or its health check is made to answer without them.
+- An application whose health check needs a database or a setting does not become healthy alone, base and change alike: **the start then proves nothing and is not held against the change**, which is judged by its build and its tests, and the hand-over says it (amended on 2026-12-27: it failed the step before, so that no change to the repository could pass; the runner gives a container no setting, and an agent was led to add a fallback secret to the image). A change that does not start while the default branch does still fails. Such a start is proved by the repository's own pipeline, when it has such a test, and by the reading of production; declaring the application `full-stack` proves it in staging.
 - A `Dockerfile` that is not at the root is not seen.
 - Checked on the staging machine against a real repository: the unchanged base and a newer base image become healthy, an image made to listen on another port does not and fails the step.

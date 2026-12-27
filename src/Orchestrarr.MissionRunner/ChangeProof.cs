@@ -286,6 +286,10 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
             await report($"The steps of the repository do not pass on the pushed commit ({outcome})");
             return Unfinished(mission, $"The pushed commit does NOT pass the steps of the repository ({kind}): {outcome}. Output tail: {StagingProof.Excerpt(build.Output)}", evidence, head);
         }
+        if (build.Output.Contains(StagingProof.StartProvesNothing, StringComparison.Ordinal))
+        {
+            openPoints.Add(StagingProof.StartProvesNothing);
+        }
         evidence.Add($"{MissionEvidence.ArtifactTree}{tree}");
         evidence.Add($"{MissionEvidence.Repair}{count}");
         // A repository that has something to build may write images of others too (ADR 0119): they are started all the same

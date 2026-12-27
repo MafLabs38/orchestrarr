@@ -164,6 +164,10 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         };
         var byAgent = agentSaid is null ? string.Empty : ", then worked on by a free agent that left its services up";
         var openPoints = new List<string>();
+        if (build.Output.Contains(StartProvesNothing, StringComparison.Ordinal))
+        {
+            openPoints.Add(StartProvesNothing);
+        }
         if (!passed)
         {
             openPoints.Add(Excerpt(build.Output));
@@ -368,18 +372,26 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     private const int HealthLookSeconds = 5;
 
     // The image of the root Dockerfile, built; an image that declares a health check is started and must become healthy, in place of the interval and the retries it declares (the base and the change are built under a name of
-    // their own, and the machine is put back after the work). Without a health check nothing says that it can run alone, so it is built only, and the dossier says it
+    // their own, and the machine is put back after the work). Without a health check nothing says that it can run alone, so it is built only, and the dossier says it. An image that does not become healthy alone while the
+    // default branch's does not either (it needs a setting or a database that the machine does not give) says nothing of the change: it is judged by its build, and the dossier says it
     private static string Image(int waitSeconds)
     {
         var looks = Math.Max(1, waitSeconds / HealthLookSeconds);
+        const string Declared = "docker image inspect -f '{{if .Config.Healthcheck}}declared{{end}}'";
         return "(tag=\"staging-proof-$(basename \"$PWD\")\"; docker build -t \"$tag\" . || exit 1; "
-            + "if [ \"$(docker image inspect -f '{{if .Config.Healthcheck}}declared{{end}}' \"$tag\")\" != declared ]; then echo 'the image declares no health check: it is built, not started'; exit 0; fi; "
-            + "docker rm -f -v \"$tag\" >/dev/null 2>&1 || true; rc=1; state='not started'; "
-            + $"if docker run -d --name \"$tag\" --security-opt no-new-privileges --pids-limit 512 --memory 1g --cpus 2 --health-interval {HealthLookSeconds}s --health-retries {looks} \"$tag\" >/dev/null; then "
-            + $"for look in $(seq 1 {looks}); do sleep {HealthLookSeconds}; state=$(docker inspect -f '{{{{.State.Health.Status}}}} running={{{{.State.Running}}}}' \"$tag\") || break; "
-            + "case \"$state\" in 'healthy running=true') rc=0; break;; unhealthy*|*running=false) break;; esac; done; docker logs --tail 15 \"$tag\" 2>&1 || true; fi; "
-            + "docker rm -f -v \"$tag\" >/dev/null 2>&1 || true; echo \"image health check: $state\"; exit $rc)";
+            + $"if [ \"$({Declared} \"$tag\")\" != declared ]; then echo 'the image declares no health check: it is built, not started'; exit 0; fi; "
+            + "starts() { docker rm -f -v \"$1\" >/dev/null 2>&1 || true; rc=1; state='not started'; "
+            + $"if docker run -d --name \"$1\" --security-opt no-new-privileges --pids-limit 512 --memory 1g --cpus 2 --health-interval {HealthLookSeconds}s --health-retries {looks} \"$1\" >/dev/null; then "
+            + $"for look in $(seq 1 {looks}); do sleep {HealthLookSeconds}; state=$(docker inspect -f '{{{{.State.Health.Status}}}} running={{{{.State.Running}}}}' \"$1\") || break; "
+            + "case \"$state\" in 'healthy running=true') rc=0; break;; unhealthy*|*running=false) break;; esac; done; docker logs --tail 15 \"$1\" 2>&1 || true; fi; "
+            + "docker rm -f -v \"$1\" >/dev/null 2>&1 || true; echo \"image health check: $state\"; return $rc; }; "
+            + "starts \"$tag\" && exit 0; "
+            + $"if [ \"$(basename \"$PWD\")\" != base ]; then git archive origin/HEAD | docker build -t \"$tag-default\" - >/dev/null || exit 1; [ \"$({Declared} \"$tag-default\")\" = declared ] || exit 1; starts \"$tag-default\" && exit 1; fi; "
+            + $"echo '{StartProvesNothing}'; exit 0)";
     }
+
+    /// <summary>What the image step says when neither the change nor the default branch becomes healthy alone.</summary>
+    internal const string StartProvesNothing = "the image of the default branch does not become healthy alone either: the start proves nothing here, the image is judged by its build";
 
     // The stack runs under a project of its own (the clone's directory: the base and the change never share containers or volumes) and is always brought down; the last lines of its logs, the state of its services and the services that stopped on an error are what the dossier shows (in that order, as the dossier keeps the end of the output; the services that stopped on an error are named only when the stack came up, otherwise the table of states says which one stopped)
     private static string Stack(string compose, int waitSeconds)
