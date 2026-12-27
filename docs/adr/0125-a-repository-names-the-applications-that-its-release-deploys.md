@@ -10,7 +10,7 @@ A release through a release branch is verified in production by reading the appl
 
 ## Decision
 
-1. **The description names them.** `promote.applications: [<id>, ...]`, with `promote.release`, lists the ids in production (those of Portarr) of what a published release deploys: one to twenty different plain ids. It is refused without a release branch, and with `promote.deployStatus`, where the applications of the problem are what is read (ADR 0122).
+1. **The description names them.** `promote.applications: [<id>, ...]`, with `promote.release`, lists the ids in production (those of Portarr) of what a published release deploys: one to twenty different plain ids, in small letters (production is asked for an id in small letters, whatever is written). It is refused without a release branch, and with `promote.deployStatus`, where the applications of the problem are what is read (ADR 0122).
 2. **The release is verified when every one of them is.** Each is judged as the only application of a repository is: it runs the published version, Portarr says it is healthy, and its check, when it has one, sees no error. One that is behind, sick or not readable is waited for, and the detail names it.
 3. **Nothing changes without the setting**: the application named like the repository is read.
 

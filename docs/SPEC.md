@@ -483,9 +483,9 @@ User interface, deferred: the light theme (its accent text color is ready, nothi
 | 2026-12-24 | v1.28: D-176, a pull request of a bot takes the same way where the merge is the release (ADR 0120). |
 | 2026-12-24 | v1.29: D-177, an image whose version a Terraform variable holds is started in staging (ADR 0121). |
 | 2026-12-24 | v1.30: D-178, a release branch that a deployer applies is followed by its commit status (ADR 0122). |
-| 2026-12-27 | v1.34: D-181, a repository names the applications that its release deploys (ADR 0125). |
 | 2026-12-26 | v1.32: D-180, a pipeline that is red before the merge goes back to staging, where the free agent mends the change, told what the pipeline said (ADR 0124). |
 | 2026-12-26 | v1.33: a run that failed is replaced, once, by the same pipeline run again on the same commit (D-109, ADR 0055 point 8 amended) |
+| 2026-12-27 | v1.34: D-181, a repository names the applications that its release deploys (ADR 0125). |
 | 2026-12-25 | v1.31: D-179, a lot is not held by what does not answer: a pipeline that never starts, a deployer's words, a bot that leaves its pull requests open (ADR 0123). |
 | 2026-12-19 | v1.05: a Node repository is proved on the version of node that it asks for, not on a fixed node 22 (D-151, ADR 0096 §5) |
 | 2026-12-19 | v1.04: every operation may change its pipeline when its change needs it (D-160, ADR 0057 revised) |

@@ -47,6 +47,8 @@ public sealed record ApplicationDescription(
     /// <summary>The forge makes the release, with no machine of a lab: through the release branch (ADR 0098), or by the merge itself (ADR 0119).</summary>
     public bool ReleasedOnTheForge => ReleaseBranch is not null || MergeIsTheRelease;
 
+    /// <summary>Where a published release of <paramref name="repository"/> is read in production: the applications that the description names, else the one named like the repository (ADR 0125).</summary>
+    public IReadOnlyList<string> ApplicationsReleasedBy(string repository) => ReleasedApplications ?? [repository];
 
     /// <summary>What the repository declares to be run around its deployment, or none.</summary>
     public DeclaredCommands? Declared => VerifyCommand is null && BackupCommand is null && !CheckByPort ? null : new DeclaredCommands(VerifyCommand, BackupCommand, RestoreCommand, CheckByPort);
@@ -179,8 +181,8 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
         return names;
     }
 
-    /// <summary>The most applications that one repository may release.</summary>
-    public const int MaxReleasedApplications = 20;
+    // The most applications that one repository may release
+    private const int MaxReleasedApplications = 20;
 
     [System.Text.RegularExpressions.GeneratedRegex(@"\A[a-z0-9][a-z0-9._-]{0,99}\z", System.Text.RegularExpressions.RegexOptions.None, 250)]
     private static partial System.Text.RegularExpressions.Regex ApplicationId();

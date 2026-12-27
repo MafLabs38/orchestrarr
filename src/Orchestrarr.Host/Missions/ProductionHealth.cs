@@ -36,7 +36,7 @@ internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog 
         var deployer = description.DeployStatus is not null;
         var healthy = new List<string>();
         var others = new List<string>();
-        foreach (var name in description.MergeIsTheRelease || deployer ? applicationIds : description.ReleasedApplications ?? [repository])
+        foreach (var name in description.MergeIsTheRelease || deployer ? applicationIds : description.ApplicationsReleasedBy(repository))
         {
             var view = await production.ReadAsync(name, cancellationToken);
             // A problem about the repository itself, where a deployer applies it, has no application to read

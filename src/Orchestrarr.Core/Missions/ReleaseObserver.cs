@@ -79,6 +79,7 @@ public static class ReleaseObserver
         }
         // The smoke test waits for a check later than the oldest that was seen; an application that has no check leaves nothing to wait for
         DateTimeOffset? oldestCheck = each.Exists(one => one.Seen.CheckedAt is null) ? null : each.Min(one => one.Seen.CheckedAt);
+        // The version is the published one, the same for all of them
         return each[0].Seen with { Detail = string.Join(" ", each.Select(one => $"{one.Name}: {one.Seen.Detail}")), CheckedAt = oldestCheck };
     }
 

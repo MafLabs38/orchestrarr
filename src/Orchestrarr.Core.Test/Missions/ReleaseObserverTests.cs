@@ -344,6 +344,14 @@ public sealed class ReleaseObserverTests
     }
 
     [Fact]
+    public void A_change_that_ships_nothing_is_done_when_every_named_application_is_healthy()
+    {
+        ReleaseObserver.ObserveAll("example/suite", Merged(), ChecksState.Passing, null, [App("shop", "Healthy", "registry.example/shop:1.2.2"), App("shop-api", "Healthy", "registry.example/shop-api:1.2.2")], ShippedChanges.PipelineOnly).State.Should().Be(MissionReleaseState.Verified);
+        ReleaseObserver.ObserveAll("example/suite", Merged(), ChecksState.Passing, null, [App("shop", "Healthy", "registry.example/shop:1.2.2"), App("shop-api", "Critical", "registry.example/shop-api:1.2.2")], ShippedChanges.PipelineOnly)
+            .Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Waiting && seen.Detail.StartsWith("shop-api: "));
+    }
+
+    [Fact]
     public void Several_applications_follow_the_pull_request_and_the_pipeline_first_and_one_that_cannot_be_read_is_waited_for()
     {
         KeyValuePair<string, ProductionView?>[] both = [App("shop", "Healthy", "registry.example/shop:1.2.3"), new("shop-api", null)];

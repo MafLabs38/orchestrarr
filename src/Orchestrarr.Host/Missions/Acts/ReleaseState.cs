@@ -60,11 +60,10 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
         // A change of the pipeline or of the development dependencies only ships nothing: a release tool publishes no release for it, and what is left to see is that production is up
         var nothingPublished = merged && (published is null || published.PublishedAt < pullRequest!.MergedAt);
         var nothingShipped = nothingPublished ? await WhyNothingShipsAsync(repository, support.Effective(target), target.Entry.Brief, ct) : null;
-        // The application named like the repository, or the ones that the description says it releases (ADR 0125)
         var running = new List<KeyValuePair<string, ProductionView?>>();
         if (published is not null || nothingShipped is not null)
         {
-            foreach (var application in description.ReleasedApplications ?? [repository])
+            foreach (var application in description.ApplicationsReleasedBy(repository))
             {
                 running.Add(new(application, await production.ReadAsync(application, ct)));
             }
