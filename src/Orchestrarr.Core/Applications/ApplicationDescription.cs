@@ -24,6 +24,7 @@ namespace Orchestrarr.Core.Applications;
 /// <param name="Registries">The hosts, besides the registries of the ecosystems, that the dependencies of the repository may come from (<c>dependencies.registries</c>, ADR 0084): a private registry or a mirror. The maintainer's own list, never an agent's.</param>
 /// <param name="MergeIsTheRelease">The description declares that the merge of a change into the default branch of the repository is its release (<c>promote.mergeIsRelease: true</c>, ADR 0119): a repository that a GitOps controller deploys from. The Git world then merges nothing; the release world merges, and production is read for the applications whose images the repository writes.</param>
 /// <param name="DeployStatus">The context of the commit status by which a deployer says that it applied a commit of the release branch (<c>promote.deployStatus</c>, ADR 0122): a repository that publishes no release, whose release branch is applied by something that follows it. The release is then followed by that status and by what Portarr says of the applications of the problem.</param>
+/// <param name="ReleasedApplications">The applications that a release of the repository deploys, by their ids in production (<c>promote.applications</c>, ADR 0125): a repository whose application is not named like it, or that builds several. None: the one named like the repository.</param>
 /// <param name="WholeStackInStaging">The description of the repository declares that the application needs its whole stack in staging (<c>staging.requirement: full-stack</c>, FR-STG-1, ADR 0066): its compose file is brought up there for every proof.</param>
 public sealed record ApplicationDescription(
     string Id,
@@ -40,7 +41,8 @@ public sealed record ApplicationDescription(
     IReadOnlyList<string>? Registries = null,
     string? ReleaseBranch = null,
     bool MergeIsTheRelease = false,
-    string? DeployStatus = null)
+    string? DeployStatus = null,
+    IReadOnlyList<string>? ReleasedApplications = null)
 {
     /// <summary>The forge makes the release, with no machine of a lab: through the release branch (ADR 0098), or by the merge itself (ADR 0119).</summary>
     public bool ReleasedOnTheForge => ReleaseBranch is not null || MergeIsTheRelease;
@@ -155,8 +157,33 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             RegistriesOf(raw),
             ReleaseBranchOf(raw, mergeDeploys),
             MergeIsTheReleaseOf(raw, mergeDeploys),
-            DeployStatusOf(raw));
+            DeployStatusOf(raw),
+            ReleasedApplicationsOf(raw));
     }
+
+    // The applications that a release deploys (ADR 0125): plain ids, said with the release branch; where a deployer applies the branch (ADR 0122), the applications of the problem are what is read, so naming others would be read nowhere
+    private static List<string>? ReleasedApplicationsOf(RawApplication raw)
+    {
+        if (raw.Promote?.Applications is not { } names)
+        {
+            return null;
+        }
+        if (raw.Promote.Release is null || raw.Promote.DeployStatus is not null)
+        {
+            throw new InvalidOperationException($"The promote.applications of '{raw.Id}' needs promote.release, and is not said with promote.deployStatus: it names what a published release deploys.");
+        }
+        if (names.Count is 0 or > MaxReleasedApplications || names.Any(name => name is null || !ApplicationId().IsMatch(name)) || names.Distinct(StringComparer.Ordinal).Count() != names.Count)
+        {
+            throw new InvalidOperationException($"The promote.applications of '{raw.Id}' are one to {MaxReleasedApplications} different ids of applications (small letters, digits, dash, underscore and dot, starting with a letter or a digit).");
+        }
+        return names;
+    }
+
+    /// <summary>The most applications that one repository may release.</summary>
+    public const int MaxReleasedApplications = 20;
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\A[a-z0-9][a-z0-9._-]{0,99}\z", System.Text.RegularExpressions.RegexOptions.None, 250)]
+    private static partial System.Text.RegularExpressions.Regex ApplicationId();
 
     // The status by which a deployer says that the release branch is applied (ADR 0122): one context, said with the release branch it is about
     private static string? DeployStatusOf(RawApplication raw)
@@ -363,5 +390,5 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
 
     private sealed record RawStaging(string? Requirement);
 
-    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null, string? Backup = null, string? Restore = null, JsonElement? Check = null, string? Release = null, JsonElement? MergeIsRelease = null, string? DeployStatus = null);
+    private sealed record RawPromote(JsonElement? MergeDeploys, string? Verify = null, string? Backup = null, string? Restore = null, JsonElement? Check = null, string? Release = null, JsonElement? MergeIsRelease = null, string? DeployStatus = null, List<string>? Applications = null);
 }

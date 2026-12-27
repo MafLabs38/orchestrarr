@@ -61,6 +61,27 @@ public sealed record MissionSourceResponse(string State, string Detail, bool Set
 /// </summary>
 public static class ReleaseObserver
 {
+    /// <summary>
+    /// Where the release of a repository that builds several applications stands (ADR 0125): each of <paramref name="production"/> is judged as the application of a repository that has only one, and the release is verified when all of them are.
+    /// What is not verified yet is what is said: an application that runs the version does not hide another that does not.
+    /// </summary>
+    public static MissionReleaseResponse ObserveAll(string repository, ReleasePullRequest? pullRequest, ChecksState pipeline, PublishedRelease? published, IReadOnlyList<KeyValuePair<string, ProductionView?>> production, string? nothingShipped = null)
+    {
+        ArgumentNullException.ThrowIfNull(production);
+        if (production.Count <= 1)
+        {
+            return Observe(repository, pullRequest, pipeline, published, production.Count == 0 ? null : production[0].Value, nothingShipped);
+        }
+        var each = production.Select(application => (Name: application.Key, Seen: Observe(repository, pullRequest, pipeline, published, application.Value, nothingShipped))).ToList();
+        if (each.FirstOrDefault(one => one.Seen.State != MissionReleaseState.Verified) is { Seen: not null } behind)
+        {
+            return behind.Seen with { Detail = $"{behind.Name}: {behind.Seen.Detail}" };
+        }
+        // The smoke test waits for a check later than the oldest that was seen; an application that has no check leaves nothing to wait for
+        DateTimeOffset? oldestCheck = each.Exists(one => one.Seen.CheckedAt is null) ? null : each.Min(one => one.Seen.CheckedAt);
+        return each[0].Seen with { Detail = string.Join(" ", each.Select(one => $"{one.Name}: {one.Seen.Detail}")), CheckedAt = oldestCheck };
+    }
+
     // nothingShipped: why the change ships nothing (ShippedChanges: only its pipeline, or only its development dependencies), or null; a release tool publishes nothing for such a change, and that is not a failure
     public static MissionReleaseResponse Observe(string repository, ReleasePullRequest? pullRequest, ChecksState pipeline, PublishedRelease? published, ProductionView? production, string? nothingShipped = null)
     {

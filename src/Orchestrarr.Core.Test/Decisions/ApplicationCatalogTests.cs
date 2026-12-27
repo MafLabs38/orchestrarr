@@ -300,10 +300,27 @@ public sealed class ApplicationCatalogTests
     [Theory]
     [InlineData("""{ "mergeDeploys": false, "deployStatus": "deploy/server-1" }""", "*needs promote.release*")]
     [InlineData("""{ "mergeDeploys": false, "release": "main", "deployStatus": "" }""", "*is the context of a commit status*")]
-    public void A_deploy_status_that_is_not_one_is_refused(string promote, string message)
+    [InlineData("""{ "mergeDeploys": false, "applications": ["shop"] }""", "*needs promote.release*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "deployStatus": "deploy/server-1", "applications": ["shop"] }""", "*not said with promote.deployStatus*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": [] }""", "*different ids of applications*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": ["shop", "shop"] }""", "*different ids of applications*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": ["example/shop"] }""", "*different ids of applications*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": [".."] }""", "*different ids of applications*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": [null] }""", "*different ids of applications*")]
+    public void A_deploy_status_or_a_list_of_released_applications_that_is_not_one_is_refused(string promote, string message)
     {
         var parse = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": {{promote}} } ] }""");
 
         parse.Should().Throw<Exception>().WithMessage(message);
+    }
+
+    [Fact]
+    public void A_repository_may_name_the_applications_that_its_release_deploys()
+    {
+        // ADR 0125
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/suite", "kind": "own", "source": "x", "promote": { "mergeDeploys": false, "release": "main", "applications": ["shop", "shop-api"] } }, { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeDeploys": false, "release": "main" } } ] }""");
+
+        catalog.Find("repository:example/suite")!.ReleasedApplications.Should().Equal("shop", "shop-api");
+        catalog.Find("repository:example/a")!.ReleasedApplications.Should().BeNull();
     }
 }

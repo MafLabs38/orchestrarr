@@ -313,4 +313,43 @@ public sealed class ReleaseObserverTests
         Deployed(new ReleasePullRequest(9, ReleasePullRequest.Closed, Head, null, null), null).State.Should().Be(MissionReleaseState.Failed);
         Deployed(Merged(), "success", ChecksState.Failing, Shown("indexer", "Healthy")).State.Should().Be(MissionReleaseState.Failed, "a red pipeline on the merge is a failed release, whatever was applied");
     }
+
+    // --- a repository that releases several applications (ADR 0125)
+
+    private static KeyValuePair<string, ProductionView?> App(string name, string status, string image, DateTimeOffset? checkedAt = null) =>
+        new(name, new ProductionView(name, status, [image], checkedAt is null ? null : new ProductionCheck("Healthy", "HTTP 200 in 9 ms", checkedAt)));
+
+    [Fact]
+    public void A_release_of_several_applications_is_verified_when_every_one_runs_the_version_and_is_healthy()
+    {
+        var seen = ReleaseObserver.ObserveAll("example/suite", Merged(), ChecksState.Passing, Published(), [App("shop", "Healthy", "registry.example/shop:1.2.3", MergedAt.AddMinutes(9)), App("shop-api", "Healthy", "registry.example/shop-api:1.2.3", MergedAt.AddMinutes(8))]);
+
+        seen.State.Should().Be(MissionReleaseState.Verified);
+        seen.Version.Should().Be("1.2.3");
+        seen.Detail.Should().Contain("registry.example/shop:1.2.3").And.Contain("registry.example/shop-api:1.2.3");
+        seen.CheckedAt.Should().Be(MergedAt.AddMinutes(8), "the smoke test waits for a check later than the oldest");
+        ReleaseObserver.ObserveAll("example/suite", Merged(), ChecksState.Passing, Published(), [App("shop", "Healthy", "registry.example/shop:1.2.3", MergedAt.AddMinutes(9)), App("worker", "Healthy", "registry.example/worker:1.2.3")])
+            .CheckedAt.Should().BeNull("an application with no check leaves nothing to wait for");
+    }
+
+    [Theory]
+    [InlineData("Healthy", "registry.example/shop-api:1.2.2", "production still runs registry.example/shop-api:1.2.2")]
+    [InlineData("Critical", "registry.example/shop-api:1.2.3", "Portarr says Critical")]
+    public void One_application_that_is_behind_or_sick_holds_the_release_and_is_named(string status, string image, string said)
+    {
+        var seen = ReleaseObserver.ObserveAll("example/suite", Merged(), ChecksState.Passing, Published(), [App("shop", "Healthy", "registry.example/shop:1.2.3"), App("shop-api", status, image)]);
+
+        seen.State.Should().Be(MissionReleaseState.Waiting);
+        seen.Detail.Should().StartWith("shop-api: ").And.Contain(said);
+    }
+
+    [Fact]
+    public void Several_applications_follow_the_pull_request_and_the_pipeline_first_and_one_that_cannot_be_read_is_waited_for()
+    {
+        KeyValuePair<string, ProductionView?>[] both = [App("shop", "Healthy", "registry.example/shop:1.2.3"), new("shop-api", null)];
+
+        ReleaseObserver.ObserveAll("example/suite", Merged(), ChecksState.Passing, Published(), both).Should().Match<MissionReleaseResponse>(seen => seen.State == MissionReleaseState.Waiting && seen.Detail.Contains("cannot be read now"));
+        ReleaseObserver.ObserveAll("example/suite", Merged(), ChecksState.Failing, null, both).State.Should().Be(MissionReleaseState.Failed);
+        ReleaseObserver.ObserveAll("example/suite", Merged(), ChecksState.Pending, null, []).State.Should().Be(MissionReleaseState.Waiting);
+    }
 }

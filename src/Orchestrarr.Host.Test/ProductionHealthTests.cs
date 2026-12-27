@@ -31,6 +31,19 @@ public sealed class ProductionHealthTests
     }
 
     [Fact]
+    public async Task A_repository_that_names_the_applications_it_releases_is_read_by_those_names()
+    {
+        // ADR 0125
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/suite", "kind": "own", "source": "x", "promote": { "mergeDeploys": false, "release": "main", "applications": ["shop", "shop-api"] } } ] }""");
+        var production = Substitute.For<IProductionView>();
+        production.ReadAsync("shop", Arg.Any<CancellationToken>()).Returns(new ProductionView("shop", "Healthy", ["example/shop:2"]));
+        production.ReadAsync("shop-api", Arg.Any<CancellationToken>()).Returns(new ProductionView("shop-api", "Healthy", ["example/shop-api:2"]));
+
+        (await new ProductionHealth(null, catalog, production).ReadAsync("example/suite", ["dependency"], Ct)).Should().Contain("shop as Healthy").And.Contain("shop-api as Healthy");
+        await production.DidNotReceive().ReadAsync("example/suite", Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task A_production_that_cannot_be_read_is_not_known_and_never_looks_healthy()
     {
         var production = Substitute.For<IProductionView>();
