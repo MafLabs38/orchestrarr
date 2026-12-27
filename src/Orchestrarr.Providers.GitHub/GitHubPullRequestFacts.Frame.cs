@@ -107,7 +107,46 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             }
             found.Add(new WorkflowFile(path, text));
         }
+        await AddActionsAsync(found, repository, sha, cancellationToken);
         return found;
+    }
+
+    // The actions of the repository that the workflows use, and those that these use in turn. One that cannot be read is left out: the judgement then says that what it can do is not known
+    private async Task AddActionsAsync(List<WorkflowFile> found, string repository, string sha, CancellationToken cancellationToken)
+    {
+        var asked = new HashSet<string>(StringComparer.Ordinal);
+        var waiting = new Queue<string>(found.SelectMany(workflow => WorkflowStructure.LocalActions(workflow.Text)));
+        while (waiting.TryDequeue(out var folder) && asked.Count < MaxWorkflows)
+        {
+            if (!asked.Add(folder))
+            {
+                continue;
+            }
+            foreach (var path in WorkflowStructure.ActionFiles(folder))
+            {
+                if (await FileAsync(repository, path, sha, cancellationToken) is { } text)
+                {
+                    found.Add(new WorkflowFile(path, text));
+                    foreach (var next in WorkflowStructure.LocalActions(text))
+                    {
+                        waiting.Enqueue(next);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    // The text of a plain file of the commit, or null: it is not there, it is a link, or it is larger than any workflow
+    private async Task<string?> FileAsync(string repository, string path, string sha, CancellationToken cancellationToken)
+    {
+        using var file = await GetAsync($"repos/{repository}/contents/{path}?ref={sha}", cancellationToken);
+        return file is not null && file.RootElement.ValueKind == JsonValueKind.Object
+            && file.RootElement.GetProperty("type").GetString() == "file"
+            && !(file.RootElement.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) && bytes > MaxWorkflowBytes)
+            && file.RootElement.GetProperty("sha").GetString() is { } blob && Sha().IsMatch(blob)
+            ? await BlobAsync(repository, blob, cancellationToken)
+            : null;
     }
 
     private async Task<string?> BlobAsync(string repository, string blob, CancellationToken cancellationToken)

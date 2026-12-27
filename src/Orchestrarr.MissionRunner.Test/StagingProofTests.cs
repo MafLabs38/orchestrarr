@@ -641,7 +641,7 @@ public sealed class StagingProofTests
 
             var output = Run("bash", [], $"cd '{repository}'; {stubs}{StagingProof.Recipe(new HashSet<string> { "package.json" }).Command}\n");
 
-            output.Should().Contain($"image=node:{expected}-alpine");
+            output.Trim().Should().Be($"image=node:{expected}", "the full image has the compiler that a native module needs");
         }
         finally
         {

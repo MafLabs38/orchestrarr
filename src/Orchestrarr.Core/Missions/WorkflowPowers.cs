@@ -125,14 +125,29 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
             {
                 powers = powers.With(calls.Of(called));
             }
-            // A step that uses an action of the repository (`./…`) runs code that this reading does not read: what it can do is not known
-            if (Yaml.Child(job, "steps") is YamlSequenceNode steps && steps.Children.OfType<YamlMappingNode>().Any(step => Yaml.Child(step, "uses") is YamlScalarNode { Value: { } action } && action.StartsWith("./", StringComparison.Ordinal)))
-            {
-                powers = powers.With(None with { Unreadable = true });
-            }
+            powers = powers.With(OfSteps(Yaml.Child(job, "steps"), calls));
         }
         return powers;
     }
+
+    /// <summary>
+    /// The powers of an action of the repository (its <c>action.yml</c>): what its steps publish or apply, and those of the actions of the repository that they use in turn. It has no permission, no runner and no secret of its own:
+    /// they are its caller's. Only a composite action is read, its steps being in the file; one that runs a program or a container of the repository is not known.
+    /// </summary>
+    public static WorkflowPowers OfAction(YamlMappingNode root, WorkflowCalls calls)
+    {
+        if (Yaml.Child(root, "runs") is not YamlMappingNode runs || Yaml.Child(runs, "using") is not YamlScalarNode { Value: "composite" })
+        {
+            return None with { Unreadable = true };
+        }
+        var steps = Yaml.Child(runs, "steps");
+        var code = steps is null ? string.Empty : Yaml.Text(steps);
+        return (None with { Publishes = Publishing().IsMatch(code), Applies = Applying().IsMatch(code) }).With(OfSteps(steps, calls));
+    }
+
+    // The actions of the repository (`./…`) that the steps use; one that is not at hand leaves what it can do unknown
+    private static WorkflowPowers OfSteps(YamlNode? steps, WorkflowCalls calls) =>
+        WorkflowStructure.LocalActions(steps).Aggregate(None, (powers, action) => powers.With(calls.OfAction(action)));
 
     /// <summary>Whether a job of the workflow runs with the default token of the repository: neither it nor the workflow declares permissions.</summary>
     public static bool TakesDefaultToken(YamlMappingNode root) =>
@@ -385,7 +400,7 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
 }
 
 /// <summary>
-/// The workflows of the repository that jobs call, each judged **once** for a reading (the change's workflows are untrusted: a file of thousands of jobs that call each other must not make the reading run for ever while the
+/// The workflows of the repository that jobs call and the actions of the repository that steps use, each judged **once** for a reading (the change's workflows are untrusted: a file of thousands of jobs that call each other must not make the reading run for ever while the
 /// problem's lock is held). A call to a workflow elsewhere, a cycle, or more calls than any repository makes leave what it can do unknown.
 /// </summary>
 internal sealed class WorkflowCalls(Dictionary<string, YamlMappingNode?> read)
@@ -397,9 +412,16 @@ internal sealed class WorkflowCalls(Dictionary<string, YamlMappingNode?> read)
 
     public YamlMappingNode? Root(string path) => read[path];
 
-    public WorkflowPowers Of(string called)
+    public WorkflowPowers Of(string called) =>
+        // The text of a called workflow is not at hand here: its secrets and its steps are read from its nodes
+        Once(called.StartsWith("./", StringComparison.Ordinal) ? called[2..] : null, root => WorkflowPowers.Of(root, string.Empty, this));
+
+    /// <summary>What an action of the repository can do, by the folder that a step names.</summary>
+    public WorkflowPowers OfAction(string folder) =>
+        Once(WorkflowStructure.ActionFiles(folder).FirstOrDefault(read.ContainsKey), root => WorkflowPowers.OfAction(root, this));
+
+    private WorkflowPowers Once(string? path, Func<YamlMappingNode, WorkflowPowers> judge)
     {
-        var path = called.StartsWith("./", StringComparison.Ordinal) ? called[2..] : null;
         if (path is not null && _judged.TryGetValue(path, out var known))
         {
             return known;
@@ -409,8 +431,7 @@ internal sealed class WorkflowCalls(Dictionary<string, YamlMappingNode?> read)
             return WorkflowPowers.None with { Unreadable = true };
         }
         _following.Add(path);
-        // The text of a called workflow is not at hand here: its secrets and its steps are read from its nodes
-        var powers = WorkflowPowers.Of(root, string.Empty, this);
+        var powers = judge(root);
         _following.Remove(path);
         _judged[path] = powers;
         return powers;

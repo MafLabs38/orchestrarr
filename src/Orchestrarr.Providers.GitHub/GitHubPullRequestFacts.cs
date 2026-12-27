@@ -16,6 +16,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     private const string CancelledConclusion = "cancelled";
     private const string CompletedStatus = "completed";
     private const string SuiteField = "check_suite_id";
+    private const string FullNameField = "full_name";
     private const int MaxPages = 10;
 
     private readonly HttpClient _http;
@@ -304,7 +305,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
 
     private static bool OwnRun(JsonElement run, string repository) =>
         run.TryGetProperty("event", out var trigger) && BranchEvents.Contains(trigger.GetString(), StringComparer.Ordinal)
-        && run.TryGetProperty("head_repository", out var head) && head.ValueKind == JsonValueKind.Object && head.TryGetProperty("full_name", out var name)
+        && run.TryGetProperty("head_repository", out var head) && head.ValueKind == JsonValueKind.Object && head.TryGetProperty(FullNameField, out var name)
         && string.Equals(name.GetString(), repository, StringComparison.OrdinalIgnoreCase);
 
     // One line of plain text, bounded: what the forge says is data for an agent, never a fence or a page
@@ -721,7 +722,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         {
             if (run.TryGetProperty("path", out var path) && path.GetString() is { Length: > 0 } file && run.TryGetProperty(SuiteField, out var suite) && suite.TryGetInt64(out var id))
             {
-                workflows[id] = new WorkflowOfSuite(file, Text(run, "event"), run.TryGetProperty("head_repository", out var head) && head.ValueKind == JsonValueKind.Object ? Text(head, "full_name") : null,
+                workflows[id] = new WorkflowOfSuite(file, Text(run, "event"), run.TryGetProperty("head_repository", out var head) && head.ValueKind == JsonValueKind.Object ? Text(head, FullNameField) : null,
                     Text(run, StatusField) == CompletedStatus, Text(run, "head_branch"), BasesOf(run));
             }
         }
@@ -755,7 +756,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         {
             if (run.TryGetProperty("path", out var path) && path.GetString() is { } file && file.StartsWith(".github/workflows/", StringComparison.Ordinal)
                 && !(run.TryGetProperty("event", out var trigger) && trigger.GetString() is "pull_request" or "pull_request_target")
-                && run.TryGetProperty("head_repository", out var head) && head.ValueKind == JsonValueKind.Object && head.TryGetProperty("full_name", out var name) && string.Equals(name.GetString(), repository, StringComparison.OrdinalIgnoreCase)
+                && run.TryGetProperty("head_repository", out var head) && head.ValueKind == JsonValueKind.Object && head.TryGetProperty(FullNameField, out var name) && string.Equals(name.GetString(), repository, StringComparison.OrdinalIgnoreCase)
                 && run.TryGetProperty(SuiteField, out var suite) && suite.TryGetInt64(out var id))
             {
                 _ = suites.Add(id);
@@ -829,7 +830,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     {
         if (!headOfPull.TryGetProperty("ref", out var refName) || refName.GetString() is not { Length: > 0 and <= 200 } branch
             || !headOfPull.TryGetProperty("repo", out var headRepository) || headRepository.ValueKind != JsonValueKind.Object
-            || !headRepository.TryGetProperty("full_name", out var fullName) || !string.Equals(fullName.GetString(), repository, StringComparison.OrdinalIgnoreCase))
+            || !headRepository.TryGetProperty(FullNameField, out var fullName) || !string.Equals(fullName.GetString(), repository, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }

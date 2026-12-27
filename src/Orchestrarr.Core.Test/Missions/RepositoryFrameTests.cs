@@ -548,10 +548,64 @@ public sealed class RepositoryFrameTests
         started.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
     }
 
+    private static RepositoryFrame WithActions(params (string Path, string Text)[] actions) =>
+        RepositoryFrame.Judge("main", Safe, [
+            new WorkflowFile(".github/workflows/ci.yml", Workflow("  push:\n", "      - uses: ./.github/actions/image/\n")),
+            .. actions.Select(action => new WorkflowFile(action.Path, action.Text)),
+        ], mergeDeclaredNotToDeploy: true);
+
+    private static string Composite(string step) => $"name: image\nruns:\n  using: composite\n  steps:\n    - {step}\n";
+
     [Fact]
-    public void An_action_of_the_repository_that_a_step_uses_is_not_known()
+    public void An_action_of_the_repository_that_only_builds_keeps_nothing_out()
     {
-        Judge(Workflow("  pull_request:\n", "      - uses: ./.github/actions/deploy\n")).BranchCanReachWriteCredential.Should().BeNull();
+        var frame = WithActions((".github/actions/image/action.yml", Composite("run: docker build .")));
+
+        frame.MergeMayDeploy.Should().BeFalse();
+        frame.BranchCanReachWriteCredential.Should().BeFalse();
+        frame.Reasons.Should().BeEmpty("an action is judged where a workflow uses it, never as a workflow of its own");
+    }
+
+    [Theory]
+    [InlineData("run: docker push example/app")]
+    [InlineData("run: kubectl apply -f k8s")]
+    public void What_an_action_of_the_repository_publishes_or_applies_is_its_callers(string step)
+    {
+        var frame = WithActions((".github/actions/image/action.yaml", Composite(step)));
+
+        frame.MergeMayDeploy.Should().BeTrue();
+        frame.Reasons.Should().ContainSingle().Which.Should().Contain(".github/workflows/ci.yml");
+    }
+
+    [Fact]
+    public void An_action_that_another_one_uses_counts_too()
+    {
+        WithActions(
+            (".github/actions/image/action.yml", Composite("uses: ./.github/actions/ship")),
+            (".github/actions/ship/action.yml", Composite("run: docker push example/app"))).MergeMayDeploy.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(".github/actions/other/action.yml", "runs:\n  using: composite\n  steps: []\n")]
+    [InlineData(".github/actions/image/action.yml", "runs:\n  using: node24\n  main: index.js\n")]
+    [InlineData(".github/actions/image/action.yml", "not an action")]
+    [InlineData(".github/actions/image/action.yml", "runs:\n  using: composite\n  steps:\n    - uses: ./.github/actions/image\n")]
+    public void An_action_of_the_repository_that_is_absent_a_program_unreadable_or_its_own_caller_is_not_known(string path, string text)
+    {
+        var frame = WithActions((path, text));
+
+        frame.BranchCanReachWriteCredential.Should().BeNull();
+        frame.MergeMayDeploy.Should().BeNull();
+        frame.Reasons.Should().ContainSingle().Which.Should().Contain("calls a workflow or an action that is not read");
+    }
+
+    [Theory]
+    [InlineData("../elsewhere")]
+    [InlineData("a?ref=other")]
+    [InlineData("")]
+    public void A_folder_that_is_not_a_plain_path_of_the_repository_has_no_action_to_read(string folder)
+    {
+        WorkflowStructure.ActionFiles(folder).Should().BeEmpty();
     }
 
     [Fact]

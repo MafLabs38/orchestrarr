@@ -6,7 +6,7 @@ namespace Orchestrarr.Core.Missions;
 /// <summary>The settings of a repository's workflows, as the forge says: the rights of the default workflow token, and whether Actions may approve pull requests.</summary>
 public sealed record ActionsSettings(bool DefaultTokenReadOnly, bool ActionsMayApprovePullRequests);
 
-/// <summary>A workflow of the repository's default branch, as text.</summary>
+/// <summary>A workflow of the repository, or an action of its own (<c>action.yml</c>) that its workflows use, as text.</summary>
 public sealed record WorkflowFile(string Path, string Text);
 
 /// <summary>
@@ -63,7 +63,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
     /// <summary>The frame from what the forge says of the repository and what its description declares. Pure.</summary>
     /// <param name="defaultBranch">The branch a merge goes into.</param>
     /// <param name="settings">The settings of the workflows; null when they could not be read.</param>
-    /// <param name="workflows">The workflows of the default branch; null when they could not be read.</param>
+    /// <param name="workflows">The workflows of the default branch and the actions of the repository that they use; null when they could not be read.</param>
     /// <param name="mergeDeclaredNotToDeploy">The description says that a merge into the default branch does not deploy.</param>
     /// <param name="ofTheChange">The workflows are the change's (its head), not the base's: the reasons say so.</param>
     /// <param name="ownRunnersAccepted">The operator accepts that the runners that are not the forge's run what an agent changed (ADR 0112): a run on one after a merge is noted and refuses nothing.</param>
@@ -107,7 +107,8 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
             workflows = [];
         }
         var calls = new WorkflowCalls(workflows.ToDictionary(workflow => workflow.Path, workflow => WorkflowStructure.Root(workflow.Text), StringComparer.Ordinal));
-        foreach (var workflow in workflows)
+        // An action runs only where a workflow uses it: it is judged there
+        foreach (var workflow in workflows.Where(workflow => !WorkflowStructure.IsAction(workflow.Path)))
         {
             var (deploy, reached, unreadable) = Judged(workflow, calls, defaultBranch, new Told(reasons, notices, given), whose, settings?.DefaultTokenReadOnly, new Declared(releasedByBranch, ownRunnersAccepted));
             deploys |= deploy;

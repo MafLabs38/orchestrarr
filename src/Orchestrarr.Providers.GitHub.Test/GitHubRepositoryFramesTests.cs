@@ -141,6 +141,26 @@ public sealed class GitHubRepositoryFramesTests
             .Should().BeNull("a commit the forge does not find is not a change with no workflow, when the base has some");
     }
 
+    [Theory]
+    [InlineData("file", false)]
+    [InlineData("symlink", null)]
+    public async Task The_actions_of_the_repository_that_the_workflows_use_are_read_at_the_same_commit(string type, bool? mayDeploy)
+    {
+        const string Image = "6666666666666666666666666666666666666666";
+        const string Smoke = "7777777777777777777777777777777777777777";
+        Serve("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/image\n");
+        _routes["/repos/example/app/contents/.github/actions/image/action.yml"] = $$"""{ "type": "file", "sha": "{{Image}}" }""";
+        _routes[$"/repos/example/app/git/blobs/{Image}"] = $$"""{ "encoding": "base64", "content": "{{Base64("runs:\n  using: composite\n  steps:\n    - uses: ./smoke\n")}}" }""";
+        // The second name that the forge accepts, for an action that the first one uses
+        _routes["/repos/example/app/contents/smoke/action.yaml"] = $$"""{ "type": "{{type}}", "sha": "{{Smoke}}" }""";
+        _routes[$"/repos/example/app/git/blobs/{Smoke}"] = $$"""{ "encoding": "base64", "content": "{{Base64("runs:\n  using: composite\n  steps:\n    - run: ./smoke.sh\n")}}" }""";
+
+        var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
+
+        frame.MergeMayDeploy.Should().Be(mayDeploy);
+        _asked.Should().Contain($"/repos/example/app/contents/smoke/action.yaml?ref={Head}");
+    }
+
     [Fact]
     public async Task A_repository_whose_default_branch_cannot_be_read_is_unknown()
     {
