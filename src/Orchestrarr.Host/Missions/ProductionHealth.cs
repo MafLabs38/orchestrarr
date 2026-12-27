@@ -32,11 +32,11 @@ internal sealed class ProductionHealth(ISandboxHealth? lab, IApplicationCatalog 
         {
             return lab is null ? null : await lab.ReadAsync(repository, applicationIds, cancellationToken);
         }
-        // Released through its release branch, the application is the one that the repository builds; where the merge is the release (ADR 0119), the applications of the problem are what the repository deploys
+        // Released through its release branch, the application is the one that the repository builds, or the ones that its description names (ADR 0125); where the merge is the release (ADR 0119), the applications of the problem are what the repository deploys
         var deployer = description.DeployStatus is not null;
         var healthy = new List<string>();
         var others = new List<string>();
-        foreach (var name in description.MergeIsTheRelease || deployer ? applicationIds : [repository])
+        foreach (var name in description.MergeIsTheRelease || deployer ? applicationIds : description.ApplicationsReleasedBy(repository))
         {
             var view = await production.ReadAsync(name, cancellationToken);
             // A problem about the repository itself, where a deployer applies it, has no application to read

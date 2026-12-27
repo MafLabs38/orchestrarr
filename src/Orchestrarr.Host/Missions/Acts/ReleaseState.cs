@@ -32,11 +32,11 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
         {
             return Results.Ok(new MissionReleaseResponse(MissionReleaseState.Waiting, "the release cannot be followed now: its release branch, the accepted commit or the default branch is not known", null));
         }
-        return Results.Ok(await ByBranchAsync(target, releaseBranch, integration.Branch, commit, description.DeployStatus, ct));
+        return Results.Ok(await ByBranchAsync(target, releaseBranch, integration.Branch, commit, description, ct));
     }
 
     // Where a release through a release branch stands (ADR 0098): its pull request, the pipeline of the merge, what was published and what runs
-    private async Task<MissionReleaseResponse> ByBranchAsync(ActTarget target, string releaseBranch, string integrationBranch, string commit, string? deployStatus, CancellationToken ct)
+    private async Task<MissionReleaseResponse> ByBranchAsync(ActTarget target, string releaseBranch, string integrationBranch, string commit, ApplicationDescription description, CancellationToken ct)
     {
         var repository = target.Repository;
         var pullRequest = await forge.Releases.LatestPullRequestAsync(repository, releaseBranch, integrationBranch, commit, ct);
@@ -52,7 +52,7 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
         {
             pipeline = ChecksState.Pending;
         }
-        if (deployStatus is not null)
+        if (description.DeployStatus is { } deployStatus)
         {
             return await ByDeployStatusAsync(target, pullRequest, pipeline, deployStatus, ct);
         }
@@ -60,8 +60,15 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
         // A change of the pipeline or of the development dependencies only ships nothing: a release tool publishes no release for it, and what is left to see is that production is up
         var nothingPublished = merged && (published is null || published.PublishedAt < pullRequest!.MergedAt);
         var nothingShipped = nothingPublished ? await WhyNothingShipsAsync(repository, support.Effective(target), target.Entry.Brief, ct) : null;
-        var running = published is not null || nothingShipped is not null ? await production.ReadAsync(repository, ct) : null;
-        return ReleaseObserver.Observe(repository, pullRequest, pipeline, published, running, nothingShipped);
+        var running = new List<KeyValuePair<string, ProductionView?>>();
+        if (published is not null || nothingShipped is not null)
+        {
+            foreach (var application in description.ApplicationsReleasedBy(repository))
+            {
+                running.Add(new(application, await production.ReadAsync(application, ct)));
+            }
+        }
+        return ReleaseObserver.ObserveAll(repository, pullRequest, pipeline, published, running, nothingShipped);
     }
 
     // A release branch that a deployer applies and says so with a commit status (ADR 0122): no release is published; the status of the commit of the merge and the applications of the problem are what is read

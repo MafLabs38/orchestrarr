@@ -300,10 +300,31 @@ public sealed class ApplicationCatalogTests
     [Theory]
     [InlineData("""{ "mergeDeploys": false, "deployStatus": "deploy/server-1" }""", "*needs promote.release*")]
     [InlineData("""{ "mergeDeploys": false, "release": "main", "deployStatus": "" }""", "*is the context of a commit status*")]
-    public void A_deploy_status_that_is_not_one_is_refused(string promote, string message)
+    [InlineData("""{ "mergeDeploys": false, "applications": ["shop"] }""", "*needs promote.release*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "deployStatus": "deploy/server-1", "applications": ["shop"] }""", "*not said with promote.deployStatus*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": [] }""", "*different ids of applications*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": ["shop", "shop"] }""", "*different ids of applications*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": ["example/shop"] }""", "*different ids of applications*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": [".."] }""", "*different ids of applications*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": [null] }""", "*different ids of applications*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": ["Shop"] }""", "*different ids of applications*")]
+    [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"] }""", "*one to 20 different ids*")]
+    public void A_deploy_status_or_a_list_of_released_applications_that_is_not_one_is_refused(string promote, string message)
     {
         var parse = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": {{promote}} } ] }""");
 
         parse.Should().Throw<Exception>().WithMessage(message);
+    }
+
+    [Fact]
+    public void A_repository_may_name_the_applications_that_its_release_deploys()
+    {
+        // ADR 0125
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/suite", "kind": "own", "source": "x", "promote": { "mergeDeploys": false, "release": "main", "applications": ["shop", "shop-api"] } }, { "id": "repository:example/twenty", "kind": "own", "source": "x", "promote": { "mergeDeploys": false, "release": "main", "applications": ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19"] } }, { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeDeploys": false, "release": "main" } } ] }""");
+
+        catalog.Find("repository:example/suite")!.ReleasedApplications.Should().Equal("shop", "shop-api");
+        catalog.Find("repository:example/twenty")!.ReleasedApplications.Should().HaveCount(20);
+        catalog.Find("repository:example/a")!.ReleasedApplications.Should().BeNull();
+        catalog.Find("repository:example/a")!.ApplicationsReleasedBy("example/a").Should().Equal("example/a");
     }
 }

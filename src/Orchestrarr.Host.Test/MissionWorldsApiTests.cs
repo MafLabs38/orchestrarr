@@ -1225,6 +1225,28 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_release_of_a_repository_that_names_its_applications_is_followed_on_each_of_them()
+    {
+        // ADR 0125: the repository is not named like what it deploys
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        using var factory = new WorldsFactory(forge) { Catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false, "release": "production", "applications": ["front", "back"] } } ] }""") };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).EnsureSuccessStatusCode();
+        forge.Published = new PublishedRelease("v1.2.3", DateTimeOffset.UtcNow.AddMinutes(5));
+        factory.Production.Views["front"] = new ProductionView("front", "Healthy", ["registry.example/front:1.2.3"]);
+        factory.Production.Views["back"] = new ProductionView("back", "Healthy", ["registry.example/back:1.2.2"]);
+
+        var behind = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+        behind.GetProperty("state").GetString().Should().Be("waiting", behind.ToString());
+        behind.GetProperty("detail").GetString().Should().StartWith("back: ");
+
+        factory.Production.Views["back"] = new ProductionView("back", "Healthy", ["registry.example/back:1.2.3"]);
+        (await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct)).GetProperty("state").GetString().Should().Be("verified");
+    }
+
+    [Fact]
     public async Task A_change_made_only_of_pipeline_files_that_published_no_release_is_done_when_production_is_healthy_but_any_other_is_not()
     {
         const string Base = """{"dependencies":{"react":"18.3.1"},"devDependencies":{"vitest":"3.0.0"}}""";
