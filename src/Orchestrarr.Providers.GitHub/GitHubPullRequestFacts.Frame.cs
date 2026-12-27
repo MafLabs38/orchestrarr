@@ -92,23 +92,58 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             {
                 continue;
             }
-            // A workflow that is not a plain file (a link, a submodule) is not read here: what cannot be read cannot be judged
-            if (!string.Equals(entry.GetProperty("type").GetString(), "file", StringComparison.Ordinal))
-            {
-                return null;
-            }
-            if (entry.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) && bytes > MaxWorkflowBytes)
-            {
-                return null;
-            }
-            if (entry.GetProperty("sha").GetString() is not { } blob || !Sha().IsMatch(blob) || await BlobAsync(repository, blob, cancellationToken) is not { } text)
+            // One workflow that cannot be read leaves the whole reading unknown: what cannot be read cannot be judged
+            if (await PlainFileAsync(repository, entry, cancellationToken) is not { } text)
             {
                 return null;
             }
             found.Add(new WorkflowFile(path, text));
         }
+        await AddActionsAsync(found, repository, sha, cancellationToken);
         return found;
     }
+
+    // The actions of the repository that the workflows use, and those that these use in turn. One that cannot be read is left out: the judgement then says that what it can do is not known
+    private async Task AddActionsAsync(List<WorkflowFile> found, string repository, string sha, CancellationToken cancellationToken)
+    {
+        var asked = new HashSet<string>(StringComparer.Ordinal);
+        var waiting = new Queue<string>(found.SelectMany(workflow => WorkflowStructure.LocalActions(workflow.Text)));
+        while (waiting.TryDequeue(out var folder) && asked.Count < MaxWorkflows)
+        {
+            if (!asked.Add(folder))
+            {
+                continue;
+            }
+            // A workflow may be named as an action (`uses: ./.github/workflows` with an action.yml there): it is read already
+            foreach (var path in WorkflowStructure.ActionFiles(folder).Where(path => !WorkflowStructure.IsWorkflow(path)))
+            {
+                if (await FileAsync(repository, path, sha, cancellationToken) is { } text)
+                {
+                    found.Add(new WorkflowFile(path, text));
+                    foreach (var next in WorkflowStructure.LocalActions(text))
+                    {
+                        waiting.Enqueue(next);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    // The text of a file of the commit, or null when it is not there or is not a plain file of a workflow's size
+    private async Task<string?> FileAsync(string repository, string path, string sha, CancellationToken cancellationToken)
+    {
+        using var file = await GetAsync($"repos/{repository}/contents/{path}?ref={sha}", cancellationToken);
+        return file is not null && file.RootElement.ValueKind == JsonValueKind.Object ? await PlainFileAsync(repository, file.RootElement, cancellationToken) : null;
+    }
+
+    // The text of an entry of the forge, or null: it is not a plain file (a link, a submodule), or it is larger than any workflow
+    private async Task<string?> PlainFileAsync(string repository, JsonElement entry, CancellationToken cancellationToken) =>
+        string.Equals(entry.GetProperty("type").GetString(), "file", StringComparison.Ordinal)
+        && !(entry.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) && bytes > MaxWorkflowBytes)
+        && entry.GetProperty("sha").GetString() is { } blob && Sha().IsMatch(blob)
+            ? await BlobAsync(repository, blob, cancellationToken)
+            : null;
 
     private async Task<string?> BlobAsync(string repository, string blob, CancellationToken cancellationToken)
     {

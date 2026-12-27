@@ -250,6 +250,29 @@ public static class WorkflowStructure
         public static Workflow Empty { get; } = new([], null, [], [], []);
     }
 
+    /// <summary>Whether a file read with the workflows is an action of the repository (an <c>action.yml</c> that is not in the folder of the workflows).</summary>
+    internal static bool IsAction(string path) => !IsWorkflow(path) && path[(path.LastIndexOf('/') + 1)..] is ("action.yml" or "action.yaml");
+
+    /// <summary>
+    /// The folders of the actions of the repository (<c>uses: ./folder</c>) that a workflow or an action names in its steps, as written, without the <c>./</c>. Only a plain path of the repository is given back as a folder to
+    /// read; any other shape is kept as it is, and no file will be found for it.
+    /// </summary>
+    public static IReadOnlyList<string> LocalActions(string text)
+    {
+        var root = Root(text);
+        return Yaml.Child(root, "jobs") is YamlMappingNode jobs
+            ? [.. jobs.Children.Values.SelectMany(job => LocalActions(Yaml.Child(job, "steps"))).Distinct(StringComparer.Ordinal)]
+            : LocalActions(Yaml.Child(Yaml.Child(root, "runs"), "steps"));
+    }
+
+    internal static IReadOnlyList<string> LocalActions(YamlNode? steps) => steps is not YamlSequenceNode list ? [] :
+        [.. list.Children.Select(step => Yaml.Child(step, "uses")).OfType<YamlScalarNode>().Select(uses => uses.Value ?? string.Empty)
+            .Where(uses => uses.StartsWith("./", StringComparison.Ordinal)).Select(uses => uses[2..].TrimEnd('/')).Distinct(StringComparer.Ordinal)];
+
+    /// <summary>The files that may hold the action of a folder, in the order the forge looks for them; none for a folder that is not a plain path (it could climb out of the repository, or change what is asked of the forge).</summary>
+    public static IReadOnlyList<string> ActionFiles(string folder) =>
+        ChangePolicy.IsPlainPath(folder) ? [$"{folder}/action.yml", $"{folder}/action.yaml"] : [];
+
     /// <summary>
     /// The root of a workflow read as YAML, **bounded**: a text with an alias, more events or a deeper nesting than any workflow has is not read (null), nor one whose root is not a mapping. What does not read
     /// as YAML is null too, never an exception.
