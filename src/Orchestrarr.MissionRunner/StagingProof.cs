@@ -310,8 +310,9 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         {
             var install = Install(files);
             // The version of node is the repository's own (NodeMajor): a change that raises it (an update that needs a newer node) would otherwise fail here whatever it does
-            // The full image, not the alpine one: it has python and a compiler, as the runners of the forge do. A native module with no prebuilt binary failed on the bare one, and no change to the repository could pass
-            (kind, tests) = ("node", $"{{ {NodeMajor} docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:$node sh -c \"{install} && npm run build --if-present && npm run test --if-present && {{ npm pkg get scripts.test | grep -qx '{{}}' && echo 'package.json has no test script: nothing was tested'; true; }}\"; }}");
+            // The full image, not the alpine one: it has python and a compiler, as the runners of the forge do. A native module with no prebuilt binary failed on the bare one, and no change to the repository could pass.
+            // Its headers are named to node-gyp: it downloads them otherwise, and unpacking them changes owners, which a container with no capability may not do
+            (kind, tests) = ("node", $"{{ {NodeMajor} docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -e npm_config_nodedir=/usr/local -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:$node sh -c \"{install} && npm run build --if-present && npm run test --if-present && {{ npm pkg get scripts.test | grep -qx '{{}}' && echo 'package.json has no test script: nothing was tested'; true; }}\"; }}");
         }
         else if (files.Contains("requirements.txt"))
         {

@@ -10,7 +10,7 @@ The proof of a pull request ran `npm ci && npm test` or `pytest`. A real reposit
 
 ## Decision
 
-1. **A Node project is built and tested with the scripts it has** (`npm run build --if-present`, `npm run test --if-present`): a missing script is not a failure. They run in the full image of Node (`node:<version>`), which has Python and a compiler as the runners of the forge do; the bare alpine one failed a native module with no prebuilt binary, on the base as on the change (amended on 2026-12-27).
+1. **A Node project is built and tested with the scripts it has** (`npm run build --if-present`, `npm run test --if-present`): a missing script is not a failure. They run in the full image of Node (`node:<version>`), which has Python and a compiler as the runners of the forge do; the bare alpine one failed a native module with no prebuilt binary, on the base as on the change (amended on 2026-12-27). `node-gyp` is given the image's own headers (`npm_config_nodedir=/usr/local`): it downloads them otherwise, and unpacking them changes owners, which the container, started with every capability dropped, may not do; the capability is not given back.
 2. **A root `Dockerfile` is built**, before the tests write into the clone.
 3. **An image that declares a health check is started and must become healthy**, within the time a stack is given (`MissionRunner:StackWaitSeconds`), looked at every five seconds. It is started with no port published, no volume and no setting.
 4. **An image without a health check is built only**, and the dossier says so: nothing says that it can run alone.

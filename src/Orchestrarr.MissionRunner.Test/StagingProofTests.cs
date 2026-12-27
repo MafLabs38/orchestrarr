@@ -637,11 +637,12 @@ public sealed class StagingProofTests
             {
                 File.WriteAllText(Path.Combine(repository, ".node-version"), nodeVersion);
             }
-            var stubs = "docker() { for a in \"$@\"; do case \"$a\" in node:*) echo \"image=$a\";; esac; done; }; ";
+            var stubs = "docker() { for a in \"$@\"; do case \"$a\" in node:*|npm_config_*) echo \"$a\";; esac; done; }; ";
 
             var output = Run("bash", [], $"cd '{repository}'; {stubs}{StagingProof.Recipe(new HashSet<string> { "package.json" }).Command}\n");
 
-            output.Trim().Should().Be($"image=node:{expected}", "the full image has the compiler that a native module needs");
+            output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().Equal(
+                ["npm_config_nodedir=/usr/local", $"node:{expected}"], "the full image has the compiler a native module needs, and its own headers, which the confined container could not unpack");
         }
         finally
         {
