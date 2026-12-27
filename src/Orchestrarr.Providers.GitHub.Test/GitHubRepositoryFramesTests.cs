@@ -162,6 +162,30 @@ public sealed class GitHubRepositoryFramesTests
     }
 
     [Fact]
+    public async Task A_workflow_that_a_step_names_as_an_action_is_not_known_and_breaks_nothing()
+    {
+        Serve("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/workflows\n");
+        _routes["/repos/example/app/contents/.github/workflows"] = $$"""[ { "type": "file", "path": ".github/workflows/action.yml", "sha": "{{Blob}}" } ]""";
+        _routes["/repos/example/app/contents/.github/workflows/action.yml"] = $$"""{ "type": "file", "sha": "{{Blob}}" }""";
+
+        var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
+
+        frame.MergeMayDeploy.Should().BeNull();
+        frame.Reasons.Should().ContainSingle().Which.Should().Contain("not read");
+    }
+
+    [Fact]
+    public async Task More_actions_than_a_repository_has_are_not_all_asked_for()
+    {
+        Serve("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n" + string.Concat(Enumerable.Range(0, 300).Select(n => $"      - uses: ./actions/a{n}\n")));
+
+        var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
+
+        frame.MergeMayDeploy.Should().BeNull();
+        _asked.Count(path => path.Contains("/contents/actions/", StringComparison.Ordinal)).Should().Be(100, "fifty folders, each with the two names that the forge accepts");
+    }
+
+    [Fact]
     public async Task A_repository_whose_default_branch_cannot_be_read_is_unknown()
     {
         Serve("on: push\n");

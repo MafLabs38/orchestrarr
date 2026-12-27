@@ -92,16 +92,8 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             {
                 continue;
             }
-            // A workflow that is not a plain file (a link, a submodule) is not read here: what cannot be read cannot be judged
-            if (!string.Equals(entry.GetProperty("type").GetString(), "file", StringComparison.Ordinal))
-            {
-                return null;
-            }
-            if (entry.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) && bytes > MaxWorkflowBytes)
-            {
-                return null;
-            }
-            if (entry.GetProperty("sha").GetString() is not { } blob || !Sha().IsMatch(blob) || await BlobAsync(repository, blob, cancellationToken) is not { } text)
+            // One workflow that cannot be read leaves the whole reading unknown: what cannot be read cannot be judged
+            if (await PlainFileAsync(repository, entry, cancellationToken) is not { } text)
             {
                 return null;
             }
@@ -122,7 +114,8 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             {
                 continue;
             }
-            foreach (var path in WorkflowStructure.ActionFiles(folder))
+            // A workflow may be named as an action (`uses: ./.github/workflows` with an action.yml there): it is read already
+            foreach (var path in WorkflowStructure.ActionFiles(folder).Where(path => !WorkflowStructure.IsWorkflow(path)))
             {
                 if (await FileAsync(repository, path, sha, cancellationToken) is { } text)
                 {
@@ -137,17 +130,20 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
         }
     }
 
-    // The text of a plain file of the commit, or null: it is not there, it is a link, or it is larger than any workflow
+    // The text of a file of the commit, or null when it is not there or is not a plain file of a workflow's size
     private async Task<string?> FileAsync(string repository, string path, string sha, CancellationToken cancellationToken)
     {
         using var file = await GetAsync($"repos/{repository}/contents/{path}?ref={sha}", cancellationToken);
-        return file is not null && file.RootElement.ValueKind == JsonValueKind.Object
-            && file.RootElement.GetProperty("type").GetString() == "file"
-            && !(file.RootElement.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) && bytes > MaxWorkflowBytes)
-            && file.RootElement.GetProperty("sha").GetString() is { } blob && Sha().IsMatch(blob)
+        return file is not null && file.RootElement.ValueKind == JsonValueKind.Object ? await PlainFileAsync(repository, file.RootElement, cancellationToken) : null;
+    }
+
+    // The text of an entry of the forge, or null: it is not a plain file (a link, a submodule), or it is larger than any workflow
+    private async Task<string?> PlainFileAsync(string repository, JsonElement entry, CancellationToken cancellationToken) =>
+        string.Equals(entry.GetProperty("type").GetString(), "file", StringComparison.Ordinal)
+        && !(entry.TryGetProperty("size", out var size) && size.TryGetInt64(out var bytes) && bytes > MaxWorkflowBytes)
+        && entry.GetProperty("sha").GetString() is { } blob && Sha().IsMatch(blob)
             ? await BlobAsync(repository, blob, cancellationToken)
             : null;
-    }
 
     private async Task<string?> BlobAsync(string repository, string blob, CancellationToken cancellationToken)
     {

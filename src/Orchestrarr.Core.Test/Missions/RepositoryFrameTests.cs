@@ -600,6 +600,14 @@ public sealed class RepositoryFrameTests
     }
 
     [Theory]
+    [InlineData(".github/workflows/action.yml")]
+    [InlineData("elsewhere/other.yml")]
+    public void Only_an_action_file_out_of_the_folder_of_the_workflows_is_not_judged_as_a_workflow(string path)
+    {
+        Judge("on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: docker push example/app\n", path: path).MergeMayDeploy.Should().BeTrue();
+    }
+
+    [Theory]
     [InlineData("../elsewhere")]
     [InlineData("a?ref=other")]
     [InlineData("")]
