@@ -467,9 +467,15 @@ public sealed class GitHubPullRequestFactsTests
 
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
 
-        // A check already failed stays failed, whatever is still going
+        // A check already failed does not make the commit red while its pipeline still runs: neither its failed jobs nor their log can be had yet
         _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "name": "analyze", "status": "completed", "conclusion": "failure", "check_suite": { "id": 1 } } ] }""";
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
+
+        // Once it is over, it is red
+        var running = _routes["/repos/example/app/actions/runs"];
+        _routes["/repos/example/app/actions/runs"] = running.Replace($"\"status\": \"{status}\"", "\"status\": \"completed\"", StringComparison.Ordinal);
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Failing);
+        _routes["/repos/example/app/actions/runs"] = running;
 
         // No check at all yet: the pipeline is still pending, not unknown
         _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [] }""";
