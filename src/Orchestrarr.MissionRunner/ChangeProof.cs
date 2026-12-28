@@ -629,7 +629,7 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
     // What the runner itself reads of the forge on the machine (the clone, where the agent's branch is, its fetch) is read without a credential first: a public repository needs none. When that fails and the control plane
     // gives the mission a credential, it is read again with it (a private repository, ADR 0113). The credential comes on the standard input and lives in the environment of that one command, which reads no configuration
     // of git but its own (what the agent may have left in the account's is not read) and runs outside the tree the agent had: it is written nowhere on the machine, and it is given back when the command is over
-    private async Task<ShellResult> ReadForgeAsync(ClaimedMission mission, string machine, string script, TimeSpan timeout, CancellationToken cancellationToken)
+    internal async Task<ShellResult> ReadForgeAsync(ClaimedMission mission, string machine, string script, TimeSpan timeout, CancellationToken cancellationToken)
     {
         var plain = await OnMachineAsync(machine, script, timeout, cancellationToken);
         if (plain.ExitCode == 0 || plain.TimedOut)

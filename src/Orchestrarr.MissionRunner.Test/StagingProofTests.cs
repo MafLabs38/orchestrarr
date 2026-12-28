@@ -38,7 +38,7 @@ public sealed class StagingProofTests
         {
             return Ok($"BASE {BaseSha}\n{files}");
         }
-        if (script.Contains("git clone", StringComparison.Ordinal))
+        if (script.Contains("git clone", StringComparison.Ordinal) || script.Contains("git checkout --quiet pr", StringComparison.Ordinal))
         {
             return cloneFails ? new ShellResult(1, "fatal: CONFLICT (content): Merge conflict in package-lock.json", TimedOut: false) : Ok($"HEAD {Head}\nTREE {Tree}\n");
         }
@@ -68,7 +68,7 @@ public sealed class StagingProofTests
             {
                 return Ok($"BASE {BaseSha}\n{baseFiles ?? files}");
             }
-            if (script.Contains("git clone", StringComparison.Ordinal))
+            if (script.Contains("git clone", StringComparison.Ordinal) || script.Contains("git checkout --quiet pr", StringComparison.Ordinal))
             {
                 return Ok($"HEAD {sha}\nTREE {Tree}\n package.json | 2 +-\n 1 file changed\n");
             }
@@ -179,6 +179,30 @@ public sealed class StagingProofTests
         }
         return script.Contains("npm run test", StringComparison.Ordinal) ? Ok("4 passing") : Ok();
     });
+
+    [Fact]
+    public async Task A_pull_request_of_a_private_repository_is_fetched_with_a_credential_that_the_merge_never_sees()
+    {
+        var shell = new ScriptedShell((file, arguments) =>
+        {
+            var script = arguments[^1];
+            if (file != "ssh")
+            {
+                return Ok();
+            }
+            if (script.Contains("git clone --quiet https", StringComparison.Ordinal) && !script.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal))
+            {
+                return new ShellResult(128, "fatal: could not read Username for 'https://github.com': No such device or address", TimedOut: false);
+            }
+            return script.Contains("git checkout --quiet pr", StringComparison.Ordinal) ? Ok($"HEAD {Head}\nTREE {Tree}\n") : Step(script, "package.json\n", () => Ok("4 passing"));
+        });
+
+        var (dossier, _) = await ConflictRun(shell);
+
+        dossier.Claim.Should().Contain("builds and its tests pass");
+        shell.Calls.Should().Contain(call => call.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal) && call.Contains("git fetch --quiet origin pull/", StringComparison.Ordinal));
+        shell.Calls.Should().NotContain(call => call.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal) && call.Contains("merge --quiet", StringComparison.Ordinal));
+    }
 
     private static async Task<(MissionHandOver Dossier, ScriptedShell Shell)> ConflictRun(ScriptedShell shell, bool agent = true)
     {
