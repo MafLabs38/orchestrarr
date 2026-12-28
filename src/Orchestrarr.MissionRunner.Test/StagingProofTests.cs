@@ -204,6 +204,15 @@ public sealed class StagingProofTests
         shell.Calls.Should().NotContain(call => call.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal) && call.Contains("merge --quiet", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task A_runner_with_no_free_agent_reads_a_pull_request_with_no_credential()
+    {
+        var (dossier, shell) = await ConflictRun(Machine("package.json\n"), agent: false);
+
+        dossier.Claim.Should().Contain("builds and its tests pass");
+        shell.Calls.Should().NotContain(call => call.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal));
+    }
+
     private static async Task<(MissionHandOver Dossier, ScriptedShell Shell)> ConflictRun(ScriptedShell shell, bool agent = true)
     {
         var folder = Path.Join(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");

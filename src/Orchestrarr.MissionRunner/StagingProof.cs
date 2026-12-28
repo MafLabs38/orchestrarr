@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -415,7 +416,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     // merge that follow never see
     private async Task<ShellResult> CheckoutAsync(ClaimedMission mission, string machine, int number, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        var read = $"rm -rf ~/work && mkdir -p ~/work && cd ~/work && git clone --quiet https://github.com/{mission.Repository}.git repo && cd repo && git fetch --quiet origin pull/{number}/head:pr";
+        var read = $"rm -rf ~/work && mkdir -p ~/work && cd ~/work && git clone --quiet {string.Format(CultureInfo.InvariantCulture, options.Repair.FreeRepositoryUrl, mission.Repository)} repo && cd repo && git fetch --quiet origin pull/{number}/head:pr";
         var fetched = change is { IsConfigured: true }
             ? await change.ReadForgeAsync(mission, machine, read, timeout, cancellationToken)
             : await OnMachineAsync(machine, read, timeout, cancellationToken);
