@@ -111,6 +111,8 @@ public sealed class ChangeProofTests : IDisposable
         public int AgentExit { get; set; }
         public int BuildExit { get; set; }
 
+        public string? BuildSays { get; init; }
+
         // The checks on the default branch before the agent works: null when the repository's base has nothing to build
         public int? BeforeExit { get; set; }
 
@@ -262,6 +264,10 @@ public sealed class ChangeProofTests : IDisposable
             if (script.Contains("git diff -U0", StringComparison.Ordinal))
             {
                 return new ShellResult(0, Diff, false);
+            }
+            if (BuildSays is not null && script.Contains("staging-proof-", StringComparison.Ordinal))
+            {
+                return new ShellResult(BuildExit, BuildSays, false);
             }
             if (script.Contains("docker run -d", StringComparison.Ordinal))
             {
@@ -542,6 +548,17 @@ public sealed class ChangeProofTests : IDisposable
         dossier.Claim.Should().Contain("a free agent pushed agent/").And.Contain("pass");
         dossier.Complex.Should().BeFalse();
         machine.Scripts.Should().NotContain(script => script.Contains("base64", StringComparison.Ordinal) || script.Contains("git diff --no-color", StringComparison.Ordinal), "nothing is read back and no diff is written by the machine");
+    }
+
+    [Fact]
+    public async Task An_image_that_the_agent_pushed_is_compared_with_the_default_branch_of_the_forge_and_a_start_that_proves_nothing_is_said()
+    {
+        var (dossier, machine, _) = await Run(new Machine { Listing = "Dockerfile\n", BuildSays = StagingProof.StartProvesNothing });
+
+        dossier.OpenPoints.Should().Contain(StagingProof.StartProvesNothing);
+        machine.Scripts.Should().Contain(script => script.Contains("HEAD:refs/reference/default", StringComparison.Ordinal), "the runner fetches the reference itself");
+        machine.Scripts.Should().Contain(script => script.Contains("--git-dir=\"$HOME/work/pushed\" archive refs/reference/default", StringComparison.Ordinal))
+            .And.NotContain(script => script.Contains("cd ~/work/repo &&", StringComparison.Ordinal) && script.Contains("archive origin/HEAD", StringComparison.Ordinal), "the agent can write the refs of its clone");
     }
 
     [Fact]

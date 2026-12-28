@@ -85,6 +85,16 @@ public sealed class StagingProofTests
     }
 
     [Fact]
+    public async Task A_pull_request_whose_start_proves_nothing_is_handed_over_with_that_said()
+    {
+        var shell = new ScriptedShell((file, arguments) => file != "ssh" ? Ok() : Step(arguments[^1], "Dockerfile\n", () => Ok(StagingProof.StartProvesNothing)));
+
+        var dossier = await new StagingProof(shell, Options()).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.OpenPoints.Should().Equal(StagingProof.StartProvesNothing);
+    }
+
+    [Fact]
     public async Task A_pull_request_that_builds_and_passes_is_handed_over_with_its_commit_and_the_proof_does_not_restore_the_machine_itself()
     {
         var shell = Machine("package.json\npackage-lock.json\n");
@@ -599,11 +609,38 @@ public sealed class StagingProofTests
         try
         {
             var repository = Directory.CreateDirectory(Path.Join(folder, "repo")).FullName;
-            var stubs = $"docker() {{ case \"$1\" in build) echo \"tag:$3\"; return {buildExit};; image) echo '{declared}';; inspect) echo '{state}';; esac; }}; sleep() {{ :; }}; ";
+            // The default branch starts: a change that does not is its own failure
+            var stubs = $"docker() {{ case \"$1\" in build) echo \"tag:$3\"; return {buildExit};; image) echo '{declared}';; inspect) case \"$4\" in *-default) echo 'healthy running=true';; *) echo '{state}';; esac;; esac; }}; sleep() {{ :; }}; git() {{ :; }}; ";
 
             var output = Run("bash", [], $"cd '{repository}'; {stubs}{StagingProof.Recipe(new HashSet<string> { "Dockerfile" }).Command}\necho \"exit=$?\"\n");
 
             output.Should().Contain(said).And.EndWith($"exit={exit}");
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("repo", "declared", "unhealthy running=true", 0, 0)]
+    [InlineData("repo", "declared", "healthy running=true", 0, 1)]
+    [InlineData("repo", "", "unhealthy running=true", 0, 1)]
+    [InlineData("repo", "declared", "unhealthy running=true", 1, 1)]
+    [InlineData("base", "declared", "healthy running=true", 0, 0)]
+    public void A_start_that_the_default_branch_does_not_manage_either_is_not_held_against_the_change(string clone, string defaultDeclares, string defaultState, int defaultBuildExit, int exit)
+    {
+        var folder = Directory.CreateTempSubdirectory("image-proof-").FullName;
+        try
+        {
+            var repository = Directory.CreateDirectory(Path.Join(folder, clone)).FullName;
+            var stubs = $"docker() {{ case \"$1\" in build) case \"$3\" in *-default) return {defaultBuildExit};; esac;; image) case \"$5\" in *-default) echo '{defaultDeclares}';; *) echo declared;; esac;; "
+                + $"inspect) case \"$4\" in *-default) echo '{defaultState}';; *) echo 'unhealthy running=true';; esac;; esac; }}; sleep() {{ :; }}; git() {{ :; }}; ";
+
+            var output = Run("bash", [], $"cd '{repository}'; {stubs}{StagingProof.Recipe(new HashSet<string> { "Dockerfile" }).Command}\necho \"exit=$?\"\n");
+
+            output.Should().EndWith($"exit={exit}");
+            output.Contains(StagingProof.StartProvesNothing, StringComparison.Ordinal).Should().Be(exit == 0, "a pass without a healthy start is said");
         }
         finally
         {
@@ -637,11 +674,12 @@ public sealed class StagingProofTests
             {
                 File.WriteAllText(Path.Combine(repository, ".node-version"), nodeVersion);
             }
-            var stubs = "docker() { for a in \"$@\"; do case \"$a\" in node:*) echo \"image=$a\";; esac; done; }; ";
+            var stubs = "docker() { for a in \"$@\"; do case \"$a\" in node:*|npm_config_*) echo \"$a\";; esac; done; }; ";
 
             var output = Run("bash", [], $"cd '{repository}'; {stubs}{StagingProof.Recipe(new HashSet<string> { "package.json" }).Command}\n");
 
-            output.Trim().Should().Be($"image=node:{expected}", "the full image has the compiler that a native module needs");
+            output.Split('\n', StringSplitOptions.RemoveEmptyEntries).Should().Equal(
+                ["npm_config_nodedir=/usr/local", $"node:{expected}"], "the full image has the compiler a native module needs, and its own headers, which the confined container could not unpack");
         }
         finally
         {

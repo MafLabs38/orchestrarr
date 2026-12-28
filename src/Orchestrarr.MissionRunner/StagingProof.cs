@@ -164,6 +164,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         };
         var byAgent = agentSaid is null ? string.Empty : ", then worked on by a free agent that left its services up";
         var openPoints = new List<string>();
+        NoteStart(build.Output, openPoints);
         if (!passed)
         {
             openPoints.Add(Excerpt(build.Output));
@@ -301,7 +302,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     /// check, and none stopped on an error a few seconds later; it is brought down with its volumes whatever happens. A stack that asks for what the staging does not give (<see cref="StackPolicy"/>) is not started and fails
     /// the step. A compose file that is not declared so is only read (<c>config -q</c>), as before.
     /// </summary>
-    internal static (string Kind, string? Command) Recipe(IReadOnlySet<string> files, bool wholeStack = false, int stackWaitSeconds = MissionRunnerOptions.DefaultStackWaitSeconds)
+    internal static (string Kind, string? Command) Recipe(IReadOnlySet<string> files, bool wholeStack = false, int stackWaitSeconds = MissionRunnerOptions.DefaultStackWaitSeconds, string defaultBranch = "git archive origin/HEAD")
     {
         var compose = new[] { "docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml" }.FirstOrDefault(files.Contains);
         string? tests = null;
@@ -310,8 +311,9 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         {
             var install = Install(files);
             // The version of node is the repository's own (NodeMajor): a change that raises it (an update that needs a newer node) would otherwise fail here whatever it does
-            // The full image, not the alpine one: it has python and a compiler, as the runners of the forge do. A native module with no prebuilt binary failed on the bare one, and no change to the repository could pass
-            (kind, tests) = ("node", $"{{ {NodeMajor} docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:$node sh -c \"{install} && npm run build --if-present && npm run test --if-present && {{ npm pkg get scripts.test | grep -qx '{{}}' && echo 'package.json has no test script: nothing was tested'; true; }}\"; }}");
+            // The full image, not the alpine one: it has python and a compiler, as the runners of the forge do. A native module with no prebuilt binary failed on the bare one, and no change to the repository could pass.
+            // Its headers are named to node-gyp: it downloads them otherwise, and unpacking them changes owners, which a container with no capability may not do
+            (kind, tests) = ("node", $"{{ {NodeMajor} docker run --rm --network host --cap-drop ALL --security-opt no-new-privileges --pids-limit 512 --memory 2g --cpus 2 -e npm_config_nodedir=/usr/local -v \"$PWD\":/app -v \"$PWD/.git\":/app/.git:ro -w /app node:$node sh -c \"{install} && npm run build --if-present && npm run test --if-present && {{ npm pkg get scripts.test | grep -qx '{{}}' && echo 'package.json has no test script: nothing was tested'; true; }}\"; }}");
         }
         else if (files.Contains("requirements.txt"))
         {
@@ -324,7 +326,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             return tests is null ? ("compose", stack) : ($"{kind}+compose", $"{tests} && {stack}");
         }
         // The image is built before the tests run: they write into the clone (node_modules), which a build would then copy in. A whole stack builds its own images
-        var image = files.Contains("Dockerfile") ? Image(stackWaitSeconds) : null;
+        var image = files.Contains("Dockerfile") ? Image(stackWaitSeconds, defaultBranch) : null;
         var read = compose is null ? null : $"docker compose -f {compose} config -q";
         return (image, tests, read) switch
         {
@@ -367,18 +369,35 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
     private const int HealthLookSeconds = 5;
 
     // The image of the root Dockerfile, built; an image that declares a health check is started and must become healthy, in place of the interval and the retries it declares (the base and the change are built under a name of
-    // their own, and the machine is put back after the work). Without a health check nothing says that it can run alone, so it is built only, and the dossier says it
-    private static string Image(int waitSeconds)
+    // their own, and the machine is put back after the work). Without a health check nothing says that it can run alone, so it is built only, and the dossier says it. An image that does not become healthy alone while the
+    // default branch's does not either (it needs a setting or a database that the machine does not give) says nothing of the change: it is judged by its build, and the dossier says it
+    private static string Image(int waitSeconds, string defaultBranch)
     {
         var looks = Math.Max(1, waitSeconds / HealthLookSeconds);
+        const string Declared = "docker image inspect -f '{{if .Config.Healthcheck}}declared{{end}}'";
         return "(tag=\"staging-proof-$(basename \"$PWD\")\"; docker build -t \"$tag\" . || exit 1; "
-            + "if [ \"$(docker image inspect -f '{{if .Config.Healthcheck}}declared{{end}}' \"$tag\")\" != declared ]; then echo 'the image declares no health check: it is built, not started'; exit 0; fi; "
-            + "docker rm -f -v \"$tag\" >/dev/null 2>&1 || true; rc=1; state='not started'; "
-            + $"if docker run -d --name \"$tag\" --security-opt no-new-privileges --pids-limit 512 --memory 1g --cpus 2 --health-interval {HealthLookSeconds}s --health-retries {looks} \"$tag\" >/dev/null; then "
-            + $"for look in $(seq 1 {looks}); do sleep {HealthLookSeconds}; state=$(docker inspect -f '{{{{.State.Health.Status}}}} running={{{{.State.Running}}}}' \"$tag\") || break; "
-            + "case \"$state\" in 'healthy running=true') rc=0; break;; unhealthy*|*running=false) break;; esac; done; docker logs --tail 15 \"$tag\" 2>&1 || true; fi; "
-            + "docker rm -f -v \"$tag\" >/dev/null 2>&1 || true; echo \"image health check: $state\"; exit $rc)";
+            + $"if [ \"$({Declared} \"$tag\")\" != declared ]; then echo 'the image declares no health check: it is built, not started'; exit 0; fi; "
+            + "starts() { docker rm -f -v \"$1\" >/dev/null 2>&1 || true; rc=1; state='not started'; "
+            + $"if docker run -d --name \"$1\" --security-opt no-new-privileges --pids-limit 512 --memory 1g --cpus 2 --health-interval {HealthLookSeconds}s --health-retries {looks} \"$1\" >/dev/null; then "
+            + $"for look in $(seq 1 {looks}); do sleep {HealthLookSeconds}; state=$(docker inspect -f '{{{{.State.Health.Status}}}} running={{{{.State.Running}}}}' \"$1\") || break; "
+            + "case \"$state\" in 'healthy running=true') rc=0; break;; unhealthy*|*running=false) break;; esac; done; docker logs --tail 15 \"$1\" 2>&1 || true; fi; "
+            + "docker rm -f -v \"$1\" >/dev/null 2>&1 || true; echo \"image health check: $state\"; return $rc; }; "
+            + "starts \"$tag\" && exit 0; "
+            + $"if [ \"$(basename \"$PWD\")\" != base ]; then {defaultBranch} | docker build -t \"$tag-default\" - >/dev/null || exit 1; [ \"$({Declared} \"$tag-default\")\" = declared ] || exit 1; starts \"$tag-default\" && exit 1; fi; "
+            + $"echo '{StartProvesNothing}'; exit 0)";
     }
+
+    // A start that proves nothing is said to the controller and on the pull request
+    internal static void NoteStart(string output, List<string> openPoints)
+    {
+        if (output.Contains(StartProvesNothing, StringComparison.Ordinal))
+        {
+            openPoints.Add(StartProvesNothing);
+        }
+    }
+
+    /// <summary>What the image step says when neither the change nor the default branch becomes healthy alone.</summary>
+    internal const string StartProvesNothing = "the image of the default branch does not become healthy alone either: the start proves nothing here, the image is judged by its build";
 
     // The stack runs under a project of its own (the clone's directory: the base and the change never share containers or volumes) and is always brought down; the last lines of its logs, the state of its services and the services that stopped on an error are what the dossier shows (in that order, as the dossier keeps the end of the output; the services that stopped on an error are named only when the stack came up, otherwise the table of states says which one stopped)
     private static string Stack(string compose, int waitSeconds)
