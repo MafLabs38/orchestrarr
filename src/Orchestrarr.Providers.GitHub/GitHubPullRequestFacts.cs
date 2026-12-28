@@ -520,6 +520,7 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
 
     // The state of the checks of a commit, whether every run that ended and is not green was cancelled, and the runs that were judged
     // None: the list was read whole, it is empty and no run of a workflow is unfinished on the commit (ADR 0123), which a list or runs that could not be read never say
+    // Running: a run of a workflow or a judged check on the commit is not over
     private async Task<(ChecksState State, bool OnlyCancelled, IReadOnlyList<CheckRunRead> Runs, bool None, bool Running)> ReadChecksAsync(string repository, string sha, IReadOnlyList<string> required, CancellationToken cancellationToken, bool ownWorkflowsOnly)
     {
         // A green that was read only in part is not a green: unknown counts as failing for whoever asks

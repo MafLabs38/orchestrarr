@@ -475,7 +475,15 @@ public sealed class GitHubPullRequestFactsTests
         var running = _routes["/repos/example/app/actions/runs"];
         _routes["/repos/example/app/actions/runs"] = running.Replace($"\"status\": \"{status}\"", "\"status\": \"completed\"", StringComparison.Ordinal);
         (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Failing);
+
+        // A job still going holds it the same way, whatever the list of runs says
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "name": "analyze", "status": "completed", "conclusion": "failure", "check_suite": { "id": 1 } }, { "name": "build", "status": "in_progress", "check_suite": { "id": 2 } } ] }""";
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
         _routes["/repos/example/app/actions/runs"] = running;
+
+        // So does a run still going beside a cancelled one
+        _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [ { "name": "analyze", "status": "completed", "conclusion": "cancelled", "check_suite": { "id": 1 } } ] }""";
+        (await Facts().ReadAsync("example/app", 3, TestContext.Current.CancellationToken))!.MergeChecks.Should().Be(ChecksState.Pending);
 
         // No check at all yet: the pipeline is still pending, not unknown
         _routes[$"/repos/example/app/commits/{MergeSha}/check-runs"] = """{ "check_runs": [] }""";
