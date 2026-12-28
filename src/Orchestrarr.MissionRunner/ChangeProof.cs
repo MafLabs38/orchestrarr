@@ -675,12 +675,12 @@ public sealed partial class ChangeProof(IShell shell, MissionRunnerOptions optio
         }
     }
 
-    private string Address(ClaimedMission mission) => string.Format(CultureInfo.InvariantCulture, options.Repair.FreeRepositoryUrl, mission.Repository);
+    private string Address(ClaimedMission mission) => options.Repair.RepositoryUrl(mission.Repository);
 
     // Where the agent's branch is on the forge, asked by its address from the account's folder: not from the tree the agent had
     private string WhereBranchIs(ClaimedMission mission, string agentBranch) => $"cd ~ && git ls-remote {Address(mission)} refs/heads/{agentBranch}";
 
-    private static string ForgeHost(RepairSettings settings) => new Uri(string.Format(CultureInfo.InvariantCulture, settings.FreeRepositoryUrl, "owner/name")).Host;
+    private static string ForgeHost(RepairSettings settings) => new Uri(settings.RepositoryUrl("owner/name")).Host;
 
     private Task<ShellResult> OnMachineAsync(string machine, string script, TimeSpan timeout, CancellationToken cancellationToken, string? input = null) =>
         input is null

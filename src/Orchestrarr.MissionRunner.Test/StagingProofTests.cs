@@ -207,13 +207,14 @@ public sealed class StagingProofTests
     [Fact]
     public async Task A_runner_with_no_free_agent_reads_a_pull_request_with_no_credential()
     {
-        var (dossier, shell) = await ConflictRun(Machine("package.json\n"), agent: false);
+        var (dossier, shell) = await ConflictRun(Machine("package.json\n"), agent: false, forge: "https://forge.example/{0}.git");
 
         dossier.Claim.Should().Contain("builds and its tests pass");
         shell.Calls.Should().NotContain(call => call.Contains("ORCHESTRARR_GIT_TOKEN", StringComparison.Ordinal));
+        shell.Calls.Should().Contain(call => call.Contains("git clone --quiet https://forge.example/example/shop.git", StringComparison.Ordinal), "the clone follows the forge of the setting");
     }
 
-    private static async Task<(MissionHandOver Dossier, ScriptedShell Shell)> ConflictRun(ScriptedShell shell, bool agent = true)
+    private static async Task<(MissionHandOver Dossier, ScriptedShell Shell)> ConflictRun(ScriptedShell shell, bool agent = true, string? forge = null)
     {
         var folder = Path.Join(Path.GetTempPath(), $"orch-{Guid.NewGuid():N}");
         Directory.CreateDirectory(folder);
@@ -225,6 +226,7 @@ public sealed class StagingProofTests
             await File.WriteAllTextAsync(token, "t", Ct);
             var options = Options();
             options.Repair = new RepairSettings { FreeDockerfileFile = dockerfile, TokenFile = token };
+            options.Repair.FreeRepositoryUrl = forge ?? options.Repair.FreeRepositoryUrl;
             var proof = agent ? new StagingProof(shell, options, new ChangeProof(shell, options, new Credential())) : new StagingProof(shell, options);
             return (await proof.RunAsync(Mission(), _ => Task.CompletedTask, Ct), shell);
         }
