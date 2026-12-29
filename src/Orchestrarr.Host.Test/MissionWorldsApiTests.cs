@@ -676,6 +676,54 @@ public sealed class MissionWorldsApiTests
         End().Should().Be(clock.GetUtcNow() + wait);
     }
 
+    private static DateTimeOffset MandateEndOf(WorldsFactory factory, string mission) =>
+        factory.Services.GetRequiredService<IMandateLedger>().Get(factory.Services.GetRequiredService<IMissionStore>().Get(mission)!.MandateId!)!.ExpiresAt;
+
+    // Moves the clock to five minutes before the mandate of the mission ends
+    private static void NearTheEndOf(WorldsFactory factory, Microsoft.Extensions.Time.Testing.FakeTimeProvider clock, string mission) =>
+        clock.Advance(MandateEndOf(factory, mission) - clock.GetUtcNow() - TimeSpan.FromMinutes(5));
+
+    [Fact]
+    public async Task The_merge_that_is_the_release_gives_the_release_mission_the_time_of_the_release()
+    {
+        var forge = new FakeForge();
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var factory = DeployedFromItsBranch(forge, clock: clock);
+        await StartImageProblemAsync(factory);
+        using var runner = Runner(factory);
+        var release = await WalkToTheMergeThatReleasesAsync(factory, runner);
+        NearTheEndOf(factory, clock, release);
+
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).EnsureSuccessStatusCode();
+
+        forge.Merged.Should().BeTrue();
+        MandateEndOf(factory, release).Should().Be(clock.GetUtcNow() + TimeSpan.FromMinutes(factory.Services.GetRequiredService<MissionsOptions>().ReleaseWaitMinutes));
+    }
+
+    [Fact]
+    public async Task The_release_into_its_branch_and_the_re_run_of_its_red_pipeline_each_give_the_mission_the_time_of_the_release()
+    {
+        var forge = new FakeForge { DefaultHead = MergeCommit };
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var factory = new WorldsFactory(forge) { Clock = clock, Catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeDeploys": false, "release": "production", "deployStatus": "deploy/server-1" } } ] }""") };
+        var entry = new PlanEntry("p-worlds", "browser", "dependency-update", "Prove pull request #7", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), clock.GetUtcNow(), 7, Head);
+        factory.Services.GetRequiredService<PreparedApprovals>().Prepare(entry, entry.Validation.By);
+        (await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct)).Ok.Should().BeTrue();
+        using var runner = Runner(factory);
+        var release = await WalkToTheReleaseAsync(factory, runner);
+        var wait = TimeSpan.FromMinutes(factory.Services.GetRequiredService<MissionsOptions>().ReleaseWaitMinutes);
+        NearTheEndOf(factory, clock, release);
+
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/release", null, Ct)).EnsureSuccessStatusCode();
+        MandateEndOf(factory, release).Should().Be(clock.GetUtcNow() + wait);
+
+        NearTheEndOf(factory, clock, release);
+        forge.MergeChecks = ChecksState.Failing;
+        var state = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{release}/release", Ct);
+        state.GetProperty("runsAgain").GetBoolean().Should().BeTrue(state.ToString());
+        MandateEndOf(factory, release).Should().Be(clock.GetUtcNow() + wait);
+    }
+
     // --- a repository whose merge is its release (ADR 0119)
 
     private static readonly ApplicationCatalog ReleasedByMerge = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeIsRelease": true } } ] }""");
@@ -683,7 +731,7 @@ public sealed class MissionWorldsApiTests
     private const string BrowserManifest = "apps/browser/deployment.yaml";
 
     // A repository that a GitOps controller deploys from: the forge shows that a merge may deploy, the description says that the merge is the release, and the product read where the image of the browser is written
-    private static WorldsFactory DeployedFromItsBranch(FakeForge forge, IReadOnlyDictionary<string, string>? limits = null, Orchestrarr.Core.Fleet.IFleetSource? fleet = null)
+    private static WorldsFactory DeployedFromItsBranch(FakeForge forge, IReadOnlyDictionary<string, string>? limits = null, Orchestrarr.Core.Fleet.IFleetSource? fleet = null, Microsoft.Extensions.Time.Testing.FakeTimeProvider? clock = null)
     {
         forge.ChangedPaths = [BrowserManifest];
         forge.PullBehindBy = 0;
@@ -696,6 +744,7 @@ public sealed class MissionWorldsApiTests
             Manifests = new Dictionary<string, string> { [BrowserManifest] = "containers:\n  - image: example/browser:v1\n" },
             WorldLimits = limits,
             Fleet = fleet,
+            Clock = clock,
         };
     }
 

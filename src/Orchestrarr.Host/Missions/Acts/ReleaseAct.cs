@@ -10,7 +10,7 @@ namespace Orchestrarr.Host.Missions.Acts;
 /// release, and the runner waits for it, asking where it stands (<see cref="ReleaseState"/>). The same act is asked again after a lost answer: a release that is already merged is reported, not made twice.
 /// A repository whose merge is its release has no release branch: its release is the merge of the pull request of the problem (<see cref="MergeRelease"/>, ADR 0119).
 /// </summary>
-internal sealed class ReleaseAct(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IForgeActs forge, MergeRelease byMerge, MissionsOptions settings)
+internal sealed class ReleaseAct(ActSupport support, IPullRequestFacts pulls, IApplicationCatalog applications, IReleaseSource releases, IDefaultBranchSource defaults, IForgeActs forge, MergeRelease byMerge)
 {
     public async Task<IResult> RunAsync(string id, string runner, CancellationToken ct)
     {
@@ -83,7 +83,7 @@ internal sealed class ReleaseAct(ActSupport support, IPullRequestFacts pulls, IA
         await support.RecordOrSayAsync(id, GatedAct.Deploy, merged.Merged ? $"{repository}#{releaseNumber}: {commit} released into {releaseBranch} as {merged.Commit}" : $"{repository}#{releaseNumber}: the release of {commit} refused by the forge: {merged.Error}", "the audit trail could not be written after the release", ct);
         if (merged.Merged)
         {
-            await support.AllowForPipelineAsync(id, settings, ct);
+            await support.AllowForPipelineAsync(id, ct);
         }
         support.Changed(id);
         // A required check of the release pull request that has not reported yet is a wait, not a refusal: the runner asks again

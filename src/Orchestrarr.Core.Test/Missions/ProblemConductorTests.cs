@@ -585,6 +585,21 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_mandate_that_has_ended_is_not_brought_back_by_a_pipeline()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        await conductor.StartedAsync(id, Ct);
+        var end = _mandates.Get(staging.Mandate!.Id)!.ExpiresAt;
+        _time.Advance(end - _time.GetUtcNow());
+
+        _ = await conductor.AllowForPipelineAsync(id, TimeSpan.FromMinutes(90), Ct);
+
+        _mandates.Get(staging.Mandate.Id)!.ExpiresAt.Should().Be(end);
+    }
+
+    [Fact]
     public async Task A_renewal_never_goes_beyond_the_approval()
     {
         // The approval ends 5 minutes after the send-back, before the 20 minutes of a new attempt

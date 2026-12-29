@@ -57,7 +57,7 @@ internal sealed partial class PipelineReruns(IServiceProvider services, IMission
             // The pipeline starts over: the mission that follows it gets its time again (ADR 0082)
             if (services.GetService<ProblemConductor>() is { } conductor && services.GetService<MissionsOptions>() is { } settings)
             {
-                _ = await conductor.AllowForPipelineAsync(mission.Id, TimeSpan.FromMinutes(settings.PipelineWaitMinutes), cancellationToken);
+                _ = await conductor.AllowForPipelineAsync(mission.Id, settings.WaitAfterPipelineStart(mission.World), cancellationToken);
             }
             return true;
         }
