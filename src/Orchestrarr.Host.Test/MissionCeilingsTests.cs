@@ -1,7 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
+using NSubstitute;
 using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Missions;
+using Orchestrarr.Core.Settings;
 using Orchestrarr.Core.WorkItems;
 using Orchestrarr.Host.Missions;
 
@@ -81,6 +83,27 @@ public sealed class MissionCeilingsTests
 
         answer[0].Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.MissionsOff && !row.CanStopBeforeProduction);
         answer[1].Why.Should().Be(CeilingReason.NotInScope);
+    }
+
+    [Fact]
+    public async Task With_the_option_that_keeps_gradle_out_of_staging_its_rows_have_no_action_and_say_why()
+    {
+        var store = new InMemoryOptionStore();
+        var builds = Substitute.For<IRepositoryBuilds>();
+        builds.UsesGradleAsync("o/shop", Arg.Any<CancellationToken>()).Returns(true);
+        builds.UsesGradleAsync("o/stack", Arg.Any<CancellationToken>()).Returns(false);
+        var guard = new StagingBuildGuard(store, Declared, builds, TimeProvider.System);
+        var rows = new[] { Row("o/shop"), Row("o/shop", ProblemKind.ImageUpdate, Ceiling.NoAction, CeilingReason.NotInScope), Row("o/stack") };
+
+        MissionCeilings.Apply(rows, Granted, Declared, guard)[0].GoesUpTo.Should().Be(Ceiling.Production, "the option is off by default");
+
+        _ = store.TrySet(OptionIds.RefuseAndroidBuilds, true, DateTimeOffset.UtcNow, "root");
+        await guard.LearnAsync(["o/shop", "o/stack"], TestContext.Current.CancellationToken);
+        var answer = MissionCeilings.Apply(rows, Granted, Declared, guard);
+
+        answer[0].Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.StagingCannotBuild && !row.CanStopBeforeProduction);
+        answer[1].Why.Should().Be(CeilingReason.NotInScope, "a row with no action keeps its own reason");
+        answer[2].Why.Should().Be(CeilingReason.NotGranted, "a repository that Gradle does not build is as before");
     }
 
     [Theory]

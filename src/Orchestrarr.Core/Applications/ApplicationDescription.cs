@@ -71,6 +71,9 @@ public interface IApplicationCatalog
     string Version { get; }
 
     ApplicationDescription? Find(string workItemId);
+
+    /// <summary>Whether the description says that an application of this repository is built for Android (<c>platform: android</c>, ADR 0126).</summary>
+    bool DeclaresAndroid(string repository) => false;
 }
 
 public sealed class EmptyApplicationCatalog : IApplicationCatalog
@@ -89,11 +92,16 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) } };
     private readonly Dictionary<string, ApplicationDescription> _byId;
 
-    private ApplicationCatalog(Dictionary<string, ApplicationDescription> byId, string version)
+    private readonly HashSet<string> _android;
+
+    private ApplicationCatalog(Dictionary<string, ApplicationDescription> byId, HashSet<string> android, string version)
     {
         _byId = byId;
+        _android = android;
         Version = version;
     }
+
+    public bool DeclaresAndroid(string repository) => _android.Contains(repository);
 
     public string Version { get; }
 
@@ -113,6 +121,7 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
         }
 
         var byId = new Dictionary<string, ApplicationDescription>(StringComparer.Ordinal);
+        var android = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var raw in file?.Applications ?? [])
         {
             var description = Describe(raw);
@@ -120,8 +129,12 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             {
                 throw new InvalidOperationException($"The application '{description.Id}' is described twice.");
             }
+            if (string.Equals(raw.Platform, "android", StringComparison.OrdinalIgnoreCase))
+            {
+                _ = android.Add(description.Source);
+            }
         }
-        return new ApplicationCatalog(byId, byId.Count == 0 ? string.Empty : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)))[..12].ToLowerInvariant());
+        return new ApplicationCatalog(byId, android, byId.Count == 0 ? string.Empty : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)))[..12].ToLowerInvariant());
     }
 
     private static ApplicationDescription Describe(RawApplication raw)
@@ -384,7 +397,7 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
 
     private sealed record FileShape(List<RawApplication>? Applications);
 
-    private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawPromote? Promote, RawStaging? Staging = null, RawBudget? Budget = null, RawDependencies? Dependencies = null);
+    private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawPromote? Promote, RawStaging? Staging = null, RawBudget? Budget = null, RawDependencies? Dependencies = null, string? Platform = null);
 
     private sealed record RawDependencies(List<string>? Registries);
 

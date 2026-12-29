@@ -6,7 +6,10 @@ public static class OptionIds
     /// <summary>Approving asks for the code of the authenticator. Turning it off lowers security: it is for development and tests.</summary>
     public const string RequireSecondFactor = "approvals.require-second-factor";
 
-    public static IReadOnlyList<string> All { get; } = [RequireSecondFactor];
+    /// <summary>No application that is built for Android or with Gradle is started in staging (ADR 0126): for staging machines too slow to compile them. Off by default.</summary>
+    public const string RefuseAndroidBuilds = "staging.refuse-android-builds";
+
+    public static IReadOnlyList<string> All { get; } = [RequireSecondFactor, RefuseAndroidBuilds];
 }
 
 /// <summary>What the host allows, fixed when it starts: the screen cannot widen it.</summary>

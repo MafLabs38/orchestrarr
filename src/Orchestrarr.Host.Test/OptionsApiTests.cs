@@ -64,7 +64,7 @@ public sealed class OptionsApiTests : IClassFixture<AccountsApiFactory>, IClassF
 
         var options = await Json(await reader.GetAsync("/api/v1/options", Ct));
 
-        var option = options.EnumerateArray().Single();
+        var option = options.EnumerateArray().Single(entry => entry.GetProperty("id").GetString() == Id);
         option.GetProperty("id").GetString().Should().Be(Id);
         option.GetProperty("value").GetBoolean().Should().BeTrue();
         option.GetProperty("canTurnOff").GetBoolean().Should().BeFalse();
@@ -125,6 +125,19 @@ public sealed class OptionsApiTests : IClassFixture<AccountsApiFactory>, IClassF
         // Turning it back on lowers nothing: no password asked
         (await Put(admin, true)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await StatusRequiresCode(admin)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task The_android_option_is_turned_on_and_off_with_no_password_even_on_a_locked_host()
+    {
+        const string android = "staging.refuse-android-builds";
+        using var admin = await Admin(_locked);
+        async Task<bool> Value() => (await Json(await admin.GetAsync("/api/v1/options", Ct))).EnumerateArray().Single(entry => entry.GetProperty("id").GetString() == android).GetProperty("value").GetBoolean();
+
+        (await admin.PutAsJsonAsync($"/api/v1/options/{android}", new { value = true }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Value()).Should().BeTrue();
+        (await admin.PutAsJsonAsync($"/api/v1/options/{android}", new { value = false }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Value()).Should().BeFalse();
     }
 
     [Fact]

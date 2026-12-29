@@ -45,7 +45,9 @@ internal static class ProblemsEndpoints
         {
             var report = await catalog.GetAsync(refresh ?? false, ct);
             var code = await infrastructure.GetAsync(refresh ?? false, ct);
-            var all = Missions.MissionCeilings.Apply(FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, time, policy), services, applications);
+            var full = FullTable(new TableInputs(report, code.Index, infrastructure.Scope), applications, time, policy);
+            await LearnBuildsAsync(full, services, ct);
+            var all = Missions.MissionCeilings.Apply(full, services, applications);
             // A decision done is judged against when the source observed the fleet, not when it was read: Portarr reads on its own beat (ADR 0056)
             var rows = MarkWorkedOn(Visible(all, history), services, report.ObservedAt ?? report.ReadAt);
             return Results.Ok(new ProblemsReport(report.ReadAt, report.SourceKind, report.Stale, report.Error, applications.Version, rows, all.Count - rows.Count,
@@ -53,6 +55,17 @@ internal static class ProblemsEndpoints
         }).RequireAuthorization(Permissions.FleetRead);
 
         api.MapProblemHistoryEndpoints();
+    }
+
+    // With the option that keeps out of staging what it cannot compile on (ADR 0126), the repositories of the table are read for a Gradle build before the rows are shown or checked
+    internal static async Task LearnBuildsAsync(IReadOnlyList<ProblemRow> table, IServiceProvider services, CancellationToken cancellationToken)
+    {
+        if (services.GetService<Orchestrarr.Core.Missions.StagingBuildGuard>() is not { Enabled: true } guard)
+        {
+            return;
+        }
+        var repositories = table.Where(row => row.GoesUpTo != Ceiling.NoAction).Select(row => row.Source ?? row.Application).Where(repository => repository.Contains('/', StringComparison.Ordinal));
+        await guard.LearnAsync(repositories, cancellationToken);
     }
 
     // The rows a person decides on: the ones set aside for their present target are left out. A store that cannot be read hides nothing: the table still shows the problems.

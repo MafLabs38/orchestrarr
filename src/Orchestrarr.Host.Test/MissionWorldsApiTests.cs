@@ -1646,6 +1646,21 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task With_the_option_that_keeps_gradle_out_of_staging_on_a_repository_that_may_be_one_starts_nothing()
+    {
+        using var factory = new WorldsFactory(new FakeForge());
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        _ = factory.Services.GetRequiredService<Orchestrarr.Core.Settings.IOptionStore>().TrySet(Orchestrarr.Core.Settings.OptionIds.RefuseAndroidBuilds, true, DateTimeOffset.UtcNow, "alice");
+
+        var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+
+        // This host has no reader of the forge: whether Gradle builds the repository is not known, so it is not started
+        refused.Refusal.Should().Be("stagingCannotBuild");
+        refused.Detail.Should().Contain("example/shop").And.Contain("Gradle");
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-a").Should().BeNull("nothing ran");
+    }
+
+    [Fact]
     public async Task The_approval_of_a_started_problem_names_the_account_that_validated_it()
     {
         using var factory = new WorldsFactory(new FakeForge());

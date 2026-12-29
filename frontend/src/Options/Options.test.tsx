@@ -148,4 +148,29 @@ describe('Options', () => {
     expect(await screen.findByText('Authenticator code to approve')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Turn off…' })).not.toBeInTheDocument();
   });
+
+  it('turns an option that lowers no security off and on with no password, and does not warn about it', async () => {
+    const android = { id: 'staging.refuse-android-builds', default: false, lowersSecurityWhenOff: false };
+    const fetchMock = stub(admin, [option({ ...android, value: true })]);
+    renderWithProviders(<Options />);
+
+    expect(await screen.findByText('Keep Android and Gradle applications out of staging')).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Turn off' }));
+
+    await waitFor(() => expect(put(fetchMock)).toBeDefined());
+    const [url, init] = put(fetchMock) ?? [];
+    expect(url).toBe('/api/v1/options/staging.refuse-android-builds');
+    expect(JSON.parse(String((init as RequestInit).body))).toEqual({ value: false });
+    expect(screen.queryByLabelText('Your password')).not.toBeInTheDocument();
+  });
+
+  it('offers to turn on an option that is off by default', async () => {
+    stub(admin, [
+      option({ id: 'staging.refuse-android-builds', value: false, default: false, lowersSecurityWhenOff: false }),
+    ]);
+    renderWithProviders(<Options />);
+
+    expect(await screen.findByRole('button', { name: 'Turn on' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument();
+  });
 });

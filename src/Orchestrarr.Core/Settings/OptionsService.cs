@@ -15,7 +15,8 @@ public sealed class OptionsService(IOptionStore store, IAuditSink audit, TimePro
 
     public bool Required => tasks.RequireSecondFactor && !(settings.AllowRelaxingSecurity && StoredValue(OptionIds.RequireSecondFactor) == false);
 
-    public IReadOnlyList<OptionState> List() => [State(OptionIds.RequireSecondFactor)];
+    public IReadOnlyList<OptionState> List() =>
+        [State(OptionIds.RequireSecondFactor), new OptionState(OptionIds.RefuseAndroidBuilds, StoredValue(OptionIds.RefuseAndroidBuilds) == true, Default: false, LowersSecurityWhenOff: false, CanTurnOff: true, null)];
 
     public async Task<OptionRefusal?> SetAsync(string id, bool value, string actor, CancellationToken cancellationToken)
     {
@@ -23,6 +24,10 @@ public sealed class OptionsService(IOptionStore store, IAuditSink audit, TimePro
         if (!OptionIds.All.Contains(id, StringComparer.Ordinal))
         {
             return OptionRefusal.UnknownOption;
+        }
+        if (id == OptionIds.RefuseAndroidBuilds)
+        {
+            return await SetPlainAsync(id, value, actor, cancellationToken);
         }
         if (!tasks.RequireSecondFactor)
         {
@@ -55,6 +60,17 @@ public sealed class OptionsService(IOptionStore store, IAuditSink audit, TimePro
         return store.TrySet(id, false, now, actor) ? null : OptionRefusal.Unavailable;
     }
 
+    // An option that lowers no security: whoever may manage the options turns it either way, and the change is traced before it is made
+    private async Task<OptionRefusal?> SetPlainAsync(string id, bool value, string actor, CancellationToken cancellationToken)
+    {
+        var now = time.GetUtcNow();
+        if (!await audit.TryRecordAsync(new AuditEntry(now, Changed, actor, null, $"{id}: {(value ? "on" : "off")}"), cancellationToken))
+        {
+            return OptionRefusal.Unavailable;
+        }
+        return store.TrySet(id, value, now, actor) ? null : OptionRefusal.Unavailable;
+    }
+
     private OptionState State(string id)
     {
         var fixedByConfiguration = !tasks.RequireSecondFactor;
@@ -70,7 +86,7 @@ public sealed class OptionsService(IOptionStore store, IAuditSink audit, TimePro
         return new OptionState(id, Required, Default: true, LowersSecurityWhenOff: true, CanTurnOff: reason is null, reason);
     }
 
-    // An unreadable store is the safe value: the option stays on
+    // An unreadable store is read as nothing written: the option has its default
     private bool? StoredValue(string id)
     {
         try

@@ -96,6 +96,7 @@ const whys = {
   imageMadeElsewhere: 'WhyImageMadeElsewhere',
   nothingVerifies: 'WhyNothingVerifies',
   nothingToRelease: 'WhyNothingToRelease',
+  stagingCannotBuild: 'WhyStagingCannotBuild',
 } as const satisfies Record<CeilingReason, string>;
 
 // Why a problem stops where it does, from the code of the server
@@ -165,6 +166,7 @@ const whyShorts = {
   imageMadeElsewhere: 'WhyShortImageMadeElsewhere',
   nothingVerifies: 'WhyShortNothingVerifies',
   nothingToRelease: 'WhyShortNothingToRelease',
+  stagingCannotBuild: 'WhyShortStagingCannotBuild',
 } as const satisfies Record<CeilingReason, string>;
 
 export function describeWhyShort(reason: CeilingReason): string {
@@ -309,6 +311,7 @@ const planRefusals = {
   leadPlanRefused: 'PlanRefusalLeadPlanRefused',
   planningFailed: 'PlanRefusalPlanningFailed',
   noPower: 'PlanRefusalNoPower',
+  stagingCannotBuild: 'PlanRefusalStagingCannotBuild',
 } as const;
 
 // Why a ticked row was not started, from the code of the server
