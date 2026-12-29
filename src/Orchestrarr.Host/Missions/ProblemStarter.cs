@@ -251,15 +251,9 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
             return new ValidatedProblem(id, entry.ProblemId, null, null, "noApproval");
         }
         // The one door of every start, a problem that waited in the line included: what staging cannot compile does not go through while the option is on (ADR 0126)
-        if (services.GetService<StagingBuildGuard>() is { } guard)
+        if (await KeptOutAsync(entry, cancellationToken) is { } keptOut)
         {
-            foreach (var repository in entry.Repositories)
-            {
-                if (await guard.WhyRefusedAsync(repository, cancellationToken) is { } why)
-                {
-                    return new ValidatedProblem(id, entry.ProblemId, null, null, "stagingCannotBuild", Detail: why);
-                }
-            }
+            return new ValidatedProblem(id, entry.ProblemId, null, null, "stagingCannotBuild", Detail: keptOut);
         }
         approvals.Prepare(entry, entry.Validation.By);
         // The staging of the test bed is declared, and its baseline is the snapshot of the lab VMs (a reset brings them back to it)
@@ -291,6 +285,23 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
         return result.Ok
             ? new ValidatedProblem(id, entry.ProblemId, result.Mission?.Id, result.Mission?.World.ToString(), null)
             : NotStarted(id, entry, result);
+    }
+
+    // Why one of the repositories of a problem is kept out of staging by the option (ADR 0126), or null
+    private async Task<string?> KeptOutAsync(PlanEntry entry, CancellationToken cancellationToken)
+    {
+        if (services.GetService<StagingBuildGuard>() is not { } guard)
+        {
+            return null;
+        }
+        foreach (var repository in entry.Repositories)
+        {
+            if (await guard.WhyRefusedAsync(repository, cancellationToken) is { } why)
+            {
+                return why;
+            }
+        }
+        return null;
     }
 
     // A repository that is not admitted (ADR 0063) is told by its code, with what the forge showed of it (which workflow, which setting, what its description lacks), so that the maintainer knows what to change
