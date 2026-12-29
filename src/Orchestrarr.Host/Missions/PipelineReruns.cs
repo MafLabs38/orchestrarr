@@ -54,6 +54,11 @@ internal sealed partial class PipelineReruns(IServiceProvider services, IMission
         }
         if (await TryAsync(mission, repository, commit, "the pipeline that follows the merge", "the world waits", null, cancellationToken))
         {
+            // The pipeline starts over: the mission that follows it gets its time again (ADR 0082)
+            if (services.GetService<ProblemConductor>() is { } conductor && services.GetService<MissionsOptions>() is { } settings)
+            {
+                _ = await conductor.AllowForPipelineAsync(mission.Id, settings.WaitAfterPipelineStart(mission.World), cancellationToken);
+            }
             return true;
         }
         _ = _startedAfterMerge.TryRemove(key, out _);

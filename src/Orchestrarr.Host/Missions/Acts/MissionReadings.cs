@@ -39,7 +39,7 @@ internal sealed class MissionReadings(ActSupport support, IPullRequestFacts pull
         // The pipeline of the integration branch, red on the merge: run again once before it is called a failure (ADR 0116)
         if (read is { Merged: true, MergeChecks: ChecksState.Failing, MergeCommit: { Length: > 0 } mergeCommit } && await reruns.RunsAgainAfterMergeAsync(target.Mission, target.Repository, mergeCommit, ct))
         {
-            return Results.Ok(new MissionPipelineResponse(MissionPipelineState.Of(ChecksState.Pending), mergeCommit));
+            return Results.Ok(new MissionPipelineResponse(MissionPipelineState.Of(ChecksState.Pending), mergeCommit, RunsAgain: true));
         }
         return Results.Ok(read.Merged ? new MissionPipelineResponse(MissionPipelineState.Of(read.MergeChecks), read.MergeCommit) : new MissionPipelineResponse(MissionPipelineState.Of(read.Checks), read.HeadSha));
     }

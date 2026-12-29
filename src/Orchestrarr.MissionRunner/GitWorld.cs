@@ -57,11 +57,19 @@ public sealed class GitWorld(IMissionControlPlane controlPlane, MissionRunnerOpt
         // The pipeline of the integration branch has its own time: the wait before the merge does not eat it
         var deadline = DateTimeOffset.UtcNow.AddMinutes(options.PipelineWaitMinutes);
         string state;
+        var startedOver = false;
         await using (var waiting = await StepReport.BeginAsync(StepNames.PipelineWait))
         {
             while (true)
             {
-                state = (await controlPlane.PipelineAsync(mission.MissionId, cancellationToken)).State;
+                var pipeline = await controlPlane.PipelineAsync(mission.MissionId, cancellationToken);
+                state = pipeline.State;
+                // Failed jobs that run again are a pipeline that starts over: it gets its time once more
+                if (pipeline.RunsAgain && !startedOver)
+                {
+                    startedOver = true;
+                    deadline = DateTimeOffset.UtcNow.AddMinutes(options.PipelineWaitMinutes);
+                }
                 if (state is MissionPipelineState.Passing or MissionPipelineState.Failing || DateTimeOffset.UtcNow >= deadline)
                 {
                     break;

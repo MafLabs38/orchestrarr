@@ -526,9 +526,9 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
     }
 
     // The end of a mandate, at its issue and at each attempt: the approved budget of minutes from now, within the approval it falls inside
-    private static DateTimeOffset MandateEnd(DateTimeOffset now, MissionBudget budget, DateTimeOffset approvalEnd)
+    private static DateTimeOffset MandateEnd(DateTimeOffset now, TimeSpan length, DateTimeOffset approvalEnd)
     {
-        var end = now + TimeSpan.FromMinutes(budget.MaxMinutes);
+        var end = now + length;
         return end < approvalEnd ? end : approvalEnd;
     }
 
@@ -542,12 +542,38 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             return;
         }
-        var until = MandateEnd(time.GetUtcNow() + after, mission.Budget, run.Approval.ExpiresAt);
-        if (until <= mandate.ExpiresAt || !await RequiredAsync(MissionAuditEvents.MandateRenewed, id, Text($"attempt {mission.SendBacks + 1}{(mission.InfrastructureRetries > 0 ? $", try {mission.InfrastructureRetries} after a fault of the infrastructure" : string.Empty)}, until {until:u}"), CancellationToken.None))
+        var until = MandateEnd(time.GetUtcNow() + after, TimeSpan.FromMinutes(mission.Budget.MaxMinutes), run.Approval.ExpiresAt);
+        await ExtendMandateAsync(mandate, until, Text($"attempt {mission.SendBacks + 1}{(mission.InfrastructureRetries > 0 ? $", try {mission.InfrastructureRetries} after a fault of the infrastructure" : string.Empty)}, until {until:u}"));
+    }
+
+    /// <summary>
+    /// A pipeline that the control plane has just set going (its merge, the failed jobs that it runs again) is not time of the agent: the mandate of the mission that follows it gets that wait from now, within the approval it
+    /// falls inside (ADR 0082). Without it, a slow pipeline ended a mission whose change was already merged, a few minutes before it went green.
+    /// </summary>
+    public Task<ConductResult> AllowForPipelineAsync(string missionId, TimeSpan wait, CancellationToken cancellationToken) =>
+        OnMissionAsync(missionId, async mission =>
         {
-            return;
+            if (mission.State != MissionState.Running || problems.Get(mission.ProblemId) is not { State: ProblemState.InProgress } run)
+            {
+                return ConductResult.Fail("no mission is running: nothing waits for this pipeline");
+            }
+            // Only a mandate in force is extended: one that has ended is not brought back by a pipeline
+            if (mission.MandateId is { } id && mandates.Get(id) is { } mandate && !mandates.IsRevoked(id) && mandate.ExpiresAt > time.GetUtcNow())
+            {
+                // The wait, not the approved minutes of an attempt, is what bounds this: the approval still does, and MaxHoursPerProblem the whole problem
+                var until = MandateEnd(time.GetUtcNow(), wait, run.Approval.ExpiresAt);
+                await ExtendMandateAsync(mandate, until, Text($"the wait for a pipeline that the control plane set going, until {until:u}"));
+            }
+            return ConductResult.Success(mission);
+        }, cancellationToken);
+
+    // A longer power is written to the trail first: if the trail cannot take it, the mandate keeps the end it has
+    private async Task ExtendMandateAsync(Mandate mandate, DateTimeOffset until, string why)
+    {
+        if (until > mandate.ExpiresAt && await RequiredAsync(MissionAuditEvents.MandateRenewed, mandate.Id, why, CancellationToken.None))
+        {
+            mandates.Extend(mandate.Id, until);
         }
-        mandates.Extend(id, until);
     }
 
     // The controller escalated: a decision for the maintainer. The mission ends, its mandate is revoked, and the problem waits as Escalated, told, never as a failure.
@@ -653,7 +679,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             return await FailedAsync(run, "the approval has expired");
         }
         // A mandate lives as long as the budget of minutes that the maintainer approved allows, within the approval (CASE-14); the whole problem is bounded by MaxHoursPerProblem (ADR 0082)
-        var expires = MandateEnd(now, entry.Budget, run.Approval.ExpiresAt);
+        var expires = MandateEnd(now, TimeSpan.FromMinutes(entry.Budget.MaxMinutes), run.Approval.ExpiresAt);
         var mandate = new Mandate(newId(), mission.Id, run.ProblemId, world, runners.RunnerFor(world, run.ApplicationId), WorldActs.Of(world), frame, entry.Budget, now, expires, source, run.Approval.Id, entry.ApplicationId);
         // The mandate is written to the audit trail before it exists: a power is never granted on an entry that cannot be written
         if (!await RequiredAsync(MissionAuditEvents.MandateIssued, mandate.Id, Text($"{world} for {mandate.RunnerId}, {source}, until {mandate.ExpiresAt:u}, acts {string.Join(",", mandate.Acts)}"), CancellationToken.None))

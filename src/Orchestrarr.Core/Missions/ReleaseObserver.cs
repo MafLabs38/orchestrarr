@@ -37,7 +37,7 @@ public static class MissionReleaseState
 /// The state of a release, with the sentence that says why and the version it is about when there is one. Read by the control plane, handed to the runner, and written in the dossier as what was seen. <paramref name="CheckedAt"/> is
 /// when Portarr's HTTP check on the address of the application last ran, by Portarr's own clock: the runner does not trust a "healthy" that was said before the new version was seen, so it waits for a check later than the one it first saw (ADR 0101).
 /// </summary>
-public sealed record MissionReleaseResponse(string State, string Detail, string? Version, DateTimeOffset? CheckedAt = null);
+public sealed record MissionReleaseResponse(string State, string Detail, string? Version, DateTimeOffset? CheckedAt = null, bool RunsAgain = false);
 
 /// <summary>What a re-reading of the source of a problem says, after the release (ADR 0101).</summary>
 public static class MissionSourceState

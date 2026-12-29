@@ -81,6 +81,10 @@ internal sealed class ReleaseAct(ActSupport support, IPullRequestFacts pulls, IA
         var merged = await forge.MergeReleasePullRequestAsync(repository, releaseNumber, commit, ct);
         support.Say(id, merged.Merged ? $"merged the release pull request #{releaseNumber} into {releaseBranch} ({ActSupport.Short(merged.Commit)})" : $"the forge refused the merge of the release: {merged.Error}");
         await support.RecordOrSayAsync(id, GatedAct.Deploy, merged.Merged ? $"{repository}#{releaseNumber}: {commit} released into {releaseBranch} as {merged.Commit}" : $"{repository}#{releaseNumber}: the release of {commit} refused by the forge: {merged.Error}", "the audit trail could not be written after the release", ct);
+        if (merged.Merged)
+        {
+            await support.AllowForPipelineAsync(id, ct);
+        }
         support.Changed(id);
         // A required check of the release pull request that has not reported yet is a wait, not a refusal: the runner asks again
         return Results.Ok(new MissionActResponse(merged.Merged, merged.Merged ? null : merged.Error, [], Retry: !merged.Merged && (merged.ChecksPending || merged.Transient) && !merged.ReviewRequired, merged.Commit));

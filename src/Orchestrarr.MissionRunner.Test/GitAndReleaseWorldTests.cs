@@ -59,6 +59,24 @@ public sealed class GitAndReleaseWorldTests
     }
 
     [Fact]
+    public async Task Failed_jobs_that_run_again_give_the_wait_for_the_pipeline_of_the_merge_its_time_once_more()
+    {
+        var options = Options();
+        // A wait that is already over, which lets a test see the one that starts over
+        options.PipelineWaitMinutes = 0;
+        var plane = Plane();
+        plane.MergeAsync("m1", Arg.Any<CancellationToken>()).Returns(Merged());
+        plane.PipelineAsync("m1", Arg.Any<CancellationToken>()).Returns(
+            _ => { options.PipelineWaitMinutes = 1; return Pipeline("pending") with { RunsAgain = true }; },
+            _ => Pipeline("passing"));
+
+        var dossier = await new GitWorld(plane, options).RunAsync(Mission("Git"), Quiet, Ct);
+
+        dossier.OpenPoints.Should().BeEmpty();
+        dossier.EvidenceDigests.Should().Contain("pipeline:passing");
+    }
+
+    [Fact]
     public async Task The_two_waits_for_a_pipeline_are_told_as_steps_and_end_as_done_when_the_merge_is_allowed_and_the_pipeline_passes()
     {
         var plane = Plane();

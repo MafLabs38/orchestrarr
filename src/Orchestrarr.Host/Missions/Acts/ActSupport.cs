@@ -16,7 +16,7 @@ internal sealed record ActTarget(Mission Mission, PlanEntry Entry)
 /// What every act of the gateway does the same way (ADR 0043): who may ask (the mission is the runner's, it has started, its problem is a pull request on one repository), the pull request that counts after a repair, what a
 /// repair that was made and is in no pull request means, and how an act is told to the person (the progress of the mission, the live screens) and written down (the audit trail through the conductor).
 /// </summary>
-internal sealed class ActSupport(RepairWork work, IMandateLedger mandates, MissionProgress progress, ILiveNotifier live, RepairRegistry? repairs = null)
+internal sealed class ActSupport(RepairWork work, IMandateLedger mandates, MissionProgress progress, ILiveNotifier live, MissionsOptions settings, RepairRegistry? repairs = null)
 {
     private readonly IMissionStore missions = work.Missions;
     private readonly IProblemStore problems = work.Problems;
@@ -26,6 +26,10 @@ internal sealed class ActSupport(RepairWork work, IMandateLedger mandates, Missi
     public ProblemConductor Conductor => conductor;
 
     public RepairRegistry? Repairs => repairs;
+
+    /// <summary>After a merge that the gateway made: the pipeline that it set going is not time of the agent (ADR 0082).</summary>
+    public Task AllowForPipelineAsync(string id, CancellationToken ct) =>
+        missions.Get(id) is { } mission ? conductor.AllowForPipelineAsync(id, settings.WaitAfterPipelineStart(mission.World), ct) : Task.CompletedTask;
 
     /// <summary>The mission is the runner's, it has started, and its problem is a pull request on one repository; null otherwise.</summary>
     public ActTarget? Open(string id, string runner) =>

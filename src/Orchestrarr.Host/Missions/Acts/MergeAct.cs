@@ -54,6 +54,7 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
         await support.RecordOrSayAsync(id, GatedAct.MergePullRequest, merged.Merged ? $"{repository}#{number} merged as {merged.Commit}" : $"{repository}#{number} refused by the forge: {merged.Error}", "the audit trail could not be written after the merge", ct);
         if (merged.Merged)
         {
+            await support.AllowForPipelineAsync(id, ct);
             await CloseReplacedAsync(id, target, ct);
             await AskTheBotsOfTheLotAsync(id, target, ct);
         }

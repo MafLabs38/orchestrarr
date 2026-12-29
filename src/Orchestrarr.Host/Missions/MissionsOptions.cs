@@ -118,6 +118,9 @@ public sealed class MissionsOptions
     /// <summary>How long a grant waits for the pipeline of the change to give its result before a person decides (ADR 0098 point 12). A pipeline with an end-to-end stage takes a quarter of an hour or more; one that gives no result at all (no check, a workflow that never starts) must not hold its lane for ever.</summary>
     public int PipelineWaitMinutes { get; set; } = 90;
 
+    /// <summary>The time that the mandate of the release world is given when the control plane merges the release, or runs its failed jobs again (ADR 0082): the runner's waits after that merge together (its release, smoke and source waits), so it is kept at least their sum.</summary>
+    public int ReleaseWaitMinutes { get; set; } = 125;
+
     /// <summary>How long a release waits for Portarr to be read before the controller judges it on what is not known (ADR 0104): an application that is released may be Portarr itself, which restarts.</summary>
     public int ProductionReadWaitMinutes { get; set; } = 15;
 
@@ -155,6 +158,7 @@ public sealed class MissionsOptions
         // The bounds of the bots' parking and of a machine's requalification are refused at start too, not read as something else at each use
         Positive(BotRebaseWaitMinutes, nameof(BotRebaseWaitMinutes));
         Positive(PipelineWaitMinutes, nameof(PipelineWaitMinutes));
+        Positive(ReleaseWaitMinutes, nameof(ReleaseWaitMinutes));
         Positive(ProductionReadWaitMinutes, nameof(ProductionReadWaitMinutes));
         Positive(BotRebaseRequests, nameof(BotRebaseRequests));
         Positive(BotRebaseRequestsInAll, nameof(BotRebaseRequestsInAll));
@@ -166,6 +170,9 @@ public sealed class MissionsOptions
             ForbiddenPaths ?? [.. ConductorOptions.Default.ForbiddenPaths],
             new LoopPolicy(MaxSendBacksPerMission, MaxMandatesPerProblem, TimeSpan.FromHours(MaxHoursPerProblem), MaxFixesForwardPerProblem));
     }
+
+    /// <summary>What a mission of this world waits for after the control plane has set a pipeline going.</summary>
+    internal TimeSpan WaitAfterPipelineStart(World world) => TimeSpan.FromMinutes(world == World.Release ? ReleaseWaitMinutes : PipelineWaitMinutes);
 
     private static void NotNegative(int value, string name)
     {

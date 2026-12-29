@@ -57,6 +57,10 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
         var merged = await acts.MergePullRequestAsync(repository, number, commit, ct);
         support.Say(id, merged.Merged ? $"merged pull request #{number} ({ActSupport.Short(merged.Commit)}): in this repository the merge is the release" : $"the forge refused the merge of the release: {merged.Error}");
         await support.RecordOrSayAsync(id, GatedAct.Deploy, merged.Merged ? $"{repository}#{number}: {commit} merged as {merged.Commit}, which is its release" : $"{repository}#{number}: the merge of {commit}, which is its release, refused by the forge: {merged.Error}", "the audit trail could not be written after the release", ct);
+        if (merged.Merged)
+        {
+            await support.AllowForPipelineAsync(id, ct);
+        }
         support.Changed(id);
         return Results.Ok(new MissionActResponse(merged.Merged, merged.Merged ? null : merged.Error, [], Retry: !merged.Merged && (merged.ChecksPending || merged.Transient) && !merged.ReviewRequired, merged.Commit));
     }

@@ -23,7 +23,7 @@ public sealed record MissionStepRequest(string? Step, string? State, string? Out
 public sealed record MissionActResponse(bool Allowed, string? Refusal, IReadOnlyList<string> Failures, bool Retry, string? Commit, bool Conflict = false, bool Held = false, bool NoPipeline = false);
 
 /// <summary>The state of the pipeline on the commit that a mission works on, read by the control plane from the forge: <c>passing</c>, <c>failing</c>, <c>pending</c> or <c>unknown</c>.</summary>
-public sealed record MissionPipelineResponse(string State, string? Commit);
+public sealed record MissionPipelineResponse(string State, string? Commit, bool RunsAgain = false);
 
 /// <summary>The values of the state of a pipeline on the wire, and the one mapping from what the forge says: one place for the control plane that says them and the runner that waits for them.</summary>
 public static class MissionPipelineState
