@@ -250,6 +250,17 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
         {
             return new ValidatedProblem(id, entry.ProblemId, null, null, "noApproval");
         }
+        // The one door of every start, a problem that waited in the line included: what staging cannot compile does not go through while the option is on (ADR 0126)
+        if (services.GetService<StagingBuildGuard>() is { } guard)
+        {
+            foreach (var repository in entry.Repositories)
+            {
+                if (await guard.WhyRefusedAsync(repository, cancellationToken) is { } why)
+                {
+                    return new ValidatedProblem(id, entry.ProblemId, null, null, "stagingCannotBuild", Detail: why);
+                }
+            }
+        }
         approvals.Prepare(entry, entry.Validation.By);
         // The staging of the test bed is declared, and its baseline is the snapshot of the lab VMs (a reset brings them back to it)
         var result = await conductor.StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, cancellationToken, priority);

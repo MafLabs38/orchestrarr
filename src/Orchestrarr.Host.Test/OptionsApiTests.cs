@@ -2,6 +2,11 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using NSubstitute;
+using Orchestrarr.Host.Live;
 using Orchestrarr.Host.Settings;
 
 namespace Orchestrarr.Host.Test;
@@ -64,7 +69,7 @@ public sealed class OptionsApiTests : IClassFixture<AccountsApiFactory>, IClassF
 
         var options = await Json(await reader.GetAsync("/api/v1/options", Ct));
 
-        var option = options.EnumerateArray().Single();
+        var option = options.EnumerateArray().Single(entry => entry.GetProperty("id").GetString() == Id);
         option.GetProperty("id").GetString().Should().Be(Id);
         option.GetProperty("value").GetBoolean().Should().BeTrue();
         option.GetProperty("canTurnOff").GetBoolean().Should().BeFalse();
@@ -125,6 +130,40 @@ public sealed class OptionsApiTests : IClassFixture<AccountsApiFactory>, IClassF
         // Turning it back on lowers nothing: no password asked
         (await Put(admin, true)).StatusCode.Should().Be(HttpStatusCode.OK);
         (await StatusRequiresCode(admin)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task The_android_option_is_turned_on_and_off_with_no_password_even_on_a_locked_host()
+    {
+        const string android = "staging.refuse-android-builds";
+        using var admin = await Admin(_locked);
+        async Task<bool> Value() => (await Json(await admin.GetAsync("/api/v1/options", Ct))).EnumerateArray().Single(entry => entry.GetProperty("id").GetString() == android).GetProperty("value").GetBoolean();
+
+        (await admin.PutAsJsonAsync($"/api/v1/options/{android}", new { value = true }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Value()).Should().BeTrue();
+        (await admin.PutAsJsonAsync($"/api/v1/options/{android}", new { value = false }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await Value()).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task A_change_of_an_option_tells_the_table_and_a_refused_one_does_not()
+    {
+        var live = Substitute.For<ILiveNotifier>();
+        using var factory = new AccountsApiFactory();
+        using var told = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ILiveNotifier>();
+            services.AddSingleton(live);
+        }));
+        using var admin = told.CreateClient();
+        admin.DefaultRequestHeaders.Add(Header, "test");
+        (await admin.PostAsJsonAsync("/api/v1/auth/login", new { name = AccountsApiFactory.AdminName, password = AccountsApiFactory.AdminPassword }, Ct)).EnsureSuccessStatusCode();
+        live.ClearReceivedCalls();
+
+        (await admin.PutAsJsonAsync("/api/v1/options/nothing.here", new { value = true }, Ct)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        live.DidNotReceive().Publish(LiveTopics.Problems);
+        (await admin.PutAsJsonAsync("/api/v1/options/staging.refuse-android-builds", new { value = true }, Ct)).StatusCode.Should().Be(HttpStatusCode.OK);
+        live.Received().Publish(LiveTopics.Problems);
     }
 
     [Fact]

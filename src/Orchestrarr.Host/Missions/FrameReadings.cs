@@ -37,6 +37,12 @@ internal sealed class FrameReadings(IRepositoryFrames frames, IApplicationCatalo
 /// <summary>What the product read of the code of the repositories of its scope: whether it was read, the places of the versions (a line that Flux rewrites among them), the repositories it reads.</summary>
 internal sealed record CodeView(bool Read, IReadOnlyList<CodeLocation> Locations, IReadOnlyList<string> Scoped);
 
+/// <summary>A control plane with no reader of the forge: whether Gradle builds a repository is not known.</summary>
+internal sealed class NoRepositoryBuilds : IRepositoryBuilds
+{
+    public Task<bool?> UsesGradleAsync(string repository, CancellationToken cancellationToken) => Task.FromResult<bool?>(null);
+}
+
 /// <summary>A control plane with no reader of the forge: the frame is unknown, so it counts as failing.</summary>
 internal sealed class NoRepositoryFrames : IRepositoryFrames
 {

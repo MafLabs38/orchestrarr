@@ -23,6 +23,10 @@ const labels: Record<string, { title: Parameters<typeof translate>[0]; descripti
       title: 'OptionSecondFactorTitle',
       description: 'OptionSecondFactorDescription',
     },
+    'staging.refuse-android-builds': {
+      title: 'OptionRefuseAndroidTitle',
+      description: 'OptionRefuseAndroidDescription',
+    },
   };
 
 function failureText(error: unknown): string {
@@ -46,6 +50,14 @@ function lockedText(option: OptionState): string | null {
     return translate('OptionLockedHost');
   }
   return option.lockedReason === 'configuration' ? translate('OptionLockedConfiguration') : null;
+}
+
+// Off is a warning only where it lowers security; elsewhere it is one of two ordinary positions
+function stateKind(option: OptionState) {
+  if (option.value) {
+    return kinds.SUCCESS;
+  }
+  return option.lowersSecurityWhenOff ? kinds.WARNING : kinds.DEFAULT;
 }
 
 function OptionCard({ option, canManage }: Readonly<{ option: OptionState; canManage: boolean }>) {
@@ -72,15 +84,20 @@ function OptionCard({ option, canManage }: Readonly<{ option: OptionState; canMa
     <li className={styles.option}>
       <div className={styles.head}>
         <h2>{words ? translate(words.title) : option.id}</h2>
-        <Label kind={option.value ? kinds.SUCCESS : kinds.WARNING}>
-          {option.value ? translate('On') : translate('Off')}
-        </Label>
+        <Label kind={stateKind(option)}>{option.value ? translate('On') : translate('Off')}</Label>
       </div>
       {words ? <p className={styles.description}>{translate(words.description)}</p> : null}
       {locked ? <p className={styles.note}>{locked}</p> : null}
       {option.value && option.lowersSecurityWhenOff && option.canTurnOff && canManage && !confirming ? (
         <div className={styles.actions}>
           <Button onClick={() => setConfirming(true)}>{translate('OptionTurnOff')}</Button>
+        </div>
+      ) : null}
+      {option.value && !option.lowersSecurityWhenOff && canManage ? (
+        <div className={styles.actions}>
+          <Button disabled={change.isPending} onClick={() => change.mutate({ id: option.id, value: false })}>
+            {translate('OptionTurnOffPlain')}
+          </Button>
         </div>
       ) : null}
       {!option.value && !locked && canManage ? (
@@ -129,8 +146,8 @@ function OptionCard({ option, canManage }: Readonly<{ option: OptionState; canMa
   );
 }
 
-// The switches of the product that are meant for development and tests. Everybody reads them; an administrator changes them, and what lowers security
-// needs the host to allow it and the administrator's password (ADR 0023).
+// The switches of the product. Everybody reads them; an administrator changes them, and what lowers security needs the host to allow it and the
+// administrator's password (ADR 0023).
 export default function Options() {
   const { data: session } = useSession();
   const { data: options, isError } = useOptions();

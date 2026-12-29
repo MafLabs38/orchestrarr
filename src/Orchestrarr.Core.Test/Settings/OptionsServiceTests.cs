@@ -20,11 +20,43 @@ public sealed class OptionsServiceTests
     private OptionsService Service(bool leave = true, bool configRequires = true, IOptionStore? store = null, IAuditSink? audit = null) =>
         new(store ?? _store, audit ?? _audit, _time, new OptionsSettings(leave), new TaskOptions { RequireSecondFactor = configRequires });
 
+    private static OptionState SecondFactor(OptionsService service) => service.List().Single(option => option.Id == OptionIds.RequireSecondFactor);
+
+    private static OptionState Android(OptionsService service) => service.List().Single(option => option.Id == OptionIds.RefuseAndroidBuilds);
+
+    [Fact]
+    public async Task The_option_that_keeps_android_out_of_staging_is_off_and_is_turned_either_way_on_any_host()
+    {
+        // It lowers no security: a host that has no leave to relax anything turns it off too
+        var service = Service(leave: false, configRequires: false);
+        Android(service).Should().Be(new OptionState(OptionIds.RefuseAndroidBuilds, false, false, false, true, null));
+
+        (await service.SetAsync(OptionIds.RefuseAndroidBuilds, true, "root", Ct)).Should().BeNull();
+        Android(service).Value.Should().BeTrue();
+        (await service.SetAsync(OptionIds.RefuseAndroidBuilds, false, "root", Ct)).Should().BeNull();
+        Android(service).Value.Should().BeFalse();
+
+        _audit.List().Should().HaveCount(2).And.OnlyContain(entry => entry.Event == OptionsService.Changed && entry.Detail!.StartsWith(OptionIds.RefuseAndroidBuilds, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_change_of_the_android_option_that_cannot_be_traced_or_saved_is_not_made()
+    {
+        var audit = Substitute.For<IAuditSink>();
+        audit.TryRecordAsync(Arg.Any<AuditEntry>(), Arg.Any<CancellationToken>()).Returns(false);
+        (await Service(audit: audit).SetAsync(OptionIds.RefuseAndroidBuilds, true, "root", Ct)).Should().Be(OptionRefusal.Unavailable);
+        _store.Get(OptionIds.RefuseAndroidBuilds).Should().BeNull();
+
+        var store = Substitute.For<IOptionStore>();
+        store.TrySet(Arg.Any<string>(), Arg.Any<bool>(), Arg.Any<DateTimeOffset>(), Arg.Any<string>()).Returns(false);
+        (await Service(store: store).SetAsync(OptionIds.RefuseAndroidBuilds, true, "root", Ct)).Should().Be(OptionRefusal.Unavailable);
+    }
+
     [Fact]
     public void The_code_is_required_until_someone_with_the_leave_of_the_host_turns_it_off()
     {
         Service().Required.Should().BeTrue();
-        Service().List().Should().ContainSingle().Which.Should().Match<OptionState>(state => state.Value && state.CanTurnOff && state.LockedReason == null);
+        SecondFactor(Service()).Should().Match<OptionState>(state => state.Value && state.CanTurnOff && state.LockedReason == null);
     }
 
     [Fact]
@@ -50,7 +82,7 @@ public sealed class OptionsServiceTests
         service.Required.Should().BeTrue();
         _store.Get(OptionIds.RequireSecondFactor).Should().BeNull();
         _audit.List().Should().BeEmpty();
-        service.List().Single().Should().Match<OptionState>(state => !state.CanTurnOff && state.LockedReason == "host");
+        SecondFactor(service).Should().Match<OptionState>(state => !state.CanTurnOff && state.LockedReason == "host");
     }
 
     [Fact]
@@ -114,7 +146,7 @@ public sealed class OptionsServiceTests
         service.Required.Should().BeFalse();
         (await service.SetAsync(OptionIds.RequireSecondFactor, true, "root", Ct)).Should().Be(OptionRefusal.SetByConfiguration);
         (await service.SetAsync(OptionIds.RequireSecondFactor, false, "root", Ct)).Should().Be(OptionRefusal.SetByConfiguration);
-        service.List().Single().Should().Match<OptionState>(state => !state.CanTurnOff && state.LockedReason == "configuration");
+        SecondFactor(service).Should().Match<OptionState>(state => !state.CanTurnOff && state.LockedReason == "configuration");
     }
 
     [Fact]

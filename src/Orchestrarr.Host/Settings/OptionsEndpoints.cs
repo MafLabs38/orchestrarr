@@ -3,6 +3,7 @@ using Orchestrarr.Core.Accounts;
 using Orchestrarr.Core.Settings;
 using Orchestrarr.Host.Accounts;
 using Orchestrarr.Host.Approvals;
+using Orchestrarr.Host.Live;
 
 namespace Orchestrarr.Host.Settings;
 
@@ -20,7 +21,7 @@ internal static class OptionsEndpoints
 
         options.MapGet("/", (OptionsService service) => Results.Ok(service.List())).RequireAuthorization(Permissions.FleetRead);
 
-        options.MapPut("/{id}", (string id, SetOptionRequest request, HttpContext context, OptionsService service, SignInService signIn, CancellationToken ct) => AccountResults.Run(async () =>
+        options.MapPut("/{id}", (string id, SetOptionRequest request, HttpContext context, OptionsService service, SignInService signIn, ILiveNotifier live, CancellationToken ct) => AccountResults.Run(async () =>
         {
             if (request.Value is not { } value)
             {
@@ -42,7 +43,7 @@ internal static class OptionsEndpoints
             {
                 return Refusal(known.LockedReason == "configuration" ? OptionRefusal.SetByConfiguration : OptionRefusal.LockedByHost);
             }
-            if (!value)
+            if (!value && known.LowersSecurityWhenOff)
             {
                 if (string.IsNullOrEmpty(request.Password))
                 {
@@ -55,7 +56,13 @@ internal static class OptionsEndpoints
             }
 
             var refusal = await service.SetAsync(id, value, context.User.FindFirst(ClaimTypes.NameIdentifier)!.Value, ct);
-            return refusal is null ? Results.Ok(service.List()) : Refusal(refusal.Value);
+            if (refusal is not null)
+            {
+                return Refusal(refusal.Value);
+            }
+            // An option can change what the table offers (ADR 0126)
+            live.Publish(LiveTopics.Problems);
+            return Results.Ok(service.List());
         })).RequireAuthorization(Permissions.OptionsManage);
     }
 

@@ -147,7 +147,8 @@ export type CeilingReason =
   | 'mergeMayDeploy'
   | 'imageMadeElsewhere'
   | 'nothingVerifies'
-  | 'nothingToRelease';
+  | 'nothingToRelease'
+  | 'stagingCannotBuild';
 
 export type ProblemKind =
   | 'dependencyUpdate'

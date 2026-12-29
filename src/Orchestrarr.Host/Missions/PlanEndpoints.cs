@@ -78,6 +78,7 @@ internal static class PlanEndpoints
                 return Results.Json(new ErrorResponse(ApiErrors.NotAnOperator), statusCode: StatusCodes.Status403Forbidden);
             }
             var report = await catalog.GetAsync(refresh: false, ct);
+            await ProblemsEndpoints.LearnBuildsAsync(ProblemsEndpoints.FullTable(TableInputs.Last(report, infrastructure), applications, time, policy), services, ct);
             var table = ProblemsEndpoints.VisibleTable(TableInputs.Last(report, infrastructure), applications, history, time, policy, services).ToDictionary(row => row.Id, StringComparer.Ordinal);
             // The lead thinks about each problem first (two at a time), then the problems are started one after the other: nothing is started that the lead did not plan, and no approval is used for a problem that has no plan.
             // A row is asked once, and the global stop is read again before each question: every question is a run of the subscription. Every row that was ticked is asked (the maintainer, 2026-12-01: what is validated goes),
