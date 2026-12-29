@@ -98,7 +98,7 @@ export default function LiveUpdates() {
       }
     }
 
-    open();
+    void open(); // it handles its own failure: it retries
     return () => {
       stopped = true;
       clearTimeout(retry);
