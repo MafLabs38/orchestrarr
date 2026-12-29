@@ -16,6 +16,12 @@ A mandate lived at most 60 minutes (`Missions:MandateMinutes`), whatever the bud
 
 The first real run of a free agent on a red pipeline showed that "the approved budget of minutes" was counted from the first attempt of the mission: the checks of the unchanged base and the preparation of the machine take about ten minutes each time, the agent was sent back twice by the controller (rightly: it asked for the failure to be reproduced), and the mandate expired while the agent was making progress. **A mission that is sent back starts another attempt, and the mandate is given the budget of minutes again** (`mandate.renewed`, written to the trail first, as for the issue of a mandate: a longer power is never granted on an entry that cannot be written), within the approval it falls inside. The time of the whole problem is still ended by `MaxHoursPerProblem` (the sweep) and the number of attempts is still the budget's (`MaxAttempts`).
 
+## Revision, 2026-12-29: the wait for a pipeline that the control plane set going
+
+A lot of a whole application was merged, its pipeline after the merge lost its runner and was run again (ADR 0116), and the mandate of the Git world expired eleven minutes before that second run ended green: the wait before the merge and the two waits after it had all been counted in one attempt, and the problem went to the maintainer with its change already in the integration branch.
+
+**When the control plane sets a pipeline going, the mandate of the mission that follows it gets that wait from that moment**: at a merge of the act gateway (of the Git world or of the release) and when failed jobs are run again after a merge, the mandate is extended to now plus `Missions:PipelineWaitMinutes`, never past the approval, written to the trail first. It is never shortened. The runner that waits starts its own wait over once when the control plane says that failed jobs run again (`runsAgain`). `MaxHoursPerProblem` still bounds the whole problem.
+
 ## Consequences
 
 - A deployment that still sets `Missions:MandateMinutes` is not harmed: the key is ignored.

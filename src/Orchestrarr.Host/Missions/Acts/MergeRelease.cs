@@ -10,7 +10,7 @@ namespace Orchestrarr.Host.Missions.Acts;
 /// as the change of the version of images that the applications of the problem run in production, each of which the runner of staging started by itself, and only when the grant of every application of the problem reaches
 /// the release world. Where the release stands is then read from the forge (the versions that the change wrote) and from Portarr (what each application runs), never from the worker's word.
 /// </summary>
-internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForgeActs acts, IProductionView production, IGrantSource grants, MergeReleaseReading reading)
+internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForgeActs acts, IProductionView production, IGrantSource grants, MergeReleaseReading reading, MissionsOptions settings)
 {
     public async Task<IResult> ActAsync(string id, ActTarget target, int number, CancellationToken ct)
     {
@@ -57,6 +57,10 @@ internal sealed class MergeRelease(ActSupport support, ReleaseForge forge, IForg
         var merged = await acts.MergePullRequestAsync(repository, number, commit, ct);
         support.Say(id, merged.Merged ? $"merged pull request #{number} ({ActSupport.Short(merged.Commit)}): in this repository the merge is the release" : $"the forge refused the merge of the release: {merged.Error}");
         await support.RecordOrSayAsync(id, GatedAct.Deploy, merged.Merged ? $"{repository}#{number}: {commit} merged as {merged.Commit}, which is its release" : $"{repository}#{number}: the merge of {commit}, which is its release, refused by the forge: {merged.Error}", "the audit trail could not be written after the release", ct);
+        if (merged.Merged)
+        {
+            await support.AllowForPipelineAsync(id, settings, ct);
+        }
         support.Changed(id);
         return Results.Ok(new MissionActResponse(merged.Merged, merged.Merged ? null : merged.Error, [], Retry: !merged.Merged && (merged.ChecksPending || merged.Transient) && !merged.ReviewRequired, merged.Commit));
     }

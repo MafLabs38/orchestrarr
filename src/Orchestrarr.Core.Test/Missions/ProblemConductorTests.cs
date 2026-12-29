@@ -564,6 +564,27 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_mission_that_follows_a_pipeline_the_control_plane_set_going_gets_that_wait_from_now_within_its_approval()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor);
+        var id = staging.Mission!.Id;
+        (await conductor.AllowForPipelineAsync(id, TimeSpan.FromMinutes(90), Ct)).Ok.Should().BeFalse("a mission that has not started follows nothing");
+        await conductor.StartedAsync(id, Ct);
+        // 15 of its 20 minutes are gone when the pipeline starts
+        _time.Advance(TimeSpan.FromMinutes(15));
+
+        (await conductor.AllowForPipelineAsync(id, TimeSpan.FromMinutes(30), Ct)).Ok.Should().BeTrue();
+
+        _mandates.Get(staging.Mandate!.Id)!.ExpiresAt.Should().Be(_time.GetUtcNow().AddMinutes(30));
+        _time.Advance(TimeSpan.FromMinutes(10));
+        (await conductor.SweepAsync(Ct)).Should().Be(0, "the end it had is past, and it has time left");
+
+        _ = await conductor.AllowForPipelineAsync(id, TimeSpan.FromDays(30), Ct);
+        _mandates.Get(staging.Mandate.Id)!.ExpiresAt.Should().Be(_problems.Get("problem-1")!.Approval.ExpiresAt);
+    }
+
+    [Fact]
     public async Task A_renewal_never_goes_beyond_the_approval()
     {
         // The approval ends 5 minutes after the send-back, before the 20 minutes of a new attempt

@@ -48,13 +48,14 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
         var merged = pullRequest is { State: ReleasePullRequest.Merged };
         var pipeline = merged ? (await forge.Pulls.ReadAsync(repository, pullRequest!.Number, ct))?.MergeChecks ?? ChecksState.Unknown : ChecksState.Unknown;
         // A pipeline that is red on the merge is run again once before it is called a failure (ADR 0116): while its failed jobs run again, it is a pipeline that is not over
-        if (pipeline == ChecksState.Failing && pullRequest is { MergeCommit: { Length: > 0 } mergeCommit } && await reruns.RunsAgainAfterMergeAsync(target.Mission, repository, mergeCommit, ct))
+        var again = pipeline == ChecksState.Failing && pullRequest is { MergeCommit: { Length: > 0 } mergeCommit } && await reruns.RunsAgainAfterMergeAsync(target.Mission, repository, mergeCommit, ct);
+        if (again)
         {
             pipeline = ChecksState.Pending;
         }
         if (description.DeployStatus is { } deployStatus)
         {
-            return await ByDeployStatusAsync(target, pullRequest, pipeline, deployStatus, ct);
+            return (await ByDeployStatusAsync(target, pullRequest, pipeline, deployStatus, ct)) with { RunsAgain = again };
         }
         var published = merged ? await forge.Releases.LatestReleaseAsync(repository, ct) : null;
         // A change of the pipeline or of the development dependencies only ships nothing: a release tool publishes no release for it, and what is left to see is that production is up
@@ -68,7 +69,7 @@ internal sealed class ReleaseState(ActSupport support, ReleaseForge forge, IAppl
                 running.Add(new(application, await production.ReadAsync(application, ct)));
             }
         }
-        return ReleaseObserver.ObserveAll(repository, pullRequest, pipeline, published, running, nothingShipped);
+        return ReleaseObserver.ObserveAll(repository, pullRequest, pipeline, published, running, nothingShipped) with { RunsAgain = again };
     }
 
     // A release branch that a deployer applies and says so with a commit status (ADR 0122): no release is published; the status of the commit of the merge and the applications of the problem are what is read

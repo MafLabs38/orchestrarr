@@ -648,6 +648,34 @@ public sealed class MissionWorldsApiTests
         factory.Services.GetRequiredService<IMissionStore>().ForProblem("p-worlds").Select(mission => mission.World).Should().Equal(World.Staging, World.Git, World.Release);
     }
 
+    // The wait for a pipeline is not time of the agent: a merge, and failed jobs that run again, each give the mandate that wait from then (ADR 0082)
+    [Fact]
+    public async Task The_merge_and_the_re_run_of_a_red_pipeline_each_give_the_mission_the_time_of_that_pipeline()
+    {
+        var forge = new FakeForge();
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var factory = new WorldsFactory(forge) { Clock = clock };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        DateTimeOffset End() => factory.Services.GetRequiredService<IMandateLedger>().Get(factory.Services.GetRequiredService<IMissionStore>().Get(git)!.MandateId!)!.ExpiresAt;
+        var wait = TimeSpan.FromMinutes(factory.Services.GetRequiredService<MissionsOptions>().PipelineWaitMinutes);
+        var issued = End();
+        clock.Advance(issued - clock.GetUtcNow() - TimeSpan.FromMinutes(5));
+
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        End().Should().Be(clock.GetUtcNow() + wait);
+
+        clock.Advance(wait - TimeSpan.FromMinutes(5));
+        forge.MergeChecks = ChecksState.Failing;
+        var pipeline = await runner.GetFromJsonAsync<JsonElement>($"/api/v1/runner/missions/{git}/pipeline", Ct);
+        pipeline.GetProperty("runsAgain").GetBoolean().Should().BeTrue("the runner starts its own wait over");
+        End().Should().Be(clock.GetUtcNow() + wait);
+    }
+
     // --- a repository whose merge is its release (ADR 0119)
 
     private static readonly ApplicationCatalog ReleasedByMerge = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/shop", "kind": "own", "source": "example/shop", "promote": { "mergeIsRelease": true } } ] }""");

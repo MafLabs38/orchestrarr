@@ -27,6 +27,9 @@ internal sealed class ActSupport(RepairWork work, IMandateLedger mandates, Missi
 
     public RepairRegistry? Repairs => repairs;
 
+    /// <summary>After a merge that the gateway made: the pipeline that it set going is not time of the agent (ADR 0082).</summary>
+    public Task AllowForPipelineAsync(string id, MissionsOptions settings, CancellationToken ct) => conductor.AllowForPipelineAsync(id, TimeSpan.FromMinutes(settings.PipelineWaitMinutes), ct);
+
     /// <summary>The mission is the runner's, it has started, and its problem is a pull request on one repository; null otherwise.</summary>
     public ActTarget? Open(string id, string runner) =>
         Owns(id, runner) && missions.Get(id) is { State: MissionState.Running } mission && problems.Get(mission.ProblemId)?.Entry is { Repositories.Count: 1 } entry ? new ActTarget(mission, entry) : null;

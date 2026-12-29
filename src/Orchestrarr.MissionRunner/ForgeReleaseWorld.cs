@@ -171,10 +171,17 @@ public sealed class ForgeReleaseWorld(IMissionControlPlane controlPlane, Mission
     {
         var deadline = DateTimeOffset.UtcNow.AddMinutes(options.ReleaseWaitMinutes);
         string? lastSaid = null;
+        var startedOver = false;
         await using var waiting = await StepReport.BeginAsync(StepNames.ReleaseWait);
         while (true)
         {
             var state = await controlPlane.ReleaseStateAsync(mission.MissionId, cancellationToken);
+            // Failed jobs that run again are a pipeline that starts over: it gets its time once more
+            if (state.RunsAgain && !startedOver)
+            {
+                startedOver = true;
+                deadline = DateTimeOffset.UtcNow.AddMinutes(options.ReleaseWaitMinutes);
+            }
             if (state.State != MissionReleaseState.Waiting || DateTimeOffset.UtcNow >= deadline)
             {
                 if (state.State == MissionReleaseState.Verified)

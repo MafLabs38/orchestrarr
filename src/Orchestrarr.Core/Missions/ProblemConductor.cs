@@ -543,11 +543,36 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
             return;
         }
         var until = MandateEnd(time.GetUtcNow() + after, mission.Budget, run.Approval.ExpiresAt);
-        if (until <= mandate.ExpiresAt || !await RequiredAsync(MissionAuditEvents.MandateRenewed, id, Text($"attempt {mission.SendBacks + 1}{(mission.InfrastructureRetries > 0 ? $", try {mission.InfrastructureRetries} after a fault of the infrastructure" : string.Empty)}, until {until:u}"), CancellationToken.None))
+        await ExtendMandateAsync(mandate, until, Text($"attempt {mission.SendBacks + 1}{(mission.InfrastructureRetries > 0 ? $", try {mission.InfrastructureRetries} after a fault of the infrastructure" : string.Empty)}, until {until:u}"));
+    }
+
+    /// <summary>
+    /// A pipeline that the control plane has just set going (its merge, the failed jobs that it runs again) is not time of the agent: the mandate of the mission that follows it gets that wait from now, within the approval it
+    /// falls inside (ADR 0082). Without it, a slow pipeline ended a mission whose change was already merged, a few minutes before it went green.
+    /// </summary>
+    public Task<ConductResult> AllowForPipelineAsync(string missionId, TimeSpan wait, CancellationToken cancellationToken) =>
+        OnMissionAsync(missionId, async mission =>
         {
-            return;
+            if (mission.State != MissionState.Running || problems.Get(mission.ProblemId) is not { State: ProblemState.InProgress } run)
+            {
+                return ConductResult.Fail("no mission is running: nothing waits for this pipeline");
+            }
+            if (mission.MandateId is { } id && mandates.Get(id) is { } mandate && !mandates.IsRevoked(id))
+            {
+                var end = time.GetUtcNow() + wait;
+                var until = end < run.Approval.ExpiresAt ? end : run.Approval.ExpiresAt;
+                await ExtendMandateAsync(mandate, until, Text($"the wait for a pipeline that the control plane set going, until {until:u}"));
+            }
+            return ConductResult.Success(mission);
+        }, cancellationToken);
+
+    // A longer power is written to the trail first: if the trail cannot take it, the mandate keeps the end it has
+    private async Task ExtendMandateAsync(Mandate mandate, DateTimeOffset until, string why)
+    {
+        if (until > mandate.ExpiresAt && await RequiredAsync(MissionAuditEvents.MandateRenewed, mandate.Id, why, CancellationToken.None))
+        {
+            mandates.Extend(mandate.Id, until);
         }
-        mandates.Extend(id, until);
     }
 
     // The controller escalated: a decision for the maintainer. The mission ends, its mandate is revoked, and the problem waits as Escalated, told, never as a failure.

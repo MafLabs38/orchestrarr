@@ -110,6 +110,23 @@ public sealed class ForgeReleaseWorldTests
     }
 
     [Fact]
+    public async Task Failed_jobs_that_run_again_give_the_wait_for_production_its_time_once_more()
+    {
+        var options = Options();
+        // A wait that is already over, which lets a test see the one that starts over
+        options.ReleaseWaitMinutes = 0;
+        var plane = Plane();
+        plane.ReleaseAsync("m1", Arg.Any<CancellationToken>()).Returns(Released());
+        plane.ReleaseStateAsync("m1", Arg.Any<CancellationToken>()).Returns(
+            _ => { options.ReleaseWaitMinutes = 1; return State(MissionReleaseState.Waiting, "the failed jobs run again") with { RunsAgain = true }; },
+            _ => State(MissionReleaseState.Verified, "ok", "1.0.0"));
+
+        var dossier = await new ForgeReleaseWorld(plane, options).RunAsync(Mission(), _ => Task.CompletedTask, Ct);
+
+        dossier.Claim.Should().Contain("verified in production");
+    }
+
+    [Fact]
     public async Task The_release_is_asked_again_while_only_the_pipeline_of_its_pull_request_stands_in_the_way()
     {
         var plane = Plane();
