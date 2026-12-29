@@ -426,6 +426,9 @@ public sealed class MissionWorldsApiTests
         /// <summary>The descriptions of the applications, when a test needs one.</summary>
         public IApplicationCatalog? Catalog { get; init; }
 
+        /// <summary>Which repositories Gradle builds, as the forge would say (ADR 0126); unset, the host has no reader of them.</summary>
+        public IRepositoryBuilds? Builds { get; init; }
+
         /// <summary>A clock that a test moves, when it needs to wait for what the driver asks again after a while.</summary>
         public Microsoft.Extensions.Time.Testing.FakeTimeProvider? Clock { get; init; }
 
@@ -475,6 +478,10 @@ public sealed class MissionWorldsApiTests
                 services.AddSingleton<IPullRequestFacts>(forge);
                 services.AddSingleton<IReviewDecisions>(forge);
                 services.AddSingleton<IRepositoryFrames>(Frames);
+                if (Builds is not null)
+                {
+                    services.AddSingleton(Builds);
+                }
                 services.AddSingleton<IForgeActs>(forge);
                 services.AddSingleton<IReleaseSource>(forge);
                 services.AddSingleton<IProductionView>(Production);
@@ -1645,19 +1652,42 @@ public sealed class MissionWorldsApiTests
         (await starter.StartOrQueueAsync(Prepared("p-b", 8, "example/shop"), Ct)).Refusal.Should().Be("alreadyQueued");
     }
 
-    [Fact]
-    public async Task With_the_option_that_keeps_gradle_out_of_staging_on_a_repository_that_may_be_one_starts_nothing()
+    private sealed class Gradle(bool answer) : IRepositoryBuilds
     {
-        using var factory = new WorldsFactory(new FakeForge());
-        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        public Task<bool?> UsesGradleAsync(string repository, CancellationToken cancellationToken) => Task.FromResult<bool?>(answer);
+    }
+
+    private static void KeepGradleOut(WorldsFactory factory) =>
         _ = factory.Services.GetRequiredService<Orchestrarr.Core.Settings.IOptionStore>().TrySet(Orchestrarr.Core.Settings.OptionIds.RefuseAndroidBuilds, true, DateTimeOffset.UtcNow, "alice");
+
+    [Fact]
+    public async Task With_the_option_on_a_repository_that_gradle_builds_starts_nothing()
+    {
+        using var factory = new WorldsFactory(new FakeForge()) { Builds = new Gradle(true) };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+        KeepGradleOut(factory);
 
         var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
 
-        // This host has no reader of the forge: whether Gradle builds the repository is not known, so it is not started
         refused.Refusal.Should().Be("stagingCannotBuild");
         refused.Detail.Should().Contain("example/shop").And.Contain("Gradle");
         factory.Services.GetRequiredService<IProblemStore>().Get("p-a").Should().BeNull("nothing ran");
+    }
+
+    [Fact]
+    public async Task With_the_option_on_the_table_reads_the_repositories_itself_and_says_why_their_rows_have_no_action()
+    {
+        using var factory = new WorldsFactory(new FakeForge()) { Builds = new Gradle(true) };
+        using var person = factory.CreateClient();
+        person.DefaultRequestHeaders.Add("X-Orchestrarr-Request", "test");
+        (await person.PostAsJsonAsync("/api/v1/auth/login", new { name = AccountsApiFactory.AdminName, password = AccountsApiFactory.AdminPassword }, Ct)).EnsureSuccessStatusCode();
+        async Task<List<(string?, string?)>> Rows() => [.. (await person.GetFromJsonAsync<JsonElement>("/api/v1/problems", Ct)).GetProperty("rows").EnumerateArray()
+            .Select(row => (row.GetProperty("goesUpTo").GetString(), row.GetProperty("why").GetString()))];
+        (await Rows()).Should().Contain(row => row.Item1 != "noAction", "the option is off by default");
+
+        KeepGradleOut(factory);
+
+        (await Rows()).Should().Contain(("noAction", "stagingCannotBuild")).And.OnlyContain(row => row.Item1 == "noAction");
     }
 
     [Fact]

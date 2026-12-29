@@ -91,7 +91,6 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) } };
     private readonly Dictionary<string, ApplicationDescription> _byId;
-
     private readonly HashSet<string> _android;
 
     private ApplicationCatalog(Dictionary<string, ApplicationDescription> byId, HashSet<string> android, string version)

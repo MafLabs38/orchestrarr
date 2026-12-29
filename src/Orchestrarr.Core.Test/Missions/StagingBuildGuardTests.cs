@@ -98,16 +98,24 @@ public sealed class StagingBuildGuardTests
     }
 
     [Fact]
-    public async Task A_repository_that_cannot_be_read_is_not_started_and_is_read_again_the_next_time()
+    public async Task Nothing_is_kept_out_on_a_guess_and_a_failed_reading_is_tried_again_soon()
     {
         Gradle("o/app", null);
         var guard = Guard();
 
-        (await guard.WhyRefusedAsync("o/app", Ct)).Should().Contain("could not be read");
-        guard.Refuses("o/app").Should().BeFalse("the table does not say what was not read");
+        (await guard.WhyRefusedAsync("o/app", Ct)).Should().BeNull("a fault of the forge never puts a problem aside");
+        await guard.LearnAsync(["o/app"], Ct);
+        await _builds.Received(1).UsesGradleAsync("o/app", Arg.Any<CancellationToken>());
 
-        Gradle("o/app", false);
-        (await guard.WhyRefusedAsync("o/app", Ct)).Should().BeNull();
+        _time.Advance(TimeSpan.FromMinutes(2));
+        Gradle("o/app", true);
+        (await guard.WhyRefusedAsync("o/app", Ct)).Should().Contain("Gradle");
+
+        // What was read before stands while the forge cannot answer
+        _time.Advance(TimeSpan.FromMinutes(11));
+        Gradle("o/app", null);
+        (await guard.WhyRefusedAsync("o/app", Ct)).Should().Contain("Gradle");
+        guard.Refuses("o/app").Should().BeTrue();
     }
 
     [Fact]

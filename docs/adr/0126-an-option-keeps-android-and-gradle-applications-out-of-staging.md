@@ -12,8 +12,9 @@ A staging machine of modest compute cannot compile an Android application with G
 
 1. **One option**, `staging.refuse-android-builds`, on the screen of options, **off by default**. It lowers no security: whoever may manage the options turns it either way, on any host, with no password, and the change is traced.
 2. **What it keeps out**: a repository that the description says is built for Android (`platform: android` on one of its applications), or whose default branch holds a Gradle build file (`build.gradle`, `build.gradle.kts`, `settings.gradle`, `settings.gradle.kts`, anywhere in its tree). The description covers what has no such file (an application whose Android project is generated at build time); the tree covers what the description does not say.
-3. **Where it applies**: a row of such a repository has no action, with the reason, so it cannot be validated; and no problem of such a repository starts, a problem that already waited in the line included. A repository whose tree cannot be read is not started while the option is on.
-4. **All its rows**, not only those that compile: the lot is the whole application, and staging proves a change by building the repository.
+3. **Where it applies**, where the missions run (the development test bed): a row of such a repository has no action, with the reason, so it cannot be validated; and no problem of such a repository starts, a problem that already waited in the line included.
+4. **Nothing is kept out on a guess.** A tree that cannot be read (the forge does not answer, or cuts the tree short with no Gradle file in what it gave) keeps what was read of it before, if anything, and is read again a minute later: a fault of the forge never puts a validated problem aside. A store of options that cannot be read is read as the default, off.
+5. **All its rows**, not only those that compile: the lot is the whole application, and staging proves a change by building the repository.
 
 ## Alternatives
 
