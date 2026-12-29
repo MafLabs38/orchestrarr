@@ -1,3 +1,4 @@
+using System.Globalization;
 namespace Orchestrarr.MissionRunner;
 
 /// <summary>The settings of the agent that works in the staging world (<c>MissionRunner:Repair</c>): Claude Code, free on a staging machine, in a container, under the subscription of the maintainer (ADR 0048, ADR 0076).</summary>
@@ -43,7 +44,20 @@ public sealed class RepairSettings
     /// <summary>The values that go into a script or a command line are checked here, so that a setting cannot carry anything but a name.</summary>
     public void Validate()
     {
+        ValidateRepositoryUrl();
         ValidateFree();
+    }
+
+    /// <summary>The address of a repository on the forge: the clone, and the host that the credential's helper answers for, both come from it.</summary>
+    public string RepositoryUrl(string repository) => string.Format(CultureInfo.InvariantCulture, FreeRepositoryUrl, repository);
+
+    // On every runner: the address goes into a script on the staging machine, with a free agent or without
+    private void ValidateRepositoryUrl()
+    {
+        if (!FreeRepositoryUrl.StartsWith("https://", StringComparison.Ordinal) || !FreeRepositoryUrl.Contains("{0}", StringComparison.Ordinal) || FreeRepositoryUrl.Contains('@', StringComparison.Ordinal) || FreeRepositoryUrl.Any(char.IsWhiteSpace) || FreeRepositoryUrl.IndexOfAny(['\'', '"', '`', '$', ';', '&', '|']) >= 0)
+        {
+            throw new InvalidOperationException("MissionRunner:Repair:FreeRepositoryUrl must be a plain https address with {0} for the repository and no credential.");
+        }
     }
 
     // Checked only when configured: the free agent has a plain image name, a number of turns and a time in range, and the files that it names
@@ -57,10 +71,6 @@ public sealed class RepairSettings
             || !System.Text.RegularExpressions.Regex.IsMatch(Model, "^[A-Za-z0-9._-]{1,40}$", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromMilliseconds(250)))
         {
             throw new InvalidOperationException("MissionRunner:Repair: the free agent's image and the model must be plain names.");
-        }
-        if (!FreeRepositoryUrl.StartsWith("https://", StringComparison.Ordinal) || !FreeRepositoryUrl.Contains("{0}", StringComparison.Ordinal) || FreeRepositoryUrl.Contains('@', StringComparison.Ordinal) || FreeRepositoryUrl.Any(char.IsWhiteSpace) || FreeRepositoryUrl.IndexOfAny(['\'', '"', '`', '$', ';', '&', '|']) >= 0)
-        {
-            throw new InvalidOperationException("MissionRunner:Repair:FreeRepositoryUrl must be a plain https address with {0} for the repository and no credential.");
         }
         if (JournalMcpUrl is { Length: > 0 } && (!Uri.TryCreate(JournalMcpUrl, UriKind.Absolute, out var journal) || journal.Scheme != Uri.UriSchemeHttps || journal.UserInfo.Length > 0 || JournalMcpUrl.Any(char.IsWhiteSpace) || JournalMcpUrl.IndexOfAny(['\'', '"', '`', '$', ';', '&', '|']) >= 0
             || JournalKeyFile is not { Length: > 0 } || !File.Exists(JournalKeyFile)))

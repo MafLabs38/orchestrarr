@@ -44,9 +44,7 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
         var timeout = TimeSpan.FromMinutes(options.StepTimeoutMinutes);
         var evidence = new List<string>();
         await report($"Fetching {mission.Repository} pull request #{number}");
-        var checkout = await StepReport.RunAsync(StepNames.Fetch, () => OnMachineAsync(machine,
-            $"rm -rf ~/work && mkdir -p ~/work && cd ~/work && git clone --quiet https://github.com/{mission.Repository}.git repo && cd repo && git fetch --quiet origin pull/{number}/head:pr && echo \"HEAD $(git rev-parse pr)\" && git checkout --quiet pr && {MergeResult}",
-            timeout, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
+        var checkout = await StepReport.RunAsync(StepNames.Fetch, () => CheckoutAsync(mission, machine, number, timeout, cancellationToken), result => result.ExitCode != 0 || result.TimedOut);
         Keep(evidence, "checkout", checkout);
         var head = HeadLine().Match(checkout.Output) is { Success: true } found ? found.Groups[1].Value : null;
         var tree = TreeLine().Match(checkout.Output) is { Success: true } treeFound ? treeFound.Groups[1].Value : null;
@@ -411,6 +409,22 @@ public sealed partial class StagingProof(IShell shell, MissionRunnerOptions opti
             + $"if [ $rc -eq 0 ]; then sleep {StackSettleSeconds}; bad=$({dc} ps -a --format '{{{{.Service}}}} {{{{.State}}}} {{{{.ExitCode}}}}' | awk '{StoppedFilter}'); "
             + "if [ -n \"$bad\" ]; then rc=1; fi; fi; "
             + $"{dc} logs --no-color --tail 15 || true; {dc} ps -a || true; if [ -n \"$bad\" ]; then echo \"stopped on an error: $bad\"; fi; {dc} down -v --remove-orphans -t 5 >/dev/null 2>&1 || true; echo \"stack exit $rc\"; exit $rc)";
+    }
+
+    // The pull request on the machine, merged onto its base. What is read of the forge (the clone and the fetch) is a command of its own: a private repository gives it a credential (ADR 0113), which the checkout and the
+    // merge that follow never see
+    private async Task<ShellResult> CheckoutAsync(ClaimedMission mission, string machine, int number, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        var read = $"rm -rf ~/work && mkdir -p ~/work && cd ~/work && git clone --quiet {options.Repair.RepositoryUrl(mission.Repository)} repo && cd repo && git fetch --quiet origin pull/{number}/head:pr";
+        var fetched = change is { IsConfigured: true }
+            ? await change.ReadForgeAsync(mission, machine, read, timeout, cancellationToken)
+            : await OnMachineAsync(machine, read, timeout, cancellationToken);
+        if (fetched.ExitCode != 0 || fetched.TimedOut)
+        {
+            return fetched;
+        }
+        var merged = await OnMachineAsync(machine, $"cd ~/work/repo && echo \"HEAD $(git rev-parse pr)\" && git checkout --quiet pr && {MergeResult}", timeout, cancellationToken);
+        return merged with { Output = fetched.Output + "\n" + merged.Output };
     }
 
     private Task<ShellResult> OnMachineAsync(string machine, string script, TimeSpan timeout, CancellationToken cancellationToken) =>

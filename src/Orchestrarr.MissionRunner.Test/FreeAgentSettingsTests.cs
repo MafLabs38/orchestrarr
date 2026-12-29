@@ -44,6 +44,14 @@ public sealed class FreeAgentSettingsTests : IDisposable
     }
 
     [Fact]
+    public void An_address_is_checked_on_a_runner_with_no_free_agent_too()
+    {
+        var settings = new RepairSettings { FreeRepositoryUrl = "https://user:pw@github.com/{0}.git" };
+
+        settings.Invoking(configured => configured.Validate()).Should().Throw<InvalidOperationException>();
+    }
+
+    [Fact]
     public void An_image_a_model_a_range_or_a_missing_file_is_refused()
     {
         Settings(change => change.FreeImage = "Bad Image").Invoking(configured => configured.Validate()).Should().Throw<InvalidOperationException>();
