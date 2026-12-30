@@ -11,6 +11,9 @@ public sealed partial class MissionRunnerOptions
     /// <summary>The most missions of the Git world that a runner works on at once: more would not be a bound, and the forge and the agents would be the first to refuse.</summary>
     public const int MaxGitLanes = 10;
 
+    /// <summary>The most releases by the forge that a runner follows at once.</summary>
+    public const int MaxReleaseLanes = 10;
+
     /// <summary>The name that its token carries in the control plane's <c>Tasks:Runners</c> and that its mandates name.</summary>
     public string Name { get; set; } = "runner-staging";
 
@@ -37,6 +40,9 @@ public sealed partial class MissionRunnerOptions
 
     /// <summary>How many missions of the Git world the runner works on at once (ADR 0053). The Git world has no machine, so its capacity is a limit that is set, not a count: the forge and the agents are what saturates. 1 by default.</summary>
     public int GitLanes { get; set; } = 1;
+
+    /// <summary>How many releases by the forge the runner follows at once (ADR 0128). Such a release holds no machine and mostly waits (a pipeline, a rollout, the source read again), so one that waits does not hold the others. A release on a deployment machine has that machine's lane instead. 3 by default.</summary>
+    public int ReleaseLanes { get; set; } = 3;
 
     /// <summary>The tool that puts a staging machine back to its reference (<c>lab.sh</c>): called as <c>tool reset machine</c>.</summary>
     public string? LabTool { get; set; }
@@ -140,6 +146,10 @@ public sealed partial class MissionRunnerOptions
         {
             throw new InvalidOperationException($"MissionRunner:GitLanes must be 1 to {MaxGitLanes}.");
         }
+        if (ReleaseLanes is < 1 or > MaxReleaseLanes)
+        {
+            throw new InvalidOperationException($"MissionRunner:ReleaseLanes must be 1 to {MaxReleaseLanes}.");
+        }
         if (PipelineAskSeconds is < 1 or > MaxPipelineAskSeconds || PipelineWaitMinutes < 1 || PipelineStartMinutes < 1 || StepTimeoutMinutes < 1 || StackWaitSeconds < 10 || StackWaitSeconds >= StepTimeoutMinutes * 60 || !DeploymentPort.IsValidBase(DeployPortBase))
         {
             throw new InvalidOperationException("MissionRunner: PipelineAskSeconds must be 1 to 300, PipelineWaitMinutes, PipelineStartMinutes and StepTimeoutMinutes at least 1, StackWaitSeconds at least 10 and below the step's timeout, and DeployPortBase must leave room for 100 ports below 65535.");
@@ -206,7 +216,7 @@ public sealed partial class MissionRunnerOptions
             }
             else if (string.Equals(world, "Release", StringComparison.OrdinalIgnoreCase))
             {
-                lanes["Release"] = DeployMachineList().Count;
+                lanes["Release"] = ReleasesByForge ? ReleaseLanes : DeployMachineList().Count;
             }
             else if (string.Equals(world, "Git", StringComparison.OrdinalIgnoreCase))
             {

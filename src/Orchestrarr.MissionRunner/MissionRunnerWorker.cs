@@ -21,7 +21,7 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) =>
         await Task.WhenAll(LanesOf().Select(lane => RunLaneAsync(lane, stoppingToken)));
 
-    /// <summary>The lanes of the worlds that the runner serves and has work for, the later worlds first: a machine of each, a slot of the Git world for each of its lanes.</summary>
+    /// <summary>The lanes of the worlds that the runner serves and has work for, the later worlds first: a machine of each, a slot of the Git world (and of the releases by the forge) for each of its lanes.</summary>
     internal IReadOnlyList<Lane> LanesOf()
     {
         var known = works.Select(work => work.World).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -31,12 +31,15 @@ public sealed partial class MissionRunnerWorker(IMissionControlPlane controlPlan
             lanes.AddRange(world switch
             {
                 "Staging" => MachineLanes(world, options.StagingMachineList()),
-                "Release" => MachineLanes(world, options.DeployMachineList()),
-                _ => Enumerable.Range(0, options.GitLanes).Select(_ => new Lane(world, null)),
+                "Release" => options.ReleasesByForge ? Slots(world, options.ReleaseLanes) : MachineLanes(world, options.DeployMachineList()),
+                _ => Slots(world, options.GitLanes),
             });
         }
         return lanes;
     }
+
+    // Lanes that hold no machine: a set number of missions at once
+    private static IEnumerable<Lane> Slots(string world, int count) => Enumerable.Range(0, count).Select(_ => new Lane(world, null));
 
     // A lane for each machine; a runner that was given none (validation refuses it, a test may) has one lane with no machine, as it always had
     private static IEnumerable<Lane> MachineLanes(string world, IReadOnlyList<string> machines) => machines.Count == 0 ? [new Lane(world, null)] : machines.Select(machine => new Lane(world, machine));

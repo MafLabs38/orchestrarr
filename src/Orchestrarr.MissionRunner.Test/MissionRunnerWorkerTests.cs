@@ -369,6 +369,18 @@ public sealed class MissionRunnerWorkerTests
     }
 
     [Fact]
+    public void Releases_by_the_forge_hold_no_machine_and_one_that_waits_does_not_hold_the_others()
+    {
+        var options = Ready(set => (set.ReleaseBy, set.StagingMachines) = ("Forge", ["staging-1"]));
+        IWorldWork[] works = [new Probe("Staging"), new Probe("Release")];
+
+        var lanes = new MissionRunnerWorker(Substitute.For<IMissionControlPlane>(), works, options, NullLogger<MissionRunnerWorker>.Instance).LanesOf();
+
+        lanes.Select(lane => $"{lane.World}:{lane.Machine}").Should().Equal("Release:", "Release:", "Release:", "Staging:staging-1");
+        options.LanesByWorld()["Release"].Should().Be(3);
+    }
+
+    [Fact]
     public async Task Two_staging_machines_work_on_two_missions_at_once_each_on_its_own_machine()
     {
         var plane = Substitute.For<IMissionControlPlane>();
@@ -484,6 +496,12 @@ public sealed class MissionRunnerWorkerTests
         {
             var lanes = () => Ready(set => set.GitLanes = wrong);
             lanes.Should().Throw<InvalidOperationException>().WithMessage("*GitLanes*");
+        }
+
+        foreach (var wrong in new[] { 0, MissionRunnerOptions.MaxReleaseLanes + 1 })
+        {
+            var lanes = () => Ready(set => set.ReleaseLanes = wrong);
+            lanes.Should().Throw<InvalidOperationException>().WithMessage("*ReleaseLanes*");
         }
     }
     private sealed class Answering(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
