@@ -1,6 +1,7 @@
 # 0118: Only a branch that deploys needs the update rule for the agent's credential
 
 - **Status**: proposed (accepted when the pull request that carries it is merged)
+- **Superseded** (2026-12-30) by [ADR 0127](0127-the-agents-credential-asks-nothing-of-the-repositorys-rules.md): no rule is a condition any more.
 - **Date**: 2026-12-24
 - **Spec**: D-174 ([SPEC.md](../SPEC.md)). Revises the check of [ADR 0057](0057-the-control-plane-justifies-the-powers-on-a-pipeline.md) (the credential of a free agent is handed out only where the forge keeps it from merging).
 
