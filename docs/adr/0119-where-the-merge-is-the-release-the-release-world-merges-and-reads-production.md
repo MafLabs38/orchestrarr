@@ -23,7 +23,7 @@ The maintainer asked for these applications to be maintained to production like 
 ## Consequences
 
 - A third-party application whose version is written in a GitOps repository goes from the row to production with no hand: staging starts the image, the pull request is opened, its pipeline passes, the release world merges it and reads the application in Portarr.
-- **A merge by Orchestrarr now deploys.** What bounds it: the declaration, the grant of each application, the approval, the files of point 4, the proof of point 3 and the pipeline. The credential that merges is the gateway's (ADR 0043), never the agent's, which the forge keeps from that branch (ADR 0118).
+- **A merge by Orchestrarr now deploys.** What bounds it: the declaration, the grant of each application, the approval, the files of point 4, the proof of point 3 and the pipeline. The credential that merges is the gateway's (ADR 0043), never the agent's. *(Since [ADR 0127](0127-the-agents-credential-asks-nothing-of-the-repositorys-rules.md), 2026-12-30, the forge is no longer asked to keep the agent's token from that branch.)*
 - The tree that the merge makes is not compared with a tree that staging proved: what is proved is each image, and what is bounded is each line. A base that moved brings what is already in production, and nothing of the change.
 - **An image that does not stay up alone with no setting** (it needs a database, a variable) is not proved by the runner: its release is refused and a person merges the pull request. So is a version written on a line of its own (a `newTag` of a kustomization): the line alone does not name its image.
 - An image that is written by digest only, with no tag, is not read as a change of version: a person merges it.
