@@ -18,4 +18,5 @@ Two releases never touch the same repository: one problem of a repository is in 
 
 - A release that waits no longer holds the releases of other applications.
 - Releases of several applications can reach production in the same minutes.
+- Two repositories can change one application (`promote.applications`, ADR 0125; a repository whose merge deploys an image of another, ADR 0119). Their releases may then be verified at the same moment, and an application that one of them breaks reads unhealthy for both: the other one is fixed forward for a fault that is not its own. It could already happen one after the other; side by side it is more likely. No lock is added.
 - The wait itself is not shortened: a source that goes on reporting findings published after the validation is still waited for, up to `MissionRunner:SourceWaitMinutes`.

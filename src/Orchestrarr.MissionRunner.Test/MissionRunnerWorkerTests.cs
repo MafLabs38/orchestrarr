@@ -497,6 +497,12 @@ public sealed class MissionRunnerWorkerTests
             var lanes = () => Ready(set => set.GitLanes = wrong);
             lanes.Should().Throw<InvalidOperationException>().WithMessage("*GitLanes*");
         }
+
+        foreach (var wrong in new[] { 0, MissionRunnerOptions.MaxReleaseLanes + 1 })
+        {
+            var lanes = () => Ready(set => set.ReleaseLanes = wrong);
+            lanes.Should().Throw<InvalidOperationException>().WithMessage("*ReleaseLanes*");
+        }
     }
     private sealed class Answering(Func<HttpRequestMessage, HttpResponseMessage> answer) : HttpMessageHandler
     {
