@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
 using Orchestrarr.Host.Live;
@@ -81,6 +82,11 @@ internal sealed class ActSupport(RepairWork work, IMandateLedger mandates, Missi
     }
 
     public static IResult Declined(string why, bool retry = false, bool noChecks = false) => Results.Ok(new MissionActResponse(false, why, [], Retry: retry, null, NoPipeline: retry && noChecks));
+
+    /// <summary>The refusal of an act on a repository whose description was set aside (ADR 0129), or null: what it declared is unknown, so nothing that counts is done for it.</summary>
+    public static IResult? SetAside(IApplicationCatalog applications, string repository) => applications.RefusalOf(repository) is { } refused
+        ? Declined($"the description of this repository is refused, so nothing is merged, released or deployed for it: {refused}")
+        : null;
 
     /// <summary>What the conductor refused, as the runner is told it.</summary>
     public static IResult Refused(ActAuthorisation authorisation, bool retry, bool noChecks = false) =>

@@ -17,6 +17,10 @@ internal sealed class DeployAct(ActSupport support, IPullRequestFacts pulls, Orc
             return ActSupport.Declined("the repair of this problem is not in a pull request");
         }
         var repository = target.Repository;
+        if (ActSupport.SetAside(applications, repository) is { } held)
+        {
+            return held;
+        }
         // Where the merge is the release (ADR 0119), nothing is deployed by a runner: the permission is not given, so a release cannot be said made with its pull request never merged
         if (applications.Find($"repository:{repository}")?.MergeIsTheRelease == true)
         {

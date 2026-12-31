@@ -20,6 +20,10 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
             return ActSupport.Declined("the repair of this problem is not in a pull request: it is opened first, and a repair that was lost goes back to staging");
         }
         var repository = target.Repository;
+        if (ActSupport.SetAside(applications, repository) is { } held)
+        {
+            return held;
+        }
         if (await pulls.ReadAsync(repository, number, ct) is not { } read)
         {
             return ActSupport.Declined("the pull request cannot be read now", retry: true);

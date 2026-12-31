@@ -64,6 +64,15 @@ public sealed record DeclaredCommands(string? Verify, string? Backup, string? Re
     public bool Migrates => Backup is not null;
 }
 
+/// <summary>
+/// An application of the description that is written wrong: it is set aside and the rest is read. Nothing is done for its repository until it is corrected, because what it declared (where it releases, how it is
+/// saved) is then unknown, and an unknown protection is never taken for none (ADR 0129).
+/// </summary>
+/// <param name="Id">The id the entry gives, or where it stands in the list.</param>
+/// <param name="Subject">The repository it speaks of, when the entry says one: that is what is set aside.</param>
+/// <param name="Reason">What is wrong, in the words the start would have stopped with.</param>
+public sealed record RefusedDescription(string Id, string Subject, string Reason);
+
 /// <summary>The descriptions the product knows, and a version that changes whenever one of them does: an approval records it (ADR 0019).</summary>
 public interface IApplicationCatalog
 {
@@ -74,6 +83,12 @@ public interface IApplicationCatalog
 
     /// <summary>Whether the description says that an application of this repository is built for Android (<c>platform: android</c>, ADR 0126).</summary>
     bool DeclaresAndroid(string repository) => false;
+
+    /// <summary>The applications that are written wrong and were set aside (ADR 0129).</summary>
+    IReadOnlyList<RefusedDescription> Refused => [];
+
+    /// <summary>Why nothing is done for this repository (an application of the description that speaks of it was set aside), or null.</summary>
+    string? RefusalOf(string repository) => Refused.FirstOrDefault(refused => string.Equals(refused.Subject, repository, StringComparison.OrdinalIgnoreCase))?.Reason;
 }
 
 public sealed class EmptyApplicationCatalog : IApplicationCatalog
@@ -93,8 +108,9 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
     private readonly Dictionary<string, ApplicationDescription> _byId;
     private readonly HashSet<string> _android;
 
-    private ApplicationCatalog(Dictionary<string, ApplicationDescription> byId, HashSet<string> android, string version)
+    private ApplicationCatalog(Dictionary<string, ApplicationDescription> byId, HashSet<string> android, List<RefusedDescription> refused, string version)
     {
+        Refused = refused;
         _byId = byId;
         _android = android;
         Version = version;
@@ -102,11 +118,16 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
 
     public bool DeclaresAndroid(string repository) => _android.Contains(repository);
 
+    public IReadOnlyList<RefusedDescription> Refused { get; }
+
     public string Version { get; }
 
     public ApplicationDescription? Find(string workItemId) => _byId.GetValueOrDefault(workItemId);
 
-    /// <summary>Reads the file. A description that is wrong stops the start: it is checked now, not when it is needed.</summary>
+    /// <summary>
+    /// Reads the file. A file that cannot be read stops the start. An application that is written wrong is set aside with its reason, and the others are read: one line of one repository never takes the control plane
+    /// down (ADR 0129).
+    /// </summary>
     public static ApplicationCatalog Parse(string content)
     {
         FileShape? file;
@@ -119,22 +140,70 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             throw new InvalidOperationException($"The descriptions of the applications cannot be read: {failure.Message}", failure);
         }
 
-        var byId = new Dictionary<string, ApplicationDescription>(StringComparer.Ordinal);
-        var android = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var raw in file?.Applications ?? [])
+        var read = new Entries();
+        foreach (var entry in file?.Applications ?? [])
         {
-            var description = Describe(raw);
-            if (!byId.TryAdd(description.Id, description))
+            read.Add(entry);
+        }
+        var empty = read.ById.Count == 0 && read.Refused.Count == 0;
+        return new ApplicationCatalog(read.ById, read.Android, read.Refused, empty ? string.Empty : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)))[..12].ToLowerInvariant());
+    }
+
+    // The applications of a file as they are read, one by one: what holds, and what is set aside with its reason
+    private sealed class Entries
+    {
+        private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
+        private int _position;
+
+        public Dictionary<string, ApplicationDescription> ById { get; } = new(StringComparer.Ordinal);
+
+        public HashSet<string> Android { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public List<RefusedDescription> Refused { get; } = [];
+
+        public void Add(JsonElement entry)
+        {
+            _position++;
+            try
             {
-                throw new InvalidOperationException($"The application '{description.Id}' is described twice.");
+                var raw = entry.Deserialize<RawApplication>(Json) ?? throw new InvalidOperationException($"The application {_position} is empty.");
+                var description = Describe(raw);
+                Keep(description);
+                if (string.Equals(raw.Platform, "android", StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = Android.Add(description.Source);
+                }
             }
-            if (string.Equals(raw.Platform, "android", StringComparison.OrdinalIgnoreCase))
+            catch (Exception failure) when (failure is InvalidOperationException or JsonException)
             {
-                _ = android.Add(description.Source);
+                var id = TextOf(entry, "id");
+                Refused.Add(new RefusedDescription(id ?? $"application {_position}", SubjectOf(id, SourceOf(FieldOf(entry, "source")), _position), failure.Message));
             }
         }
-        return new ApplicationCatalog(byId, android, byId.Count == 0 ? string.Empty : Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(content)))[..12].ToLowerInvariant());
+
+        private void Keep(ApplicationDescription description)
+        {
+            if (_seen.Add(description.Id))
+            {
+                ById.Add(description.Id, description);
+                return;
+            }
+            // Which of the two is meant is not known: neither holds
+            if (ById.Remove(description.Id, out var first) && !string.Equals(first.Source, description.Source, StringComparison.OrdinalIgnoreCase))
+            {
+                Refused.Add(new RefusedDescription(first.Id, SubjectOf(first.Id, first.Source, _position), $"The application '{first.Id}' is described twice."));
+            }
+            throw new InvalidOperationException($"The application '{description.Id}' is described twice.");
+        }
     }
+
+    private static JsonElement? FieldOf(JsonElement entry, string name) => entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty(name, out var field) ? field : null;
+
+    private static string? TextOf(JsonElement entry, string name) => FieldOf(entry, name) is { ValueKind: JsonValueKind.String } text ? text.GetString() : null;
+
+    // The repository an entry speaks of: the one its id names, or its source
+    private static string SubjectOf(string? id, string? source, int position) =>
+        id?.StartsWith(RepositoryPrefix, StringComparison.Ordinal) == true ? id[RepositoryPrefix.Length..] : source ?? id ?? $"application {position}";
 
     private static ApplicationDescription Describe(RawApplication raw)
     {
@@ -394,7 +463,7 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
         _ => null,
     };
 
-    private sealed record FileShape(List<RawApplication>? Applications);
+    private sealed record FileShape(List<JsonElement>? Applications);
 
     private sealed record RawApplication(string? Id, string? Kind, JsonElement? Source, RawPromote? Promote, RawStaging? Staging = null, RawBudget? Budget = null, RawDependencies? Dependencies = null, string? Platform = null);
 
