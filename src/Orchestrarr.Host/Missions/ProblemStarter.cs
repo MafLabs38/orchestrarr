@@ -1,3 +1,4 @@
+using Orchestrarr.Core.Applications;
 using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Missions;
@@ -251,7 +252,7 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
             return new ValidatedProblem(id, entry.ProblemId, null, null, "noApproval");
         }
         // A repository whose description was set aside has no known protection: nothing is started for it, a problem that waited in the line included (ADR 0129)
-        if (services.GetService<Orchestrarr.Core.Applications.IApplicationCatalog>() is { } applications && entry.Repositories.Select(applications.RefusalOf).FirstOrDefault(reason => reason is not null) is { } refused)
+        if (SetAside(entry) is { } refused)
         {
             return new ValidatedProblem(id, entry.ProblemId, null, null, "descriptionRefused", Detail: refused);
         }
@@ -291,6 +292,10 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
             ? new ValidatedProblem(id, entry.ProblemId, result.Mission?.Id, result.Mission?.World.ToString(), null)
             : NotStarted(id, entry, result);
     }
+
+    // Why the description of one of the repositories of a problem is set aside (ADR 0129), or null
+    private string? SetAside(PlanEntry entry) =>
+        services.GetService<IApplicationCatalog>() is { } applications ? entry.Repositories.Select(applications.RefusalOf).FirstOrDefault(reason => reason is not null) : null;
 
     // Why one of the repositories of a problem is kept out of staging by the option (ADR 0126), or null
     private async Task<string?> KeptOutAsync(PlanEntry entry, CancellationToken cancellationToken)

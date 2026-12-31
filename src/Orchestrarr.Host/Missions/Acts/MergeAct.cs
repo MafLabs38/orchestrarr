@@ -20,9 +20,9 @@ internal sealed class MergeAct(ActSupport support, IPullRequestFacts pulls, IFor
             return ActSupport.Declined("the repair of this problem is not in a pull request: it is opened first, and a repair that was lost goes back to staging");
         }
         var repository = target.Repository;
-        if (applications.RefusalOf(repository) is { } refused)
+        if (ActSupport.SetAside(applications, repository) is { } held)
         {
-            return ActSupport.Declined($"the description of this repository is refused, so nothing is done for it until it is corrected: {refused}");
+            return held;
         }
         if (await pulls.ReadAsync(repository, number, ct) is not { } read)
         {

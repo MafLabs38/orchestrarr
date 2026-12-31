@@ -1745,6 +1745,32 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task A_problem_that_was_at_work_when_its_description_is_refused_is_neither_deployed_nor_released()
+    {
+        var catalog = new Rewritten();
+        using var factory = new WorldsFactory(new FakeForge()) { Catalog = catalog };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).EnsureSuccessStatusCode();
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{git}/handover", new { claim = "merged", whatChangedAndWhy = "squash", evidenceDigests = new[] { "pipeline:passing" }, openPoints = Array.Empty<string>(), complex = false, commit = MergeCommit }, Ct)).EnsureSuccessStatusCode();
+        var release = await NextMissionAsync(factory, runner, "Release");
+        (await runner.PostAsync($"/api/v1/runner/missions/{release}/started", null, Ct)).EnsureSuccessStatusCode();
+        catalog.Refuses = true;
+
+        foreach (var act in new[] { "deploy", "release" })
+        {
+            var answer = await (await runner.PostAsync($"/api/v1/runner/missions/{release}/acts/{act}", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+            answer.GetProperty("allowed").GetBoolean().Should().BeFalse(act);
+            answer.ToString().Should().Contain("the description of this repository is refused", act);
+        }
+    }
+
+    [Fact]
     public async Task The_approval_of_a_started_problem_names_the_account_that_validated_it()
     {
         using var factory = new WorldsFactory(new FakeForge());

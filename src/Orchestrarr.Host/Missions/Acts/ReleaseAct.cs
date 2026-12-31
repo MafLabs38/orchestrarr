@@ -19,9 +19,9 @@ internal sealed class ReleaseAct(ActSupport support, IPullRequestFacts pulls, IA
             return Results.NotFound();
         }
         var repository = target.Repository;
-        if (applications.RefusalOf(repository) is { } refused)
+        if (ActSupport.SetAside(applications, repository) is { } held)
         {
-            return ActSupport.Declined($"the description of this repository is refused, so nothing is done for it until it is corrected: {refused}");
+            return held;
         }
         var description = applications.Find($"repository:{repository}");
         if (description?.MergeIsTheRelease == true)

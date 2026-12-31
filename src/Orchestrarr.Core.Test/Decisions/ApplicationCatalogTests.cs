@@ -277,7 +277,7 @@ public sealed class ApplicationCatalogTests
             { "applications": [
               { "id": "repository:example/site", "kind": "own", "source": "example/site", "promote": { "mergeDeploys": false, "release": "main", "deployStatus": "deploy/server-1", "applications": ["site"] } },
               { "id": "repository:example/shop", "kind": "own", "source": "example/shop" },
-              { "id": "old-app", "kind": "mine", "source": { "repository": "example/old" }, "platform": "android" } ] }
+              { "id": "old-app", "kind": "mine", "source": { "repository": "example/old" } } ] }
             """);
 
         catalog.Find("repository:example/shop").Should().NotBeNull();
@@ -285,7 +285,6 @@ public sealed class ApplicationCatalogTests
         catalog.Refused.Select(refused => refused.Subject).Should().Equal("example/site", "example/old");
         catalog.RefusalOf("Example/Site").Should().Contain("promote.deployStatus");
         catalog.RefusalOf("example/shop").Should().BeNull();
-        catalog.DeclaresAndroid("example/old").Should().BeTrue("what keeps a repository out of staging is not lost with a mistake on another line");
     }
 
     [Fact]
@@ -299,7 +298,16 @@ public sealed class ApplicationCatalogTests
     }
 
     [Fact]
-    public void A_file_that_cannot_be_read_still_is_refused()
+    public void The_same_application_written_twice_holds_neither_time_and_its_repository_is_named_once()
+    {
+        IApplicationCatalog catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "a", "kind": "own", "source": "example/one" }, { "id": "a", "kind": "own", "source": "example/one" } ] }""");
+
+        catalog.Find("a").Should().BeNull();
+        catalog.Refused.Should().ContainSingle().Which.Subject.Should().Be("example/one");
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_read_still_stops_the_start()
     {
         var read = () => ApplicationCatalog.Parse("not json");
 

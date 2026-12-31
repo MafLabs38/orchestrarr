@@ -167,12 +167,12 @@ public sealed partial class ApplicationCatalog : IApplicationCatalog
             try
             {
                 var raw = entry.Deserialize<RawApplication>(Json) ?? throw new InvalidOperationException($"The application {_position} is empty.");
-                // Said of the source whatever else is wrong: what keeps a repository out of staging is not lost with a mistake on another line
-                if (string.Equals(raw.Platform, "android", StringComparison.OrdinalIgnoreCase) && SourceOf(raw.Source) is { } built)
+                var description = Describe(raw);
+                Keep(description);
+                if (string.Equals(raw.Platform, "android", StringComparison.OrdinalIgnoreCase))
                 {
-                    _ = Android.Add(built);
+                    _ = Android.Add(description.Source);
                 }
-                Keep(Describe(raw));
             }
             catch (Exception failure) when (failure is InvalidOperationException or JsonException)
             {
