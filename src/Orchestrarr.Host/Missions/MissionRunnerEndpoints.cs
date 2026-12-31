@@ -1,6 +1,7 @@
 using Orchestrarr.Core.Approvals;
 using Microsoft.AspNetCore.Mvc;
 using Orchestrarr.Core.Applications;
+using Orchestrarr.Core.Decisions;
 using Orchestrarr.Core.Forge;
 using Orchestrarr.Core.Machines;
 using Orchestrarr.Core.Metrics;
@@ -204,7 +205,7 @@ internal static partial class MissionRunnerEndpoints
             return await next(invocation);
         });
 
-        group.MapPost("/missions/claim", (ClaimRequest? request, string? world, string? machine, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IDossierStore dossiers, MissionProgress progress, RepairRegistry? repairs, TimeProvider time, RunnerRegistry registry) =>
+        group.MapPost("/missions/claim", async (ClaimRequest? request, string? world, string? machine, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IDossierStore dossiers, MissionProgress progress, RepairRegistry? repairs, TimeProvider time, RunnerRegistry registry, IDependencyFindings findings) =>
         {
             var name = runnerName(context);
             if (request?.Hello is { } hello)
@@ -213,7 +214,9 @@ internal static partial class MissionRunnerEndpoints
                 registry.Seen(name, hello);
             }
             // The lanes of a runner ask at the same time: choosing a mission, taking its machine and noting that it was offered are one step, so that a mission goes to one lane
-            return progress.Claiming(() => Claim(world, machine, name, context, missions, mandates, problems, conductor, dossiers, progress, repairs, time));
+            var claimed = progress.Claiming(() => Claim(world, machine, name, context, missions, mandates, problems, conductor, dossiers, progress, repairs, time));
+            // The source of findings is asked outside the gate: it may be slow, and no other lane waits for it
+            return Results.Ok(new MissionClaimResponse(claimed is null ? null : await WithOpenFindingsAsync(claimed, problems, findings)));
         });
 
         group.MapPost("/missions/{id}/started", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, ProblemConductor conductor, ILiveNotifier live, CancellationToken ct) =>
@@ -392,7 +395,7 @@ internal static partial class MissionRunnerEndpoints
     }
 
     // Choosing a mission, taking the lease of its machine and noting that it was offered: one step, under the gate of the claims
-    private static IResult Claim(string? world, string? machine, string name, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IDossierStore dossiers, MissionProgress progress, RepairRegistry? repairs, TimeProvider time)
+    private static ClaimedMission? Claim(string? world, string? machine, string name, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IDossierStore dossiers, MissionProgress progress, RepairRegistry? repairs, TimeProvider time)
     {
         // A mission is offered when its mandate has just been issued, or when the controller sent it back after a dossier (once for each send-back): the same mandate goes on with the remarks
         var pool = context.RequestServices.GetService<MachinePool>();
@@ -403,7 +406,7 @@ internal static partial class MissionRunnerEndpoints
             .FirstNext(problems);
         if (mission is null || MandateOf(mission, mandates) is not { } mandate || problems.Get(mission.ProblemId)?.Entry is not { Repositories.Count: 1 } entry)
         {
-            return Results.Ok(new MissionClaimResponse(null));
+            return null;
         }
         // A mission of a world that works on a lab machine is claimed with a lease on its machine (ADR 0047): one holder, and only an Idle machine. No machine free, the mission waits
         var description = catalog.Find($"repository:{entry.Repositories[0]}");
@@ -415,7 +418,7 @@ internal static partial class MissionRunnerEndpoints
             var (leased, taken) = MachineEndpoints.TryLeaseFor(pool, context.RequestServices.GetRequiredService<MissionsOptions>(), machine, name, mission);
             if (!leased)
             {
-                return Results.Ok(new MissionClaimResponse(null));
+                return null;
             }
             leaseTaken = taken;
         }
@@ -429,7 +432,7 @@ internal static partial class MissionRunnerEndpoints
             {
                 pool?.Release(machine, mission.Id, "the claim offered nothing");
             }
-            return Results.Ok(new MissionClaimResponse(null));
+            return null;
         }
         if (resumed)
         {
@@ -441,7 +444,7 @@ internal static partial class MissionRunnerEndpoints
         }
         progress.Heard(mission.Id);
         var current = repairs?.Effective(mission.ProblemId, entry);
-        return Results.Ok(new MissionClaimResponse(new ClaimedMission(mission.Id, mission.ProblemId, mission.ApplicationId, mission.World.ToString(), mission.Objective, entry.Repositories[0], current?.Number ?? entry.PullRequest, current?.Head ?? entry.HeadSha,
+        return new ClaimedMission(mission.Id, mission.ProblemId, mission.ApplicationId, mission.World.ToString(), mission.Objective, entry.Repositories[0], current?.Number ?? entry.PullRequest, current?.Head ?? entry.HeadSha,
             mandate.ExpiresAt, [.. mandate.Acts.Select(act => act.ToString())], conductor.AcceptedCommit(mission.Id) ?? entry.HeadSha, rework, rework ? progress.RemarksOf(mission.Id) : null, repairs?.FixOf(mission.ProblemId) is not null ? entry.PullRequest : null, mission.Instruction, takesMachine ? machine : null,
             // The description of the repository says whether the application is proved as its whole stack in staging (ADR 0066): what is not declared is proved by its tests alone, as before
             WholeStack: description?.WholeStackInStaging == true,
@@ -452,8 +455,24 @@ internal static partial class MissionRunnerEndpoints
             // The pull requests that the staging world brings into one branch when the problem is a lot of them (ADR 0109): the runner tells the agent which, as data
             Members: mission.World == World.Staging && entry.IsLot ? entry.Members : null,
             // This pass is the one that a fault of the infrastructure asked for (ADR 0110): the runner says so, instead of saying that the controller sent the work back
-            AfterFault: rework && !resumed && mission.NotBefore is not null)));
+            AfterFault: rework && !resumed && mission.NotBefore is not null);
     }
+
+    // What the source of findings lists as open on the repository, read as the try starts (ADR 0130). The words of a task are written when the problem is validated: a later try (a release after which the source still
+    // reports) is otherwise told how many findings are left and not which ones. Read for the staging world of a problem about dependency flaws; a source that says nothing adds nothing.
+    // No cancellation token: the mission is already offered, and the source bounds its own wait
+    private static async Task<ClaimedMission> WithOpenFindingsAsync(ClaimedMission claimed, IProblemStore problems, IDependencyFindings findings)
+    {
+        if (claimed.World != nameof(World.Staging) || problems.Get(claimed.ProblemId)?.Entry is not { } entry || !IsAboutDependencyFlaws(entry))
+        {
+            return claimed;
+        }
+        var open = await findings.ReadAsync(claimed.Repository, CancellationToken.None);
+        return open.Count == 0 ? claimed : claimed with { OpenFindings = [.. open.Select(finding => finding.Line)] };
+    }
+
+    private static bool IsAboutDependencyFlaws(PlanEntry entry) =>
+        entry.ProblemClass == nameof(ProblemKind.DependencyAlert) || (entry.Members?.Any(member => member.Kind == nameof(ProblemKind.DependencyAlert)) ?? false);
 
     /// <summary>Whether a mission of this world works on a lab machine: the staging world does, the release world does unless the repository is released on the forge, through its release branch (ADR 0098) or by its merge (ADR 0119), which needs no machine.</summary>
     internal static bool TakesMachine(World world, ApplicationDescription? description) =>

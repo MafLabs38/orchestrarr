@@ -1,3 +1,4 @@
+using NSubstitute;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -44,6 +45,9 @@ public sealed class MissionRunnerApiTests
         /// <summary>The runner that the staging mandates name (default: the one whose token the tests hold).</summary>
         public string StagingRunner { get; init; } = "runner-staging";
 
+        /// <summary>What the source of findings says of the dependencies (default: the control plane's own source, which says nothing here).</summary>
+        public IDependencyFindings? Findings { get; init; }
+
         /// <summary>A clock that a test moves, when it needs time to pass.</summary>
         public Microsoft.Extensions.Time.Testing.FakeTimeProvider? Clock { get; init; }
 
@@ -61,6 +65,10 @@ public sealed class MissionRunnerApiTests
             builder.ConfigureTestServices(services =>
             {
                 services.AddSingleton<IRepositoryFrames>(new FixedFrames());
+                if (Findings is not null)
+                {
+                    services.AddSingleton(Findings);
+                }
                 if (Clock is not null)
                 {
                     services.AddSingleton<TimeProvider>(Clock);
@@ -100,6 +108,36 @@ public sealed class MissionRunnerApiTests
         var started = await conductor.StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
         started.Ok.Should().BeTrue(started.Refusal);
         return started.Mission!.Id;
+    }
+
+    // ADR 0130: the flaws that are open as the try starts go with the mission, for a problem about dependency flaws only
+    [Theory]
+    [InlineData("DependencyAlert", null, true)]
+    [InlineData("dependency-update", "DependencyAlert", true)]
+    [InlineData("dependency-update", null, false)]
+    public async Task A_staging_mission_about_dependency_flaws_is_claimed_with_the_flaws_that_are_open(string problemClass, string? memberKind, bool told)
+    {
+        var findings = Substitute.For<IDependencyFindings>();
+        findings.ReadAsync("example/shop", Arg.Any<CancellationToken>()).Returns([new DependencyFinding("advisory", "tar", null, "8.2.2", "low", null, null)]);
+        using var factory = new SandboxFactory { Findings = findings };
+        IReadOnlyList<LotMember>? members = memberKind is null ? null : [new LotMember("row-1", null, null, "1 finding(s) of kind DependencyAlert", memberKind, 1), new LotMember("pr", 7, Head, "bump a")];
+        var entry = new PlanEntry("p-test", "example/shop", problemClass, "Mend the flaws", ["example/shop"], World.Release, new MissionBudget(30, 3, 50), new Validation("alice"), DateTimeOffset.UtcNow, members is null ? 7 : null, members is null ? Head : null, Members: members);
+        factory.Services.GetRequiredService<PreparedApprovals>().Prepare(entry, entry.Validation.By);
+        var started = await factory.Services.GetRequiredService<ProblemConductor>().StartAsync(entry, StagingDeclaration.DeclaredStaging, StagingRequirement.Dependencies, StagingState.BaselineProven, Ct);
+        started.Ok.Should().BeTrue(started.Refusal);
+        using var runner = Runner(factory, Token);
+
+        var claim = (await (await runner.PostAsJsonAsync("/api/v1/runner/missions/claim", Hello, Ct)).Content.ReadFromJsonAsync<MissionClaimResponse>(Ct))?.Mission;
+
+        claim.Should().NotBeNull();
+        if (told)
+        {
+            claim.OpenFindings.Should().ContainSingle().Which.Should().Contain("tar").And.Contain("fixed in 8.2.2");
+        }
+        else
+        {
+            claim.OpenFindings.Should().BeNull();
+        }
     }
 
     [Fact]
