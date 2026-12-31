@@ -286,7 +286,9 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         // Where the merge is the release (ADR 0119), the controller is told so by the control plane, not left to read it in the worker's dossier
         var heldSaid = observed.MergeLeftToTheRelease ? "; in this repository the merge is the release: the Git world merges nothing and the release world merges" : string.Empty;
         var view = new FactsView(observed.ChangedPaths ?? [], $"checks of the head commit: {observed.CiGreenOnExactCommit?.ToString() ?? "not known"}{askedSaid}{heldSaid}", mission.World == World.Staging ? "not applicable in the staging world" : observed.Health ?? "not read", [], observed.ChangeReading, observed.PullRequestReading);
-        var outcome = await controller.DecideAsync(new ControllerInput(mission, WithStagingJustification(missions, dossiers, mission, dossier), view, problems.Get(mission.ProblemId)?.Entry.Brief, problems.Get(mission.ProblemId)?.Entry.Plan?.Reasons, EarlierTriesReader.Of(services.GetService<IAuditLog>(), missions, mission.ProblemId)) { Lot = problems.Get(mission.ProblemId)?.Entry.Members }, cancellationToken);
+        // The controller judges the try against the flaws that are open now, as the worker was told them (ADR 0130)
+        var openFlaws = services.GetService<IDependencyFindings>() is { } findings ? await OpenFlaws.ReadAsync(problems.Get(mission.ProblemId)?.Entry, mission.World, findings, cancellationToken) : null;
+        var outcome = await controller.DecideAsync(new ControllerInput(mission, WithStagingJustification(missions, dossiers, mission, dossier), view, problems.Get(mission.ProblemId)?.Entry.Brief, problems.Get(mission.ProblemId)?.Entry.Plan?.Reasons, EarlierTriesReader.Of(services.GetService<IAuditLog>(), missions, mission.ProblemId)) { Lot = problems.Get(mission.ProblemId)?.Entry.Members, OpenFindings = openFlaws }, cancellationToken);
         if (outcome.Decision is not { } decision)
         {
             _controllerFailed.Add(mission.Id);

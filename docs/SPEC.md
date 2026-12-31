@@ -240,7 +240,7 @@ In practice the operator rarely reads code: they check that the AI did not drift
 | 🟡 D-183 | **The agent's credential asks nothing of the repository's rules** ([ADR 0127](adr/0127-the-agents-credential-asks-nothing-of-the-repositorys-rules.md), the maintainer, 2026-12-30; supersedes D-174). The free agent's push credential is handed out without reading any rule of the repository: the token may merge, or push, wherever the forge lets a writer do it, into a branch that deploys included. Its permissions are still read back, it is for one repository and an hour, and it is revoked with the mission. |
 | 🟡 D-184 | **Releases by the forge run side by side** ([ADR 0128](adr/0128-releases-by-the-forge-run-side-by-side.md), amends ADR 0053): such a release holds no machine and mostly waits, so the runner follows `MissionRunner:ReleaseLanes` of them at once (3 by default) and one that waits no longer holds the releases of other applications. A release on a deployment machine keeps the one lane of that machine. |
 | 🟡 D-185 | **An application that is described wrong is set aside, and the rest is read** ([ADR 0129](adr/0129-a-wrong-application-is-set-aside-and-the-rest-is-read.md), amends ADR 0020): one wrong line no longer stops the control plane. Nothing is started, merged, released or deployed for the repository it speaks of, its rows and the bell say why; a file that cannot be read still stops the start. |
-| 🟡 D-186 | **A try is told which flaws are open, as it starts** ([ADR 0130](adr/0130-a-try-is-told-which-flaws-are-open.md), amends ADR 0048): a staging mission about dependency flaws is claimed with what the source of findings lists as open then. A problem that goes back after a release is no longer worked from the list read at its validation. |
+| 🟡 D-186 | **A try is told which flaws are open, as it starts** ([ADR 0130](adr/0130-a-try-is-told-which-flaws-are-open.md), amends ADR 0048): a staging mission about dependency flaws is claimed with what the source of findings lists as open then, and the controller that judges it is given the same. A problem that goes back after a release is no longer worked from the list read at its validation. |
 
 ---
 
@@ -497,8 +497,8 @@ User interface, deferred: the light theme (its accent text color is ready, nothi
 | 2026-12-29 | v1.39: D-182, an option keeps Android and Gradle applications out of staging (ADR 0126). |
 | 2026-12-30 | v1.40: D-183, the agent's credential asks nothing of the repository's rules (ADR 0127). |
 | 2026-12-30 | v1.41: D-184, releases by the forge run side by side (ADR 0128). |
-| 2026-12-31 | v1.43: D-186, a try is told which dependency flaws are open as it starts (ADR 0130). |
 | 2026-12-31 | v1.42: D-185, an application that is described wrong is set aside and the rest is read (ADR 0129). |
+| 2026-12-31 | v1.43: D-186, a try is told which dependency flaws are open as it starts (ADR 0130). |
 | 2026-12-25 | v1.31: D-179, a lot is not held by what does not answer: a pipeline that never starts, a deployer's words, a bot that leaves its pull requests open (ADR 0123). |
 | 2026-12-19 | v1.05: a Node repository is proved on the version of node that it asks for, not on a fixed node 22 (D-151, ADR 0096 §5) |
 | 2026-12-19 | v1.04: every operation may change its pipeline when its change needs it (D-160, ADR 0057 revised) |

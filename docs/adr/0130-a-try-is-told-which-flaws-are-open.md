@@ -9,11 +9,11 @@ The task of a free agent is written when its problem is validated, from what the
 
 ## Decision
 
-1. A mission of the staging world, for a problem (or a lot) that holds dependency flaws, is claimed with the flaws that the source of findings lists as open on the repository at that moment (package, fixed version, files, severity).
+1. A mission of the staging world, for a problem (or a lot) that holds dependency flaws, is claimed with the flaws that the source of findings lists as open on the repository at that moment (one line per flawed package).
 2. The runner gives them to the agent as data, and says that this list is right where it differs from the written task.
-3. A source that says nothing adds nothing: the task stays as it was written.
+3. The controller that judges that try is given the same list, read as it judges.
+4. A source that says nothing adds nothing: the task stays as it was written.
 
 ## Consequences
 
-- One read of the source for each such claim.
-- The controller that judges the change still reads the findings as they were at validation: what it says of them may be stale.
+- One read of the source for each such claim and each such judgement.

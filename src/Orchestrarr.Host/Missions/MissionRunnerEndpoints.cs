@@ -216,7 +216,7 @@ internal static partial class MissionRunnerEndpoints
             // The lanes of a runner ask at the same time: choosing a mission, taking its machine and noting that it was offered are one step, so that a mission goes to one lane
             var claimed = progress.Claiming(() => Claim(world, machine, name, context, missions, mandates, problems, conductor, dossiers, progress, repairs, time));
             // The source of findings is asked outside the gate: it may be slow, and no other lane waits for it
-            return Results.Ok(new MissionClaimResponse(claimed is null ? null : await WithOpenFindingsAsync(claimed, problems, findings)));
+            return Results.Ok(new MissionClaimResponse(claimed is null ? null : await WithOpenFlawsAsync(claimed, problems, findings)));
         });
 
         group.MapPost("/missions/{id}/started", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, ProblemConductor conductor, ILiveNotifier live, CancellationToken ct) =>
@@ -458,21 +458,9 @@ internal static partial class MissionRunnerEndpoints
             AfterFault: rework && !resumed && mission.NotBefore is not null);
     }
 
-    // What the source of findings lists as open on the repository, read as the try starts (ADR 0130). The words of a task are written when the problem is validated: a later try (a release after which the source still
-    // reports) is otherwise told how many findings are left and not which ones. Read for the staging world of a problem about dependency flaws; a source that says nothing adds nothing.
     // No cancellation token: the mission is already offered, and the source bounds its own wait
-    private static async Task<ClaimedMission> WithOpenFindingsAsync(ClaimedMission claimed, IProblemStore problems, IDependencyFindings findings)
-    {
-        if (claimed.World != nameof(World.Staging) || problems.Get(claimed.ProblemId)?.Entry is not { } entry || !IsAboutDependencyFlaws(entry))
-        {
-            return claimed;
-        }
-        var open = await findings.ReadAsync(claimed.Repository, CancellationToken.None);
-        return open.Count == 0 ? claimed : claimed with { OpenFindings = [.. open.Select(finding => finding.Line)] };
-    }
-
-    private static bool IsAboutDependencyFlaws(PlanEntry entry) =>
-        entry.ProblemClass == nameof(ProblemKind.DependencyAlert) || (entry.Members?.Any(member => member.Kind == nameof(ProblemKind.DependencyAlert)) ?? false);
+    private static async Task<ClaimedMission> WithOpenFlawsAsync(ClaimedMission claimed, IProblemStore problems, IDependencyFindings findings) =>
+        claimed with { OpenFindings = await OpenFlaws.ReadAsync(problems.Get(claimed.ProblemId)?.Entry, Enum.Parse<World>(claimed.World), findings, CancellationToken.None) };
 
     /// <summary>Whether a mission of this world works on a lab machine: the staging world does, the release world does unless the repository is released on the forge, through its release branch (ADR 0098) or by its merge (ADR 0119), which needs no machine.</summary>
     internal static bool TakesMachine(World world, ApplicationDescription? description) =>

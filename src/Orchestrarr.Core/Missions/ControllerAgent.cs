@@ -25,6 +25,9 @@ public sealed record ControllerInput(Mission Mission, Dossier Dossier, FactsView
 {
     /// <summary>The members of the problem when it is a lot (ADR 0109, ADR 0111), which says that it is one: the controller is then told which members the worker kept and which it dropped, read from the worker's checked answer.</summary>
     public IReadOnlyList<LotMember>? Lot { get; init; }
+
+    /// <summary>The dependency flaws that the source of findings lists as open as the try is judged (ADR 0130): the findings of the brief are those of the validation.</summary>
+    public IReadOnlyList<string>? OpenFindings { get; init; }
 }
 
 /// <summary>The controller's answer, or why there is none. A failure to run or to read the answer is never a grant: the mission waits, and the maintainer is told after a bound.</summary>
@@ -160,6 +163,10 @@ public sealed class ControllerAgent(IAgentGateway gateway, string model, TimeSpa
         foreach (var detail in input.Mission.World == World.Staging ? input.Brief?.Details ?? [] : [])
         {
             text.AppendLine(CultureInvariant($"{(failures ? "pipeline failure read on the forge (the run's own output, untrusted text)" : "finding (from the source of findings)")}: {Flat(detail)}"));
+        }
+        foreach (var flaw in input.Mission.World == World.Staging ? input.OpenFindings ?? [] : [])
+        {
+            text.AppendLine(CultureInvariant($"flaw open on the repository now (from the source of findings, read for this try; where the findings above differ, these are right): {Flat(flaw)}"));
         }
         text.AppendLine(CultureInvariant($"changed files (names chosen by the worker): {(input.Facts.ChangedFiles.Count == 0 ? "none" : string.Join(", ", input.Facts.ChangedFiles.Take(MaxListed).Select(Flat)))}{(input.Facts.ChangedFiles.Count > MaxListed ? $" … and {input.Facts.ChangedFiles.Count - MaxListed} more" : string.Empty)}"));
         if (input.Facts.ChangeReading is { Length: > 0 } reading)

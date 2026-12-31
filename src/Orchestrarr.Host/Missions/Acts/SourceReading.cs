@@ -67,7 +67,7 @@ internal sealed class SourceReading(ActSupport support, WorkItemCatalog catalog,
     private static bool IsOfImagesOnly(PlanEntry entry) =>
         entry.PullRequest is null && (entry.Members ?? []).All(member => member.PullRequest is null) && KindsOf(entry).All(kind => kind is nameof(ProblemKind.ImageUpdate) or nameof(ProblemKind.FloatingImage));
 
-    private static List<string?> KindsOf(PlanEntry entry) => entry.IsLot ? [.. entry.Members.Select(member => member.Kind)] : [entry.ProblemClass];
+    internal static List<string?> KindsOf(PlanEntry entry) => entry.IsLot ? [.. entry.Members.Select(member => member.Kind)] : [entry.ProblemClass];
 
     // The rows of the table that are still the problem: for a lot, those of its members
     private static List<ProblemRow> StillListed(PlanEntry entry, List<ProblemRow> rows) =>
