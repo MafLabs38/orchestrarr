@@ -1690,6 +1690,60 @@ public sealed class MissionWorldsApiTests
         (await Rows()).Should().Contain(("noAction", "stagingCannotBuild")).And.OnlyContain(row => row.Item1 == "noAction");
     }
 
+    // The description as it is after a restart on a file where this repository is written wrong
+    private sealed class Rewritten : IApplicationCatalog
+    {
+        public bool Refuses { get; set; }
+
+        public string Version => "1";
+
+        public ApplicationDescription? Find(string workItemId) => null;
+
+        public IReadOnlyList<RefusedDescription> Refused => Refuses ? [new RefusedDescription("repository:example/shop", "example/shop", "The kind of 'repository:example/shop' is own or thirdParty.")] : [];
+    }
+
+    [Fact]
+    public async Task A_repository_whose_description_is_refused_starts_nothing_and_the_status_says_why()
+    {
+        using var factory = new WorldsFactory(new FakeForge()) { Catalog = new Rewritten { Refuses = true } };
+        var starter = factory.Services.GetRequiredService<ProblemStarter>();
+
+        var refused = await starter.StartOrQueueAsync(Prepared("p-a", 7, "example/shop"), Ct);
+        var elsewhere = await starter.StartOrQueueAsync(Prepared("p-b", 8, "example/other"), Ct);
+
+        refused.Refusal.Should().Be("descriptionRefused");
+        refused.Detail.Should().Contain("own or thirdParty");
+        factory.Services.GetRequiredService<IProblemStore>().Get("p-a").Should().BeNull("nothing ran");
+        elsewhere.Refusal.Should().NotBe("descriptionRefused", "one wrong line sets aside its own repository only");
+        using var person = factory.CreateClient();
+        person.DefaultRequestHeaders.Add("X-Orchestrarr-Request", "test");
+        (await person.PostAsJsonAsync("/api/v1/auth/login", new { name = AccountsApiFactory.AdminName, password = AccountsApiFactory.AdminPassword }, Ct)).EnsureSuccessStatusCode();
+        var problem = (await person.GetFromJsonAsync<JsonElement>("/api/v1/system/status", Ct)).GetProperty("code").GetProperty("problems").EnumerateArray().Should().ContainSingle().Which;
+        problem.GetProperty("repository").GetString().Should().Be("example/shop");
+        problem.GetProperty("reason").GetString().Should().Contain("its description is refused").And.Contain("own or thirdParty");
+    }
+
+    [Fact]
+    public async Task A_problem_that_was_at_work_when_its_description_is_refused_is_not_merged()
+    {
+        var forge = new FakeForge();
+        var catalog = new Rewritten();
+        using var factory = new WorldsFactory(forge) { Catalog = catalog };
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+        var git = await NextMissionAsync(factory, runner, "Git");
+        (await runner.PostAsync($"/api/v1/runner/missions/{git}/started", null, Ct)).EnsureSuccessStatusCode();
+        catalog.Refuses = true;
+
+        var merge = await (await runner.PostAsync($"/api/v1/runner/missions/{git}/acts/merge", null, Ct)).Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        merge.GetProperty("allowed").GetBoolean().Should().BeFalse();
+        merge.ToString().Should().Contain("the description of this repository is refused");
+        forge.Merged.Should().BeFalse();
+    }
+
     [Fact]
     public async Task The_approval_of_a_started_problem_names_the_account_that_validated_it()
     {

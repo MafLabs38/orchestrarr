@@ -52,6 +52,9 @@ public enum CeilingReason
 
     /// <summary>The option that keeps Android and Gradle applications out of staging is on, and this repository is one (ADR 0126).</summary>
     StagingCannotBuild,
+
+    /// <summary>An application of the description that speaks of this repository is written wrong and was set aside (ADR 0129).</summary>
+    DescriptionRefused,
 }
 
 /// <summary>The kinds of problem the table shows (one row each).</summary>

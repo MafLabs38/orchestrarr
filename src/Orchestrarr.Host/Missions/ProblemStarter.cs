@@ -250,6 +250,11 @@ internal sealed class ProblemStarter(IServiceProvider services, MissionsOptions 
         {
             return new ValidatedProblem(id, entry.ProblemId, null, null, "noApproval");
         }
+        // A repository whose description was set aside has no known protection: nothing is started for it, a problem that waited in the line included (ADR 0129)
+        if (services.GetService<Orchestrarr.Core.Applications.IApplicationCatalog>() is { } applications && entry.Repositories.Select(applications.RefusalOf).FirstOrDefault(reason => reason is not null) is { } refused)
+        {
+            return new ValidatedProblem(id, entry.ProblemId, null, null, "descriptionRefused", Detail: refused);
+        }
         // The one door of every start, a problem that waited in the line included: what staging cannot compile does not go through while the option is on (ADR 0126)
         if (await KeptOutAsync(entry, cancellationToken) is { } keptOut)
         {

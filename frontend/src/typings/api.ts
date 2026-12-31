@@ -148,7 +148,8 @@ export type CeilingReason =
   | 'imageMadeElsewhere'
   | 'nothingVerifies'
   | 'nothingToRelease'
-  | 'stagingCannotBuild';
+  | 'stagingCannotBuild'
+  | 'descriptionRefused';
 
 export type ProblemKind =
   | 'dependencyUpdate'

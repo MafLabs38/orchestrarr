@@ -55,25 +55,25 @@ public sealed class ApplicationCatalogTests
     }
 
     [Fact]
-    public void A_repository_may_declare_the_registries_its_dependencies_come_from_and_an_address_or_another_kind_of_entry_stops_the_start()
+    public void A_repository_may_declare_the_registries_its_dependencies_come_from_and_an_address_or_another_kind_of_entry_is_refused()
     {
         var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "Packages.Example.org", "mirror.example.org", "packages.example.org" ] } }, { "id": "repository:example/b", "kind": "own", "source": "x" } ] }""");
 
         catalog.Find("repository:example/a")!.Registries.Should().Equal("packages.example.org", "mirror.example.org");
         catalog.Find("repository:example/b")!.Registries.Should().BeNull();
-        var address = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "https://packages.example.org/simple" ] } } ] }""");
-        address.Should().Throw<InvalidOperationException>().WithMessage("*dependencies.registries of 'repository:example/a'*host names*");
+        var address = RefusalIn("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "https://packages.example.org/simple" ] } } ] }""");
+        address.Should().Match("*dependencies.registries of 'repository:example/a'*host names*");
         foreach (var wrong in new[] { "mirror.example.org:8443", "10.0.0.10", "localhost", "*.example.org", "example.org/simple" })
         {
-            var invalid = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "{{wrong}}" ] } } ] }""");
-            invalid.Should().Throw<InvalidOperationException>($"'{wrong}' is not a host name").WithMessage("*dependencies.registries*");
+            var invalid = RefusalIn($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "{{wrong}}" ] } } ] }""");
+            invalid.Should().Match("*dependencies.registries*", $"'{wrong}' is not a host name");
         }
-        var image = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "image:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "packages.example.org" ] } } ] }""");
-        image.Should().Throw<InvalidOperationException>().WithMessage("*dependencies.registries of 'image:example/a' is said of the repository*");
+        var image = RefusalIn("""{ "applications": [ { "id": "image:example/a", "kind": "own", "source": "x", "dependencies": { "registries": [ "packages.example.org" ] } } ] }""");
+        image.Should().Match("*dependencies.registries of 'image:example/a' is said of the repository*");
     }
 
     [Fact]
-    public void A_repository_may_set_the_budget_of_its_missions_and_a_budget_that_cannot_be_read_stops_the_start()
+    public void A_repository_may_set_the_budget_of_its_missions_and_a_budget_that_cannot_be_read_is_refused()
     {
         // CASE-14: the operator sets the budget per application, generous by default
         var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "budget": { "minutes": 2, "attempts": 1 } }, { "id": "repository:example/b", "kind": "own", "source": "x" } ] }""");
@@ -82,10 +82,10 @@ public sealed class ApplicationCatalogTests
         catalog.Find("repository:example/a")!.BudgetAttempts.Should().Be(1);
         catalog.Find("repository:example/b")!.BudgetMinutes.Should().BeNull("the default of the control plane holds");
 
-        var zero = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "budget": { "minutes": 0 } } ] }""");
-        zero.Should().Throw<InvalidOperationException>().WithMessage("*budget.minutes of 'repository:example/a' is a positive number*");
-        var elsewhere = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "shop", "kind": "own", "source": "x", "budget": { "attempts": 2 } } ] }""");
-        elsewhere.Should().Throw<InvalidOperationException>().WithMessage("*budget of 'shop' is said of the repository*");
+        var zero = RefusalIn("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "budget": { "minutes": 0 } } ] }""");
+        zero.Should().Match("*budget.minutes of 'repository:example/a' is a positive number*");
+        var elsewhere = RefusalIn("""{ "applications": [ { "id": "shop", "kind": "own", "source": "x", "budget": { "attempts": 2 } } ] }""");
+        elsewhere.Should().Match("*budget of 'shop' is said of the repository*");
     }
 
     [Fact]
@@ -102,19 +102,19 @@ public sealed class ApplicationCatalogTests
     [InlineData("repository:example/a", "", "*promote.verify of 'repository:example/a' is one line*")]
     [InlineData("repository:example/a", "one\\ntwo", "*promote.verify of 'repository:example/a' is one line*")]
     [InlineData("shop", "true", "*promote.verify of 'shop' is said of the repository*")]
-    public void A_declared_verification_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string command, string message)
+    public void A_declared_verification_that_cannot_be_read_where_it_is_written_is_refused(string id, string command, string message)
     {
-        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "verify": "{{command}}" } } ] }""");
+        var read = RefusalIn($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "verify": "{{command}}" } } ] }""");
 
-        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+        read.Should().Match(message);
     }
 
     [Fact]
     public void A_declared_verification_has_a_bounded_length()
     {
-        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "verify": "{{new string('x', ApplicationCatalog.MaxVerifyLength + 1)}}" } } ] }""");
+        var read = RefusalIn($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "verify": "{{new string('x', ApplicationCatalog.MaxVerifyLength + 1)}}" } } ] }""");
 
-        read.Should().Throw<InvalidOperationException>().WithMessage("*at most 500 characters*");
+        read.Should().Match("*at most 500 characters*");
     }
 
     [Fact]
@@ -138,11 +138,11 @@ public sealed class ApplicationCatalogTests
     [InlineData("\"backup\": \"dump\", \"restore\": \"load\"", "*promote.backup of 'repository:example/a' needs a promote.verify*")]
     [InlineData("\"backup\": \"a\\nb\", \"restore\": \"load\", \"verify\": \"v\"", "*promote.backup of 'repository:example/a' is one line*")]
     [InlineData("\"restore\": \"\", \"backup\": \"dump\", \"verify\": \"v\"", "*promote.restore of 'repository:example/a' is one line*")]
-    public void A_backup_without_its_restore_or_without_the_check_of_the_data_stops_the_start(string promote, string message)
+    public void A_backup_without_its_restore_or_without_the_check_of_the_data_is_refused(string promote, string message)
     {
-        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { {{promote}} } } ] }""");
+        var read = RefusalIn($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { {{promote}} } } ] }""");
 
-        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+        read.Should().Match(message);
     }
 
     [Theory]
@@ -151,9 +151,9 @@ public sealed class ApplicationCatalogTests
     [InlineData("check", "shop")]
     public void The_commands_around_a_deployment_are_said_of_the_repository_that_is_deployed(string key, string id)
     {
-        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "{{key}}": "tcp" } } ] }""");
+        var read = RefusalIn($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "{{key}}": "tcp" } } ] }""");
 
-        read.Should().Throw<InvalidOperationException>().WithMessage($"*promote.{key} of 'shop' is said of the repository*");
+        read.Should().Match($"*promote.{key} of 'shop' is said of the repository*");
     }
 
     [Theory]
@@ -185,22 +185,22 @@ public sealed class ApplicationCatalogTests
     [InlineData("repository:example/a", "everything", "*staging requirement of 'repository:example/a' is blank-machine, dependencies or full-stack*")]
     [InlineData("shop", "full-stack", "*staging requirement of 'shop' is said of the repository*")]
     [InlineData("shop", "dependencies", "*staging requirement of 'shop' is said of the repository*")]
-    public void A_staging_requirement_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string requirement, string message)
+    public void A_staging_requirement_that_cannot_be_read_where_it_is_written_is_refused(string id, string requirement, string message)
     {
-        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "staging": { "requirement": "{{requirement}}" } } ] }""");
+        var read = RefusalIn($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "staging": { "requirement": "{{requirement}}" } } ] }""");
 
-        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+        read.Should().Match(message);
     }
 
     [Theory]
     [InlineData("repository:example/a", "\"no\"", "*mergeDeploys of 'repository:example/a' is true or false*")]
     [InlineData("repository:example/a", "0", "*mergeDeploys of 'repository:example/a' is true or false*")]
     [InlineData("shop", "false", "*mergeDeploys of 'shop' is said of a repository*")]
-    public void A_mergeDeploys_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string value, string message)
+    public void A_mergeDeploys_that_cannot_be_read_where_it_is_written_is_refused(string id, string value, string message)
     {
-        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{value}} } } ] }""");
+        var read = RefusalIn($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{value}} } } ] }""");
 
-        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+        read.Should().Match(message);
     }
 
     [Theory]
@@ -223,19 +223,19 @@ public sealed class ApplicationCatalogTests
     [InlineData("repository:example/a", "false", "a/../b", "*is the name of a branch*")]
     [InlineData("repository:example/a", "false", "release/", "*is the name of a branch*")]
     [InlineData("shop", "false", "main", "*mergeDeploys of 'shop' is said of a repository*")]
-    public void A_release_branch_that_cannot_be_read_where_it_is_written_stops_the_start(string id, string mergeDeploys, string release, string message)
+    public void A_release_branch_that_cannot_be_read_where_it_is_written_is_refused(string id, string mergeDeploys, string release, string message)
     {
-        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{mergeDeploys}}, "release": "{{release}}" } } ] }""");
+        var read = RefusalIn($$"""{ "applications": [ { "id": "{{id}}", "kind": "own", "source": "x", "promote": { "mergeDeploys": {{mergeDeploys}}, "release": "{{release}}" } } ] }""");
 
-        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+        read.Should().Match(message);
     }
 
     [Fact]
-    public void A_release_branch_with_no_declaration_that_a_merge_does_not_deploy_stops_the_start()
+    public void A_release_branch_with_no_declaration_that_a_merge_does_not_deploy_is_refused()
     {
-        var read = () => ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "release": "main" } } ] }""");
+        var read = RefusalIn("""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "release": "main" } } ] }""");
 
-        read.Should().Throw<InvalidOperationException>().WithMessage("*needs promote.mergeDeploys: false*");
+        read.Should().Match("*needs promote.mergeDeploys: false*");
     }
 
     [Fact]
@@ -257,14 +257,57 @@ public sealed class ApplicationCatalogTests
     [InlineData("""{ "applications": [ { "id": "a", "kind": "own" } ] }""", "id, a kind and a source")]
     [InlineData("""{ "applications": [ { "id": "a", "kind": "mine", "source": "x" } ] }""", "own or thirdParty")]
     [InlineData("""{ "applications": [ { "id": "a", "kind": "own", "source": "x" }, { "id": "a", "kind": "own", "source": "y" } ] }""", "described twice")]
-    [InlineData("not json", "cannot be read")]
-    public void A_wrong_description_stops_the_start_and_says_why(string content, string message)
+    [InlineData("""{ "applications": [ { "id": "a", "kind": "own", "source": "x", "budget": { "minutes": "soon" } } ] }""", "could not be converted")]
+    [InlineData("""{ "applications": [ null ] }""", "is empty")]
+    [InlineData("""{ "applications": [ 12 ] }""", "could not be converted")]
+    public void A_wrong_application_is_set_aside_and_says_why(string content, string message)
     {
-        var read = () => ApplicationCatalog.Parse(content);
+        var catalog = ApplicationCatalog.Parse(content);
 
-        read.Should().Throw<InvalidOperationException>().WithMessage($"*{message}*");
+        catalog.Refused.Should().NotBeEmpty();
+        catalog.Refused[0].Reason.Should().Contain(message);
+        catalog.Find("a").Should().BeNull();
+        catalog.Version.Should().NotBeEmpty();
     }
 
+    [Fact]
+    public void A_wrong_application_takes_nothing_else_down_and_its_repository_is_named()
+    {
+        IApplicationCatalog catalog = ApplicationCatalog.Parse("""
+            { "applications": [
+              { "id": "repository:example/site", "kind": "own", "source": "example/site", "promote": { "mergeDeploys": false, "release": "main", "deployStatus": "deploy/server-1", "applications": ["site"] } },
+              { "id": "repository:example/shop", "kind": "own", "source": "example/shop" },
+              { "id": "old-app", "kind": "mine", "source": { "repository": "example/old" }, "platform": "android" } ] }
+            """);
+
+        catalog.Find("repository:example/shop").Should().NotBeNull();
+        catalog.Find("repository:example/site").Should().BeNull();
+        catalog.Refused.Select(refused => refused.Subject).Should().Equal("example/site", "example/old");
+        catalog.RefusalOf("Example/Site").Should().Contain("promote.deployStatus");
+        catalog.RefusalOf("example/shop").Should().BeNull();
+        catalog.DeclaresAndroid("example/old").Should().BeTrue("what keeps a repository out of staging is not lost with a mistake on another line");
+    }
+
+    [Fact]
+    public void An_application_described_twice_holds_neither_time_and_sets_both_repositories_aside()
+    {
+        IApplicationCatalog catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "a", "kind": "own", "source": "example/one" }, { "id": "a", "kind": "own", "source": "example/two" }, { "id": "a", "kind": "own", "source": "example/two" } ] }""");
+
+        catalog.Find("a").Should().BeNull();
+        catalog.RefusalOf("example/one").Should().NotBeNull();
+        catalog.RefusalOf("example/two").Should().NotBeNull();
+    }
+
+    [Fact]
+    public void A_file_that_cannot_be_read_still_is_refused()
+    {
+        var read = () => ApplicationCatalog.Parse("not json");
+
+        read.Should().Throw<InvalidOperationException>().WithMessage("*cannot be read*");
+    }
+
+    // The reason an application was set aside, or nothing when all were read
+    private static string RefusalIn(string content) => string.Join(" | ", ApplicationCatalog.Parse(content).Refused.Select(refused => refused.Reason));
 
     [Fact]
     public void A_merge_that_is_the_release_is_read_from_the_repository_that_says_so()
@@ -280,11 +323,11 @@ public sealed class ApplicationCatalogTests
     [InlineData("""{ "id": "browser", "kind": "thirdParty", "source": "x", "promote": { "mergeIsRelease": true } }""", "*is said of the repository whose merge deploys*")]
     [InlineData("""{ "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeIsRelease": true, "mergeDeploys": false } }""", "*cannot be said with promote.mergeDeploys: false or with promote.release*")]
     [InlineData("""{ "id": "repository:example/a", "kind": "own", "source": "x", "promote": { "mergeIsRelease": 1 } }""", "*is true or false*")]
-    public void A_merge_that_is_the_release_said_where_it_cannot_hold_stops_the_start(string application, string message)
+    public void A_merge_that_is_the_release_said_where_it_cannot_hold_is_refused(string application, string message)
     {
-        var read = () => ApplicationCatalog.Parse($$"""{ "applications": [ {{application}} ] }""");
+        var read = RefusalIn($$"""{ "applications": [ {{application}} ] }""");
 
-        read.Should().Throw<InvalidOperationException>().WithMessage(message);
+        read.Should().Match(message);
     }
 
     [Fact]
@@ -311,9 +354,9 @@ public sealed class ApplicationCatalogTests
     [InlineData("""{ "mergeDeploys": false, "release": "main", "applications": ["a0", "a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8", "a9", "a10", "a11", "a12", "a13", "a14", "a15", "a16", "a17", "a18", "a19", "a20"] }""", "*one to 20 different ids*")]
     public void A_deploy_status_or_a_list_of_released_applications_that_is_not_one_is_refused(string promote, string message)
     {
-        var parse = () => ApplicationCatalog.Parse($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": {{promote}} } ] }""");
+        var parse = RefusalIn($$"""{ "applications": [ { "id": "repository:example/a", "kind": "own", "source": "x", "promote": {{promote}} } ] }""");
 
-        parse.Should().Throw<Exception>().WithMessage(message);
+        parse.Should().Match(message);
     }
 
     [Fact]

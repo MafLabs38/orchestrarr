@@ -27,7 +27,17 @@ internal static class MissionCeilings
 
     // The rows where missions run: what the option keeps out of staging first (ADR 0126), then how far each of the others goes
     internal static IReadOnlyList<ProblemRow> Apply(IReadOnlyList<ProblemRow> rows, IGrantSource grants, IApplicationCatalog applications, StagingBuildGuard? guard) =>
-        [.. rows.Select(row => KeptOut(row, guard) ? Ceilinged(row, Ceiling.NoAction, CeilingReason.StagingCannotBuild, false) : Of(row, grants, applications))];
+        [.. rows.Select(row => Held(row, applications, guard) is { } why ? Ceilinged(row, Ceiling.NoAction, why, false) : Of(row, grants, applications))];
+
+    // Why nothing is offered for this row whatever the grants say: its repository is described wrong (ADR 0129), or staging cannot compile it (ADR 0126)
+    private static CeilingReason? Held(ProblemRow row, IApplicationCatalog applications, StagingBuildGuard? guard)
+    {
+        if (applications.RefusalOf(row.Source ?? row.Application) is not null)
+        {
+            return CeilingReason.DescriptionRefused;
+        }
+        return KeptOut(row, guard) ? CeilingReason.StagingCannotBuild : null;
+    }
 
     // The option that keeps out of staging what it cannot compile (ADR 0126): a row that had an action loses it, and says why
     private static bool KeptOut(ProblemRow row, StagingBuildGuard? guard) => row.GoesUpTo != Ceiling.NoAction && guard?.Refuses(row.Source ?? row.Application) == true;

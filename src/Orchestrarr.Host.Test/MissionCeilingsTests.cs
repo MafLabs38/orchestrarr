@@ -86,6 +86,19 @@ public sealed class MissionCeilingsTests
     }
 
     [Fact]
+    public void The_rows_of_a_repository_whose_description_is_refused_have_no_action_and_say_why_and_the_others_are_as_before()
+    {
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var catalog = ApplicationCatalog.Parse("""{ "applications": [ { "id": "repository:o/shop", "kind": "own", "source": "o/shop", "promote": { "mergeDeploys": false } }, { "id": "repository:o/broken", "kind": "mine", "source": "o/broken" } ] }""");
+        var rows = new[] { Row("o/broken"), Row("o/shop") };
+
+        var answer = MissionCeilings.Apply(rows, Granted, catalog, null);
+
+        answer[0].Should().Match<ProblemRow>(row => row.GoesUpTo == Ceiling.NoAction && row.Why == CeilingReason.DescriptionRefused && !row.CanStopBeforeProduction);
+        answer[1].Why.Should().Be(CeilingReason.None);
+    }
+
+    [Fact]
     public async Task With_the_option_that_keeps_gradle_out_of_staging_its_rows_have_no_action_and_say_why()
     {
         var store = new InMemoryOptionStore();
