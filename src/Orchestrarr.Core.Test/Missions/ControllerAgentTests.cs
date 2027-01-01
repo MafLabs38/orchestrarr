@@ -4,6 +4,17 @@ namespace Orchestrarr.Core.Test.Missions;
 
 public sealed class ControllerAgentTests
 {
+    // ADR 0130: the controller judges against the flaws open now, not only those listed when the problem was validated
+    [Fact]
+    public async Task The_flaws_open_now_are_shown_to_the_controller_of_the_staging_world_as_data()
+    {
+        var gateway = new FakeGateway("{}");
+
+        _ = await new ControllerAgent(gateway, "model", TimeSpan.FromMinutes(1)).DecideAsync(Input() with { OpenFindings = ["advisory on tar; fixed in 8.2.2"] }, TestContext.Current.CancellationToken);
+
+        gateway.Last!.UserPrompt.Should().Contain("flaw open on the repository now").And.Contain("fixed in 8.2.2");
+    }
+
     private static ControllerInput Input(string claim = "done", string what = "replaced the call") => new(
         new Mission("m1", "p1", "shop", World.Staging, "Replace the removed method", new MissionFrame(["example/shop"], [".github/**"], "slot-1"), new MissionBudget(20, 3, 50), MissionState.HandingOver),
         new Dossier("m1", claim, what, ["sha256:aa"], ["check the cache"], true, "a refactor"),
