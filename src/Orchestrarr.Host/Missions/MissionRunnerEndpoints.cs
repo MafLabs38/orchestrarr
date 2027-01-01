@@ -205,18 +205,19 @@ internal static partial class MissionRunnerEndpoints
             return await next(invocation);
         });
 
-        group.MapPost("/missions/claim", async (ClaimRequest? request, string? world, string? machine, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IDossierStore dossiers, MissionProgress progress, RepairRegistry? repairs, TimeProvider time, RunnerRegistry registry, IDependencyFindings findings) =>
+        group.MapPost("/missions/claim", async (ClaimRequest? request, string? world, string? machine, HttpContext context) =>
         {
+            var desk = ClaimDesk.Of(context.RequestServices);
             var name = runnerName(context);
             if (request?.Hello is { } hello)
             {
                 // A runner of missions is seen like the others: what it accepts decides what the table offers
-                registry.Seen(name, hello);
+                context.RequestServices.GetRequiredService<RunnerRegistry>().Seen(name, hello);
             }
             // The lanes of a runner ask at the same time: choosing a mission, taking its machine and noting that it was offered are one step, so that a mission goes to one lane
-            var claimed = progress.Claiming(() => Claim(world, machine, name, context, missions, mandates, problems, conductor, dossiers, progress, repairs, time));
+            var claimed = desk.Progress.Claiming(() => Claim(desk, world, machine, name));
             // The source of findings is asked outside the gate: it may be slow, and no other lane waits for it
-            return Results.Ok(new MissionClaimResponse(claimed is null ? null : await WithOpenFlawsAsync(claimed, problems, findings)));
+            return Results.Ok(new MissionClaimResponse(claimed is null ? null : await WithOpenFlawsAsync(claimed, desk.Problems, context.RequestServices.GetRequiredService<IDependencyFindings>())));
         });
 
         group.MapPost("/missions/{id}/started", async (string id, HttpContext context, IMissionStore missions, IMandateLedger mandates, ProblemConductor conductor, ILiveNotifier live, CancellationToken ct) =>
@@ -394,28 +395,33 @@ internal static partial class MissionRunnerEndpoints
             .ThenBy(candidate => candidate.Id, StringComparer.Ordinal).FirstOrDefault();
     }
 
-    // Choosing a mission, taking the lease of its machine and noting that it was offered: one step, under the gate of the claims
-    private static ClaimedMission? Claim(string? world, string? machine, string name, HttpContext context, IMissionStore missions, IMandateLedger mandates, IProblemStore problems, ProblemConductor conductor, IDossierStore dossiers, MissionProgress progress, RepairRegistry? repairs, TimeProvider time)
+    // What choosing a mission reads and writes
+    private sealed record ClaimDesk(IMissionStore Missions, IMandateLedger Mandates, IProblemStore Problems, ProblemConductor Conductor, IDossierStore Dossiers, MissionProgress Progress, TimeProvider Time, IServiceProvider Services)
     {
-        // A mission is offered when its mandate has just been issued, or when the controller sent it back after a dossier (once for each send-back): the same mandate goes on with the remarks
-        var pool = context.RequestServices.GetService<MachinePool>();
-        var catalog = context.RequestServices.GetRequiredService<IApplicationCatalog>();
-        var stop = context.RequestServices.GetService<IStopSignal>();
-        var mission = missions.Open().Where(candidate => ((candidate.State == MissionState.Mandated && !progress.RecentlyOffered(candidate.Id, machine)) || IsReworkDue(candidate, dossiers, progress, time) || IsInterrupted(candidate, pool, stop, catalog, problems, dossiers, progress)) && MandateOf(candidate, mandates) is { } offered && offered.RunnerId == name && offered.ExpiresAt > time.GetUtcNow() && (world is null || string.Equals(candidate.World.ToString(), world, StringComparison.OrdinalIgnoreCase)))
-            .Where(candidate => IsItsTurn(candidate, problems))
-            .FirstNext(problems);
-        if (mission is null || MandateOf(mission, mandates) is not { } mandate || problems.Get(mission.ProblemId)?.Entry is not { Repositories.Count: 1 } entry)
+        public static ClaimDesk Of(IServiceProvider services) => new(services.GetRequiredService<IMissionStore>(), services.GetRequiredService<IMandateLedger>(), services.GetRequiredService<IProblemStore>(),
+            services.GetRequiredService<ProblemConductor>(), services.GetRequiredService<IDossierStore>(), services.GetRequiredService<MissionProgress>(), services.GetRequiredService<TimeProvider>(), services);
+
+        public MachinePool? Pool => Services.GetService<MachinePool>();
+        public RepairRegistry? Repairs => Services.GetService<RepairRegistry>();
+        public IApplicationCatalog Catalog => Services.GetRequiredService<IApplicationCatalog>();
+    }
+
+    // Choosing a mission, taking the lease of its machine and noting that it was offered: one step, under the gate of the claims
+    private static ClaimedMission? Claim(ClaimDesk desk, string? world, string? machine, string name)
+    {
+        var mission = NextToOffer(desk, world, machine, name);
+        if (mission is null || MandateOf(mission, desk.Mandates) is not { } mandate || desk.Problems.Get(mission.ProblemId)?.Entry is not { Repositories.Count: 1 } entry)
         {
             return null;
         }
         // A mission of a world that works on a lab machine is claimed with a lease on its machine (ADR 0047): one holder, and only an Idle machine. No machine free, the mission waits
-        var description = catalog.Find($"repository:{entry.Repositories[0]}");
+        var description = desk.Catalog.Find($"repository:{entry.Repositories[0]}");
         // A release by the forge (a release branch is declared, ADR 0098) is worked through the forge: it holds no machine, and waits for none
-        var leaseTaken = false;
         var takesMachine = TakesMachine(mission.World, description);
-        if (takesMachine && pool is not null)
+        var leaseTaken = false;
+        if (takesMachine && desk.Pool is { } pool)
         {
-            var (leased, taken) = MachineEndpoints.TryLeaseFor(pool, context.RequestServices.GetRequiredService<MissionsOptions>(), machine, name, mission);
+            var (leased, taken) = MachineEndpoints.TryLeaseFor(pool, desk.Services.GetRequiredService<MissionsOptions>(), machine, name, mission);
             if (!leased)
             {
                 return null;
@@ -424,34 +430,63 @@ internal static partial class MissionRunnerEndpoints
         }
         var rework = mission.State == MissionState.Running;
         // A running mission is offered for the pass its send-back asks for, or, when that pass was already handed out, because its work stopped with nothing handed over
-        var resumed = rework && !IsReworkDue(mission, dossiers, progress, time);
-        if (rework && !resumed && !progress.TakeRework(mission.Id, mission.Passes))
+        var resumed = rework && !IsReworkDue(mission, desk.Dossiers, desk.Progress, desk.Time);
+        if (rework && !resumed && !desk.Progress.TakeRework(mission.Id, mission.Passes))
         {
             // Nothing is offered after all: a lease that was just taken is given back (one that the mission already held is not touched: its runner is working on it)
             if (leaseTaken && machine is not null)
             {
-                pool?.Release(machine, mission.Id, "the claim offered nothing");
+                desk.Pool?.Release(machine, mission.Id, "the claim offered nothing");
             }
             return null;
         }
+        NoteOffered(desk.Progress, mission.Id, machine, rework, resumed);
+        return Describe(desk, mission, mandate, entry, description, takesMachine ? machine : null, resumed);
+    }
+
+    // A mission is offered when its mandate has just been issued, or when the controller sent it back after a dossier (once for each send-back): the same mandate goes on with the remarks
+    private static Mission? NextToOffer(ClaimDesk desk, string? world, string? machine, string name)
+    {
+        var pool = desk.Pool;
+        var catalog = desk.Catalog;
+        var stop = desk.Services.GetService<IStopSignal>();
+        return desk.Missions.Open()
+            .Where(candidate => (candidate.State == MissionState.Mandated && !desk.Progress.RecentlyOffered(candidate.Id, machine)) || IsReworkDue(candidate, desk.Dossiers, desk.Progress, desk.Time) || IsInterrupted(candidate, pool, stop, catalog, desk.Problems, desk.Dossiers, desk.Progress))
+            .Where(candidate => IsForRunner(candidate, desk, name))
+            .Where(candidate => world is null || string.Equals(candidate.World.ToString(), world, StringComparison.OrdinalIgnoreCase))
+            .Where(candidate => IsItsTurn(candidate, desk.Problems))
+            .FirstNext(desk.Problems);
+    }
+
+    private static bool IsForRunner(Mission candidate, ClaimDesk desk, string name) =>
+        MandateOf(candidate, desk.Mandates) is { } offered && offered.RunnerId == name && offered.ExpiresAt > desk.Time.GetUtcNow();
+
+    private static void NoteOffered(MissionProgress progress, string missionId, string? machine, bool rework, bool resumed)
+    {
         if (resumed)
         {
-            progress.Resumed(mission.Id);
+            progress.Resumed(missionId);
         }
         if (!rework)
         {
-            progress.Offered(mission.Id, machine);
+            progress.Offered(missionId, machine);
         }
-        progress.Heard(mission.Id);
+        progress.Heard(missionId);
+    }
+
+    private static ClaimedMission Describe(ClaimDesk desk, Mission mission, Mandate mandate, PlanEntry entry, ApplicationDescription? description, string? machine, bool resumed)
+    {
+        var rework = mission.State == MissionState.Running;
+        var repairs = desk.Repairs;
         var current = repairs?.Effective(mission.ProblemId, entry);
         return new ClaimedMission(mission.Id, mission.ProblemId, mission.ApplicationId, mission.World.ToString(), mission.Objective, entry.Repositories[0], current?.Number ?? entry.PullRequest, current?.Head ?? entry.HeadSha,
-            mandate.ExpiresAt, [.. mandate.Acts.Select(act => act.ToString())], conductor.AcceptedCommit(mission.Id) ?? entry.HeadSha, rework, rework ? progress.RemarksOf(mission.Id) : null, repairs?.FixOf(mission.ProblemId) is not null ? entry.PullRequest : null, mission.Instruction, takesMachine ? machine : null,
+            mandate.ExpiresAt, [.. mandate.Acts.Select(act => act.ToString())], desk.Conductor.AcceptedCommit(mission.Id) ?? entry.HeadSha, rework, rework ? desk.Progress.RemarksOf(mission.Id) : null, repairs?.FixOf(mission.ProblemId) is not null ? entry.PullRequest : null, mission.Instruction, machine,
             // The description of the repository says whether the application is proved as its whole stack in staging (ADR 0066): what is not declared is proved by its tests alone, as before
             WholeStack: description?.WholeStackInStaging == true,
             // What the repository declares to be run around its deployment (CASE-18, CASE-12): only the release world reads it, and only the description of the maintainer can hold it
             Declared: mission.World == World.Release ? description?.Declared : null, Resumed: resumed,
             // What the earlier tries of the problem came to (ADR 0106): the worker of the staging world is told, so that a new try does not make again what was sent back
-            EarlierTries: mission.World == World.Staging ? EarlierTriesReader.Of(context.RequestServices.GetService<IAuditLog>(), missions, mission.ProblemId) : null,
+            EarlierTries: mission.World == World.Staging ? EarlierTriesReader.Of(desk.Services.GetService<IAuditLog>(), desk.Missions, mission.ProblemId) : null,
             // The pull requests that the staging world brings into one branch when the problem is a lot of them (ADR 0109): the runner tells the agent which, as data
             Members: mission.World == World.Staging && entry.IsLot ? entry.Members : null,
             // This pass is the one that a fault of the infrastructure asked for (ADR 0110): the runner says so, instead of saying that the controller sent the work back
