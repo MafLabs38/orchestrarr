@@ -627,9 +627,13 @@ public sealed partial class GitHubForgeActs : IForgeActs
         message is not null && (message.Contains("approving review", StringComparison.OrdinalIgnoreCase) || message.Contains("Review required", StringComparison.OrdinalIgnoreCase)
             || message.Contains("code owner review", StringComparison.OrdinalIgnoreCase) || message.Contains("Changes requested", StringComparison.OrdinalIgnoreCase));
 
-    // What GitHub says when a check that the rules of the branch require has not reported yet: "Required status check \"build\" is queued" (or in progress, or expected, or pending), and of several at once "2 of 9 required status checks are expected"
+    // What GitHub says when a check that the rules of the branch require has not reported yet: "Required status check \"build\" is queued" (or in progress, or expected, or pending), and of several at once "2 of 9 required status checks are expected",
+    // or, when they are not all in one state, "2 of 9 required status checks have not succeeded". The last one names no state: it is a wait unless it says that one failed, and asking again merges nothing by itself, since the
+    // pipeline of the head is read before each merge and a red one is refused there
     internal static bool ChecksNotOverYet(string? message) =>
-        message is not null && message.Contains("required status check", StringComparison.OrdinalIgnoreCase) && NotReported.Any(state => message.Contains(state, StringComparison.OrdinalIgnoreCase));
+        message is not null && message.Contains("required status check", StringComparison.OrdinalIgnoreCase)
+        && (NotReported.Any(state => message.Contains(state, StringComparison.OrdinalIgnoreCase))
+            || (message.Contains("have not succeeded", StringComparison.OrdinalIgnoreCase) && !message.Contains("fail", StringComparison.OrdinalIgnoreCase)));
 
     private static readonly string[] NotReported = ["is queued", "is in progress", "is expected", "is pending", "are queued", "are in progress", "are expected", "are pending"];
 }
