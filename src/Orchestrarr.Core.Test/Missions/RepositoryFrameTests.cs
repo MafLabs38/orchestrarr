@@ -64,6 +64,9 @@ public sealed class RepositoryFrameTests
     [InlineData("", "      - run: helm upgrade --install app ./chart\n", "publishes")]
     [InlineData("", "      - run: terraform apply -auto-approve\n", "publishes")]
     [InlineData("", "      - run: npx semantic-release\n", "publishes")]
+    [InlineData("", "      - run: ansible-playbook playbooks/site.yml\n", "publishes")]
+    [InlineData("", "      - run: ansible-playbook site.yml --syntax-check && ansible-playbook site.yml\n", "publishes")]
+    [InlineData("", "      - run: ansible-playbook site.yml && ansible-playbook site.yml --syntax-check\n", "publishes")]
     public void A_workflow_that_runs_on_a_merge_with_a_power_that_deploys_raises_the_answer_even_when_declared(string permissions, string step, string said)
     {
         var frame = Judge(Workflow("  push:\n    branches: [main]\n", step.Length == 0 ? "      - run: make\n" : step, permissions), path: ".github/workflows/release.yml");
@@ -75,6 +78,7 @@ public sealed class RepositoryFrameTests
     [Theory]
     [InlineData("permissions: read-all\n", "      - run: make\n")]
     [InlineData("permissions:\n  contents: read\n", "      - run: gh api --token ${{ secrets.GITHUB_TOKEN }}\n")]
+    [InlineData("permissions: read-all\n", "      - run: '\"$RUNNER_TEMP/bin/ansible-playbook\" playbooks/site.yml --syntax-check'\n")]
     public void A_workflow_on_a_merge_that_only_reads_does_not_raise_the_answer(string permissions, string step)
     {
         Judge(Workflow("  push:\n    branches: [main]\n", step, permissions)).MergeMayDeploy.Should().BeFalse("the token of the run is read-only and nothing is published");
