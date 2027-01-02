@@ -589,7 +589,7 @@ public sealed class GitHubForgeActsTests
         (await Fast(forge).RerunFailedJobsAsync("example/shop", Head, TestContext.Current.CancellationToken)).Error.Should().Contain("no pipeline of this commit failed");
         (await Fast(forge).ReadPipelineFailureAsync("example/shop", Head, TestContext.Current.CancellationToken)).Should().BeNull();
         (await Fast(forge).RerunFailedJobsAsync("example/shop", "main", TestContext.Current.CancellationToken)).Started.Should().BeFalse();
-        GitHubForgeActs.Excerpt(string.Join('\n', Enumerable.Range(0, 100).Select(line => $"error number {line} {new string('x', 100)}"))).Length.Should().BeLessThanOrEqualTo(700);
+        GitHubForgeActs.Excerpt(string.Join('\n', Enumerable.Range(0, 100).Select(line => $"error number {line} {new string('x', 100)}"))).Length.Should().BeLessThanOrEqualTo(1200);
         GitHubForgeActs.Excerpt("all good").Should().Contain("no more than that it failed");
     }
 
@@ -610,6 +610,37 @@ public sealed class GitHubForgeActsTests
 
         excerpt.Should().EndWith("[!] No toolkit found. Try setting the TOOLKIT_HOME environment variable.\n##[error]Process completed with exit code 1.");
         excerpt.Should().Contain("77 packages").And.NotContain("Resolving dependencies").And.NotContain("Post job cleanup").And.NotContain("2026-01-01");
+    }
+
+    [Fact]
+    public void An_excerpt_keeps_what_the_steps_after_the_failure_printed_but_not_their_header_nor_the_clean_up()
+    {
+        var log = string.Join('\n',
+            "2026-01-01T10:00:00.0000000Z QUALITY GATE STATUS: FAILED",
+            "2026-01-01T10:00:01.0000000Z ##[error]Process completed with exit code 1.",
+            "2026-01-01T10:00:02.0000000Z ##[group]Run python3 report.py",
+            "2026-01-01T10:00:03.0000000Z env: REPORT_SERVER=https://quality.example",
+            "2026-01-01T10:00:04.0000000Z ##[endgroup]",
+            "2026-01-01T10:00:05.0000000Z Open issues: 1",
+            "2026-01-01T10:00:06.0000000Z   - MINOR rule:S1 src/app.js:12 Unexpected `await` inside a loop.",
+            "2026-01-01T10:00:07.0000000Z Post job cleanup.",
+            "2026-01-01T10:00:08.0000000Z [command]/usr/bin/git version");
+
+        var excerpt = GitHubForgeActs.Excerpt(log);
+
+        excerpt.Should().Contain("QUALITY GATE STATUS: FAILED").And.Contain("src/app.js:12").And.NotContain("REPORT_SERVER").And.NotContain("git version");
+    }
+
+    [Fact]
+    public void A_long_report_is_bounded_and_keeps_its_first_findings()
+    {
+        var log = string.Join('\n', new[] { "##[error]Process completed with exit code 1.", "##[group]Run report", "##[endgroup]" }
+            .Concat(Enumerable.Range(0, 200).Select(finding => $"- finding {finding} {new string('x', 100)}")));
+
+        var excerpt = GitHubForgeActs.Excerpt(log);
+
+        excerpt.Should().Contain("- finding 0 ").And.NotContain("- finding 199 ");
+        excerpt.Length.Should().BeLessThanOrEqualTo(4200);
     }
 
     private sealed class Queued : HttpMessageHandler

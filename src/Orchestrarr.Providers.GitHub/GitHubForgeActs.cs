@@ -287,8 +287,11 @@ public sealed partial class GitHubForgeActs : IForgeActs
         element.TryGetProperty("conclusion", out var conclusion) && conclusion.GetString() is "failure" or "timed_out";
 
     private const int ExcerptLines = 12;
+    // What the steps that ran after the failure printed (the report of a quality gate, the logs of a service): a list of findings, so it is given more room
+    private const int ReportLines = 40;
+    private const int ReportChars = 2800;
 
-    private const int ExcerptChars = 700;
+    private const int ExcerptChars = 1200;
 
     // At most this many bytes of a log are read, and this many characters of a line are looked at
     private const int LogBytes = 8 * 1024 * 1024;
@@ -441,7 +444,12 @@ public sealed partial class GitHubForgeActs : IForgeActs
         return lines.Text();
     }
 
-    /// <summary>The last lines of a log that speak of a failure, with the few lines just above the mark of an error (the cause is often said there, in no word of failure), without their time stamps, bounded: what a developer reads first.</summary>
+    // What the runner of the forge writes around the header of a step, and where the steps of a job end
+    private const string StepMark = "##[group]Run ";
+    private const string GroupEnd = "##[endgroup]";
+    private const string CleanupMark = "Post job cleanup";
+
+    /// <summary>The last lines of a log that speak of a failure, with the few lines just above the mark of an error (the cause is often said there, in no word of failure), then what the steps that ran after it printed (a report), without their time stamps, bounded: what a developer reads.</summary>
     internal static string Excerpt(string log)
     {
         var lines = new FailureLines();
@@ -464,10 +472,21 @@ public sealed partial class GitHubForgeActs : IForgeActs
 
         private readonly Queue<string> _above = new();
 
+        private readonly List<string> _report = [];
+
+        private bool _failed;
+
+        private bool _header;
+
+        private bool _reporting;
+
+        private bool _over;
+
         public void Add(string whole)
         {
             var cut = whole.Length > LineChars ? whole[..LineChars] : whole;
             var line = LogTimestamp().Replace(cut.TrimEnd('\r'), string.Empty);
+            Report(line);
             if (FailureLine().IsMatch(line))
             {
                 if (line.Contains(ErrorMark, StringComparison.Ordinal))
@@ -499,7 +518,43 @@ public sealed partial class GitHubForgeActs : IForgeActs
             {
                 return "the log of the job says no more than that it failed";
             }
-            return text.Length > ExcerptChars ? text[^ExcerptChars..] : text;
+            if (text.Length > ExcerptChars)
+            {
+                text = text[^ExcerptChars..];
+            }
+            if (_report.Count == 0)
+            {
+                return text;
+            }
+            var report = string.Join('\n', _report);
+            return $"{text}\nPrinted by the steps that ran after the failure:\n{(report.Length > ReportChars ? report[..ReportChars] : report)}";
+        }
+
+        // The output of the steps that start after the first error: not their header (the script and its variables), nothing of the clean-up that ends the job
+        private void Report(string line)
+        {
+            if (_over || !_failed)
+            {
+                _failed |= line.Contains(ErrorMark, StringComparison.Ordinal);
+                return;
+            }
+            if (line.StartsWith(CleanupMark, StringComparison.Ordinal))
+            {
+                _over = true;
+            }
+            else if (line.StartsWith(StepMark, StringComparison.Ordinal))
+            {
+                _header = true;
+                _reporting = true;
+            }
+            else if (line.StartsWith(GroupEnd, StringComparison.Ordinal))
+            {
+                _header = false;
+            }
+            else if (_reporting && !_header && _report.Count < ReportLines && !string.IsNullOrWhiteSpace(line))
+            {
+                _report.Add(line);
+            }
         }
 
         private void Keep(string line)

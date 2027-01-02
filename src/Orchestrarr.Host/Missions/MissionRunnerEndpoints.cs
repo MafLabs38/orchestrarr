@@ -145,7 +145,10 @@ public sealed class MissionProgress(TimeProvider time)
     }
 
     /// <summary>What the controller asked to be done again when it sent a mission back (kept with the lines: the dossier is the record, this is only what the next pass of the runner is told).</summary>
-    public void Remark(string missionId, string remarks) => _remarks[missionId] = remarks.Length > 1000 ? remarks[..1000] : remarks;
+    /// <summary>What a remark of a send-back may hold: enough for the report of a red pipeline, which is a list of findings.</summary>
+    public const int MaxRemarkChars = 5000;
+
+    public void Remark(string missionId, string remarks) => _remarks[missionId] = remarks.Length > MaxRemarkChars ? remarks[..MaxRemarkChars] : remarks;
 
     public string? RemarksOf(string missionId) => _remarks.GetValueOrDefault(missionId);
 
