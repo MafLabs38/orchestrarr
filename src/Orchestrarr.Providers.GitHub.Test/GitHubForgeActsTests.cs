@@ -589,7 +589,7 @@ public sealed class GitHubForgeActsTests
         (await Fast(forge).RerunFailedJobsAsync("example/shop", Head, TestContext.Current.CancellationToken)).Error.Should().Contain("no pipeline of this commit failed");
         (await Fast(forge).ReadPipelineFailureAsync("example/shop", Head, TestContext.Current.CancellationToken)).Should().BeNull();
         (await Fast(forge).RerunFailedJobsAsync("example/shop", "main", TestContext.Current.CancellationToken)).Started.Should().BeFalse();
-        GitHubForgeActs.Excerpt(string.Join('\n', Enumerable.Range(0, 100).Select(line => $"error number {line} {new string('x', 100)}"))).Length.Should().BeLessThanOrEqualTo(1200);
+        GitHubForgeActs.Excerpt(string.Join('\n', Enumerable.Range(0, 100).Select(line => $"error number {line} {new string('x', 100)}"))).Length.Should().BeLessThanOrEqualTo(700);
         GitHubForgeActs.Excerpt("all good").Should().Contain("no more than that it failed");
     }
 
@@ -626,9 +626,9 @@ public sealed class GitHubForgeActsTests
             "2026-01-01T10:00:07.0000000Z Post job cleanup.",
             "2026-01-01T10:00:08.0000000Z [command]/usr/bin/git version");
 
-        var excerpt = GitHubForgeActs.Excerpt(log);
-
-        excerpt.Should().Contain("QUALITY GATE STATUS: FAILED").And.Contain("src/app.js:12").And.NotContain("REPORT_SERVER").And.NotContain("git version");
+        GitHubForgeActs.Excerpt(log).Should().Contain("QUALITY GATE STATUS: FAILED");
+        GitHubForgeActs.Report(log).Should().Contain("src/app.js:12").And.NotContain("REPORT_SERVER").And.NotContain("python3 report.py").And.NotContain("git version");
+        GitHubForgeActs.Report("##[error]Process completed with exit code 1.\nPost job cleanup.").Should().BeNull();
     }
 
     [Fact]
@@ -637,10 +637,10 @@ public sealed class GitHubForgeActsTests
         var log = string.Join('\n', new[] { "##[error]Process completed with exit code 1.", "##[group]Run report", "##[endgroup]" }
             .Concat(Enumerable.Range(0, 200).Select(finding => $"- finding {finding} {new string('x', 100)}")));
 
-        var excerpt = GitHubForgeActs.Excerpt(log);
+        var report = GitHubForgeActs.Report(log)!;
 
-        excerpt.Should().Contain("- finding 0 ").And.NotContain("- finding 199 ");
-        excerpt.Length.Should().BeLessThanOrEqualTo(4200);
+        report.Should().StartWith("- finding 0 ").And.NotContain("- finding 199 ");
+        report.Length.Should().BeLessThanOrEqualTo(2800);
     }
 
     private sealed class Queued : HttpMessageHandler

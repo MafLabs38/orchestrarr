@@ -2190,6 +2190,23 @@ public sealed class MissionWorldsApiTests
     }
 
     [Fact]
+    public async Task What_the_later_steps_printed_reaches_the_worker_without_what_looks_like_a_credential()
+    {
+        var report = "- MINOR rule:S1 src/app.js:12 Unexpected await\n" + "password=" + "not-a-real-one";
+        var forge = new FakeForge { HeadChecks = ChecksState.Failing, RerunStarts = false, Failure = new(["quality"], "GATE FAILED", report) };
+        using var factory = new WorldsFactory(forge);
+        _ = await StartProblemAsync(factory);
+        using var runner = Runner(factory);
+        var staging = (await ClaimAsync(runner, "Staging")).GetProperty("missionId").GetString()!;
+        await HandOverAsync(runner, staging, Head, $"artifact:tree={Tree}");
+
+        await factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single().PassAsync(Ct);
+
+        var remark = factory.Services.GetRequiredService<MissionProgress>().RemarksOf(staging)!;
+        remark.Should().Contain("GATE FAILED").And.Contain("src/app.js:12").And.NotContain("not-a-real-one").And.EndWith(" PIPELINE>>>");
+    }
+
+    [Fact]
     public async Task A_red_pipeline_is_not_run_again_while_the_global_stop_is_engaged()
     {
         var forge = new FakeForge { HeadChecks = ChecksState.Failing };
