@@ -27,3 +27,5 @@ A developer would have done two things: press "re-run failed jobs" once, and if 
 - A worker that asks at each try runs the pipeline again at each try until the send-backs of the mission are used up, then the problem goes to the maintainer as before: the cost of a wrong request is one pipeline per try.
 
 Extended by [ADR 0116](0116-a-pipeline-that-is-red-after-a-merge-is-run-again-once.md): a pipeline that is red after a merge is run again once before it is called a failure.
+
+Extended by [ADR 0060](0060-the-forge-is-read-sparingly-batched-conditional-budgeted-and-told-by-events.md): a grant also waits when the forge gave no answer at all.

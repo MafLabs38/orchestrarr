@@ -79,6 +79,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         deadline.CancelAfter(_forgeDeadline);
         var repositories = entry?.Repositories ?? query.Frame.Repositories;
         PullRequestFacts? read = null;
+        var answered = true;
         // The pull request that the problem is about: the one that carries its repair once there is one, else the one it started from
         (int Number, string Head)? current = null;
         if (entry is not null)
@@ -109,6 +110,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
                 ChangedPaths: branch.Paths,
                 Repository: entry.Repositories[0],
                 BaseCommit: change.OriginalHead,
+                ForgeNotRead: frame.Unanswered,
                 ChangeReading: branch.Reading,
                 PullRequestReading: branch.PullRequestReading,
                 FrameReasons: frame.Reasons, FrameNotices: frame.Notices);
@@ -117,11 +119,12 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         {
             try
             {
-                read = await pulls.ReadAsync(entry.Repositories[0], target.Number, deadline.Token);
+                (read, answered) = await pulls.AskAsync(entry.Repositories[0], target.Number, deadline.Token);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                // The forge did not answer in time: the facts are unknown, which fails the checks
+                // The forge did not answer in time: nothing is observed, and it is read again later
+                answered = false;
             }
         }
         // Staging proves the merge onto the default branch: a pull request that targets another base is not one that this source can speak for (unknown counts as failing)
@@ -131,7 +134,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             // request the problem is not stored yet: the head that its plan entry names (the conductor's, never a worker's claim) is the change whose workflows are read
             var (mayDeploy, frame) = await FrameAsync(repositories, query.World, entry is null ? query.ChangeHead : read?.HeadSha, cancellationToken);
             return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WorkerClaimMatchesFacts: false,
-                MergeMayDeploy: mayDeploy, FrameReasons: frame.Reasons, FrameNotices: frame.Notices, MergeLeftToTheRelease: repositories is [var only] && frames?.MergeIsTheRelease(only) == true);
+                MergeMayDeploy: mayDeploy, ForgeNotRead: (!answered && mayDeploy != true) || frame.Unanswered, FrameReasons: frame.Reasons, FrameNotices: frame.Notices, MergeLeftToTheRelease: repositories is [var only] && frames?.MergeIsTheRelease(only) == true);
         }
         // Once the pull request is merged, what runs is the commit that the merge made on the base branch: the commit, the checks and the tree that the later worlds are about. Where the merge is the release (ADR 0119), the
         // merge is the deployment of the head that was proved and accepted: every world is about that head and its pipeline, before the merge and after it
@@ -156,6 +159,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             ChangeReading: lines,
             Merged: read.Merged,
             BaseWasRedBeforeMerge: read.Merged ? read.BaseWasRed : null,
+            ForgeNotRead: frameRead.Unanswered,
             Health: query.World == World.Release ? await HealthAsync(entry, read, byMerge, cancellationToken) : null,
             FrameReasons: frameRead.Reasons, FrameNotices: frameRead.Notices);
     }
@@ -204,7 +208,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return RepositoryFrame.Unknown("the forge did not answer in time");
+            return RepositoryFrame.Unread("the forge did not answer in time");
         }
     }
 }

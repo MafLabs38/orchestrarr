@@ -26,6 +26,9 @@ public sealed class ProblemConductorTests
     {
         public bool? CiGreen { get; set; } = true;
 
+        /// <summary>The forge gives no answer: nothing is observed.</summary>
+        public bool ForgeNotRead { get; set; }
+
         public bool ArtifactProved { get; set; } = true;
 
         public bool ClaimMatches { get; set; } = true;
@@ -73,6 +76,10 @@ public sealed class ProblemConductorTests
         public ValueTask<ObservedFacts> FactsAsync(FactsQuery query, CancellationToken cancellationToken)
         {
             Last = query;
+            if (ForgeNotRead)
+            {
+                return ValueTask.FromResult(new ObservedFacts(false, null, null, null, false, ForgeNotRead: true));
+            }
             return ValueTask.FromResult(new ObservedFacts(true, DiffSaysClean, CiGreen, ArtifactProved, ClaimMatches, MergeMayDeploy, HeadCommit ?? query.Commit, Paths(), query.Repository, BaseCommit ?? query.BaseCommit, Merged: Merged, BaseWasRedBeforeMerge: BaseWasRed, FrameReasons: FrameReasons, FrameNotices: FrameNotices));
         }
     }
@@ -1639,6 +1646,98 @@ public sealed class ProblemConductorTests
         await other.StartedAsync(staging.Id, Ct);
         await other.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
         (await other.PipelineNeverStartedAsync(staging.Id, Ct)).Ok.Should().BeFalse("only the Git world waits for the pipeline of a pull request");
+    }
+
+    [Fact]
+    public async Task A_grant_asked_while_the_forge_gives_no_answer_waits_and_is_neither_refused_nor_escalated_as_a_budget_or_a_frame()
+    {
+        var conductor = Conductor();
+        var staging = (await StartStaged(conductor)).Mission!;
+        await conductor.StartedAsync(staging.Id, Ct);
+        await conductor.HandOverAsync(staging.Id, DossierFor(staging.Id), Ct);
+        _facts.ForgeNotRead = true;
+
+        var waiting = await conductor.DecideAsync(staging.Id, Grant(), Ct);
+
+        waiting.Refusal.Should().Be(ProblemConductor.PipelineNotOver);
+        waiting.Failures.Should().Equal(PreconditionFailure.ForgeNotRead);
+        waiting.Moved.Should().BeFalse("nothing was observed, so nothing is judged");
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress);
+
+        _facts.ForgeNotRead = false;
+        var granted = await conductor.ContinueGrantAsync(staging.Id, Grant(), Ct);
+
+        granted.Ok.Should().BeTrue();
+        granted.Mission!.World.Should().Be(World.Git);
+    }
+
+    [Fact]
+    public async Task A_problem_is_not_admitted_while_the_frame_of_its_repository_cannot_be_read_and_the_words_say_to_ask_again()
+    {
+        _facts.ForgeNotRead = true;
+
+        var refused = await StartStaged(Conductor());
+
+        refused.Ok.Should().BeFalse();
+        refused.Refusal.Should().Contain("validate again later").And.NotContain("may deploy");
+    }
+
+    [Fact]
+    public async Task A_plan_that_ends_where_the_powers_end_is_not_closed_nor_judged_while_the_forge_gives_no_answer()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor, Entry(World.Git) with { Plan = Plan(World.Staging, World.Git) });
+        var git = (await Through(conductor, staging)).Mission!;
+        await conductor.StartedAsync(git.Id, Ct);
+        await conductor.HandOverAsync(git.Id, DossierFor(git.Id), Ct);
+        _facts.ForgeNotRead = true;
+
+        var waiting = await conductor.DecideAsync(git.Id, Grant(), Ct);
+
+        waiting.Refusal.Should().Be(ProblemConductor.PipelineNotOver);
+        _missions.Get(git.Id)!.State.Should().Be(MissionState.HandingOver);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress);
+
+        _facts.ForgeNotRead = false;
+        (await conductor.ContinueGrantAsync(git.Id, Grant(), Ct)).Ok.Should().BeTrue();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Closed);
+    }
+
+    [Fact]
+    public async Task A_release_that_its_runner_says_failed_is_not_kept_as_a_grant_to_apply_again_while_the_forge_gives_no_answer()
+    {
+        var conductor = Conductor();
+        var release = await ReleaseHandedOver(conductor, DossierFor("release") with { EvidenceDigests = ["deploy:exit=1:sha256=aa"] });
+        _facts.ForgeNotRead = true;
+
+        var result = await conductor.DecideAsync(release.Id, Grant(), Ct);
+
+        result.Refusal.Should().NotBe(ProblemConductor.PipelineNotOver, "a decision that the code overruled is never applied again as the grant it was");
+        _missions.Get(release.Id)!.IsOver.Should().BeTrue("the failed release ends its mission, as when the forge answers");
+        _facts.ForgeNotRead = false;
+        await conductor.ContinueGrantAsync(release.Id, Grant(), Ct);
+        _problems.Get("problem-1")!.State.Should().NotBe(ProblemState.Closed, "a release that failed is never closed as verified");
+    }
+
+    [Fact]
+    public async Task An_act_asked_while_the_forge_gives_no_answer_waits_and_the_global_stop_still_refuses()
+    {
+        var conductor = Conductor();
+        var mission = (await Through(conductor, await StartStaged(conductor))).Mission!.Id;
+        _facts.ForgeNotRead = true;
+
+        var waiting = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "abc123", Ct, repository: "example/shop", baseCommit: "base-1");
+
+        waiting.Allowed.Should().BeFalse();
+        waiting.Failures.Should().Equal(PreconditionFailure.ForgeNotRead);
+        _audit.Events.Should().ContainSingle(entry => entry.StartsWith(MissionAuditEvents.ActWaiting, StringComparison.Ordinal));
+        _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ActRefused, StringComparison.Ordinal));
+
+        _stop.Engaged = true;
+        var stopped = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "abc123", Ct, repository: "example/shop", baseCommit: "base-1");
+
+        stopped.Allowed.Should().BeFalse();
+        MandatePreconditions.OnlyTheForgeNotRead(stopped.Failures).Should().BeFalse("the stop is not waited for");
     }
 
     [Fact]

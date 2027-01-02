@@ -56,7 +56,7 @@ public sealed partial class ProblemConductor
     private async Task SayNotAllowedAsync(Mission mission, GatedAct act, string? commit, IReadOnlyList<PreconditionFailure> failures)
     {
         var what = Text($"{act} on {commit ?? "an unknown commit"}");
-        if (!IsPipelineNotOver(failures))
+        if (!IsWaiting(failures))
         {
             _waitingActs.TryRemove(mission.Id, out _);
             await BestEffortAsync(MissionAuditEvents.ActRefused, mission.Id, Text($"{what}: {string.Join(", ", failures)}"));
@@ -67,7 +67,7 @@ public sealed partial class ProblemConductor
             return;
         }
         _waitingActs[mission.Id] = what;
-        await BestEffortAsync(MissionAuditEvents.ActWaiting, mission.Id, Text($"{what}: its pipeline is not over"));
+        await BestEffortAsync(MissionAuditEvents.ActWaiting, mission.Id, Text($"{what}: its pipeline is not over, or the forge cannot be read for now"));
     }
 
     /// <summary>What a person reads when the merge waits for a review that the repository requires (CASE-15).</summary>

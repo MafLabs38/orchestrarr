@@ -52,6 +52,7 @@ The control plane of the sandbox is on a private network that the forge cannot r
 
 - A table of a hundred repositories costs about ten GraphQL queries a refresh, and nothing on the REST rate limit.
 - A read held back by the budget fails like a rate limit, and the table keeps what it read last, marked so; the acts go on.
+- **A mission whose facts the forge does not give waits** (a real fleet, 2027-01-02: the token's quota was used up, and a change proved in staging was refused as "a merge may deploy" with its budget "used up"). The source of the facts says that nothing was observed (`ForgeNotRead`: the forge gave no answer, which is not "not found" nor "refused": its quota, a failure on its side, no answer in time); the conductor then judges nothing and grants nothing: the grant waits and reads again, as for a pipeline that is not over (ADR 0103, `Missions:PipelineWaitMinutes`, then a person decides), an act is answered "ask again", and a problem is not admitted, with words that say to validate again later. A frame already known to deploy stays a refusal.
 - The events make the table and the missions follow the forge within seconds, with polling as the safety net.
 
 ## Where

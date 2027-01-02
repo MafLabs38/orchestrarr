@@ -380,6 +380,11 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             // The last world: the controller closes the problem on facts (FR-CTL-9), after the same checks
             var closing = await ClosingChecksAsync(run, mission, dossier, cancellationToken);
+            // Only a grant waits here: a decision that the code overruled is routed elsewhere and is never applied again as the grant it was
+            if (MandatePreconditions.OnlyTheForgeNotRead(closing))
+            {
+                return ConductResult.Fail(PipelineNotOver, closing);
+            }
             return closing.Count > 0 ? await RouteFailuresAsync(mission, run, closing) : await CloseAsync(run, mission, complex, null, "release verified", null);
         }
         // The power is read again here, at every crossing: a grant withdrawn since the start stops the problem (the grant of an application is the maintainer's to give and to take back)
@@ -392,6 +397,10 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             // The powers given stop here: the problem is done up to the world its powers allow, and says so (a plan validated up to the Git world ends there)
             var checks = await ClosingChecksAsync(run, mission, dossier, cancellationToken);
+            if (MandatePreconditions.OnlyTheForgeNotRead(checks))
+            {
+                return ConductResult.Fail(PipelineNotOver, checks);
+            }
             if (checks.Count > 0)
             {
                 return await RouteFailuresAsync(mission, run, checks);
@@ -404,7 +413,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         var failures = await CheckFactsAsync(run, new FactsCheck(next, mission.Frame, mission.Id, dossier, HasPreviousDossier: dossier is not null, Commit: dossier?.Commit, Issuing: true, new FactsScope()), cancellationToken);
         // The pipeline of the change is not over: nothing failed, so the proof made in this world stands and the grant waits. Sending the mission back would make the worker prove it all again (a staging proof takes minutes)
         // for a result that only needs time; a pipeline that is red is a failed check and goes the way of the others
-        if (IsPipelineNotOver(failures))
+        if (IsWaiting(failures))
         {
             return ConductResult.Fail(PipelineNotOver, failures);
         }
@@ -426,10 +435,12 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
     }
 
     /// <summary>What a grant that waits for the pipeline of the change says: the mission stays handed over, and the same grant is applied again later.</summary>
-    public const string PipelineNotOver = "the pipeline of the change is not over: the grant waits for its result";
+    public const string PipelineNotOver = "the pipeline of the change is not over, or the forge cannot be read for now: the grant waits";
 
-    private static bool IsPipelineNotOver(IReadOnlyList<PreconditionFailure> failures) =>
-        failures.Contains(PreconditionFailure.CiResultNotKnown) && MandatePreconditions.OnlyThePipeline(failures);
+    // Nothing failed that only time will not settle: a pipeline still running, or a forge that gave no answer
+    private static bool IsWaiting(IReadOnlyList<PreconditionFailure> failures) =>
+        (failures.Contains(PreconditionFailure.CiResultNotKnown) && MandatePreconditions.OnlyThePipeline(failures))
+        || MandatePreconditions.OnlyTheForgeNotRead(failures);
 
     /// <summary>
     /// Applies again a grant that waited for the pipeline of the change (<see cref="PipelineNotOver"/>). The controller decided once and the trail says so once; this reads the power and the facts again, as any grant does,
@@ -454,7 +465,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         await OnMissionAsync(missionId, async mission =>
             mission.State != MissionState.HandingOver || problems.Get(mission.ProblemId) is not { } run
                 ? ConductResult.Fail("only a mission that handed over can be escalated for a pipeline that gave no result")
-                : await EscalateAsync(run, mission, $"the pipeline of the change gave no result in {(int)waited.TotalMinutes} minutes: a person decides"), cancellationToken);
+                : await EscalateAsync(run, mission, $"the pipeline of the change gave no result in {(int)waited.TotalMinutes} minutes (or the forge could not be read): a person decides"), cancellationToken);
 
     /// <summary>
     /// The Git world said that no pipeline started on the pull request (ADR 0123): the forge showed no check at all on its head. Nothing was merged and no work in staging mends it, so a person decides, and the trail says why.
@@ -488,7 +499,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
     {
         // The head of the pull request that the plan entry names, when there is one: its own workflows are judged too (the source reads them, ADR 0063)
         var (failures, observed) = await CheckObservedAsync(run, new FactsCheck(World.Git, FrameFor(run, "start"), null, null, HasPreviousDossier: true, Commit: null, Issuing: false, new FactsScope(ChangeHead: run.Entry.HeadSha)), cancellationToken);
-        return ([.. failures.Where(IsFrameFailure)], observed.FrameReasons ?? [], observed.FrameNotices ?? []);
+        return ([.. failures.Where(failure => IsFrameFailure(failure) || failure == PreconditionFailure.ForgeNotRead)], observed.FrameReasons ?? [], observed.FrameNotices ?? []);
     }
 
     /// <summary>A failure that is the repository's frame of the merge (ADR 0063): the agent cannot change it, so a mission is never sent back for it, and a problem is not admitted with it.</summary>
@@ -499,6 +510,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
     private static string FrameRefusal(PreconditionFailure failure) => failure switch
     {
         PreconditionFailure.MergeMayDeployUnderGitMandate => "a merge into it may deploy, which is the release world's act (the release world merges only where the description of the repository says promote.mergeIsRelease)",
+        PreconditionFailure.ForgeNotRead => "the forge cannot be read for now (its request quota may be used up): validate again later",
         _ => failure.ToString(),
     };
 

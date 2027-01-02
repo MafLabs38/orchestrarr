@@ -42,6 +42,9 @@ public sealed class MissionRunnerApiTests
         /// <summary>With <see cref="ControllerSays"/>: whether the forge reads the pull request as green (default) or cannot be read at all.</summary>
         public bool ForgeReadable { get; init; } = true;
 
+        /// <summary>False: the forge gives no answer (its quota, a failure on its side), which is not a pull request that is not there.</summary>
+        public bool ForgeAnswers { get; init; } = true;
+
         /// <summary>The runner that the staging mandates name (default: the one whose token the tests hold).</summary>
         public string StagingRunner { get; init; } = "runner-staging";
 
@@ -59,7 +62,7 @@ public sealed class MissionRunnerApiTests
                 builder.ConfigureTestServices(services =>
                 {
                     services.AddSingleton<IAgentGateway>(new SaysGateway(says));
-                    services.AddSingleton<IPullRequestFacts>(new FakeFacts(ForgeReadable ? new PullRequestFacts(Head, "base", false, ChecksState.Passing, ["package.json"], PathsComplete: true, BaseRef: "main", DefaultBranch: "main") : null));
+                    services.AddSingleton<IPullRequestFacts>(new FakeFacts(ForgeReadable ? new PullRequestFacts(Head, "base", false, ChecksState.Passing, ["package.json"], PathsComplete: true, BaseRef: "main", DefaultBranch: "main") : null, ForgeAnswers));
                 });
             }
             builder.ConfigureTestServices(services =>
@@ -559,6 +562,30 @@ public sealed class MissionRunnerApiTests
     }
 
     [Fact]
+    public async Task A_grant_while_the_forge_cannot_be_read_grants_nothing_and_waits_and_the_controller_is_not_asked_again()
+    {
+        using var factory = new SandboxFactory { ControllerSays = """{"decision":"grant","reasons":["fine"],"remarks":""}""", ForgeReadable = false, ForgeAnswers = false };
+        var missionId = await StartProblemAsync(factory);
+        using var runner = Runner(factory, Token);
+        (await runner.PostAsync($"/api/v1/runner/missions/{missionId}/started", null, Ct)).EnsureSuccessStatusCode();
+        var dossier = new { claim = "c", whatChangedAndWhy = "w", evidenceDigests = new[] { "d" }, openPoints = Array.Empty<string>(), complex = false, commit = Head };
+        (await runner.PostAsJsonAsync($"/api/v1/runner/missions/{missionId}/handover", dossier, Ct)).EnsureSuccessStatusCode();
+        var driver = factory.Services.GetServices<IHostedService>().OfType<MissionDriver>().Single();
+        var progress = factory.Services.GetRequiredService<MissionProgress>();
+
+        await driver.PassAsync(Ct);
+        await driver.PassAsync(Ct);
+        await driver.PassAsync(Ct);
+
+        progress.Lines(missionId).Count(line => line.Contains("reads the dossier", StringComparison.Ordinal)).Should().Be(1, "the controller is not called again for a mission that has moved");
+        progress.Lines(missionId).Should().Contain(line => line.Contains("the grant waits", StringComparison.Ordinal), "a forge that cannot be read is not a green: nothing is granted, and nothing is judged either");
+        progress.Lines(missionId).Should().NotContain(line => line.Contains("Staging Ended", StringComparison.Ordinal));
+        var mission = factory.Services.GetRequiredService<IMissionStore>().Get(missionId)!;
+        mission.State.Should().Be(MissionState.HandingOver);
+        mission.World.Should().Be(World.Staging);
+    }
+
+    [Fact]
     public async Task A_handover_without_a_claim_is_refused()
     {
         using var factory = new SandboxFactory();
@@ -871,8 +898,10 @@ public sealed class MissionRunnerApiTests
         open.ArtifactIsTheOneProvedInStaging.Should().BeNull("nothing to compare before the merge");
     }
 
-    private sealed class FakeFacts(PullRequestFacts? facts) : IPullRequestFacts
+    private sealed class FakeFacts(PullRequestFacts? facts, bool answers = true) : IPullRequestFacts
     {
         public Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken) => Task.FromResult(facts);
+
+        public Task<(PullRequestFacts? Facts, bool Answered)> AskAsync(string repositoryFullName, int number, CancellationToken cancellationToken) => Task.FromResult((facts, answers));
     }
 }

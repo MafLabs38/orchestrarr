@@ -50,63 +50,8 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         return new GitHubPullRequestFacts(http, options.IgnoredChecks, options.OwnRunnersAccepted);
     }
 
-    public async Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken)
-    {
-        if (!RepositoryName().IsMatch(repositoryFullName) || number < 1)
-        {
-            return null;
-        }
-        try
-        {
-            using var pull = await GetAsync($"repos/{repositoryFullName}/pulls/{number}", cancellationToken);
-            if (pull is null)
-            {
-                return null;
-            }
-            var head = pull.RootElement.GetProperty("head").GetProperty("sha").GetString();
-            var baseSha = pull.RootElement.GetProperty("base").GetProperty("sha").GetString();
-            if (string.IsNullOrEmpty(head) || string.IsNullOrEmpty(baseSha))
-            {
-                return null;
-            }
-            var draft = pull.RootElement.TryGetProperty("draft", out var d) && d.ValueKind == JsonValueKind.True;
-            var (paths, complete) = await ChangedPathsAsync(repositoryFullName, number, cancellationToken);
-            var baseRef = pull.RootElement.GetProperty("base").TryGetProperty("ref", out var br) ? br.GetString() : null;
-            var defaultBranch = pull.RootElement.GetProperty("base").TryGetProperty("repo", out var repo) && repo.TryGetProperty("default_branch", out var db) ? db.GetString() : null;
-            var required = baseRef is null ? [] : await RequiredChecksAsync(repositoryFullName, baseRef, cancellationToken);
-            var (checks, _, _, noChecks, _) = await ReadChecksAsync(repositoryFullName, head, required, cancellationToken, ownWorkflowsOnly: false);
-            var merged = pull.RootElement.TryGetProperty("merged", out var m) && m.ValueKind == JsonValueKind.True;
-            var mergeCommit = merged && pull.RootElement.TryGetProperty("merge_commit_sha", out var mc) ? mc.GetString() : null;
-            var author = pull.RootElement.TryGetProperty("user", out var user) && user.TryGetProperty("login", out var login) ? login.GetString() : null;
-            var closed = pull.RootElement.TryGetProperty("state", out var state) && state.GetString() == "closed";
-            var mergeState = GitHubPullRequestSource.MergeOf(pull.RootElement.TryGetProperty("mergeable_state", out var ms) ? ms.GetString() : null);
-            if (!merged || string.IsNullOrEmpty(mergeCommit))
-            {
-                // The forge works out the merge state of a pull request lazily, a while after the base moved; how many commits of the base the head lacks is known at once
-                var behind = baseRef is null ? null : await BehindByAsync(repositoryFullName, baseRef, head, cancellationToken);
-                var commits = await CommitAuthorsAsync(repositoryFullName, number, cancellationToken);
-                var pushedBy = await HeadPushedByAsync(repositoryFullName, pull.RootElement.GetProperty("head"), head, cancellationToken);
-                return new PullRequestFacts(head, baseSha, draft, checks, paths, complete, BaseRef: baseRef, DefaultBranch: defaultBranch, Author: author, Merge: mergeState, Closed: closed, BehindBy: behind,
-                    CommitAuthors: commits, HeadPushedBy: pushedBy, NoChecks: noChecks);
-            }
-            // Once it is merged, what runs is the commit that the merge made on the base branch: its tree and the checks of its pipeline are the facts of the later worlds
-            var mergeChecks = await MergeChecksAsync(repositoryFullName, mergeCommit, baseRef, cancellationToken);
-            // A merge commit that is red turned the branch red only if the base before it was green (a push-only job that fails on every commit is not the merge's doing). A base that cannot be read, or whose pipeline is not over
-            // or never ran, is not known: null, and the merge is not blamed for a red it may not have made
-            bool? baseWasRed = false;
-            if (mergeChecks == ChecksState.Failing)
-            {
-                var before = await FirstParentAsync(repositoryFullName, mergeCommit, cancellationToken) is { } parent ? await ChecksOfAsync(repositoryFullName, parent, [], cancellationToken, ownWorkflowsOnly: true) : ChecksState.Unknown;
-                baseWasRed = before switch { ChecksState.Failing => true, ChecksState.Passing => false, _ => null };
-            }
-            return new PullRequestFacts(head, baseSha, draft, checks, paths, complete, Merged: true, mergeCommit, await TreeOfAsync(repositoryFullName, mergeCommit, cancellationToken), mergeChecks, baseRef, defaultBranch, BaseWasRed: baseWasRed);
-            // The checks of the commit that the merge made are those that ran on it (a push), not the checks that the rules require of a pull request, which may run on pull requests only
-        }
-        catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
-        {
-            return null;
-        }
-    }
+    public async Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
+        (await AskAsync(repositoryFullName, number, cancellationToken)).Facts;
 
     public async Task<DefaultBranchHead?> ReadAsync(string repositoryFullName, CancellationToken cancellationToken)
     {
@@ -116,20 +61,100 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         }
         try
         {
-            using var repository = await GetAsync($"repos/{repositoryFullName}", cancellationToken);
-            if (repository is null || !repository.RootElement.TryGetProperty("default_branch", out var name) || name.GetString() is not { Length: > 0 } branch)
-            {
-                return null;
-            }
-            using var head = await GetAsync($"repos/{repositoryFullName}/branches/{Uri.EscapeDataString(branch)}", cancellationToken);
-            return head is not null && head.RootElement.TryGetProperty("commit", out var commit) && commit.TryGetProperty("sha", out var sha) && sha.GetString() is { Length: > 0 } headSha
-                ? new DefaultBranchHead(branch, headSha)
-                : null;
+            return await HeadAsync(repositoryFullName, cancellationToken);
         }
         catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException || failure is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             return null;
         }
+    }
+
+    public async Task<(PullRequestFacts? Facts, bool Answered)> AskAsync(string repositoryFullName, int number, CancellationToken cancellationToken)
+    {
+        if (!RepositoryName().IsMatch(repositoryFullName) || number < 1)
+        {
+            return (null, true);
+        }
+        try
+        {
+            return (await PullRequestAsync(repositoryFullName, number, cancellationToken), true);
+        }
+        catch (Exception failure) when (failure is HttpRequestException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            return (null, false);
+        }
+        catch (Exception failure) when (failure is JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            return (null, true);
+        }
+    }
+
+    private async Task<DefaultBranchHead?> HeadAsync(string repositoryFullName, CancellationToken cancellationToken)
+    {
+        using var repository = await GetAsync($"repos/{repositoryFullName}", cancellationToken);
+        if (repository is null || !repository.RootElement.TryGetProperty("default_branch", out var name) || name.GetString() is not { Length: > 0 } branch)
+        {
+            return null;
+        }
+        using var head = await GetAsync($"repos/{repositoryFullName}/branches/{Uri.EscapeDataString(branch)}", cancellationToken);
+        return head is not null && head.RootElement.TryGetProperty("commit", out var commit) && commit.TryGetProperty("sha", out var sha) && sha.GetString() is { Length: > 0 } headSha
+            ? new DefaultBranchHead(branch, headSha)
+            : null;
+    }
+
+    private async Task<PullRequestFacts?> PullRequestAsync(string repositoryFullName, int number, CancellationToken cancellationToken)
+    {
+        using var pull = await GetAsync($"repos/{repositoryFullName}/pulls/{number}", cancellationToken);
+        if (pull is null)
+        {
+            return null;
+        }
+        var head = pull.RootElement.GetProperty("head").GetProperty("sha").GetString();
+        var baseSha = pull.RootElement.GetProperty("base").GetProperty("sha").GetString();
+        if (string.IsNullOrEmpty(head) || string.IsNullOrEmpty(baseSha))
+        {
+            return null;
+        }
+        var draft = pull.RootElement.TryGetProperty("draft", out var d) && d.ValueKind == JsonValueKind.True;
+        var (paths, complete) = await ChangedPathsAsync(repositoryFullName, number, cancellationToken);
+        var baseRef = pull.RootElement.GetProperty("base").TryGetProperty("ref", out var br) ? br.GetString() : null;
+        var defaultBranch = pull.RootElement.GetProperty("base").TryGetProperty("repo", out var repo) && repo.TryGetProperty("default_branch", out var db) ? db.GetString() : null;
+        var required = baseRef is null ? [] : await RequiredChecksAsync(repositoryFullName, baseRef, cancellationToken);
+        var (checks, _, _, noChecks, _) = await ReadChecksAsync(repositoryFullName, head, required, cancellationToken, ownWorkflowsOnly: false);
+        var merged = pull.RootElement.TryGetProperty("merged", out var m) && m.ValueKind == JsonValueKind.True;
+        var mergeCommit = merged && pull.RootElement.TryGetProperty("merge_commit_sha", out var mc) ? mc.GetString() : null;
+        var author = pull.RootElement.TryGetProperty("user", out var user) && user.TryGetProperty("login", out var login) ? login.GetString() : null;
+        var closed = pull.RootElement.TryGetProperty("state", out var state) && state.GetString() == "closed";
+        var mergeState = GitHubPullRequestSource.MergeOf(pull.RootElement.TryGetProperty("mergeable_state", out var ms) ? ms.GetString() : null);
+        var read = new PullRequestFacts(head, baseSha, draft, checks, paths, complete, BaseRef: baseRef, DefaultBranch: defaultBranch);
+        return !merged || string.IsNullOrEmpty(mergeCommit)
+            ? await OpenAsync(read with { Author = author, Merge = mergeState, Closed = closed, NoChecks = noChecks }, repositoryFullName, number, pull.RootElement.GetProperty("head"), cancellationToken)
+            : await MergedAsync(read, repositoryFullName, mergeCommit, cancellationToken);
+    }
+
+    // The forge works out the merge state of a pull request lazily, a while after the base moved; how many commits of the base the head lacks is known at once
+    private async Task<PullRequestFacts> OpenAsync(PullRequestFacts read, string repositoryFullName, int number, JsonElement headOf, CancellationToken cancellationToken)
+    {
+        var behind = read.BaseRef is null ? null : await BehindByAsync(repositoryFullName, read.BaseRef, read.HeadSha, cancellationToken);
+        var commits = await CommitAuthorsAsync(repositoryFullName, number, cancellationToken);
+        var pushedBy = await HeadPushedByAsync(repositoryFullName, headOf, read.HeadSha, cancellationToken);
+        return read with { BehindBy = behind, CommitAuthors = commits, HeadPushedBy = pushedBy };
+    }
+
+    // Once it is merged, what runs is the commit that the merge made on the base branch: its tree and the checks of its pipeline are the facts of the later worlds
+    private async Task<PullRequestFacts> MergedAsync(PullRequestFacts read, string repositoryFullName, string mergeCommit, CancellationToken cancellationToken)
+    {
+        // The checks of the commit that the merge made are those that ran on it (a push), not the checks that the rules require of a pull request, which may run on pull requests only
+        var mergeChecks = await MergeChecksAsync(repositoryFullName, mergeCommit, read.BaseRef, cancellationToken);
+        // A merge commit that is red turned the branch red only if the base before it was green (a push-only job that fails on every commit is not the merge's doing). A base that cannot be read, or whose pipeline is not over
+        // or never ran, is not known: null, and the merge is not blamed for a red it may not have made
+        bool? baseWasRed = false;
+        if (mergeChecks == ChecksState.Failing)
+        {
+            var before = await FirstParentAsync(repositoryFullName, mergeCommit, cancellationToken) is { } parent ? await ChecksOfAsync(repositoryFullName, parent, [], cancellationToken, ownWorkflowsOnly: true) : ChecksState.Unknown;
+            baseWasRed = before switch { ChecksState.Failing => true, ChecksState.Passing => false, _ => null };
+        }
+        return read with { Merged = true, MergeCommit = mergeCommit, MergeTree = await TreeOfAsync(repositoryFullName, mergeCommit, cancellationToken), MergeChecks = mergeChecks, BaseWasRed = baseWasRed };
     }
 
     [GeneratedRegex("^[0-9a-f]{40}$", RegexOptions.None, 250)]
@@ -871,12 +896,26 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
     private async Task<(JsonDocument? Document, bool Refused)> GetOrRefusedAsync(string path, CancellationToken cancellationToken)
     {
         using var response = await _http.GetAsync(new Uri(path, UriKind.Relative), cancellationToken);
+        ThrowIfNoAnswer(response);
         if (response.IsSuccessStatusCode)
         {
             return (await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(cancellationToken), cancellationToken: cancellationToken), false);
         }
         return (null, response.StatusCode == System.Net.HttpStatusCode.Forbidden
             && (await response.Content.ReadAsStringAsync(cancellationToken)).Contains("Resource not accessible", StringComparison.OrdinalIgnoreCase));
+    }
+
+    // No answer (the quota, a failure on the forge's side) is not "not found" nor "refused": thrown like a read held back before it is sent, so that what waits can read again
+    private static void ThrowIfNoAnswer(HttpResponseMessage response)
+    {
+        if (GitHubPullRequestSource.IsRateLimited(response))
+        {
+            throw new ForgeRateLimitedException(response.StatusCode, null);
+        }
+        if ((int)response.StatusCode >= 500)
+        {
+            throw new HttpRequestException("The forge failed to answer.", null, response.StatusCode);
+        }
     }
 
     private async Task<JsonDocument?> GetAsync(string path, CancellationToken cancellationToken) => (await GetOrRefusedAsync(path, cancellationToken)).Document;

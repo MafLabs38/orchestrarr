@@ -31,12 +31,12 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
         {
             return RepositoryFrame.Unknown("the repository's name is not one the forge knows");
         }
-        if (await ReadAsync(repository, cancellationToken) is not { } head)
-        {
-            return RepositoryFrame.Unknown("the default branch of the repository could not be read");
-        }
         try
         {
+            if (await HeadAsync(repository, cancellationToken) is not { } head)
+            {
+                return RepositoryFrame.Unknown("the default branch of the repository could not be read");
+            }
             var settings = await SettingsAsync(repository, cancellationToken);
             var based = await WorkflowsAsync(repository, head.HeadSha, absentIsNone: true, cancellationToken);
             var frame = RepositoryFrame.Judge(head.Branch, settings, based, mergeDeclaredNotToDeploy, releasedByBranch: releasedByBranch, ownRunnersAccepted: _ownRunnersAccepted);
@@ -52,9 +52,13 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
             }
             return frame.Worse(RepositoryFrame.Judge(head.Branch, settings, change, mergeDeclaredNotToDeploy, ofTheChange: true, releasedByBranch: releasedByBranch, ownRunnersAccepted: _ownRunnersAccepted));
         }
-        catch (Exception failure) when (failure is HttpRequestException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
+        catch (Exception failure) when (failure is HttpRequestException || (failure is TaskCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return RepositoryFrame.Unknown("the forge did not answer");
+            return RepositoryFrame.Unread("the forge did not answer");
+        }
+        catch (Exception failure) when (failure is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            return RepositoryFrame.Unknown("the answer of the forge could not be read");
         }
     }
 
@@ -71,6 +75,7 @@ public sealed partial class GitHubPullRequestFacts : IRepositoryFrames
     private async Task<IReadOnlyList<WorkflowFile>?> WorkflowsAsync(string repository, string sha, bool absentIsNone, CancellationToken cancellationToken)
     {
         using var response = await _http.GetAsync(new Uri($"repos/{repository}/contents/.github/workflows?ref={sha}", UriKind.Relative), cancellationToken);
+        ThrowIfNoAnswer(response);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
             return absentIsNone ? [] : null;

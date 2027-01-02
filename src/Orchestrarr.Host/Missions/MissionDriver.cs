@@ -398,7 +398,7 @@ internal sealed class MissionDriver(IMissionStore missions, IProblemStore proble
         }
         if (_waitingGrants.TryAdd(mission.Id, (decision, since)))
         {
-            progress.Add(mission.Id, "the pipeline of the change is not over: the grant waits for it, and the controller is not asked again");
+            progress.Add(mission.Id, "the pipeline of the change is not over (or the forge cannot be read): the grant waits for it, and the controller is not asked again");
         }
         live.Publish(LiveTopics.Missions, mission.Id);
         return true;

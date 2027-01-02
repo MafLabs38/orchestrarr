@@ -58,6 +58,11 @@ public sealed partial class ProblemConductor
         {
             failures.Add(observed.BaseWasRedBeforeMerge == false ? PreconditionFailure.IntegrationBranchRedAfterMerge : PreconditionFailure.IntegrationBranchRedBeforeMerge);
         }
+        // Nothing was observed: the checks that fail for want of an answer say nothing about the change, so they are replaced by the one thing that is known. The stop still stops
+        if (observed.ForgeNotRead)
+        {
+            return (stop.Engaged ? [PreconditionFailure.KillSwitchEngaged, PreconditionFailure.ForgeNotRead] : [PreconditionFailure.ForgeNotRead], observed);
+        }
         return (failures, observed);
     }
 

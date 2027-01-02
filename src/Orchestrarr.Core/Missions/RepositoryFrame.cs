@@ -43,6 +43,7 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
         ArgumentNullException.ThrowIfNull(other);
         return new RepositoryFrame(Stricter(MergeMayDeploy, other.MergeMayDeploy), Stricter(BranchCanReachWriteCredential, other.BranchCanReachWriteCredential), [.. Reasons.Concat(other.Reasons).Distinct(StringComparer.Ordinal)])
         {
+            NotRead = NotRead || other.NotRead,
             Notices = [.. Notices.Concat(other.Notices).Distinct(StringComparer.Ordinal)],
             GivenSecrets = [.. GivenSecrets.Concat(other.GivenSecrets).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
         };
@@ -59,6 +60,15 @@ public sealed partial record RepositoryFrame(bool? MergeMayDeploy, bool? BranchC
 
     /// <summary>The forge could not be read: nothing is known, so both count as failing.</summary>
     public static RepositoryFrame Unknown(string why) => new(null, null, [why]);
+
+    /// <summary>The forge gave no answer: unknown as <see cref="Unknown"/>, and worth reading again later.</summary>
+    public static RepositoryFrame Unread(string why) => Unknown(why) with { NotRead = true };
+
+    /// <summary>Part of what the frame is judged on was not given by the forge when it was asked.</summary>
+    public bool NotRead { get; init; }
+
+    /// <summary>The forge gave no answer and nothing says the merge deploys: to be read again. A merge known to deploy stays a refusal whatever else was not read.</summary>
+    public bool Unanswered => NotRead && MergeMayDeploy is null;
 
     /// <summary>The frame from what the forge says of the repository and what its description declares. Pure.</summary>
     /// <param name="defaultBranch">The branch a merge goes into.</param>
