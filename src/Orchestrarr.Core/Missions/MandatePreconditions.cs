@@ -52,6 +52,12 @@ public enum PreconditionFailure
     /// changes that, so it goes to a person, and the red pipeline is a row of its own.
     /// </summary>
     IntegrationBranchRedBeforeMerge,
+
+    /// <summary>
+    /// The forge could not be read when the facts were asked (its request quota used up, no answer): nothing was observed, so nothing is judged and nothing is granted. Added by the conductor alone, in place of the checks that would
+    /// all fail for want of an answer; the grant or the act waits and reads again, as for a pipeline that is not over (ADR 0103).
+    /// </summary>
+    ForgeNotRead,
 }
 
 /// <summary>What the code checks and never leaves to a judgement (FR-MAN-7). The controller judges the rest. <c>DiffTouchesForbiddenPath</c> also covers a diff that is not known: unknown counts as failing.</summary>
@@ -88,6 +94,9 @@ public static class MandatePreconditions
     /// <summary>Whether the only thing that fails is the pipeline of the change (it is red, or its result is not known yet): the one family of failures that time can mend. The act gateway and the conductor both read it here.</summary>
     public static bool OnlyThePipeline(IReadOnlyList<PreconditionFailure> failures) =>
         failures.Count > 0 && failures.All(failure => failure is PreconditionFailure.CiNotGreenOnExactCommit or PreconditionFailure.CiResultNotKnown);
+
+    /// <summary>The forge gave no answer, and nothing else stands in the way: worth asking again.</summary>
+    public static bool OnlyTheForgeNotRead(IReadOnlyList<PreconditionFailure> failures) => failures is [PreconditionFailure.ForgeNotRead];
 
     private static void Add(List<PreconditionFailure> failures, bool failed, PreconditionFailure failure)
     {

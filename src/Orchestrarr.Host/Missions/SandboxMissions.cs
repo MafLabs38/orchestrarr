@@ -109,6 +109,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
                 ChangedPaths: branch.Paths,
                 Repository: entry.Repositories[0],
                 BaseCommit: change.OriginalHead,
+                ForgeNotRead: NotRead(mayDeploy, frame),
                 ChangeReading: branch.Reading,
                 PullRequestReading: branch.PullRequestReading,
                 FrameReasons: frame.Reasons, FrameNotices: frame.Notices);
@@ -131,7 +132,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             // request the problem is not stored yet: the head that its plan entry names (the conductor's, never a worker's claim) is the change whose workflows are read
             var (mayDeploy, frame) = await FrameAsync(repositories, query.World, entry is null ? query.ChangeHead : read?.HeadSha, cancellationToken);
             return new ObservedFacts(BudgetAvailable: entry is { PullRequest: null }, DiffIsClean: null, CiGreenOnExactCommit: null, ArtifactIsTheOneProvedInStaging: null, WorkerClaimMatchesFacts: false,
-                MergeMayDeploy: mayDeploy, FrameReasons: frame.Reasons, FrameNotices: frame.Notices, MergeLeftToTheRelease: repositories is [var only] && frames?.MergeIsTheRelease(only) == true);
+                MergeMayDeploy: mayDeploy, ForgeNotRead: (current is not null && read is null) || NotRead(mayDeploy, frame), FrameReasons: frame.Reasons, FrameNotices: frame.Notices, MergeLeftToTheRelease: repositories is [var only] && frames?.MergeIsTheRelease(only) == true);
         }
         // Once the pull request is merged, what runs is the commit that the merge made on the base branch: the commit, the checks and the tree that the later worlds are about. Where the merge is the release (ADR 0119), the
         // merge is the deployment of the head that was proved and accepted: every world is about that head and its pipeline, before the merge and after it
@@ -156,6 +157,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
             ChangeReading: lines,
             Merged: read.Merged,
             BaseWasRedBeforeMerge: read.Merged ? read.BaseWasRed : null,
+            ForgeNotRead: NotRead(mergeMayDeploy, frameRead),
             Health: query.World == World.Release ? await HealthAsync(entry, read, byMerge, cancellationToken) : null,
             FrameReasons: frameRead.Reasons, FrameNotices: frameRead.Notices);
     }
@@ -180,6 +182,9 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
     // The frame is the repository's (ADR 0063): read now, also for a problem that is not stored yet (its admission) or that has nothing on the forge yet, with the workflows of the change when its head is known (they run on its
     // branch and come in with its merge), within a time of its own so that it does not use the time of the pull request's reading. The staging world does not use it (nothing is merged there), so it is not read for it.
     // Unknown counts as failing
+    // A frame that could not be read and that says nothing either way: a merge known to deploy stays a refusal whatever else was not read
+    private static bool NotRead(bool? mayDeploy, RepositoryFrame frame) => frame.NotRead && mayDeploy is null;
+
     private async Task<(bool? MayDeploy, RepositoryFrame Frame)> FrameAsync(IReadOnlyList<string> repositories, World world, string? changeHead, CancellationToken cancellationToken)
     {
         var frame = await ReadFrameAsync(repositories, world, changeHead, cancellationToken);
@@ -204,7 +209,7 @@ internal sealed class SandboxFacts(IProblemStore problems, IPullRequestFacts pul
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return RepositoryFrame.Unknown("the forge did not answer in time");
+            return RepositoryFrame.Unread("the forge did not answer in time");
         }
     }
 }

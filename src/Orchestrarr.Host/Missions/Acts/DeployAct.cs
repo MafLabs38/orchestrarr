@@ -33,6 +33,6 @@ internal sealed class DeployAct(ActSupport support, IPullRequestFacts pulls, Orc
         var authorisation = await support.Conductor.AuthoriseActAsync(id, GatedAct.Deploy, commit, ct, repository, read.BaseSha);
         support.Say(id, authorisation.Allowed ? $"the deployment of {ActSupport.Short(commit)} is allowed" : $"the deployment is not allowed: {ActSupport.Describe(authorisation)}");
         support.Changed(id);
-        return Results.Ok(new MissionActResponse(authorisation.Allowed, authorisation.Refusal, [.. authorisation.Failures.Select(failure => failure.ToString())], Retry: false, authorisation.Allowed ? commit : null));
+        return Results.Ok(new MissionActResponse(authorisation.Allowed, authorisation.Refusal, [.. authorisation.Failures.Select(failure => failure.ToString())], Retry: MandatePreconditions.OnlyTheForgeNotRead(authorisation.Failures), authorisation.Allowed ? commit : null));
     }
 }

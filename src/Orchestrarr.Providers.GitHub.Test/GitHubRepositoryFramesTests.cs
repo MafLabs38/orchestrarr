@@ -194,7 +194,20 @@ public sealed class GitHubRepositoryFramesTests
         var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeNull();
+        frame.NotRead.Should().BeTrue("the forge did not give it: it is read again later, not judged");
         frame.Reasons.Should().ContainSingle().Which.Should().Contain("default branch");
+    }
+
+    [Fact]
+    public async Task Settings_the_forge_does_not_give_leave_a_frame_to_read_again_and_a_frame_that_was_read_does_not()
+    {
+        Serve("on: push\n");
+        (await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken)).NotRead.Should().BeFalse();
+
+        _routes.Remove("/repos/example/app/actions/permissions/workflow");
+        _asked.Clear();
+
+        (await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken)).NotRead.Should().BeTrue();
     }
 
     [Fact]
