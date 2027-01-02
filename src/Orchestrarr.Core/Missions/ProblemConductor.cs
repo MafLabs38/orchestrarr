@@ -379,13 +379,7 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         if (mission.World == World.Release)
         {
             // The last world: the controller closes the problem on facts (FR-CTL-9), after the same checks
-            var closing = await ClosingChecksAsync(run, mission, dossier, cancellationToken);
-            // Only a grant waits here: a decision that the code overruled is routed elsewhere and is never applied again as the grant it was
-            if (MandatePreconditions.OnlyTheForgeNotRead(closing))
-            {
-                return ConductResult.Fail(PipelineNotOver, closing);
-            }
-            return closing.Count > 0 ? await RouteFailuresAsync(mission, run, closing) : await CloseAsync(run, mission, complex, null, "release verified", null);
+            return await NotClosableAsync(run, mission, dossier, cancellationToken) ?? await CloseAsync(run, mission, complex, null, "release verified", null);
         }
         // The power is read again here, at every crossing: a grant withdrawn since the start stops the problem (the grant of an application is the maintainer's to give and to take back)
         if (HighestNow(run.Entry, run.Approval) is not { } highest)
@@ -396,14 +390,9 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         if (next > highest)
         {
             // The powers given stop here: the problem is done up to the world its powers allow, and says so (a plan validated up to the Git world ends there)
-            var checks = await ClosingChecksAsync(run, mission, dossier, cancellationToken);
-            if (MandatePreconditions.OnlyTheForgeNotRead(checks))
+            if (await NotClosableAsync(run, mission, dossier, cancellationToken) is { } refused)
             {
-                return ConductResult.Fail(PipelineNotOver, checks);
-            }
-            if (checks.Count > 0)
-            {
-                return await RouteFailuresAsync(mission, run, checks);
+                return refused;
             }
             // The work stopped because the lead planned it so, which is not a limit of the powers: the note says which
             return run.Entry.Plan is { } plan && plan.Last == mission.World
@@ -432,6 +421,18 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         await TellRevokedAsync(mission, revoked);
         await BestEffortAsync(MissionAuditEvents.MissionAccepted, mission.Id, Text($"next world {next}"));
         return await OpenAsync(run with { CurrentWorld = next }, next, MandateSource.Controller);
+    }
+
+    // What stands in the way of closing the problem on a grant, null when nothing does. Only a grant waits here for a forge that gave no answer: a decision that the code overruled is routed elsewhere and is never applied
+    // again as the grant it was
+    private async Task<ConductResult?> NotClosableAsync(ProblemRun run, Mission mission, Dossier? dossier, CancellationToken cancellationToken)
+    {
+        var checks = await ClosingChecksAsync(run, mission, dossier, cancellationToken);
+        if (MandatePreconditions.OnlyTheForgeNotRead(checks))
+        {
+            return ConductResult.Fail(PipelineNotOver, checks);
+        }
+        return checks.Count > 0 ? await RouteFailuresAsync(mission, run, checks) : null;
     }
 
     /// <summary>What a grant that waits for the pipeline of the change says: the mission stays handed over, and the same grant is applied again later.</summary>

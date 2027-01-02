@@ -123,22 +123,23 @@ public sealed partial class GitHubPullRequestFacts : IPullRequestFacts, IDefault
         var (checks, _, _, noChecks, _) = await ReadChecksAsync(repositoryFullName, head, required, cancellationToken, ownWorkflowsOnly: false);
         var merged = pull.RootElement.TryGetProperty("merged", out var m) && m.ValueKind == JsonValueKind.True;
         var mergeCommit = merged && pull.RootElement.TryGetProperty("merge_commit_sha", out var mc) ? mc.GetString() : null;
-        var author = pull.RootElement.TryGetProperty("user", out var user) && user.TryGetProperty("login", out var login) ? login.GetString() : null;
-        var closed = pull.RootElement.TryGetProperty("state", out var state) && state.GetString() == "closed";
-        var mergeState = GitHubPullRequestSource.MergeOf(pull.RootElement.TryGetProperty("mergeable_state", out var ms) ? ms.GetString() : null);
         var read = new PullRequestFacts(head, baseSha, draft, checks, paths, complete, BaseRef: baseRef, DefaultBranch: defaultBranch);
         return !merged || string.IsNullOrEmpty(mergeCommit)
-            ? await OpenAsync(read with { Author = author, Merge = mergeState, Closed = closed, NoChecks = noChecks }, repositoryFullName, number, pull.RootElement.GetProperty("head"), cancellationToken)
+            ? await OpenAsync(read with { NoChecks = noChecks }, repositoryFullName, number, pull.RootElement, cancellationToken)
             : await MergedAsync(read, repositoryFullName, mergeCommit, cancellationToken);
     }
 
     // The forge works out the merge state of a pull request lazily, a while after the base moved; how many commits of the base the head lacks is known at once
-    private async Task<PullRequestFacts> OpenAsync(PullRequestFacts read, string repositoryFullName, int number, JsonElement headOf, CancellationToken cancellationToken)
+    private async Task<PullRequestFacts> OpenAsync(PullRequestFacts read, string repositoryFullName, int number, JsonElement pull, CancellationToken cancellationToken)
     {
+        var author = pull.TryGetProperty("user", out var user) && user.TryGetProperty("login", out var login) ? login.GetString() : null;
+        var closed = pull.TryGetProperty("state", out var state) && state.GetString() == "closed";
+        var mergeState = GitHubPullRequestSource.MergeOf(pull.TryGetProperty("mergeable_state", out var ms) ? ms.GetString() : null);
+        var headOf = pull.GetProperty("head");
         var behind = read.BaseRef is null ? null : await BehindByAsync(repositoryFullName, read.BaseRef, read.HeadSha, cancellationToken);
         var commits = await CommitAuthorsAsync(repositoryFullName, number, cancellationToken);
         var pushedBy = await HeadPushedByAsync(repositoryFullName, headOf, read.HeadSha, cancellationToken);
-        return read with { BehindBy = behind, CommitAuthors = commits, HeadPushedBy = pushedBy };
+        return read with { Author = author, Merge = mergeState, Closed = closed, BehindBy = behind, CommitAuthors = commits, HeadPushedBy = pushedBy };
     }
 
     // Once it is merged, what runs is the commit that the merge made on the base branch: its tree and the checks of its pipeline are the facts of the later worlds
