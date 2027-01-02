@@ -37,6 +37,10 @@ public sealed record PullRequestFacts(
 public interface IPullRequestFacts
 {
     Task<PullRequestFacts?> ReadAsync(string repositoryFullName, int number, CancellationToken cancellationToken);
+
+    /// <summary>The same read, saying whether the forge answered. Not answered (its quota, a failure on its side, no answer in time) is not "there is none": it is worth reading again.</summary>
+    async Task<(PullRequestFacts? Facts, bool Answered)> AskAsync(string repositoryFullName, int number, CancellationToken cancellationToken) =>
+        (await ReadAsync(repositoryFullName, number, cancellationToken), true);
 }
 
 /// <summary>Used when no forge is connected.</summary>

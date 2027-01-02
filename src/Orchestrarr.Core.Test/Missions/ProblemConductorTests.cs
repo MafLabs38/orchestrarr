@@ -1683,6 +1683,42 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_release_that_its_runner_says_failed_is_not_kept_as_a_grant_to_apply_again_while_the_forge_gives_no_answer()
+    {
+        var conductor = Conductor();
+        var release = await ReleaseHandedOver(conductor, DossierFor("release") with { EvidenceDigests = ["deploy:exit=1:sha256=aa"] });
+        _facts.ForgeNotRead = true;
+
+        var result = await conductor.DecideAsync(release.Id, Grant(), Ct);
+
+        result.Refusal.Should().NotBe(ProblemConductor.PipelineNotOver, "a decision that the code overruled is never applied again as the grant it was");
+        _facts.ForgeNotRead = false;
+        await conductor.ContinueGrantAsync(release.Id, Grant(), Ct);
+        _problems.Get("problem-1")!.State.Should().NotBe(ProblemState.Closed, "a release that failed is never closed as verified");
+    }
+
+    [Fact]
+    public async Task An_act_asked_while_the_forge_gives_no_answer_waits_and_the_global_stop_still_refuses()
+    {
+        var conductor = Conductor();
+        var mission = (await Through(conductor, await StartStaged(conductor))).Mission!.Id;
+        _facts.ForgeNotRead = true;
+
+        var waiting = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "abc123", Ct, repository: "example/shop", baseCommit: "base-1");
+
+        waiting.Allowed.Should().BeFalse();
+        waiting.Failures.Should().Equal(PreconditionFailure.ForgeNotRead);
+        _audit.Events.Should().ContainSingle(entry => entry.StartsWith(MissionAuditEvents.ActWaiting, StringComparison.Ordinal));
+        _audit.Events.Should().NotContain(entry => entry.StartsWith(MissionAuditEvents.ActRefused, StringComparison.Ordinal));
+
+        _stop.Engaged = true;
+        var stopped = await conductor.AuthoriseActAsync(mission, GatedAct.MergePullRequest, "abc123", Ct, repository: "example/shop", baseCommit: "base-1");
+
+        stopped.Allowed.Should().BeFalse();
+        MandatePreconditions.OnlyTheForgeNotRead(stopped.Failures).Should().BeFalse("the stop is not waited for");
+    }
+
+    [Fact]
     public async Task A_grant_with_a_failure_that_is_not_the_pipeline_is_never_waited_for()
     {
         var conductor = Conductor();

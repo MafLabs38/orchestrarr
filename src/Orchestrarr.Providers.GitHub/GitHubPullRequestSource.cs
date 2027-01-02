@@ -315,7 +315,7 @@ public sealed partial class GitHubPullRequestSource : IPullRequestSource
     }
 
     // GitHub answers a rate limit with 429, or with 403 and no request left: that is not a refusal of the credentials
-    private static bool IsRateLimited(HttpResponseMessage response)
+    internal static bool IsRateLimited(HttpResponseMessage response)
     {
         if (response.StatusCode == HttpStatusCode.TooManyRequests)
         {

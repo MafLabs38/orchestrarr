@@ -380,6 +380,11 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             // The last world: the controller closes the problem on facts (FR-CTL-9), after the same checks
             var closing = await ClosingChecksAsync(run, mission, dossier, cancellationToken);
+            // Only a grant waits here: a decision that the code overruled is routed elsewhere and is never applied again as the grant it was
+            if (MandatePreconditions.OnlyTheForgeNotRead(closing))
+            {
+                return ConductResult.Fail(PipelineNotOver, closing);
+            }
             return closing.Count > 0 ? await RouteFailuresAsync(mission, run, closing) : await CloseAsync(run, mission, complex, null, "release verified", null);
         }
         // The power is read again here, at every crossing: a grant withdrawn since the start stops the problem (the grant of an application is the maintainer's to give and to take back)
@@ -392,6 +397,10 @@ public sealed partial class ProblemConductor(MissionStores stores, PowerSources 
         {
             // The powers given stop here: the problem is done up to the world its powers allow, and says so (a plan validated up to the Git world ends there)
             var checks = await ClosingChecksAsync(run, mission, dossier, cancellationToken);
+            if (MandatePreconditions.OnlyTheForgeNotRead(checks))
+            {
+                return ConductResult.Fail(PipelineNotOver, checks);
+            }
             if (checks.Count > 0)
             {
                 return await RouteFailuresAsync(mission, run, checks);

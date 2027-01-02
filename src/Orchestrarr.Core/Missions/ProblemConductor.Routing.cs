@@ -62,11 +62,6 @@ public sealed partial class ProblemConductor
 
     private async Task<ConductResult> RouteFailuresAsync(Mission mission, ProblemRun run, IReadOnlyList<PreconditionFailure> failures, bool controllerJudgedFailed = false)
     {
-        // Nothing was observed: there is nothing to route, the mission stays handed over and the same grant is applied again later
-        if (MandatePreconditions.OnlyTheForgeNotRead(failures))
-        {
-            return ConductResult.Fail(PipelineNotOver, failures);
-        }
         var (route, why) = RouteOf(mission.World, failures, controllerJudgedFailed);
         return route switch
         {

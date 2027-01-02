@@ -194,20 +194,33 @@ public sealed class GitHubRepositoryFramesTests
         var frame = await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
         frame.MergeMayDeploy.Should().BeNull();
-        frame.NotRead.Should().BeTrue("the forge did not give it: it is read again later, not judged");
+        frame.NotRead.Should().BeFalse("the forge answered: there is nothing there, and reading again would not change it");
         frame.Reasons.Should().ContainSingle().Which.Should().Contain("default branch");
     }
 
-    [Fact]
-    public async Task Settings_the_forge_does_not_give_leave_a_frame_to_read_again_and_a_frame_that_was_read_does_not()
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "0", true)]
+    [InlineData(HttpStatusCode.TooManyRequests, "0", true)]
+    [InlineData(HttpStatusCode.BadGateway, "4000", true)]
+    [InlineData(HttpStatusCode.Forbidden, "4000", false)]
+    public async Task Only_a_forge_that_gives_no_answer_leaves_a_frame_to_read_again_not_one_that_says_no(HttpStatusCode status, string remaining, bool notRead)
     {
         Serve("on: push\n");
-        (await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken)).NotRead.Should().BeFalse();
+        IRepositoryFrames frames = GitHubPullRequestFacts.Create(new GitHubOptions { Token = "ghp_secret" }, new Silent(status, remaining));
 
-        _routes.Remove("/repos/example/app/actions/permissions/workflow");
-        _asked.Clear();
+        var frame = await frames.ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken);
 
-        (await Frames().ReadAsync("example/app", true, false, null, TestContext.Current.CancellationToken)).NotRead.Should().BeTrue();
+        frame.NotRead.Should().Be(notRead);
+    }
+
+    private sealed class Silent(HttpStatusCode status, string remaining) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(status) { Content = new StringContent("{}") };
+            response.Headers.Add("X-RateLimit-Remaining", remaining);
+            return Task.FromResult(response);
+        }
     }
 
     [Fact]
