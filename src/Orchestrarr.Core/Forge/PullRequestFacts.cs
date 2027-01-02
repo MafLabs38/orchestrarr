@@ -107,8 +107,8 @@ public interface IForgeActs
 /// <summary>What the forge did when the failed jobs of a commit were run again: whether they started, or why not.</summary>
 public sealed record PipelineRerun(bool Started, string? Error);
 
-/// <summary>The jobs that failed on a commit and the lines of their logs that say why (bounded).</summary>
-public sealed record PipelineFailure(IReadOnlyList<string> Jobs, string Excerpt);
+/// <summary>The jobs that failed on a commit, the lines of their logs that say why, and what the steps that ran after the failure printed (a report), both bounded.</summary>
+public sealed record PipelineFailure(IReadOnlyList<string> Jobs, string Excerpt, string? Report = null);
 
 /// <summary>What the forge did when the branch of a pull request was brought up to its base: the head it is at now, or why not.</summary>
 public sealed record BranchUpdate(bool Updated, string? HeadSha, string? Error);

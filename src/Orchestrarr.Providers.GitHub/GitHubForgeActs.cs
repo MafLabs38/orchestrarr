@@ -287,6 +287,8 @@ public sealed partial class GitHubForgeActs : IForgeActs
         element.TryGetProperty("conclusion", out var conclusion) && conclusion.GetString() is "failure" or "timed_out";
 
     private const int ExcerptLines = 12;
+    // What the steps that ran after the failure printed (the report of a quality gate, the logs of a service): a list of findings, so it is given more room
+    private const int ReportChars = 2800;
 
     private const int ExcerptChars = 700;
 
@@ -398,17 +400,18 @@ public sealed partial class GitHubForgeActs : IForgeActs
         {
             return null;
         }
-        return new PipelineFailure([.. jobs.Select(job => job.Name)], await ExcerptAsync(repository, jobs[0].Id, cancellationToken));
+        var (excerpt, report) = await ExcerptAsync(repository, jobs[0].Id, cancellationToken);
+        return new PipelineFailure([.. jobs.Select(job => job.Name)], excerpt, report);
     }
 
-    private async Task<string> ExcerptAsync(string repository, long job, CancellationToken cancellationToken)
+    private async Task<(string Excerpt, string? Report)> ExcerptAsync(string repository, long job, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri($"repos/{repository}/actions/jobs/{job}/logs", UriKind.Relative));
         using var redirect = await _http.SendAsync(request, cancellationToken);
         // The forge answers with the address of the log, signed for a short time: it is read without the token, and only over https
         if (redirect.Headers.Location is not { IsAbsoluteUri: true } location || location.Scheme != Uri.UriSchemeHttps)
         {
-            return "the log of the job could not be read";
+            return ("the log of the job could not be read", null);
         }
         // The log is the change's own output: its read is bounded in time and in bytes (so a line is too), and a line is kept only up to the size of the excerpt
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -418,19 +421,19 @@ public sealed partial class GitHubForgeActs : IForgeActs
             using var log = await _logs.GetAsync(location, HttpCompletionOption.ResponseHeadersRead, limit.Token);
             if (!log.IsSuccessStatusCode)
             {
-                return "the log of the job could not be read";
+                return ("the log of the job could not be read", null);
             }
             await using var stream = await log.Content.ReadAsStreamAsync(limit.Token);
             return await ExcerptOfAsync(stream, limit.Token);
         }
         catch (Exception failure) when (failure is RegexMatchTimeoutException || (failure is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
-            return "the log of the job could not be read in time";
+            return ("the log of the job could not be read in time", null);
         }
     }
 
     // The lines of a log that speak of a failure, read up to the bounds of the excerpt
-    private static async Task<string> ExcerptOfAsync(Stream stream, CancellationToken cancellationToken)
+    private static async Task<(string Excerpt, string? Report)> ExcerptOfAsync(Stream stream, CancellationToken cancellationToken)
     {
         using var reader = new StreamReader(new BoundedStream(stream, LogBytes));
         var lines = new FailureLines();
@@ -438,18 +441,28 @@ public sealed partial class GitHubForgeActs : IForgeActs
         {
             lines.Add(line);
         }
-        return lines.Text();
+        return (lines.Text(), lines.Printed());
     }
 
+    // What the runner of the forge writes around the header of a step, and where the steps of a job end
+    private const string StepMark = "##[group]Run ";
+    private const string GroupEnd = "##[endgroup]";
+    private const string CleanupMark = "Post job cleanup";
+
     /// <summary>The last lines of a log that speak of a failure, with the few lines just above the mark of an error (the cause is often said there, in no word of failure), without their time stamps, bounded: what a developer reads first.</summary>
-    internal static string Excerpt(string log)
+    internal static string Excerpt(string log) => LinesOf(log).Text();
+
+    /// <summary>What the steps that ran after the failure printed, without their header and the clean-up of the job, bounded; null when there is none.</summary>
+    internal static string? Report(string log) => LinesOf(log).Printed();
+
+    private static FailureLines LinesOf(string log)
     {
         var lines = new FailureLines();
         foreach (var line in log.Split('\n'))
         {
             lines.Add(line);
         }
-        return lines.Text();
+        return lines;
     }
 
     // How many lines just above the mark of an error are kept with it
@@ -464,10 +477,21 @@ public sealed partial class GitHubForgeActs : IForgeActs
 
         private readonly Queue<string> _above = new();
 
+        private readonly System.Text.StringBuilder _report = new();
+
+        private bool _failed;
+
+        private bool _header;
+
+        private bool _reporting;
+
+        private bool _over;
+
         public void Add(string whole)
         {
             var cut = whole.Length > LineChars ? whole[..LineChars] : whole;
             var line = LogTimestamp().Replace(cut.TrimEnd('\r'), string.Empty);
+            Collect(line);
             if (FailureLine().IsMatch(line))
             {
                 if (line.Contains(ErrorMark, StringComparison.Ordinal))
@@ -500,6 +524,43 @@ public sealed partial class GitHubForgeActs : IForgeActs
                 return "the log of the job says no more than that it failed";
             }
             return text.Length > ExcerptChars ? text[^ExcerptChars..] : text;
+        }
+
+        /// <summary>What the steps that ran after the failure printed, its first findings kept; null when there is none.</summary>
+        public string? Printed()
+        {
+            if (_report.Length == 0)
+            {
+                return null;
+            }
+            return _report.ToString(0, Math.Min(_report.Length, ReportChars)).TrimEnd('\n');
+        }
+
+        // The output of the steps that start after the first error: not their header (the script and its variables), nothing of the clean-up that ends the job
+        private void Collect(string line)
+        {
+            if (_over || !_failed)
+            {
+                _failed |= line.Contains(ErrorMark, StringComparison.Ordinal);
+                return;
+            }
+            if (line.StartsWith(CleanupMark, StringComparison.Ordinal))
+            {
+                _over = true;
+            }
+            else if (line.StartsWith(StepMark, StringComparison.Ordinal))
+            {
+                _header = true;
+                _reporting = true;
+            }
+            else if (line.StartsWith(GroupEnd, StringComparison.Ordinal))
+            {
+                _header = false;
+            }
+            else if (_reporting && !_header && _report.Length < ReportChars && !string.IsNullOrWhiteSpace(line))
+            {
+                _ = _report.Append(line).Append('\n');
+            }
         }
 
         private void Keep(string line)
