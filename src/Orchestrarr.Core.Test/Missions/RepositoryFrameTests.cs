@@ -65,6 +65,7 @@ public sealed class RepositoryFrameTests
     [InlineData("", "      - run: terraform apply -auto-approve\n", "publishes")]
     [InlineData("", "      - run: npx semantic-release\n", "publishes")]
     [InlineData("", "      - run: ansible-playbook playbooks/site.yml\n", "publishes")]
+    [InlineData("", "      - run: ansible-playbook site.yml # --syntax-check\n", "publishes")]
     [InlineData("", "      - run: ansible-playbook site.yml --syntax-check && ansible-playbook site.yml\n", "publishes")]
     [InlineData("", "      - run: ansible-playbook site.yml && ansible-playbook site.yml --syntax-check\n", "publishes")]
     public void A_workflow_that_runs_on_a_merge_with_a_power_that_deploys_raises_the_answer_even_when_declared(string permissions, string step, string said)

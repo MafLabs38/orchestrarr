@@ -385,8 +385,8 @@ internal sealed partial record WorkflowPowers(bool Writes, bool Secrets, bool En
     private const string BuildingPattern = @"docker\s+push|docker\s+image\s+push|buildx\s+build[^\n]*--push|\b(podman|buildah|crane)\s+push|skopeo\s+copy|docker/build-push-action|\b(npm|pnpm)\s+publish|\byarn\s+(npm\s+)?publish|twine\s+upload|\bgh\s+release\b|nuget\s+push|cargo\s+publish|helm\s+push|docker(-|\s+)compose\s+(-f\s+\S+\s+)?up|semantic-release|goreleaser|action-gh-release";
 
     // What applies something to a cluster, an infrastructure, a site or a remote host, on a runner of the forge as well: any Docker host or context (a local one is not told from a remote one: that counts), an SSH command to a host.
-    // A playbook run with `--syntax-check` is only read: the option counts only for its own command (same line, before any `;`, `&` or `|`)
-    private const string ApplyingPattern = @"helm\s+(upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook(?![^\n;&|]*\s--syntax-check\b)|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|deploy-pages|actions-gh-pages|\bDOCKER_HOST\b|\bDOCKER_CONTEXT\b|\bdocker\s+(-H|--host|--context)\b|\bdocker\s+context\s+use\b|\bssh\s[^\n]*\b(docker|systemctl|kubectl|helm)\b|appleboy/ssh-action";
+    // A playbook run with `--syntax-check` is only read: the option counts only for its own command (same line, before any `;`, `&`, `|` or `#`)
+    private const string ApplyingPattern = @"helm\s+(upgrade|install)|kubectl\s+(apply|set|rollout|create|replace|patch)|terraform\s+apply|tofu\s+apply|ansible-playbook(?![^\n;&|#]*\s--syntax-check\b)|\b(az|gcloud|aws)\s[^\n]*\bdeploy\b|\bflux\s|\bargocd\s|deploy-pages|actions-gh-pages|\bDOCKER_HOST\b|\bDOCKER_CONTEXT\b|\bdocker\s+(-H|--host|--context)\b|\bdocker\s+context\s+use\b|\bssh\s[^\n]*\b(docker|systemctl|kubectl|helm)\b|appleboy/ssh-action";
 
     // What publishes or deploys: both
     [GeneratedRegex(BuildingPattern + "|" + ApplyingPattern, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 200)]
