@@ -1683,6 +1683,27 @@ public sealed class ProblemConductorTests
     }
 
     [Fact]
+    public async Task A_plan_that_ends_where_the_powers_end_is_not_closed_nor_judged_while_the_forge_gives_no_answer()
+    {
+        var conductor = Conductor();
+        var staging = await StartStaged(conductor, Entry(World.Git) with { Plan = Plan(World.Staging, World.Git) });
+        var git = (await Through(conductor, staging)).Mission!;
+        await conductor.StartedAsync(git.Id, Ct);
+        await conductor.HandOverAsync(git.Id, DossierFor(git.Id), Ct);
+        _facts.ForgeNotRead = true;
+
+        var waiting = await conductor.DecideAsync(git.Id, Grant(), Ct);
+
+        waiting.Refusal.Should().Be(ProblemConductor.PipelineNotOver);
+        _missions.Get(git.Id)!.State.Should().Be(MissionState.HandingOver);
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.InProgress);
+
+        _facts.ForgeNotRead = false;
+        (await conductor.ContinueGrantAsync(git.Id, Grant(), Ct)).Ok.Should().BeTrue();
+        _problems.Get("problem-1")!.State.Should().Be(ProblemState.Closed);
+    }
+
+    [Fact]
     public async Task A_release_that_its_runner_says_failed_is_not_kept_as_a_grant_to_apply_again_while_the_forge_gives_no_answer()
     {
         var conductor = Conductor();
@@ -1692,6 +1713,7 @@ public sealed class ProblemConductorTests
         var result = await conductor.DecideAsync(release.Id, Grant(), Ct);
 
         result.Refusal.Should().NotBe(ProblemConductor.PipelineNotOver, "a decision that the code overruled is never applied again as the grant it was");
+        _missions.Get(release.Id)!.IsOver.Should().BeTrue("the failed release ends its mission, as when the forge answers");
         _facts.ForgeNotRead = false;
         await conductor.ContinueGrantAsync(release.Id, Grant(), Ct);
         _problems.Get("problem-1")!.State.Should().NotBe(ProblemState.Closed, "a release that failed is never closed as verified");

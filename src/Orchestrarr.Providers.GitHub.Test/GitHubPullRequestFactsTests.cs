@@ -813,6 +813,33 @@ public sealed class GitHubPullRequestFactsTests
         (await Facts().ReadReviewAsync("not a repository", 3, TestContext.Current.CancellationToken)).Should().Be(ReviewDecision.Unknown);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "0", false)]
+    [InlineData(HttpStatusCode.TooManyRequests, "0", false)]
+    [InlineData(HttpStatusCode.BadGateway, "4000", false)]
+    [InlineData(HttpStatusCode.Forbidden, "4000", true)]
+    [InlineData(HttpStatusCode.NotFound, "4000", true)]
+    public async Task A_pull_request_the_forge_gives_no_answer_for_is_told_apart_from_one_it_refuses_or_does_not_have(HttpStatusCode status, string remaining, bool answered)
+    {
+        var facts = GitHubPullRequestFacts.Create(new GitHubOptions { Token = "ghp_secret" }, new Saying(status, remaining));
+
+        var asked = await facts.AskAsync("example/app", 3, TestContext.Current.CancellationToken);
+
+        asked.Facts.Should().BeNull();
+        asked.Answered.Should().Be(answered);
+        (await facts.ReadAsync("example/app", 3, TestContext.Current.CancellationToken)).Should().BeNull("who only wants the facts is not given an exception");
+    }
+
+    private sealed class Saying(HttpStatusCode status, string remaining) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = new HttpResponseMessage(status) { Content = new StringContent("{}") };
+            response.Headers.Add("X-RateLimit-Remaining", remaining);
+            return Task.FromResult(response);
+        }
+    }
+
     private sealed class Handler(Dictionary<string, string> routes) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
